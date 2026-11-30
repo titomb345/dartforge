@@ -168,6 +168,8 @@ export function MacroPanel({ onClose, macros, onAdd, onUpdate, onDelete }: Macro
       {(creating || editingMacro) && (
         <div className="border-b border-border-subtle shrink-0">
           <MacroEditor
+            // Remount per macro so one macro's text is never saved over another's.
+            key={editingId ?? 'new'}
             macro={editingMacro}
             existingHotkeys={existingHotkeys}
             onSave={(data) => handleSave(data, editingMacro?.id)}

@@ -259,7 +259,11 @@ function AliasEditor({
     }
   }, [testInput, pattern, matchMode, body, activeCharacter, commandSeparator]);
 
-  const canSave = pattern.trim().length > 0 && body.trim().length > 0;
+  // A character alias can only be saved with a character logged in
+  const canSave =
+    pattern.trim().length > 0 &&
+    body.trim().length > 0 &&
+    (scope !== 'character' || !!activeCharacter);
 
   const handleFieldKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && canSave) {
@@ -445,7 +449,9 @@ function AliasEditor({
               </button>
               <button
                 onClick={() => setScope('character')}
-                className={`flex-1 text-[10px] py-1 rounded-r border cursor-pointer transition-colors duration-150 ${
+                disabled={!activeCharacter}
+                title={activeCharacter ? undefined : 'Log in to a character first'}
+                className={`flex-1 text-[10px] py-1 rounded-r border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 ${
                   scope === 'character'
                     ? 'border-[#a78bfa]/40 text-[#a78bfa] bg-[#a78bfa]/10'
                     : 'border-border-dim text-text-dim hover:text-text-label'
@@ -646,6 +652,9 @@ export function AliasPanel({ onClose }: AliasPanelProps) {
       {/* Editor (inline) */}
       {(creating || editingAlias) && (
         <AliasEditor
+          // Remount per alias: the editor copies the alias into its own state once,
+          // so reusing it for another alias would save the old text over the new one.
+          key={editingId ?? 'new'}
           alias={editingAlias}
           scope={scope}
           activeCharacter={activeCharacter}

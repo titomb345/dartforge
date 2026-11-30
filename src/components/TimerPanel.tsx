@@ -207,7 +207,9 @@ function TimerEditor({
     }
   }, [body, bodyMode, activeCharacter, commandSeparator]);
 
-  const canSave = name.trim().length > 0 && intervalSeconds > 0;
+  // A character timer can only be saved with a character logged in
+  const canSave =
+    name.trim().length > 0 && intervalSeconds > 0 && (scope !== 'character' || !!activeCharacter);
 
   const saveData = () => ({
     name: name.trim(),
@@ -363,7 +365,9 @@ function TimerEditor({
             <div className="flex gap-0.5">
               <button
                 onClick={() => setScope('character')}
-                className={`flex-1 text-[10px] py-1 rounded-l border cursor-pointer transition-colors duration-150 ${
+                disabled={!activeCharacter}
+                title={activeCharacter ? undefined : 'Log in to a character first'}
+                className={`flex-1 text-[10px] py-1 rounded-l border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 ${
                   scope === 'character'
                     ? 'border-[#f97316]/40 text-[#f97316] bg-[#f97316]/10'
                     : 'border-border-dim text-text-dim hover:text-text-label'

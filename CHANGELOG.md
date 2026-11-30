@@ -10,6 +10,15 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-patch]
+
+### Fixed
+
+- Clicking a different alias, variable or macro while its editor was already open left the first one's text in the editor, and pressing Save wrote that text over the one you clicked, wiping it out. The editor now reloads for each item you click, so saving only ever changes the item shown
+- A data file DartForge couldn't read at startup (locked by Dropbox for a moment, half-synced, or damaged) loaded as if it were empty, and the next change saved that emptiness over the real file, wiping every alias, trigger or setting in it. Now DartForge tries the read a few more times, and if it still fails, it tells you and doesn't save over that file for the rest of the session
+- Double-clicking a trash icon deleted the item outright, because the second click landed on the "Del?" confirm that appears in the same spot. Clicks on "Del?" in the first half second are now ignored
+- An alias, trigger, timer or variable saved as a character one while no character was logged in disappeared on restart. The Char option is now unavailable until you log in
+
 ## [1.20.5] - 2026-11-22
 
 ### Added

@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { load } from '@tauri-apps/plugin-store';
+import { message } from '@tauri-apps/plugin-dialog';
 import { DataFileCache } from '../lib/dataFileCache';
 import { DataStoreContext, type DataStore } from './DataStoreContext';
 
@@ -9,9 +10,16 @@ const DATA_DIRS_KEY = 'dataDirs';
 const DEBOUNCE_MS = 200;
 const BACKUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
-/** A data file of the active data dir (null: no such file) */
+/**
+ * A data file of the active data dir (null: no such file). Rejects when the
+ * file is there but can't be read or parsed.
+ */
 const readDataFile = (filename: string): Promise<Record<string, unknown> | null> =>
   invoke('read_data_file', { filename });
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
 
 export function DataStoreProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
@@ -23,6 +31,30 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
   const cacheRef = useRef(new DataFileCache(readDataFile));
   // Track dirty files with pending debounced writes
   const dirtyRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  // Files that failed to read this session. Whatever loaded from one started
+  // out empty, so saving it would write that emptiness over the real file:
+  // nothing is written to these until the app restarts or the data dir moves.
+  const unreadableRef = useRef(new Set<string>());
+
+  const markUnreadable = useCallback((filename: string, e: unknown) => {
+    console.error(`[DartForge] Could not read ${filename}; not saving it this session:`, e);
+    if (unreadableRef.current.has(filename)) return;
+    unreadableRef.current.add(filename);
+    message(
+      `DartForge couldn't read ${filename} from your data folder, so it won't save any ` +
+        `changes to that file until you restart. The file itself has not been touched.\n\n` +
+        `If this keeps happening, the file may be damaged. Your backups folder has recent copies.\n\n` +
+        errorText(e),
+      { title: 'DartForge could not read a file', kind: 'error' }
+    ).catch(() => {});
+  }, []);
+
+  /** True (and logged) when `filename` must not be written this session. */
+  const writeBlocked = useCallback((filename: string): boolean => {
+    if (!unreadableRef.current.has(filename)) return false;
+    console.warn(`[DartForge] Not saving ${filename}: it could not be read this session`);
+    return true;
+  }, []);
 
   // Initialize: check if setup is needed
   useEffect(() => {
@@ -54,10 +86,12 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     const resolved: string = await invoke('resolve_data_dir', { candidates });
     setActiveDataDir(resolved);
 
-    // Check if auto-backups are enabled (read directly — settings context isn't mounted yet)
-    const settings: Record<string, unknown> | null = await invoke('read_data_file', {
-      filename: 'settings.json',
-    });
+    // Check if auto-backups are enabled (read directly — settings context isn't mounted yet).
+    // An unreadable settings file must not stop startup: back up anyway.
+    const settings: Record<string, unknown> | null = await invoke<Record<string, unknown> | null>(
+      'read_data_file',
+      { filename: 'settings.json' }
+    ).catch(() => null);
     const backupsEnabled = settings?.autoBackupEnabled !== false; // default true
 
     if (backupsEnabled) {
@@ -120,20 +154,36 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     dirtyRef.current.set(filename, timer);
   }, []);
 
-  const get = useCallback(async <T,>(filename: string, key: string): Promise<T | null> => {
-    const cache = await cacheRef.current.load(filename);
-    const value = cache[key];
-    return value !== undefined ? (value as T) : null;
-  }, []);
+  // A failed read hands back nothing (as before) but blocks writes to the file
+  const get = useCallback(
+    async <T,>(filename: string, key: string): Promise<T | null> => {
+      try {
+        const cache = await cacheRef.current.load(filename);
+        const value = cache[key];
+        return value !== undefined ? (value as T) : null;
+      } catch (e) {
+        markUnreadable(filename, e);
+        return null;
+      }
+    },
+    [markUnreadable]
+  );
 
   const set = useCallback(
     async (filename: string, key: string, value: unknown): Promise<void> => {
-      const cache = await cacheRef.current.forChange(filename);
+      if (writeBlocked(filename)) return;
+      let cache;
+      try {
+        cache = await cacheRef.current.forChange(filename);
+      } catch (e) {
+        markUnreadable(filename, e);
+        return;
+      }
       cache[key] = value;
       cacheRef.current.set(filename, cache);
       scheduleDebouncedWrite(filename);
     },
-    [scheduleDebouncedWrite]
+    [scheduleDebouncedWrite, markUnreadable, writeBlocked]
   );
 
   const save = useCallback(async (filename: string): Promise<void> => {
@@ -143,6 +193,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
       clearTimeout(existing);
       dirtyRef.current.delete(filename);
     }
+    if (unreadableRef.current.has(filename)) return;
 
     const cache = cacheRef.current.peek(filename);
     if (cache) {
@@ -156,39 +207,70 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
 
   const del = useCallback(
     async (filename: string, key: string): Promise<void> => {
-      const cache = await cacheRef.current.forChange(filename);
+      if (writeBlocked(filename)) return;
+      let cache;
+      try {
+        cache = await cacheRef.current.forChange(filename);
+      } catch (e) {
+        markUnreadable(filename, e);
+        return;
+      }
       delete cache[key];
       cacheRef.current.set(filename, cache);
       scheduleDebouncedWrite(filename);
     },
-    [scheduleDebouncedWrite]
+    [scheduleDebouncedWrite, markUnreadable, writeBlocked]
   );
 
-  const keys = useCallback(async (filename: string): Promise<string[]> => {
-    const cache = await cacheRef.current.load(filename);
-    return Object.keys(cache);
-  }, []);
+  const keys = useCallback(
+    async (filename: string): Promise<string[]> => {
+      try {
+        const cache = await cacheRef.current.load(filename);
+        return Object.keys(cache);
+      } catch (e) {
+        markUnreadable(filename, e);
+        return [];
+      }
+    },
+    [markUnreadable]
+  );
 
-  const readText = useCallback(async (filename: string): Promise<string | null> => {
-    const result: string | null = await invoke('read_text_file', { filename });
-    return result;
-  }, []);
+  const readText = useCallback(
+    async (filename: string): Promise<string | null> => {
+      try {
+        const result: string | null = await invoke('read_text_file', { filename });
+        return result;
+      } catch (e) {
+        markUnreadable(filename, e);
+        return null;
+      }
+    },
+    [markUnreadable]
+  );
 
-  const writeText = useCallback(async (filename: string, content: string): Promise<void> => {
-    try {
-      await invoke('write_text_file', { filename, content });
-    } catch (e) {
-      console.error(`Failed to write text file ${filename}:`, e);
-    }
-  }, []);
+  const writeText = useCallback(
+    async (filename: string, content: string): Promise<void> => {
+      if (writeBlocked(filename)) return;
+      try {
+        await invoke('write_text_file', { filename, content });
+      } catch (e) {
+        console.error(`Failed to write text file ${filename}:`, e);
+      }
+    },
+    [writeBlocked]
+  );
 
-  const deleteText = useCallback(async (filename: string): Promise<void> => {
-    try {
-      await invoke('delete_text_file', { filename });
-    } catch (e) {
-      console.error(`Failed to delete text file ${filename}:`, e);
-    }
-  }, []);
+  const deleteText = useCallback(
+    async (filename: string): Promise<void> => {
+      if (writeBlocked(filename)) return;
+      try {
+        await invoke('delete_text_file', { filename });
+      } catch (e) {
+        console.error(`Failed to delete text file ${filename}:`, e);
+      }
+    },
+    [writeBlocked]
+  );
 
   const flushAll = useCallback(async (): Promise<void> => {
     // Cancel all debounce timers
@@ -201,6 +283,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     // Also flush any loaded files that might have unsaved changes
     const allLoaded = cacheRef.current.loadedFiles();
     const toFlush = new Set([...filenames, ...allLoaded]);
+    for (const filename of unreadableRef.current) toFlush.delete(filename);
 
     const promises = [...toFlush].map(async (filename) => {
       const cache = cacheRef.current.peek(filename);
@@ -231,6 +314,8 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
         // Re-resolve
         return invoke<string>('resolve_data_dir', { candidates });
       });
+      // Read failures belonged to the old dir
+      unreadableRef.current.clear();
       setActiveDataDir(resolved);
 
       return resolved;
