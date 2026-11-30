@@ -69,11 +69,13 @@ function VariableRow({
 function VariableEditor({
   variable,
   scope: initialScope,
+  activeCharacter,
   onSave,
   onCancel,
 }: {
   variable: Variable | null; // null = creating new
   scope: VariableScope;
+  activeCharacter: string | null;
   onSave: (
     data: { name: string; value: string },
     scope: VariableScope,
@@ -90,7 +92,11 @@ function VariableEditor({
     nameRef.current?.focus();
   }, []);
 
-  const canSave = name.trim().length > 0 && value.trim().length > 0;
+  // A character variable can only be saved with a character logged in
+  const canSave =
+    name.trim().length > 0 &&
+    value.trim().length > 0 &&
+    (scope !== 'character' || !!activeCharacter);
 
   return (
     <div className="border border-[#4ade80]/30 rounded-lg mx-2 my-2 bg-bg-secondary overflow-hidden">
@@ -143,7 +149,9 @@ function VariableEditor({
             <div className="flex gap-0.5">
               <button
                 onClick={() => setScope('character')}
-                className={`flex-1 text-[10px] py-1 rounded-l border cursor-pointer transition-colors duration-150 ${
+                disabled={!activeCharacter}
+                title={activeCharacter ? undefined : 'Log in to a character first'}
+                className={`flex-1 text-[10px] py-1 rounded-l border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 ${
                   scope === 'character'
                     ? 'border-[#4ade80]/40 text-[#4ade80] bg-[#4ade80]/10'
                     : 'border-border-dim text-text-dim hover:text-text-label'
@@ -297,8 +305,11 @@ export function VariablePanel({ onClose }: VariablePanelProps) {
       {/* Editor (inline) */}
       {(creating || editingVariable) && (
         <VariableEditor
+          // Remount per variable so one variable's text is never saved over another's.
+          key={editingId ?? 'new'}
           variable={editingVariable}
           scope={scope}
+          activeCharacter={activeCharacter}
           onSave={handleSave}
           onCancel={() => {
             setCreating(false);

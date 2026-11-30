@@ -384,7 +384,8 @@ function TriggerEditor({
     }
   }, [testInput, pattern, matchMode, body, activeCharacter, commandSeparator]);
 
-  const canSave = pattern.trim().length > 0;
+  // A character trigger can only be saved with a character logged in
+  const canSave = pattern.trim().length > 0 && (scope !== 'character' || !!activeCharacter);
 
   const handleFieldKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && canSave) {
@@ -623,7 +624,9 @@ function TriggerEditor({
               </button>
               <button
                 onClick={() => setScope('character')}
-                className={`flex-1 text-[10px] py-1 rounded-r border cursor-pointer transition-colors duration-150 ${
+                disabled={!activeCharacter}
+                title={activeCharacter ? undefined : 'Log in to a character first'}
+                className={`flex-1 text-[10px] py-1 rounded-r border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 ${
                   scope === 'character'
                     ? 'border-[#ff79c6]/40 text-[#ff79c6] bg-[#ff79c6]/10'
                     : 'border-border-dim text-text-dim hover:text-text-label'

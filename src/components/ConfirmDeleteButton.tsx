@@ -1,6 +1,14 @@
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { TrashIcon } from './icons';
+
+/**
+ * "Del?" appears right where the trash icon was, so the second click of a
+ * double-click landed on it and deleted with no real confirmation. Clicks on
+ * it this soon after it appears are ignored (Windows' double-click window is
+ * 500ms).
+ */
+const CONFIRM_GUARD_MS = 500;
 
 interface ConfirmDeleteButtonProps {
   onDelete: () => void;
@@ -25,6 +33,11 @@ export function ConfirmDeleteButton({
   title: titleProp,
 }: ConfirmDeleteButtonProps) {
   const [confirming, setConfirming] = useState(false);
+  const armedAtRef = useRef(0);
+  const arm = () => {
+    armedAtRef.current = Date.now();
+    setConfirming(true);
+  };
 
   const defaultTitle = titleProp ?? 'Delete';
   const renderedIcon = icon ?? <TrashIcon size={size} />;
@@ -34,6 +47,7 @@ export function ConfirmDeleteButton({
       <button
         onClick={(e) => {
           if (variant === 'row') e.stopPropagation();
+          if (Date.now() - armedAtRef.current < CONFIRM_GUARD_MS) return;
           onDelete();
           setConfirming(false);
         }}
@@ -48,7 +62,7 @@ export function ConfirmDeleteButton({
   if (variant === 'fixed') {
     return (
       <button
-        onClick={() => setConfirming(true)}
+        onClick={arm}
         className={`flex items-center justify-center w-[18px] h-[18px] rounded text-text-dim hover:text-red cursor-pointer transition-colors ${className ?? ''}`}
         title={defaultTitle}
       >
@@ -61,7 +75,7 @@ export function ConfirmDeleteButton({
     <button
       onClick={(e) => {
         e.stopPropagation();
-        setConfirming(true);
+        arm();
       }}
       title={defaultTitle}
       className={`w-0 overflow-hidden opacity-0 group-hover:w-4 group-hover:opacity-100 shrink-0 flex items-center justify-center text-text-dim hover:text-red cursor-pointer transition-all duration-150 ${className ?? ''}`}

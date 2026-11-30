@@ -137,15 +137,49 @@ pub fn get_active_data_dir(state: tauri::State<'_, StorageState>) -> String {
     state.get_dir().to_string_lossy().to_string()
 }
 
+/// Tries per read before a file counts as unreadable: Dropbox can hold a file
+/// for a moment while it syncs it.
+const READ_ATTEMPTS: u32 = 3;
+const READ_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Read a file, telling "no such file" (`Ok(None)`) apart from a file that is
+/// there but can't be read, or can't be parsed (`Err`). Both used to come back
+/// as "no file", so a file caught locked or half-synced loaded as empty, and
+/// the next save wrote that emptiness over everything in it.
+async fn read_file_with<T>(
+    path: &Path,
+    filename: &str,
+    parse: impl Fn(String) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let mut last_err = String::new();
+    for attempt in 0..READ_ATTEMPTS {
+        if attempt > 0 {
+            tokio::time::sleep(READ_RETRY_DELAY).await;
+        }
+        match fs::read_to_string(path) {
+            Ok(contents) => match parse(contents) {
+                Ok(value) => return Ok(Some(value)),
+                Err(e) => last_err = format!("{filename} is damaged: {e}"),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => last_err = format!("Could not read {filename}: {e}"),
+        }
+    }
+    log::error!("{last_err}");
+    Err(last_err)
+}
+
 #[tauri::command]
-pub fn read_data_file(
+pub async fn read_data_file(
     filename: String,
     state: tauri::State<'_, StorageState>,
-) -> Option<serde_json::Value> {
-    validate_filename(&filename).ok()?;
+) -> Result<Option<serde_json::Value>, String> {
+    validate_filename(&filename)?;
     let path = state.get_dir().join(&filename);
-    let contents = fs::read_to_string(&path).ok()?;
-    serde_json::from_str(&contents).ok()
+    read_file_with(&path, &filename, |contents| {
+        serde_json::from_str(&contents).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -170,10 +204,13 @@ pub fn write_data_file(
 }
 
 #[tauri::command]
-pub fn read_text_file(filename: String, state: tauri::State<'_, StorageState>) -> Option<String> {
-    validate_filename(&filename).ok()?;
+pub async fn read_text_file(
+    filename: String,
+    state: tauri::State<'_, StorageState>,
+) -> Result<Option<String>, String> {
+    validate_filename(&filename)?;
     let path = state.get_dir().join(&filename);
-    fs::read_to_string(&path).ok()
+    read_file_with(&path, &filename, Ok).await
 }
 
 #[tauri::command]
@@ -809,4 +846,43 @@ pub fn prune_backups(keep: usize, state: tauri::State<'_, StorageState>) -> Resu
     }
 
     Ok(deleted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_json(contents: String) -> Result<serde_json::Value, String> {
+        serde_json::from_str(&contents).map_err(|e| e.to_string())
+    }
+
+    #[tokio::test]
+    async fn read_file_with_tells_missing_apart_from_damaged() {
+        let dir = std::env::temp_dir().join(format!("dartforge-read-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+
+        let missing = dir.join("missing.json");
+        let _ = fs::remove_file(&missing);
+        let r = read_file_with(&missing, "missing.json", parse_json).await;
+        assert!(matches!(r, Ok(None)), "missing file: {r:?}");
+
+        let good = dir.join("good.json");
+        fs::write(&good, r#"{"global":{"a":1}}"#).unwrap();
+        let r = read_file_with(&good, "good.json", parse_json).await;
+        assert_eq!(r.unwrap().unwrap()["global"]["a"], 1);
+
+        // Half-written / damaged: must be an error, never "no file"
+        let bad = dir.join("bad.json");
+        fs::write(&bad, r#"{"global":{"a":"#).unwrap();
+        let r = read_file_with(&bad, "bad.json", parse_json).await;
+        assert!(r.is_err(), "damaged file: {r:?}");
+
+        let empty = dir.join("empty.json");
+        fs::write(&empty, "").unwrap();
+        assert!(read_file_with(&empty, "empty.json", parse_json)
+            .await
+            .is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
