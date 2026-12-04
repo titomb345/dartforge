@@ -13,7 +13,8 @@ import { cn } from '../lib/cn';
 /* ── Constants ──────────────────────────────────────────────── */
 
 const MAX_TABS = 8;
-const MAX_NAME_LENGTH = 10;
+// Long enough for a real title; the bar truncates and the full name shows on hover
+const MAX_NAME_LENGTH = 60;
 const SAVE_DEBOUNCE_MS = 500;
 
 /* ── Types ──────────────────────────────────────────────────── */
@@ -90,7 +91,7 @@ function InlineField({
             : 'text-text-dim hover:text-text-label italic',
           className
         )}
-        title="Click to rename"
+        title={value ? `${value} (click to rename)` : 'Click to rename'}
       >
         {value || placeholder}
       </button>
