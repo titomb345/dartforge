@@ -297,6 +297,32 @@ function mountEffects(w: SessionLogWriter, enabled: boolean, connected: boolean)
     `C: ... and the lines wait for the next write (${JSON.stringify(h.lines())})`
   );
 }
+{
+  // Live, then the next connection goes to beta: the live log gets what
+  // waits (the cut line too) and beta's lines start a file of their own
+  const h = harness();
+  mountEffects(h.writer, true, true);
+  h.writer.output('Saving Mazorn.\r\nhalf a li');
+  h.writer.startNewFile();
+  check(
+    h.appends.length === 1 &&
+      h.appends[0].file === 'session_1.log' &&
+      h.lines().join('|') === 'Saving Mazorn.|half a li' &&
+      h.timers.pending === 0,
+    `C: switching server writes what waits to the old file at once (${JSON.stringify(h.appends)})`
+  );
+  h.writer.output('Character Name or Email: \r\n');
+  h.advance(LOG_WRITE_DELAY_MS);
+  check(
+    h.appends.length === 2 && h.appends[1].file === 'session_2.log',
+    `C: ... and the new server's lines go to a new file (${h.appends.map((a) => a.file)})`
+  );
+  h.writer.setEnabled(false);
+  h.writer.startNewFile();
+  h.writer.output('lost\r\n');
+  h.advance(LOG_WRITE_DELAY_MS);
+  check(h.appends.length === 2, 'C: switching server with logging off opens no file');
+}
 
 // --- D: the hook keeps no timer -----------------------------------------------------------------
 {

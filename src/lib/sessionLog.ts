@@ -170,6 +170,17 @@ export class SessionLogWriter {
     this.filename = null;
   }
 
+  /** The session moved to the other server (live/beta): what waits goes to
+   *  the open file, and the next lines start a new one (a file is only
+   *  created when something is written to it) */
+  startNewFile(): void {
+    if (!this.filename) return;
+    this.cancelWrite();
+    this.flushTail();
+    this.write();
+    this.filename = this.io.newFilename();
+  }
+
   /** The connection dropped: no line goes on across it, so a line still
    *  waiting for its newline is logged as it stands */
   connectionLost(): void {

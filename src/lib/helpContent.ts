@@ -32,6 +32,18 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         helpId: 'toolbar-power',
       },
       {
+        title: 'Beta Server',
+        description:
+          'To try the beta test copy of DartMUD (beta.dartmud.com), pick Beta under Settings > Characters > Server, then connect. An amber BETA tag sits next to the power button while it is picked. Beta connections are encrypted, so your password is not sent in the clear; hover the power button to see the connection. Skill counts, counters and session logs are kept apart from live (beta logs are named session_beta_...); aliases, triggers, settings and the map are shared. The first beta login starts your skill counts from your live ones. The change takes effect on the next connection.',
+      },
+      {
+        title: 'Beta Tab',
+        description:
+          'Play live and beta at the same time. Turn on Settings > Characters > Beta tab and a Live / Beta switch appears above the game screen. The Beta tab has its own game screen, command line and connection to the beta server; press Enter there to connect, or use the power button at the end of the tabs. It runs your aliases, triggers and macros, plus /door, /convert, /var, /apt and /levels. Panels, the status bar, quick buttons, timers and automation commands like /autocast stay with Live. A dot on a tab means it is connected, and a pulsing dot means new text arrived while you were on the other tab.',
+        kbd: ['Ctrl', 'Tab'],
+        helpId: 'screen-tabs',
+      },
+      {
         title: 'Terminal Font Zoom',
         description:
           'Adjust the terminal font size on the fly. Ctrl and + to zoom in, Ctrl and - to zoom out, Ctrl and 0 to reset.',
@@ -362,6 +374,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
           'Alt plus a letter opens the Tools and App panels: A Aliases, T Triggers, I Timers, V Variables, M Macros, C Scripts, L Logs, B Babel, P Appearance, S Settings, G Guide. Press it again to close.',
         kbd: ['Alt', 'A'],
         helpId: 'toolbar-aliases',
+      },
+      {
+        title: 'Switch Live / Beta',
+        description:
+          'With the beta tab turned on, Ctrl+Tab flips between the Live and Beta game screens and puts the cursor in the command line for that tab.',
+        kbd: ['Ctrl', 'Tab'],
+        helpId: 'screen-tabs',
       },
       {
         title: 'Close the Open Panel',

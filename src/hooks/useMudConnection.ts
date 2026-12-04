@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import type { MudTransport } from '../lib/transport';
-import { MudOutputPayload, ConnectionStatusPayload } from '../types';
+import { MudOutputPayload, ConnectionStatusPayload, MudServer } from '../types';
 import { getConnectingSplash, getConnectedSplash, getDisconnectSplash } from '../lib/splash';
 import { smartWrite } from '../lib/terminalUtils';
 import { stripAnsi } from '../lib/ansiUtils';
@@ -14,24 +14,27 @@ const SGR_FG_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cya
 const ANSI_SGR_RE = /\x1b\[[0-9;]*m/g;
 
 /**
- * sessionStorage flag: a character is logged in on the live connection.
+ * sessionStorage flag: a character is logged in on the connection.
  * sessionStorage outlives a webview reload but not the app, which is exactly
- * the lifetime of the backend's TCP session.
+ * the lifetime of the backend's TCP session. The beta tab's connection keeps
+ * its own flag.
  */
-const SESSION_LOGGED_IN_KEY = 'dartforge:loggedIn';
+function sessionLoggedInKey(transport: MudTransport): string {
+  return transport.session === 'beta' ? 'dartforge:loggedIn:beta' : 'dartforge:loggedIn';
+}
 
-function readSessionLoggedIn(): boolean {
+function readSessionLoggedIn(transport: MudTransport): boolean {
   try {
-    return sessionStorage.getItem(SESSION_LOGGED_IN_KEY) === '1';
+    return sessionStorage.getItem(sessionLoggedInKey(transport)) === '1';
   } catch {
     return false;
   }
 }
 
-function writeSessionLoggedIn(loggedIn: boolean): void {
+function writeSessionLoggedIn(transport: MudTransport, loggedIn: boolean): void {
   try {
-    if (loggedIn) sessionStorage.setItem(SESSION_LOGGED_IN_KEY, '1');
-    else sessionStorage.removeItem(SESSION_LOGGED_IN_KEY);
+    if (loggedIn) sessionStorage.setItem(sessionLoggedInKey(transport), '1');
+    else sessionStorage.removeItem(sessionLoggedInKey(transport));
   } catch {
     // Storage unavailable — a reload will just land at the login prompt state
   }
@@ -41,6 +44,14 @@ function writeSessionLoggedIn(loggedIn: boolean): void {
 const BANNER_END_MARKER = 'Ferdarchi';
 /** Max bytes to buffer before giving up on banner detection */
 const BANNER_MAX_BUFFER = 5000;
+/**
+ * A login prompt waiting for input ("Name: ", or the beta server's
+ * "Character Name or Email: "). The beta server sends no ASCII banner, so a
+ * prompt with no marker before it means there is no banner to hide.
+ */
+const LOGIN_PROMPT_RE = /(?:name|email|password)[^\n:]*:\s*$/i;
+/** The name prompt: live's "Name:", beta's "Character Name or Email:" */
+const NAME_PROMPT_RE = /name:|name or email:/i;
 
 /**
  * Detect if data ends with a MUD prompt ("> ") without a trailing newline.
@@ -196,7 +207,7 @@ export function useMudConnection(
                   setSkipHistory(false);
                 }, 100);
               }
-            } else if (/name:/i.test(data)) {
+            } else if (NAME_PROMPT_RE.test(data)) {
               captureNameRef.current = true;
               skipHistoryRef.current = true;
               setSkipHistory(true);
@@ -219,7 +230,7 @@ export function useMudConnection(
               (/Running under version/i.test(data) || /reconnecting to old object/i.test(data))
             ) {
               loginFiredRef.current = true;
-              writeSessionLoggedIn(true);
+              writeSessionLoggedIn(transportRef.current, true);
               // Activate the character name only after login succeeds
               if (pendingNameRef.current) {
                 onCharacterNameRef.current?.(pendingNameRef.current);
@@ -263,6 +274,13 @@ export function useMudConnection(
                 lineEnd >= 0 ? bannerBufferRef.current.substring(lineEnd + 1) : '';
               bannerBufferRef.current = '';
               if (afterBanner.length > 0) processData(afterBanner);
+            } else if (LOGIN_PROMPT_RE.test(stripAnsi(bannerBufferRef.current))) {
+              // The server is asking for a login with no banner before it
+              // (the beta server): show everything
+              filteringBannerRef.current = false;
+              const rawBuffer = bannerBufferRef.current;
+              bannerBufferRef.current = '';
+              processData(rawBuffer);
             } else if (bannerBufferRef.current.length > BANNER_MAX_BUFFER) {
               // Safety: too much data without finding banner, flush it all
               filteringBannerRef.current = false;
@@ -302,7 +320,7 @@ export function useMudConnection(
             smartWrite(term, getDisconnectSplash(term.cols));
           }
 
-          if (!payload.connected) writeSessionLoggedIn(false);
+          if (!payload.connected) writeSessionLoggedIn(transportRef.current, false);
           wasConnectedRef.current = payload.connected;
           setConnected(payload.connected);
           setStatusMessage(payload.message);
@@ -322,7 +340,7 @@ export function useMudConnection(
           wasConnectedRef.current = true;
           setConnected(true);
           setStatusMessage(status.message);
-          if (readSessionLoggedIn()) {
+          if (readSessionLoggedIn(transportRef.current)) {
             loginFiredRef.current = true;
             const term = terminalRef.current;
             if (term) {
@@ -334,7 +352,7 @@ export function useMudConnection(
             onLoginRef.current?.(true);
           }
         } else if (!status.connected) {
-          writeSessionLoggedIn(false);
+          writeSessionLoggedIn(transportRef.current, false);
         }
       } catch (e) {
         console.error('Failed to read connection status:', e);
@@ -355,7 +373,10 @@ export function useMudConnection(
       // Capture character name if we just saw a "name:" prompt (deferred until login succeeds)
       if (captureNameRef.current) {
         captureNameRef.current = false;
-        pendingNameRef.current = command.trim();
+        // An email address (beta's account menu) is not a character name: the
+        // character picked from that menu stays unknown
+        const entered = command.trim();
+        pendingNameRef.current = entered.includes('@') ? null : entered;
       }
       if (passwordModeRef.current) {
         passwordModeRef.current = false;
@@ -371,18 +392,21 @@ export function useMudConnection(
     }
   }, []);
 
-  const reconnect = useCallback(async () => {
-    try {
-      const term = terminalRef.current;
-      if (term) {
-        term.clear();
-        term.write(getConnectingSplash(term.cols));
+  const reconnect = useCallback(
+    async (server?: MudServer) => {
+      try {
+        const term = terminalRef.current;
+        if (term) {
+          term.clear();
+          term.write(getConnectingSplash(term.cols, server === 'beta'));
+        }
+        await transportRef.current.reconnect(server);
+      } catch (e) {
+        console.error('Failed to reconnect:', e);
       }
-      await transportRef.current.reconnect();
-    } catch (e) {
-      console.error('Failed to reconnect:', e);
-    }
-  }, [terminalRef]);
+    },
+    [terminalRef]
+  );
 
   const disconnect = useCallback(async () => {
     try {

@@ -1174,6 +1174,36 @@ const BUILTIN_HANDLERS: Handler[] = [
 ];
 
 /**
+ * The built-ins that only send to the game or print: no trackers, panels or
+ * automation engines. The beta tab runs these against its own connection.
+ */
+const SESSION_FREE_HANDLERS: Handler[] = [
+  handleDoor,
+  handleConvert,
+  handleVar,
+  handleApt,
+  handleLevels,
+];
+
+/** Names of the built-ins the beta tab can run, for its "Live only" note */
+export const SESSION_FREE_COMMANDS = ['/door', '/convert', '/var', '/apt', '/levels'];
+
+/**
+ * Try a built-in that is safe on any connection (see SESSION_FREE_HANDLERS).
+ * Returns true if the command was handled.
+ */
+export async function dispatchSessionFreeCommand(
+  trimmed: string,
+  ctx: BuiltinContext
+): Promise<boolean> {
+  if (!trimmed.startsWith('/')) return false;
+  for (const handler of SESSION_FREE_HANDLERS) {
+    if (await handler(trimmed, ctx)) return true;
+  }
+  return false;
+}
+
+/**
  * Try to dispatch a built-in slash command.
  * Returns true if the command was handled, false if it should fall through to alias expansion.
  */

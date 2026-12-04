@@ -450,6 +450,11 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
     updateAutoLoginCharacters,
     onSwitchCharacter,
     connected,
+    mudServer,
+    updateMudServer,
+    betaTabEnabled,
+    updateBetaTabEnabled,
+    activeServer,
   } = settings;
   const isTauri = getPlatform() === 'tauri';
 
@@ -546,8 +551,53 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
             accent="#56b6c2"
             open={openSection === 'characters'}
             onToggle={() => toggle('characters')}
-            keywords="login password account user name switch"
+            keywords="login password account user name switch server beta live connect tab"
           >
+            {isTauri && (
+              <>
+                <FieldRow label="Server">
+                  <div className="flex items-center gap-0.5">
+                    {(['live', 'beta'] as const).map((server) => (
+                      <button
+                        key={server}
+                        onClick={() => updateMudServer(server)}
+                        className={cn(
+                          'text-[10px] font-mono px-2 py-0.5 rounded border cursor-pointer transition-colors capitalize',
+                          mudServer === server
+                            ? server === 'beta'
+                              ? 'text-amber border-amber/40 bg-amber/10'
+                              : 'text-[#56b6c2] border-[#56b6c2]/40 bg-[#56b6c2]/10'
+                            : 'text-text-dim border-border-dim hover:border-[#56b6c2]/30'
+                        )}
+                      >
+                        {server}
+                      </button>
+                    ))}
+                  </div>
+                </FieldRow>
+                <div className="text-[9px] text-text-dim font-mono leading-relaxed">
+                  {connected && activeServer !== mudServer
+                    ? `You're on ${activeServer === 'beta' ? 'beta' : 'live'} now. The next connection goes to ${mudServer === 'beta' ? 'beta' : 'live'}.`
+                    : mudServer === 'beta'
+                      ? 'beta.dartmud.com, a test copy of the game. Nothing done there touches live. The connection is encrypted. Skill counts, counters and logs are kept apart; aliases, triggers and the map are shared.'
+                      : 'dartmud.com, the real game.'}
+                </div>
+                <ToggleRow
+                  label="Beta tab"
+                  checked={betaTabEnabled}
+                  onChange={updateBetaTabEnabled}
+                  accent="#f59e0b"
+                />
+                <div className="text-[9px] text-text-dim font-mono leading-relaxed">
+                  A second game screen with its own connection to the beta server, so you can play
+                  live and beta at the same time. Switch with the tabs above the game screen or
+                  Ctrl+Tab. The beta tab runs your aliases, triggers and macros, plus /door,
+                  /convert, /var, /apt and /levels. Panels, the status bar, timers and automation
+                  commands like /autocast stay with Live.
+                </div>
+              </>
+            )}
+
             <ToggleRow
               label="Auto-login"
               checked={autoLoginEnabled}
