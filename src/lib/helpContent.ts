@@ -32,6 +32,18 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         helpId: 'toolbar-power',
       },
       {
+        title: 'Beta Server',
+        description:
+          'To try the beta test copy of DartMUD (beta.dartmud.com), pick Beta under Settings > Characters > Server, then connect. An amber BETA tag sits next to the power button while it is picked. Beta connections are encrypted, so your password is not sent in the clear; hover the power button to see the connection. Skill counts, counters and session logs are kept apart from live (beta logs are named session_beta_...); aliases, triggers, settings and the map are shared. The first beta login starts your skill counts from your live ones. The change takes effect on the next connection.',
+      },
+      {
+        title: 'Beta Tab',
+        description:
+          'Play live and beta at the same time. Turn on Settings > Characters > Beta tab and a Live / Beta switch appears above the game screen. The Beta tab has its own game screen, command line and connection to the beta server; press Enter there to connect, or use the power button at the end of the tabs. It runs your aliases, triggers and macros, plus /door, /convert, /var, /apt and /levels. Panels, the status bar, quick buttons, timers and automation commands like /autocast stay with Live. A dot on a tab means it is connected, and a pulsing dot means new text arrived while you were on the other tab.',
+        kbd: ['Ctrl', 'Tab'],
+        helpId: 'screen-tabs',
+      },
+      {
         title: 'Terminal Font Zoom',
         description:
           'Adjust the terminal font size on the fly. Ctrl and + to zoom in, Ctrl and - to zoom out, Ctrl and 0 to reset.',
@@ -101,7 +113,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Chat Panel',
         description:
-          'Filtered chat with color-coded message types (Say, Shout, OOC, Tell, SZ). Mute senders, identify anonymous tells, toggle sound alerts, and search through message history. The log belongs to the active character, so each one keeps its own conversations; filters, sound alerts, and muted senders are shared.',
+          'Filtered chat with color-coded message types (Say, Shout, OOC, Tell, SZ). Mute senders, choose which languages ping or show, identify anonymous tells, toggle sound alerts, and search through message history. The log belongs to the active character, so each one keeps its own conversations; filters, sound alerts, and muted senders are shared.',
         helpId: 'toolbar-chat',
       },
       {
@@ -291,6 +303,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         interaction: 'hover',
       },
       {
+        title: 'Language Tags',
+        description:
+          'Click the language tag on a chat message (northern, adachian, magic...) to stop that language pinging, or to keep it out of the chat window. The Langs section in Chat lists every language.',
+        helpId: 'chat-languages',
+        interaction: 'click',
+      },
+      {
         title: 'Identify Anonymous Tells',
         description:
           'When you receive a tell from an unknown sender, a "?" button appears. Click it to map their signature to a player name for future identification.',
@@ -362,6 +381,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
           'Alt plus a letter opens the Tools and App panels: A Aliases, T Triggers, I Timers, V Variables, M Macros, C Scripts, L Logs, B Babel, P Appearance, S Settings, G Guide. Press it again to close.',
         kbd: ['Alt', 'A'],
         helpId: 'toolbar-aliases',
+      },
+      {
+        title: 'Switch Live / Beta',
+        description:
+          'With the beta tab turned on, Ctrl+Tab flips between the Live and Beta game screens and puts the cursor in the command line for that tab.',
+        kbd: ['Ctrl', 'Tab'],
+        helpId: 'screen-tabs',
       },
       {
         title: 'Close the Open Panel',
@@ -642,6 +668,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
           'Right-click a filter pill to toggle sound alerts for that channel. A small dot appears when alerts are active.',
         helpId: 'chat-filters',
         interaction: 'right-click',
+      },
+      {
+        title: 'Languages',
+        description:
+          'The "Langs" section in Chat sets which languages ping and which are kept out of chat. Turn off "Every language pings" and only common and magic play a sound; light the speaker on any other language you want to hear, or type one in. Your list is kept while every language pings, ready for when you switch back. Languages appear in the list once someone speaks them; hover a typed-in one to delete it. A hidden language is not saved to chat at all, which keeps language practice from filling the window. Speech with no language (Creators, and also animals and NPCs) shows as Say and is not affected; mute a noisy animal by name.',
+        helpId: 'chat-languages',
+        interaction: 'click',
       },
       {
         title: 'Signature Mapping',

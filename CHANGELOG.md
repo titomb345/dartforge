@@ -10,6 +10,21 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Added
+
+- You can now play on the DartMUD beta server (beta.dartmud.com), the public test copy of the game on its upgraded engine. Pick Beta under Settings > Characters > Server and connect; an amber BETA tag next to the power button shows it's picked. Your aliases, triggers, settings and map carry over. Skill counts, improve counters and session logs are kept apart so beta play never changes your live numbers: the first beta login starts your skill counts from your live ones, and beta logs are saved as `session_beta_...` files
+- Logging in works with the beta server's new "Character Name or Email:" prompt, including auto-login. The login screen shows as soon as the server asks for your name instead of waiting for the old title art, which beta doesn't send
+- Beta connections are encrypted, so your password no longer crosses the internet unscrambled. DartForge checks the server's certificate with Windows before trusting it. If the encrypted connection fails, it connects the normal way and says so. Hover the power button to see which connection you're on
+- Play live and beta at the same time. Turn on Settings > Characters > Beta tab and a Live / Beta switch appears above the game screen (Ctrl+Tab flips between them). The Beta tab has its own game screen, command line, connection and session log, and runs your aliases, triggers and macros, plus /door, /convert, /var, /apt and /levels. Live keeps running in the background with everything else: panels, the status bar, quick buttons, timers and the Mobile Companion. A tab in the background lights up when new text arrives on it
+- Choose which languages ping in Chat. The new Langs section (or a click on a message's language tag) lets you turn off "Every language pings" so only common and magic play a sound, and light up (or type in) any other language you want to hear. You can also keep a language out of the chat window entirely, so practicing a language you don't know no longer fills it with gibberish
+- Speech with no language now shows in Chat as Say and pings, so you won't miss a Creator talking. Animals and NPCs speak that way too (a duck's "Quack"); mute them by name like any sender
+
+### Changed
+
+- Note titles can be up to 60 characters instead of 10. A title too long for the bar shows in full when you hover over it
+
 ## [1.20.6] - 2026-11-30
 
 ### Fixed

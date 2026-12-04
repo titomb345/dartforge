@@ -4,57 +4,122 @@ mod connection;
 mod events;
 mod storage;
 
-use std::sync::Mutex;
-use tauri::{Emitter, Manager};
+use std::sync::{Arc, Mutex};
+use tauri::Manager;
+use tokio::sync::Mutex as TokioMutex;
 use tokio::sync::{broadcast, mpsc};
 
 use companion::CompanionState;
+use connection::{LastStatus, SessionEvents};
 
-struct ConnectionState {
+/// The two game connections the app can hold at once: the main one, which
+/// every panel, tracker and the Mobile Companion follow, and the beta tab's
+/// (game screen, aliases and triggers only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Session {
+    Main,
+    Beta,
+}
+
+impl Session {
+    /// The frontend's name for a session; anything but "beta" is the main one.
+    fn from_name(name: Option<&str>) -> Self {
+        match name {
+            Some("beta") => Session::Beta,
+            _ => Session::Main,
+        }
+    }
+}
+
+#[derive(Default)]
+struct SessionSlot {
     cmd_tx: Mutex<Option<mpsc::Sender<String>>>,
     task_handle: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+}
+
+impl SessionSlot {
+    /// Drop the command sender and abort the connection task, if any
+    fn stop(&self) {
+        *self.cmd_tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Some(h) = self
+            .task_handle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            h.abort();
+        }
+    }
+}
+
+struct ConnectionState {
+    main: SessionSlot,
+    beta: SessionSlot,
+    /// The beta tab's last status (the main session's lives in CompanionState,
+    /// which the companion also reads)
+    beta_last_status: LastStatus,
+}
+
+impl ConnectionState {
+    fn slot(&self, session: Session) -> &SessionSlot {
+        match session {
+            Session::Main => &self.main,
+            Session::Beta => &self.beta,
+        }
+    }
+
+    /// Where a session's output and status go. Only the main session reaches
+    /// the Mobile Companion.
+    fn events(&self, session: Session, companion_state: &CompanionState) -> SessionEvents {
+        match session {
+            Session::Main => SessionEvents {
+                output: events::MUD_OUTPUT_EVENT,
+                status: events::CONNECTION_STATUS_EVENT,
+                companion: Some(companion_state.broadcast_tx.clone()),
+                last_status: companion_state.last_status.clone(),
+            },
+            Session::Beta => SessionEvents {
+                output: events::BETA_MUD_OUTPUT_EVENT,
+                status: events::BETA_CONNECTION_STATUS_EVENT,
+                companion: None,
+                last_status: self.beta_last_status.clone(),
+            },
+        }
+    }
 }
 
 fn spawn_connection(
     app: &tauri::AppHandle,
     state: &ConnectionState,
     companion_state: &CompanionState,
-    startup_delay: bool,
+    session: Session,
+    server: connection::Server,
 ) {
-    // Drop old sender and abort old task
-    {
-        let mut tx = state.cmd_tx.lock().unwrap_or_else(|e| e.into_inner());
-        *tx = None;
-        let mut handle = state.task_handle.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(h) = handle.take() {
-            h.abort();
-        }
-    }
+    let slot = state.slot(session);
+    slot.stop();
 
     let (tx, rx) = mpsc::channel::<String>(100);
-    *state.cmd_tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    *slot.cmd_tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
 
     let app_handle = app.clone();
-    let broadcast_tx = companion_state.broadcast_tx.clone();
-    let last_status = companion_state.last_status.clone();
+    let events = state.events(session, companion_state);
     let join = tauri::async_runtime::spawn(async move {
-        if startup_delay {
-            // Brief delay on first launch lets WebView2 finish initialization
-            tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
-        }
-        connection::connect(app_handle, rx, broadcast_tx, last_status).await;
+        connection::connect(app_handle, rx, events, server).await;
     });
 
-    *state.task_handle.lock().unwrap_or_else(|e| e.into_inner()) = Some(join);
+    *slot.task_handle.lock().unwrap_or_else(|e| e.into_inner()) = Some(join);
 }
 
 #[tauri::command]
 async fn send_command(
     state: tauri::State<'_, ConnectionState>,
     command: String,
+    // "main" (default) or "beta"
+    session: Option<String>,
 ) -> Result<(), String> {
     let tx = {
-        let guard = state.cmd_tx.lock().map_err(|e| e.to_string())?;
+        let slot = state.slot(Session::from_name(session.as_deref()));
+        let guard = slot.cmd_tx.lock().map_err(|e| e.to_string())?;
         guard.clone()
     };
     if let Some(tx) = tx {
@@ -70,8 +135,14 @@ async fn reconnect(
     app: tauri::AppHandle,
     state: tauri::State<'_, ConnectionState>,
     companion_state: tauri::State<'_, CompanionState>,
+    // "main" (default) or "beta"
+    session: Option<String>,
+    // "live" (default) or "beta"
+    server: Option<String>,
 ) -> Result<(), String> {
-    spawn_connection(&app, &state, &companion_state, false);
+    let session = Session::from_name(session.as_deref());
+    let server = connection::Server::from_name(server.as_deref());
+    spawn_connection(&app, &state, &companion_state, session, server);
     Ok(())
 }
 
@@ -80,31 +151,13 @@ async fn disconnect(
     app: tauri::AppHandle,
     state: tauri::State<'_, ConnectionState>,
     companion_state: tauri::State<'_, CompanionState>,
+    // "main" (default) or "beta"
+    session: Option<String>,
 ) -> Result<(), String> {
-    {
-        let mut tx = state.cmd_tx.lock().map_err(|e| e.to_string())?;
-        *tx = None;
-    }
-    {
-        let mut handle = state.task_handle.lock().map_err(|e| e.to_string())?;
-        if let Some(h) = handle.take() {
-            h.abort();
-        }
-    }
-    let _ = app.emit(
-        crate::events::CONNECTION_STATUS_EVENT,
-        crate::events::ConnectionStatusPayload {
-            connected: false,
-            message: "Disconnected".to_string(),
-        },
-    );
-    let _ = companion_state
-        .broadcast_tx
-        .send(companion::CompanionMessage::ConnectionStatus {
-            connected: false,
-            message: "Disconnected".to_string(),
-        });
-    *companion_state.last_status.lock().await = Some((false, "Disconnected".to_string()));
+    let session = Session::from_name(session.as_deref());
+    state.slot(session).stop();
+    let events = state.events(session, &companion_state);
+    connection::report_status(&app, &events, false, "Disconnected".to_string()).await;
     Ok(())
 }
 
@@ -114,9 +167,16 @@ async fn disconnect(
 /// disconnected.
 #[tauri::command]
 async fn get_connection_status(
+    state: tauri::State<'_, ConnectionState>,
     companion_state: tauri::State<'_, CompanionState>,
+    // "main" (default) or "beta"
+    session: Option<String>,
 ) -> Result<crate::events::ConnectionStatusPayload, String> {
-    let status = companion_state.last_status.lock().await.clone();
+    let last_status = match Session::from_name(session.as_deref()) {
+        Session::Main => &companion_state.last_status,
+        Session::Beta => &state.beta_last_status,
+    };
+    let status = last_status.lock().await.clone();
     let (connected, message) = status.unwrap_or((false, "Connecting...".to_string()));
     Ok(crate::events::ConnectionStatusPayload { connected, message })
 }
@@ -184,8 +244,9 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(ConnectionState {
-            cmd_tx: Mutex::new(None),
-            task_handle: Mutex::new(None),
+            main: SessionSlot::default(),
+            beta: SessionSlot::default(),
+            beta_last_status: Arc::new(TokioMutex::new(None)),
         })
         .manage(CompanionState::new(broadcast_tx))
         .invoke_handler(tauri::generate_handler![

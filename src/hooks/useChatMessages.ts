@@ -4,6 +4,16 @@ import { alertUser } from '../lib/platform';
 import { setChatIdCounter } from '../lib/chatPatterns';
 import type { ChatMessage, ChatType, ChatFilters, OutgoingMessage } from '../types/chat';
 import type { SoundLibrary } from './useSoundLibrary';
+import {
+  cleanLanguageList,
+  DEFAULT_PING_LANGUAGES,
+  addPingLanguage as addPingIn,
+  isHiddenLanguage,
+  languagePings,
+  toggleHiddenLanguage as toggleHiddenIn,
+  forgetLanguage as forgetIn,
+  togglePingLanguage as togglePingIn,
+} from '../lib/chatLanguages';
 
 const SETTINGS_FILE = 'settings.json';
 const CHAT_HISTORY_FILE = 'chat-history.json';
@@ -83,6 +93,12 @@ export function useChatMessages(
   const [newestFirst, setNewestFirst] = useState(true);
   const [hideOwnMessages, setHideOwnMessages] = useState(true);
   const [outgoingMessages, setOutgoingMessages] = useState<OutgoingMessage[]>([]);
+  // Per-language rules (null = every language pings)
+  const [pingRules, setPingRules] = useState({
+    pingEvery: true,
+    pingLanguages: [...DEFAULT_PING_LANGUAGES],
+  });
+  const [hiddenLanguages, setHiddenLanguages] = useState<string[]>([]);
   const loaded = useRef(false);
   const historyLoaded = useRef(false);
   const outgoingLoaded = useRef(false);
@@ -100,6 +116,10 @@ export function useChatMessages(
   mutedSendersRef.current = mutedSenders;
   const soundAlertsRef = useRef(soundAlerts);
   soundAlertsRef.current = soundAlerts;
+  const pingRulesRef = useRef(pingRules);
+  pingRulesRef.current = pingRules;
+  const hiddenLanguagesRef = useRef(hiddenLanguages);
+  hiddenLanguagesRef.current = hiddenLanguages;
 
   // Load persisted chat settings
   useEffect(() => {
@@ -117,6 +137,17 @@ export function useChatMessages(
         if (savedNewest != null) setNewestFirst(savedNewest);
         const savedHideOwn = await ds.get<boolean>(SETTINGS_FILE, 'chatHideOwnMessages');
         if (savedHideOwn != null) setHideOwnMessages(savedHideOwn);
+        // Missing or null: every language pings
+        const savedPingList = cleanLanguageList(await ds.get(SETTINGS_FILE, 'chatPingLanguages'));
+        const savedPingEvery = await ds.get<boolean>(SETTINGS_FILE, 'chatPingEvery');
+        setPingRules({
+          // A list saved without the switch meant "only these" (test builds)
+          pingEvery: typeof savedPingEvery === 'boolean' ? savedPingEvery : savedPingList == null,
+          pingLanguages: savedPingList ?? [...DEFAULT_PING_LANGUAGES],
+        });
+        setHiddenLanguages(
+          cleanLanguageList(await ds.get(SETTINGS_FILE, 'chatHiddenLanguages')) ?? []
+        );
       } catch (e) {
         console.error('Failed to load chat settings:', e);
       }
@@ -249,12 +280,33 @@ export function useChatMessages(
   useEffect(() => {
     if (!loaded.current) return;
     dataStoreRef.current
+      .set(SETTINGS_FILE, 'chatPingLanguages', pingRules.pingLanguages)
+      .catch(console.error);
+    dataStoreRef.current
+      .set(SETTINGS_FILE, 'chatPingEvery', pingRules.pingEvery)
+      .catch(console.error);
+  }, [pingRules]);
+
+  useEffect(() => {
+    if (!loaded.current) return;
+    dataStoreRef.current
+      .set(SETTINGS_FILE, 'chatHiddenLanguages', hiddenLanguages)
+      .catch(console.error);
+  }, [hiddenLanguages]);
+
+  useEffect(() => {
+    if (!loaded.current) return;
+    dataStoreRef.current
       .set(SETTINGS_FILE, 'chatHideOwnMessages', hideOwnMessages)
       .catch(console.error);
   }, [hideOwnMessages]);
 
   const handleChatMessage = useCallback(
     (msg: ChatMessage) => {
+      // A language kept out of the chat window: not saved, no sound
+      if (isHiddenLanguage(msg, hiddenLanguagesRef.current)) return;
+      const pings = languagePings(msg, pingRulesRef.current);
+
       const senderLower = msg.sender.toLowerCase();
       const m = mutedSendersRef.current;
       const isMuted = m.some((name) => name.toLowerCase() === senderLower);
@@ -263,14 +315,29 @@ export function useChatMessages(
 
       // Sound alert
       const s = soundAlertsRef.current;
-      if (!msg.isOwn && s[msg.type] && !isMuted && !isGaggedNpc && soundLibraryRef?.current) {
+      if (
+        !msg.isOwn &&
+        s[msg.type] &&
+        pings &&
+        !isMuted &&
+        !isGaggedNpc &&
+        soundLibraryRef?.current
+      ) {
         const soundName = msg.type === 'tell' || msg.type === 'sz' ? 'chime2' : 'chime1';
         soundLibraryRef.current.play(soundName);
       }
 
       // Desktop notification when window is unfocused
       const n = notificationsRef?.current;
-      if (n && !msg.isOwn && n[msg.type] && !isMuted && !isGaggedNpc && !document.hasFocus()) {
+      if (
+        n &&
+        !msg.isOwn &&
+        n[msg.type] &&
+        pings &&
+        !isMuted &&
+        !isGaggedNpc &&
+        !document.hasFocus()
+      ) {
         alertUser(`${msg.sender} (${msg.type})`, msg.message, `dartforge-chat-${msg.type}`);
       }
 
@@ -315,6 +382,40 @@ export function useChatMessages(
 
   const unmuteSender = useCallback((name: string) => {
     setMutedSenders((prev) => prev.filter((s) => s.toLowerCase() !== name.toLowerCase()));
+  }, []);
+
+  /** Every language pings (on), or only the ones on the list (off). The
+   *  list is kept either way */
+  const setPingEveryLanguage = useCallback((every: boolean) => {
+    setPingRules((prev) => ({ ...prev, pingEvery: every }));
+  }, []);
+
+  /** Put a language on the ping list or take it off */
+  const togglePingLanguage = useCallback((lang: string) => {
+    setPingRules((prev) => ({ ...prev, pingLanguages: togglePingIn(prev.pingLanguages, lang) }));
+  }, []);
+
+  /** Put a typed-in language on the ping list */
+  const addPingLanguage = useCallback((lang: string) => {
+    setPingRules((prev) => ({ ...prev, pingLanguages: addPingIn(prev.pingLanguages, lang) }));
+  }, []);
+
+  /** Keep a language out of the chat window, or let it back in */
+  const toggleHiddenLanguage = useCallback((lang: string) => {
+    setHiddenLanguages((prev) => toggleHiddenIn(prev, lang));
+  }, []);
+
+  /** Take a language off both lists (it leaves the Languages section unless
+   *  someone has spoken it in the chat history) */
+  const forgetLanguage = useCallback((lang: string) => {
+    setPingRules((prev) => ({
+      ...prev,
+      pingLanguages: forgetIn({ pingLanguages: prev.pingLanguages, hiddenLanguages: [] }, lang)
+        .pingLanguages,
+    }));
+    setHiddenLanguages(
+      (prev) => forgetIn({ pingLanguages: [], hiddenLanguages: prev }, lang).hiddenLanguages
+    );
   }, []);
 
   const deleteMessage = useCallback((id: number) => {
@@ -370,6 +471,14 @@ export function useChatMessages(
     newestFirst,
     hideOwnMessages,
     outgoingMessages,
+    pingEvery: pingRules.pingEvery,
+    pingLanguages: pingRules.pingLanguages,
+    hiddenLanguages,
+    setPingEveryLanguage,
+    togglePingLanguage,
+    addPingLanguage,
+    toggleHiddenLanguage,
+    forgetLanguage,
     handleChatMessage,
     toggleFilter,
     setAllFilters,

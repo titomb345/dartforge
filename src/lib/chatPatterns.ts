@@ -9,6 +9,13 @@ const SAY_DIRECTED_RE = /^(\w+) (?:says|asks|exclaims) (?:to )?you in /;
 // Shout/Yell: "Name shouts/yells in lang, 'msg'"
 const SHOUT_RE = /^(\w+) (shouts|yells) in (\w+), '(.+)'$/;
 
+// Speech with no language: Creators ("Sindri says, 'msg'"), and also animals
+// and NPCs ("Duck says, 'Quack'"); the text can't tell them apart, so noisy
+// ones are muted by name. Players always speak in a language.
+const SAY_NO_LANG_RE = /^(\w+) (?:says|asks|exclaims)(?: (?:to )?(?:you|\w+))?, '(.+)'$/;
+const SAY_NO_LANG_DIRECTED_RE = /^(\w+) (?:says|asks|exclaims) (?:to )?you, /;
+const SHOUT_NO_LANG_RE = /^(\w+) (?:shouts|yells), '(.+)'$/;
+
 // OOC: "Name says (OOC), 'msg'" — comma may or may not have trailing space
 const OOC_RE = /^(\w+) says \(OOC\),\s*'(.+)'$/;
 
@@ -72,7 +79,7 @@ function make(
  * a say/ask/exclaim/shout/yell/ooc opening but is missing the closing quote.
  */
 const INCOMPLETE_CHAT_RE =
-  /^(?:\w+ (?:says|asks|exclaims|shouts|yells)(?: (?:to )?(?:you|\w+))? in \w+,\s*'|You (?:say|ask|exclaim|shout|yell) in \w+,\s*'|\w+ says \(OOC\),\s*'|You say \(OOC\),\s*')/;
+  /^(?:\w+ (?:says|asks|exclaims|shouts|yells)(?: (?:to )?(?:you|\w+))?(?: in \w+)?,\s*'|You (?:say|ask|exclaim|shout|yell) in \w+,\s*'|\w+ says \(OOC\),\s*'|You say \(OOC\),\s*')/;
 
 export function isIncompleteChatLine(line: string): boolean {
   const cleaned = cleanLine(line);
@@ -132,6 +139,16 @@ export function matchChatLine(line: string, activeCharacter: string | null): Cha
   if (m) {
     if (OOC_IMPROVE_RE.test(m[2])) return null; // skip improve announcements
     return make('ooc', m[1], m[2], cleaned);
+  }
+
+  m = cleaned.match(SAY_NO_LANG_RE);
+  if (m) {
+    return make('say', m[1], m[2], cleaned, { directed: SAY_NO_LANG_DIRECTED_RE.test(cleaned) });
+  }
+
+  m = cleaned.match(SHOUT_NO_LANG_RE);
+  if (m) {
+    return make('shout', m[1], m[2], cleaned);
   }
 
   m = cleaned.match(TELL_RE);

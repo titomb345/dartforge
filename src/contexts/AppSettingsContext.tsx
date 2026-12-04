@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import type { ChatFilters } from '../types/chat';
 import type { TimestampFormat, CharacterProfile } from '../hooks/useAppSettings';
 import type { GagGroupSettings } from '../lib/gagPatterns';
+import type { MudServer } from '../types';
 
 export interface AppSettingsState {
   // Anti-idle
@@ -135,6 +136,12 @@ export interface AppSettingsState {
   updateAutoLoginCharacters: (v: [CharacterProfile | null, CharacterProfile | null]) => void;
   updateLastLoginTimestamp: (v: number | null) => void;
   updateLastLoginSlot: (v: 0 | 1 | null) => void;
+  // Server picked for the next connection (live game or beta test copy)
+  mudServer: MudServer;
+  updateMudServer: (v: MudServer) => void;
+  // Beta tab: a second game screen connected to the beta server
+  betaTabEnabled: boolean;
+  updateBetaTabEnabled: (v: boolean) => void;
   // Command separator
   commandSeparator: string;
   updateCommandSeparator: (v: string) => void;
@@ -157,6 +164,8 @@ export interface AppSettingsState {
   // Character switching (provided by App.tsx)
   onSwitchCharacter?: () => void;
   connected?: boolean;
+  /** The server the current (or last) connection went to (provided by App.tsx) */
+  activeServer?: MudServer;
 }
 
 const AppSettingsContext = createContext<AppSettingsState | null>(null);

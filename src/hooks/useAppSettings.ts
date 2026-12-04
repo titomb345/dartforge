@@ -3,7 +3,7 @@ import { useDataStore } from '../contexts/DataStoreContext';
 import { getPlatform } from '../lib/platform';
 import type { ChatFilters } from '../types/chat';
 import { DEFAULT_GAG_GROUPS, type GagGroupSettings } from '../lib/gagPatterns';
-import type { AnnounceMode } from '../types';
+import type { AnnounceMode, MudServer } from '../types';
 import type { CustomSoundEntry } from './useSoundLibrary';
 
 let invoke: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
@@ -140,6 +140,11 @@ export function useAppSettings() {
   const [whoAutoRefreshEnabled, setWhoAutoRefreshEnabled] = useState(true);
   const [whoRefreshMinutes, setWhoRefreshMinutes] = useState(5);
 
+  // Server picked for the next connection
+  const [mudServer, setMudServer] = useState<MudServer>('live');
+  // A second game screen with its own connection to the beta server
+  const [betaTabEnabled, setBetaTabEnabled] = useState(false);
+
   // Loadout held-equipment refresh
   const [equipAutoRefreshEnabled, setEquipAutoRefreshEnabled] = useState(true);
   const [equipRefreshMinutes, setEquipRefreshMinutes] = useState(5);
@@ -264,6 +269,8 @@ export function useAppSettings() {
       await load('whoAutoRefreshEnabled', setWhoAutoRefreshEnabled);
       await load('equipAutoRefreshEnabled', setEquipAutoRefreshEnabled);
       await load('equipRefreshMinutes', setEquipRefreshMinutes, (v) => v >= 1);
+      await load<MudServer>('mudServer', setMudServer, (v) => v === 'live' || v === 'beta');
+      await load('betaTabEnabled', setBetaTabEnabled);
       await load('babelEnabled', setBabelEnabled);
       await load('selectOnSend', setSelectOnSend);
       await load('showSkillCounts', setShowSkillCounts);
@@ -420,6 +427,9 @@ export function useAppSettings() {
       // Loadout held-equipment refresh
       updateEquipAutoRefreshEnabled: make(setEquipAutoRefreshEnabled, 'equipAutoRefreshEnabled'),
       updateEquipRefreshMinutes: make(setEquipRefreshMinutes, 'equipRefreshMinutes'),
+      // Server picked for the next connection
+      updateMudServer: make(setMudServer, 'mudServer'),
+      updateBetaTabEnabled: make(setBetaTabEnabled, 'betaTabEnabled'),
       // Gag groups
       updateGagGroups: make(setGagGroups, 'gagGroups'),
       updateGaggedNpcs: make(setGaggedNpcs, 'gaggedNpcs'),
@@ -606,6 +616,8 @@ export function useAppSettings() {
       // Loadout held-equipment refresh
       equipAutoRefreshEnabled,
       equipRefreshMinutes,
+      mudServer,
+      betaTabEnabled,
       whoFontSize,
       updateWhoFontSize,
       chatFontSize,
@@ -690,6 +702,8 @@ export function useAppSettings() {
       whoRefreshMinutes,
       equipAutoRefreshEnabled,
       equipRefreshMinutes,
+      mudServer,
+      betaTabEnabled,
       whoFontSize,
       updateWhoFontSize,
       chatFontSize,

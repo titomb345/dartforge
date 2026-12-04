@@ -6,6 +6,7 @@ import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 /** Color-coded badges for non-common languages */
 const LANG_COLORS: Record<string, string> = {
   magic: '#a78bfa',
+  adachian: '#82aaff',
   dark_tongue: '#ef4444',
   elvish: '#50fa7b',
   dwarvish: '#f59e0b',
@@ -71,20 +72,41 @@ function formatFullTimestamp(date: Date, hour12: boolean): string {
   });
 }
 
-function LanguageBadge({ language, fontSize }: { language: string; fontSize?: number }) {
+function LanguageBadge({
+  language,
+  fontSize,
+  onClick,
+}: {
+  language: string;
+  fontSize?: number;
+  /** Opens the language menu (ping it or not, keep it out of chat) */
+  onClick?: (lang: string, x: number, y: number) => void;
+}) {
   if (!language || language === 'common') return null;
   const color = LANG_COLORS[language] ?? DEFAULT_LANG_COLOR;
+  const style = {
+    fontSize: `${(fontSize ?? 11) - 4}px`,
+    color,
+    border: `1px solid color-mix(in srgb, ${color} 30%, transparent)`,
+  };
+  const className = 'font-mono px-1 py-px rounded ml-1 align-middle inline-block leading-tight';
+  if (!onClick) {
+    return (
+      <span className={className} style={style}>
+        {language}
+      </span>
+    );
+  }
   return (
-    <span
-      className="font-mono px-1 py-px rounded ml-1 align-middle inline-block leading-tight"
-      style={{
-        fontSize: `${(fontSize ?? 11) - 4}px`,
-        color,
-        border: `1px solid color-mix(in srgb, ${color} 30%, transparent)`,
-      }}
+    <button
+      type="button"
+      title={`${language}: click to stop it pinging or keep it out of chat`}
+      onClick={(e) => onClick(language.toLowerCase(), e.clientX, e.clientY)}
+      className={`${className} cursor-pointer hover:brightness-125`}
+      style={style}
     >
       {language}
-    </span>
+    </button>
   );
 }
 
@@ -102,11 +124,13 @@ export function ChatMessageRow({
   onMute,
   onIdentify,
   onDelete,
+  onLanguageClick,
 }: {
   msg: ChatMessage;
   now: number;
   fontSize?: number;
   onMute?: (sender: string) => void;
+  onLanguageClick?: (lang: string, x: number, y: number) => void;
   onIdentify?: (msgId: number) => void;
   onDelete?: (msgId: number) => void;
 }) {
@@ -154,7 +178,11 @@ export function ChatMessageRow({
           )
         )}
         {(msg.type === 'say' || msg.type === 'shout') && (
-          <LanguageBadge language={msg.language ?? ''} fontSize={fontSize} />
+          <LanguageBadge
+            language={msg.language ?? ''}
+            fontSize={fontSize}
+            onClick={onLanguageClick}
+          />
         )}
         {badge && (
           <span

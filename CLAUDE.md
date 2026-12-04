@@ -7,7 +7,11 @@ DartForge is a dedicated desktop MUD client exclusively for **DartMUD** (`dartmu
 - **Host**: `dartmud.com`
 - **Port**: `2525`
 - **Protocol**: Raw TCP (with potential Telnet IAC handling)
-- Auto-connects on app launch, no server selection UI
+- Connects when the player presses Enter (or the power button); `reconnect` takes `server: 'live' | 'beta'`
+- **Beta server**: `beta.dartmud.com`, the public test copy on LDMud 3.6 / PostgreSQL. Picked in Settings > Characters > Server (desktop only; the web proxy only reaches live). Its login prompt is `Character Name or Email:` and it sends no ASCII banner
+- **Beta TLS**: connects to 2526 with rustls (ring provider) + `rustls-platform-verifier` (Windows does the chain check, which fetches the Let's Encrypt intermediate beta doesn't send). The cert is for `ops.dartmud.com`, so `BETA_CERT_NAMES` in `connection.rs` accepts either that or `beta.dartmud.com`. Falls back to plain 2525 if TLS fails. Live has no TLS port. Live checks: `cargo test beta_tls -- --ignored`
+- **Beta records**: skill counts (`skills-<name>.beta.json`, seeded from live on first load), improve counters (`counters:<name>.beta`) and session logs (`session_beta_<time>.log`) are kept apart from live; aliases, triggers, settings and maps are shared. The session's server is `activeServer` in App.tsx (`src/lib/mudServer.ts`)
+- **Beta tab**: a second backend session (`Session::Beta` in `lib.rs`) runs next to the main one, with its own events (`mud:beta-output`, `mud:beta-connection-status`) and no Mobile Companion. Every connection command takes an optional `session` ('main' default). Frontend: `useBetaSession` (own `useMudConnection`, `OutputFilter` that only runs triggers, session logger, alias send path) and `ScreenTabs`; trigger effects are shared via `lib/applyTriggers.ts`. Panels, status bar, quick buttons, timers, trackers and the automation built-ins never see beta-tab traffic; the built-ins that only send or print (`SESSION_FREE_HANDLERS` in `builtinCommands.ts`: /door, /convert, /var, /apt, /levels) run on beta against its own connection. Setting `betaTabEnabled`, desktop only
 
 ## Architecture
 - **Rust backend** (`src-tauri/`): Async TCP connection via tokio, Tauri IPC command handlers, event emission

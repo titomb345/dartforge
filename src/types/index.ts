@@ -67,3 +67,9 @@ export interface ConnectionStatusPayload {
   connected: boolean;
   message: string;
 }
+
+/**
+ * Which DartMUD server to connect to: the real game, or the public test copy
+ * at beta.dartmud.com (desktop only; the web proxy only reaches live).
+ */
+export type MudServer = 'live' | 'beta';

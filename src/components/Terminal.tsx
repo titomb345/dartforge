@@ -33,6 +33,9 @@ interface TerminalProps {
   onGagLine?: (selectedText: string) => void;
   onOpenInNotes?: (text: string) => void;
   onScreenshot?: () => void;
+  /** The screen on show: only it answers the window-wide keys (copy, search,
+   *  zoom, screenshot) when the beta tab puts a second screen behind it */
+  active?: boolean;
 }
 
 interface CtxMenuState {
@@ -228,7 +231,10 @@ export function Terminal({
   onGagLine,
   onOpenInNotes,
   onScreenshot,
+  active = true,
 }: TerminalProps) {
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const outerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -293,6 +299,7 @@ export function Terminal({
 
     // Ctrl+C to copy terminal selection
     const handleKeyboard = (e: KeyboardEvent) => {
+      if (!activeRef.current) return;
       if (e.ctrlKey && e.key === 'c') {
         const sel = term.getSelection() || lastSelection;
         if (sel) {

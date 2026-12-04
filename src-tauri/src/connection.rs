@@ -1,19 +1,21 @@
 use log::{error, info, warn};
-use std::net::ToSocketAddrs;
+use std::net::{SocketAddr, ToSocketAddrs};
 use tauri::{AppHandle, Emitter};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::{timeout, Duration};
 
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 use std::sync::Arc;
 use tokio::sync::Mutex as TokioMutex;
+use tokio_rustls::TlsConnector;
 
 use crate::ansi;
 use crate::companion::CompanionMessage;
-use crate::events::{
-    ConnectionStatusPayload, MudOutputPayload, CONNECTION_STATUS_EVENT, MUD_OUTPUT_EVENT,
-};
+use crate::events::{ConnectionStatusPayload, MudOutputPayload};
 
 /// Shared type for tracking the last connection status.
 pub type LastStatus = Arc<TokioMutex<Option<(bool, String)>>>;
@@ -24,10 +26,56 @@ async fn set_status(last_status: &LastStatus, connected: bool, message: &str) {
     *last_status.lock().await = Some((connected, message.to_string()));
 }
 
-const MUD_HOST: &str = "dartmud.com";
+/// Where one game connection's output and status go. The main session and
+/// the beta tab each have their own events; only the main one reaches the
+/// Mobile Companion.
+pub struct SessionEvents {
+    pub output: &'static str,
+    pub status: &'static str,
+    pub companion: Option<tokio::sync::broadcast::Sender<CompanionMessage>>,
+    /// Read back by get_connection_status after a webview reload
+    pub last_status: LastStatus,
+}
+
+/// Tell the frontend, the companion and the reload-recovery status alike.
+pub async fn report_status(
+    app: &AppHandle,
+    events: &SessionEvents,
+    connected: bool,
+    message: String,
+) {
+    let _ = app.emit(
+        events.status,
+        ConnectionStatusPayload {
+            connected,
+            message: message.clone(),
+        },
+    );
+    if let Some(companion) = &events.companion {
+        let _ = companion.send(CompanionMessage::ConnectionStatus {
+            connected,
+            message: message.clone(),
+        });
+    }
+    set_status(&events.last_status, connected, &message).await;
+}
+
+const LIVE_HOST: &str = "dartmud.com";
+/// The public test copy of the game (the LDMud 3.6 / PostgreSQL upgrade).
+/// Nothing done there touches the live game.
+const BETA_HOST: &str = "beta.dartmud.com";
+/// Plain telnet, on both servers
 const MUD_PORT: u16 = 2525;
+/// Telnet over TLS (beta only; live has no encrypted port)
+const TLS_PORT: u16 = 2526;
+/// The names beta's certificate may be made out to. Its own name first; as of
+/// Dec 2026 the certificate is for ops.dartmud.com (the same machine) instead.
+/// Only DartMUD's operators can get a certificate for either name, so
+/// accepting both keeps the protection a name check gives.
+const BETA_CERT_NAMES: &[&str] = &["beta.dartmud.com", "ops.dartmud.com"];
 const READ_BUF_SIZE: usize = 4096;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RETRIES: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 /// Max time a single write may block before we treat the connection as stalled.
@@ -36,154 +84,263 @@ const RETRY_DELAY: Duration = Duration::from_secs(2);
 /// connection should be torn down rather than silently swallowing input.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Which DartMUD server a connection goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Server {
+    Live,
+    Beta,
+}
+
+impl Server {
+    /// The frontend's name for a server; anything but "beta" is the live game.
+    pub fn from_name(name: Option<&str>) -> Self {
+        match name {
+            Some("beta") => Server::Beta,
+            _ => Server::Live,
+        }
+    }
+
+    fn host(self) -> &'static str {
+        match self {
+            Server::Live => LIVE_HOST,
+            Server::Beta => BETA_HOST,
+        }
+    }
+
+    /// The certificate names to accept on the encrypted port, if the server
+    /// has one
+    fn tls_names(self) -> Option<&'static [&'static str]> {
+        match self {
+            Server::Live => None,
+            Server::Beta => Some(BETA_CERT_NAMES),
+        }
+    }
+}
+
+type MudReader = Box<dyn AsyncRead + Unpin + Send>;
+type MudWriter = Box<dyn AsyncWrite + Unpin + Send>;
+
+/// Checks the server's certificate with the operating system, as a browser
+/// would, but accepts it for any of `names` rather than only the name
+/// dialed. The OS verifier also fetches a missing intermediate certificate,
+/// which beta leaves out (it sends only its own), where rustls's built-in
+/// verifier would reject the chain.
+#[derive(Debug)]
+struct NamedCertVerifier {
+    inner: rustls_platform_verifier::Verifier,
+    names: &'static [&'static str],
+}
+
+impl ServerCertVerifier for NamedCertVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        let mut last_err = rustls::Error::General("no certificate names to accept".into());
+        for name in self.names {
+            let name = ServerName::try_from(*name)
+                .map_err(|e| rustls::Error::General(format!("bad name {name}: {e}")))?;
+            match self.inner.verify_server_cert(
+                end_entity,
+                intermediates,
+                &name,
+                ocsp_response,
+                now,
+            ) {
+                Ok(verified) => return Ok(verified),
+                Err(e) => last_err = e,
+            }
+        }
+        Err(last_err)
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.inner.supported_verify_schemes()
+    }
+}
+
+fn tls_connector(names: &'static [&'static str]) -> Result<TlsConnector, String> {
+    // ring, not rustls's default aws-lc-rs: aws-lc needs CMake/NASM to build
+    // on Windows. ring's provider is deprecated only for lacking post-quantum
+    // key exchange, which a MUD session does not need.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let inner =
+        rustls_platform_verifier::Verifier::new(provider.clone()).map_err(|e| e.to_string())?;
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(NamedCertVerifier { inner, names }))
+        .with_no_client_auth();
+    Ok(TlsConnector::from(Arc::new(config)))
+}
+
+/// An encrypted connection on TLS_PORT to the first address that completes
+/// a handshake, or why none did
+async fn connect_tls(
+    addrs: &[SocketAddr],
+    names: &'static [&'static str],
+) -> Result<(MudReader, MudWriter), String> {
+    let connector = tls_connector(names)?;
+    let server_name = ServerName::try_from(names[0]).map_err(|e| e.to_string())?;
+    let mut last_err = "no address to try".to_string();
+    for addr in addrs {
+        let mut addr = *addr;
+        addr.set_port(TLS_PORT);
+        let tcp = match timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => {
+                last_err = e.to_string();
+                continue;
+            }
+            Err(_) => {
+                last_err = "timed out".to_string();
+                continue;
+            }
+        };
+        match timeout(
+            TLS_HANDSHAKE_TIMEOUT,
+            connector.connect(server_name.clone(), tcp),
+        )
+        .await
+        {
+            Ok(Ok(tls)) => {
+                let (reader, writer) = tokio::io::split(tls);
+                return Ok((Box::new(reader), Box::new(writer)));
+            }
+            Ok(Err(e)) => last_err = e.to_string(),
+            Err(_) => last_err = "handshake timed out".to_string(),
+        }
+    }
+    Err(last_err)
+}
+
 pub async fn connect(
     app: AppHandle,
     mut cmd_rx: mpsc::Receiver<String>,
-    broadcast_tx: tokio::sync::broadcast::Sender<CompanionMessage>,
-    last_status: LastStatus,
+    events: SessionEvents,
+    server: Server,
 ) {
-    let addr = format!("{MUD_HOST}:{MUD_PORT}");
-    info!("Connecting to {addr}...");
-
-    let msg = format!("Connecting to {addr}...");
-    let _ = app.emit(
-        CONNECTION_STATUS_EVENT,
-        ConnectionStatusPayload {
-            connected: false,
-            message: msg.clone(),
-        },
-    );
-    let _ = broadcast_tx.send(CompanionMessage::ConnectionStatus {
-        connected: false,
-        message: msg.clone(),
-    });
-    set_status(&last_status, false, &msg).await;
+    let host = server.host();
+    let addr = format!("{host}:{MUD_PORT}");
+    info!("Connecting to {host}...");
+    report_status(&app, &events, false, format!("Connecting to {host}...")).await;
 
     // Resolve DNS on a blocking thread to get the actual IP address
     let resolved =
-        tokio::task::spawn_blocking(move || format!("{MUD_HOST}:{MUD_PORT}").to_socket_addrs())
-            .await;
+        tokio::task::spawn_blocking(move || format!("{host}:{MUD_PORT}").to_socket_addrs()).await;
 
-    let addrs: Vec<_> = match resolved {
+    let addrs: Vec<SocketAddr> = match resolved {
         Ok(Ok(iter)) => iter.collect(),
         Ok(Err(e)) => {
             error!("DNS resolution failed for {addr}: {e}");
             let msg = format!("DNS resolution failed: {e}");
-            let _ = app.emit(
-                CONNECTION_STATUS_EVENT,
-                ConnectionStatusPayload {
-                    connected: false,
-                    message: msg.clone(),
-                },
-            );
-            let _ = broadcast_tx.send(CompanionMessage::ConnectionStatus {
-                connected: false,
-                message: msg.clone(),
-            });
-            set_status(&last_status, false, &msg).await;
+            report_status(&app, &events, false, msg).await;
             return;
         }
         Err(e) => {
             error!("DNS resolution task failed: {e}");
             let msg = format!("DNS resolution failed: {e}");
-            let _ = app.emit(
-                CONNECTION_STATUS_EVENT,
-                ConnectionStatusPayload {
-                    connected: false,
-                    message: msg.clone(),
-                },
-            );
-            let _ = broadcast_tx.send(CompanionMessage::ConnectionStatus {
-                connected: false,
-                message: msg.clone(),
-            });
-            set_status(&last_status, false, &msg).await;
+            report_status(&app, &events, false, msg).await;
             return;
         }
     };
 
     info!("Resolved {addr} to {addrs:?}");
 
-    let mut stream: Option<TcpStream> = None;
-    for attempt in 1..=MAX_RETRIES {
-        for resolved_addr in &addrs {
-            info!("Connection attempt {attempt}/{MAX_RETRIES} to {resolved_addr}");
-            match timeout(CONNECT_TIMEOUT, TcpStream::connect(resolved_addr)).await {
-                Ok(Ok(s)) => {
-                    info!("Connected to {addr} ({resolved_addr})");
-                    stream = Some(s);
-                    break;
-                }
-                Ok(Err(e)) => {
-                    warn!("Failed to connect to {resolved_addr}: {e}");
-                }
-                Err(_) => {
-                    warn!(
-                        "Connection to {resolved_addr} timed out after {}s",
-                        CONNECT_TIMEOUT.as_secs()
-                    );
-                }
+    // Encrypted first where the server offers it. If that fails, plain telnet
+    // still gets the player in, and the status says it isn't encrypted.
+    let mut halves: Option<(MudReader, MudWriter)> = None;
+    let mut connected_msg = format!("Connected to {addr}");
+    if let Some(names) = server.tls_names() {
+        match connect_tls(&addrs, names).await {
+            Ok(h) => {
+                info!("Connected to {host}:{TLS_PORT} (encrypted)");
+                connected_msg = format!("Connected to {host}:{TLS_PORT}, encrypted");
+                halves = Some(h);
             }
-        }
-        if stream.is_some() {
-            break;
-        }
-        if attempt < MAX_RETRIES {
-            info!("Retrying in {}s...", RETRY_DELAY.as_secs());
-            let msg = format!("Connection failed, retrying ({attempt}/{MAX_RETRIES})...");
-            let _ = app.emit(
-                CONNECTION_STATUS_EVENT,
-                ConnectionStatusPayload {
-                    connected: false,
-                    message: msg.clone(),
-                },
-            );
-            let _ = broadcast_tx.send(CompanionMessage::ConnectionStatus {
-                connected: false,
-                message: msg.clone(),
-            });
-            set_status(&last_status, false, &msg).await;
-            tokio::time::sleep(RETRY_DELAY).await;
+            Err(e) => {
+                warn!("Encrypted connection to {host}:{TLS_PORT} failed: {e}");
+                connected_msg = format!("Connected to {addr}, not encrypted ({e})");
+                report_status(
+                    &app,
+                    &events,
+                    false,
+                    format!("Encrypted connection failed ({e}), connecting without it..."),
+                )
+                .await;
+            }
         }
     }
 
-    let stream = match stream {
-        Some(s) => {
-            let msg = format!("Connected to {addr}");
-            let _ = app.emit(
-                CONNECTION_STATUS_EVENT,
-                ConnectionStatusPayload {
-                    connected: true,
-                    message: msg.clone(),
-                },
-            );
-            let _ = broadcast_tx.send(CompanionMessage::ConnectionStatus {
-                connected: true,
-                message: msg.clone(),
-            });
-            set_status(&last_status, true, &msg).await;
-            s
+    if halves.is_none() {
+        let mut stream: Option<TcpStream> = None;
+        for attempt in 1..=MAX_RETRIES {
+            for resolved_addr in &addrs {
+                info!("Connection attempt {attempt}/{MAX_RETRIES} to {resolved_addr}");
+                match timeout(CONNECT_TIMEOUT, TcpStream::connect(resolved_addr)).await {
+                    Ok(Ok(s)) => {
+                        info!("Connected to {addr} ({resolved_addr})");
+                        stream = Some(s);
+                        break;
+                    }
+                    Ok(Err(e)) => {
+                        warn!("Failed to connect to {resolved_addr}: {e}");
+                    }
+                    Err(_) => {
+                        warn!(
+                            "Connection to {resolved_addr} timed out after {}s",
+                            CONNECT_TIMEOUT.as_secs()
+                        );
+                    }
+                }
+            }
+            if stream.is_some() {
+                break;
+            }
+            if attempt < MAX_RETRIES {
+                info!("Retrying in {}s...", RETRY_DELAY.as_secs());
+                let msg = format!("Connection failed, retrying ({attempt}/{MAX_RETRIES})...");
+                report_status(&app, &events, false, msg).await;
+                tokio::time::sleep(RETRY_DELAY).await;
+            }
         }
-        None => {
-            error!("Failed to connect to {addr} after {MAX_RETRIES} attempts");
-            let msg = format!("Failed to connect after {MAX_RETRIES} attempts");
-            let _ = app.emit(
-                CONNECTION_STATUS_EVENT,
-                ConnectionStatusPayload {
-                    connected: false,
-                    message: msg.clone(),
-                },
-            );
-            let _ = broadcast_tx.send(CompanionMessage::ConnectionStatus {
-                connected: false,
-                message: msg.clone(),
-            });
-            set_status(&last_status, false, &msg).await;
-            return;
+        if let Some(s) = stream {
+            let (reader, writer) = s.into_split();
+            halves = Some((Box::new(reader), Box::new(writer)));
         }
-    };
+    }
 
-    let (mut reader, mut writer) = stream.into_split();
+    let Some((mut reader, mut writer)) = halves else {
+        error!("Failed to connect to {addr} after {MAX_RETRIES} attempts");
+        let msg = format!("Failed to connect after {MAX_RETRIES} attempts");
+        report_status(&app, &events, false, msg).await;
+        return;
+    };
+    report_status(&app, &events, true, connected_msg).await;
 
     // Channel for sending data to the writer (both user commands and telnet responses)
     let (write_tx, mut write_rx) = mpsc::channel::<Vec<u8>>(100);
@@ -195,7 +352,13 @@ pub async fn connect(
     // connection looking healthy while silently dropping commands).
     let mut write_handle = tokio::spawn(async move {
         while let Some(data) = write_rx.recv().await {
-            match timeout(WRITE_TIMEOUT, writer.write_all(&data)).await {
+            // flush: a TLS writer holds the record until flushed (a no-op on
+            // plain TCP)
+            let write = async {
+                writer.write_all(&data).await?;
+                writer.flush().await
+            };
+            match timeout(WRITE_TIMEOUT, write).await {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
                     error!("Write error: {e}");
@@ -271,7 +434,7 @@ pub async fn connect(
                 // Emit display text to frontend (companion gets post-gag output from frontend)
                 if !processed.display.is_empty() {
                     let _ = app.emit(
-                        MUD_OUTPUT_EVENT,
+                        events.output,
                         MudOutputPayload {
                             data: processed.display,
                             ga: processed.ga,
@@ -289,16 +452,47 @@ pub async fn connect(
     cmd_handle.abort();
     write_handle.abort();
 
-    let _ = app.emit(
-        CONNECTION_STATUS_EVENT,
-        ConnectionStatusPayload {
-            connected: false,
-            message: "Disconnected".to_string(),
-        },
-    );
-    let _ = broadcast_tx.send(CompanionMessage::ConnectionStatus {
-        connected: false,
-        message: "Disconnected".to_string(),
-    });
-    set_status(&last_status, false, "Disconnected").await;
+    report_status(&app, &events, false, "Disconnected".to_string()).await;
+}
+
+/// Live checks against beta's encrypted port. They need the network, so they
+/// are skipped by default: `cargo test beta_tls -- --ignored`
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn beta_addrs() -> Vec<SocketAddr> {
+        format!("{BETA_HOST}:{MUD_PORT}")
+            .to_socket_addrs()
+            .expect("beta resolves")
+            .collect()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn beta_tls_accepts_its_certificate_and_greets() {
+        let (mut reader, _writer) = connect_tls(&beta_addrs(), BETA_CERT_NAMES)
+            .await
+            .expect("encrypted connection");
+        let mut text = Vec::new();
+        let mut buf = vec![0u8; READ_BUF_SIZE];
+        while !String::from_utf8_lossy(&text).contains("Welcome to DartMUD") {
+            let n = timeout(Duration::from_secs(10), reader.read(&mut buf))
+                .await
+                .expect("greeting in time")
+                .expect("read");
+            assert!(n > 0, "closed before the greeting");
+            text.extend_from_slice(&buf[..n]);
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn beta_tls_rejects_a_certificate_for_another_name() {
+        let result = connect_tls(&beta_addrs(), &["example.com"]).await;
+        assert!(
+            result.is_err(),
+            "a certificate for another name was accepted"
+        );
+    }
 }

@@ -12,6 +12,15 @@ import { PanelHeader } from './PanelHeader';
 import { ChatMessageRow } from './ChatMessageRow';
 import { MutedSection } from './MutedPopover';
 import { SignaturesSection } from './SignaturesPopover';
+import { ChatLanguagesSection } from './ChatLanguagesSection';
+import { PopoverMenu } from './PopoverMenu';
+import {
+  canForgetLanguage,
+  heardLanguages,
+  isHiddenLanguage,
+  knownLanguages,
+  pingsFor,
+} from '../lib/chatLanguages';
 import { IdentifyForm } from './IdentifyForm';
 import { FontSizeControl } from './FontSizeControl';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
@@ -135,6 +144,14 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
     deleteMessage,
     outgoingMessages,
     deleteOutgoingMessage,
+    pingEvery,
+    pingLanguages,
+    hiddenLanguages,
+    setPingEveryLanguage,
+    togglePingLanguage,
+    addPingLanguage,
+    toggleHiddenLanguage,
+    forgetLanguage,
   } = useChatContext();
   const { sortedMappings, createMapping } = useSignatureContext();
   const { activeCharacter } = useSkillTrackerContext();
@@ -153,6 +170,9 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const [identifyingMsgId, setIdentifyingMsgId] = useState<number | null>(null);
   const [showMuted, setShowMuted] = useState(false);
   const [showSigs, setShowSigs] = useState(false);
+  const [showLangs, setShowLangs] = useState(false);
+  /** Menu for a clicked language tag */
+  const [langMenu, setLangMenu] = useState<{ lang: string; x: number; y: number } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -173,6 +193,7 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
     const filtered = messages.filter((msg) => {
       if (!filters[msg.type]) return false;
       if (hideOwnMessages && msg.isOwn) return false;
+      if (isHiddenLanguage(msg, hiddenLanguages)) return false;
       const senderLower = msg.sender.toLowerCase();
       if (mutedSenders.some((s) => s.toLowerCase() === senderLower)) return false;
       if (gaggedNpcs.some((s) => s.toLowerCase() === senderLower)) return false;
@@ -180,7 +201,31 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
       return true;
     });
     return newestFirst ? [...filtered].reverse() : filtered;
-  }, [messages, filters, mutedSenders, gaggedNpcs, newestFirst, hideOwnMessages, searchQuery]);
+  }, [
+    messages,
+    filters,
+    mutedSenders,
+    gaggedNpcs,
+    newestFirst,
+    hideOwnMessages,
+    searchQuery,
+    hiddenLanguages,
+  ]);
+
+  // Every language worth listing in the Languages section
+  const languages = useMemo(
+    () => knownLanguages(messages, { pingLanguages, hiddenLanguages }),
+    [messages, pingLanguages, hiddenLanguages]
+  );
+  // Typed-in and hidden-only languages can be deleted; spoken ones would
+  // just come back
+  const forgettable = useMemo(() => {
+    const heard = heardLanguages(messages);
+    return new Set(languages.filter((l) => canForgetLanguage(l, heard)));
+  }, [messages, languages]);
+  const openLanguageMenu = useCallback((lang: string, x: number, y: number) => {
+    setLangMenu({ lang, x, y });
+  }, []);
 
   // Split messages into today vs older
   const todayKey = getDayKey(new Date(now));
@@ -309,6 +354,7 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const toggleMutedSection = useCallback(() => {
     setShowMuted((v) => !v);
     setShowSigs(false);
+    setShowLangs(false);
     setSearchOpen(false);
     setSearchQuery('');
   }, []);
@@ -316,6 +362,15 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const toggleSigsSection = useCallback(() => {
     setShowSigs((v) => !v);
     setShowMuted(false);
+    setShowLangs(false);
+    setSearchOpen(false);
+    setSearchQuery('');
+  }, []);
+
+  const toggleLangsSection = useCallback(() => {
+    setShowLangs((v) => !v);
+    setShowMuted(false);
+    setShowSigs(false);
     setSearchOpen(false);
     setSearchQuery('');
   }, []);
@@ -430,6 +485,18 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
             >
               Sigs{sortedMappings.length > 0 ? ` (${sortedMappings.length})` : ''}
             </button>
+            <button
+              onClick={toggleLangsSection}
+              data-help-id="chat-languages"
+              title="Which languages ping, and which are kept out of chat"
+              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors duration-150 whitespace-nowrap ${
+                showLangs
+                  ? 'bg-purple/15 border-purple/30 text-purple'
+                  : 'border-transparent text-text-dim hover:text-purple/70'
+              }`}
+            >
+              Langs{hiddenLanguages.length > 0 ? ` (${hiddenLanguages.length} hidden)` : ''}
+            </button>
           </>
         )}
 
@@ -504,6 +571,22 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
           {/* Inline signatures editor */}
           {showSigs && <SignaturesSection />}
 
+          {/* Inline languages editor */}
+          {showLangs && (
+            <ChatLanguagesSection
+              languages={languages}
+              pingEvery={pingEvery}
+              pingLanguages={pingLanguages}
+              hiddenLanguages={hiddenLanguages}
+              forgettable={forgettable}
+              onPingEvery={setPingEveryLanguage}
+              onTogglePing={togglePingLanguage}
+              onAdd={addPingLanguage}
+              onToggleHidden={toggleHiddenLanguage}
+              onForget={forgetLanguage}
+            />
+          )}
+
           {/* Inline identify form */}
           {identifyingMsg && (
             <div className="px-2 py-1 border-b border-border-subtle shrink-0">
@@ -552,6 +635,7 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                       now={now}
                       fontSize={effectiveChatFontSize}
                       onMute={muteSender}
+                      onLanguageClick={openLanguageMenu}
                       onIdentify={handleIdentify}
                       onDelete={deleteMessage}
                     />
@@ -579,6 +663,7 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                       now={now}
                       fontSize={effectiveChatFontSize}
                       onMute={muteSender}
+                      onLanguageClick={openLanguageMenu}
                       onIdentify={handleIdentify}
                       onDelete={deleteMessage}
                     />
@@ -610,6 +695,7 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                       now={now}
                       fontSize={effectiveChatFontSize}
                       onMute={muteSender}
+                      onLanguageClick={openLanguageMenu}
                       onIdentify={handleIdentify}
                       onDelete={deleteMessage}
                     />
@@ -637,6 +723,7 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                       now={now}
                       fontSize={effectiveChatFontSize}
                       onMute={muteSender}
+                      onLanguageClick={openLanguageMenu}
                       onIdentify={handleIdentify}
                       onDelete={deleteMessage}
                     />
@@ -750,6 +837,49 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
           </>
         )}
       </div>
+
+      {/* Clicked language tag: ping it or not, keep it out of chat */}
+      {langMenu && (
+        <PopoverMenu
+          x={langMenu.x}
+          y={langMenu.y}
+          onClose={() => setLangMenu(null)}
+          className="bg-bg-primary border border-border rounded shadow-lg py-1 min-w-[170px]"
+        >
+          <div className="px-3 py-1 text-[10px] font-mono font-semibold truncate border-b border-border-dim mb-0.5 text-purple">
+            {langMenu.lang}
+          </div>
+          <button
+            onClick={() => {
+              const lang = langMenu.lang;
+              if (pingEvery) {
+                // Every language pings: switch to the list, without this one
+                setPingEveryLanguage(false);
+                if (pingLanguages.includes(lang)) togglePingLanguage(lang);
+              } else {
+                togglePingLanguage(lang);
+              }
+              setLangMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-[11px] text-left cursor-pointer transition-colors text-text-label hover:bg-bg-secondary/60"
+          >
+            {pingEvery
+              ? 'Stop pinging for it (only my list pings)'
+              : pingsFor(langMenu.lang, { pingEvery, pingLanguages })
+                ? 'Stop pinging for it'
+                : 'Ping for it'}
+          </button>
+          <button
+            onClick={() => {
+              toggleHiddenLanguage(langMenu.lang);
+              setLangMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-[11px] text-left cursor-pointer transition-colors text-text-label hover:bg-bg-secondary/60"
+          >
+            {hiddenLanguages.includes(langMenu.lang) ? 'Show it in chat' : 'Keep it out of chat'}
+          </button>
+        </PopoverMenu>
+      )}
     </div>
   );
 }

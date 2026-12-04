@@ -66,6 +66,7 @@ export class WebSocketTransport implements MudTransport {
     }
   }
 
+  /** Always the live game: the proxy has no route to the beta server */
   async reconnect(): Promise<void> {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'reconnect' }));
