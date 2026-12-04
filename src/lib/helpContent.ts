@@ -113,7 +113,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Chat Panel',
         description:
-          'Filtered chat with color-coded message types (Say, Shout, OOC, Tell, SZ). Mute senders, identify anonymous tells, toggle sound alerts, and search through message history. The log belongs to the active character, so each one keeps its own conversations; filters, sound alerts, and muted senders are shared.',
+          'Filtered chat with color-coded message types (Say, Shout, OOC, Tell, SZ). Mute senders, choose which languages ping or show, identify anonymous tells, toggle sound alerts, and search through message history. The log belongs to the active character, so each one keeps its own conversations; filters, sound alerts, and muted senders are shared.',
         helpId: 'toolbar-chat',
       },
       {
@@ -301,6 +301,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         description:
           'Hover over a chat message to reveal the mute button. Click it to mute that sender. Manage muted senders in the "Muted" section.',
         interaction: 'hover',
+      },
+      {
+        title: 'Language Tags',
+        description:
+          'Click the language tag on a chat message (northern, adachian, magic...) to stop that language pinging, or to keep it out of the chat window. The Langs section in Chat lists every language.',
+        helpId: 'chat-languages',
+        interaction: 'click',
       },
       {
         title: 'Identify Anonymous Tells',
@@ -661,6 +668,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
           'Right-click a filter pill to toggle sound alerts for that channel. A small dot appears when alerts are active.',
         helpId: 'chat-filters',
         interaction: 'right-click',
+      },
+      {
+        title: 'Languages',
+        description:
+          'The "Langs" section in Chat sets which languages ping and which are kept out of chat. Turn off "Every language pings" and only common and magic play a sound; light the speaker on any other language you want to hear, or type one in. Your list is kept while every language pings, ready for when you switch back. Languages appear in the list once someone speaks them; hover a typed-in one to delete it. A hidden language is not saved to chat at all, which keeps language practice from filling the window. Speech with no language (Creators, and also animals and NPCs) shows as Say and is not affected; mute a noisy animal by name.',
+        helpId: 'chat-languages',
+        interaction: 'click',
       },
       {
         title: 'Signature Mapping',

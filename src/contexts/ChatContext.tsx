@@ -9,6 +9,20 @@ export interface ChatState {
   newestFirst: boolean;
   hideOwnMessages: boolean;
   outgoingMessages: OutgoingMessage[];
+  /** Every language pings (the list below is kept either way) */
+  pingEvery: boolean;
+  /** Languages that ping when pingEvery is off */
+  pingLanguages: string[];
+  /** Languages kept out of the chat window */
+  hiddenLanguages: string[];
+  setPingEveryLanguage: (every: boolean) => void;
+  /** Put a language on the ping list or take it off */
+  togglePingLanguage: (lang: string) => void;
+  toggleHiddenLanguage: (lang: string) => void;
+  /** Put a typed-in language on the ping list */
+  addPingLanguage: (lang: string) => void;
+  /** Take a language off both lists */
+  forgetLanguage: (lang: string) => void;
   toggleFilter: (type: ChatType) => void;
   setAllFilters: (filters: ChatFilters) => void;
   toggleSoundAlert: (type: ChatType) => void;
