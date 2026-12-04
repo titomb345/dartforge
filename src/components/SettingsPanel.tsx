@@ -1914,7 +1914,8 @@ function BackupsSection({ open, onToggle }: { open: boolean; onToggle: () => voi
         accent="#f59e0b"
       />
       <div className="text-[9px] text-text-dim font-mono leading-relaxed mt-1">
-        Automatically creates backups at session start and every hour.
+        Automatically creates backups at session start and every hour. Keeps the newest 30, plus one
+        a day for a month, one a week for a year, and one a month before that.
       </div>
 
       {status && <div className="text-[10px] text-cyan font-mono mb-1">{status}</div>}
