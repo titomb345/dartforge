@@ -814,6 +814,66 @@ pub fn delete_session_log(
     Ok(())
 }
 
+/// Backups younger than this many days keep one per day
+const DAILY_BACKUP_DAYS: i64 = 30;
+/// Backups younger than this many days (and past the daily window) keep one per week;
+/// older ones keep one per month
+const WEEKLY_BACKUP_DAYS: i64 = 365;
+
+/// Which backup files to delete, given their names and the current time.
+///
+/// Keeps the `recent` newest, plus the newest backup of each day for the last
+/// 30 days, of each week for the last year, and of each month before that. A
+/// busy day of restarts used to push every older backup out of a plain
+/// "newest 30" rule, leaving nothing from before that day. Names that don't
+/// parse as backups are never deleted.
+fn backups_to_prune(names: &[String], recent: usize, now: chrono::NaiveDateTime) -> Vec<String> {
+    use chrono::Datelike as _;
+
+    #[derive(PartialEq, Eq, Hash)]
+    enum Bucket {
+        Day(chrono::NaiveDate),
+        Week(i32, u32),
+        Month(i32, u32),
+    }
+
+    let mut dated: Vec<(chrono::NaiveDateTime, &String)> = names
+        .iter()
+        .filter_map(|name| {
+            let (timestamp, _tag) = parse_backup_filename(name)?;
+            let at = chrono::NaiveDateTime::parse_from_str(&timestamp, "%Y-%m-%dT%H-%M-%S").ok()?;
+            Some((at, name))
+        })
+        .collect();
+    // Newest first
+    dated.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(a.1)));
+
+    let today = now.date();
+    let mut filled = std::collections::HashSet::new();
+    let mut prune = Vec::new();
+    for (i, (at, name)) in dated.iter().enumerate() {
+        let date = at.date();
+        let age_days = (today - date).num_days();
+        let bucket = if age_days < DAILY_BACKUP_DAYS {
+            Bucket::Day(date)
+        } else if age_days < WEEKLY_BACKUP_DAYS {
+            let week = date.iso_week();
+            Bucket::Week(week.year(), week.week())
+        } else {
+            Bucket::Month(date.year(), date.month())
+        };
+        // The first (newest) backup in each bucket fills it; the recent ones
+        // are kept either way but still fill their bucket
+        let first_in_bucket = filled.insert(bucket);
+        if i >= recent && !first_in_bucket {
+            prune.push((*name).clone());
+        }
+    }
+    prune
+}
+
+/// Delete old backups, keeping the `keep` newest plus a daily, weekly and
+/// monthly history (see `backups_to_prune`). Returns how many were deleted.
 #[tauri::command]
 pub fn prune_backups(keep: usize, state: tauri::State<'_, StorageState>) -> Result<usize, String> {
     let backup_dir = state.get_dir().join("backups");
@@ -821,26 +881,16 @@ pub fn prune_backups(keep: usize, state: tauri::State<'_, StorageState>) -> Resu
         return Ok(0);
     };
 
-    let mut files: Vec<PathBuf> = entries
+    let names: Vec<String> = entries
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.is_file() && p.extension().is_some_and(|ext| ext == "zip"))
+        .filter_map(|p| p.file_name()?.to_str().map(str::to_string))
         .collect();
 
-    if files.len() <= keep {
-        return Ok(0);
-    }
-
-    // Sort newest first by filename (timestamps are embedded)
-    files.sort_by(|a, b| {
-        b.file_name()
-            .unwrap_or_default()
-            .cmp(a.file_name().unwrap_or_default())
-    });
-
     let mut deleted = 0;
-    for file in files.iter().skip(keep) {
-        if fs::remove_file(file).is_ok() {
+    for name in backups_to_prune(&names, keep, chrono::Local::now().naive_local()) {
+        if fs::remove_file(backup_dir.join(&name)).is_ok() {
             deleted += 1;
         }
     }
@@ -884,5 +934,110 @@ mod tests {
             .is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn backup_name(at: chrono::NaiveDateTime, tag: &str) -> String {
+        format!("backup_{}.{tag}.zip", at.format("%Y-%m-%dT%H-%M-%S"))
+    }
+
+    fn at(date: &str, time: &str) -> chrono::NaiveDateTime {
+        chrono::NaiveDateTime::parse_from_str(&format!("{date} {time}"), "%Y-%m-%d %H:%M:%S")
+            .unwrap()
+    }
+
+    #[test]
+    fn busy_day_does_not_push_out_older_days() {
+        let now = at("2026-12-03", "23:00:00");
+        let mut names = Vec::new();
+        // 40 restarts today, a few minutes apart
+        for i in 0..40 {
+            names.push(backup_name(
+                now - chrono::Duration::minutes(i * 5),
+                "session-start",
+            ));
+        }
+        // One backup on each of the 10 days before
+        let older: Vec<String> = (1..=10)
+            .map(|d| backup_name(now - chrono::Duration::days(d), "auto"))
+            .collect();
+        names.extend(older.iter().cloned());
+
+        let pruned = backups_to_prune(&names, 30, now);
+        assert_eq!(pruned.len(), 10, "only today's 10 extras go");
+        for name in &older {
+            assert!(!pruned.contains(name), "{name} should be kept");
+        }
+        // The 30 newest stay
+        for name in &names[..30] {
+            assert!(!pruned.contains(name));
+        }
+    }
+
+    #[test]
+    fn daily_then_weekly_then_monthly() {
+        let now = at("2026-12-03", "12:00:00");
+        // Two backups a day for two years
+        let mut names = Vec::new();
+        for d in 0..730 {
+            let day = now - chrono::Duration::days(d);
+            names.push(backup_name(day, "auto"));
+            names.push(backup_name(day - chrono::Duration::hours(1), "auto"));
+        }
+        let pruned: std::collections::HashSet<String> =
+            backups_to_prune(&names, 5, now).into_iter().collect();
+        let kept: Vec<&String> = names.iter().filter(|n| !pruned.contains(*n)).collect();
+
+        // Last 30 days: exactly one per day (the 5 newest all fall on today)
+        let daily = kept
+            .iter()
+            .filter(|n| n.as_str() >= backup_name(now - chrono::Duration::days(29), "").as_str())
+            .count();
+        // One per day, plus the second backup of today and yesterday, which are
+        // among the 5 newest
+        assert_eq!(daily, 30 + 2);
+
+        // Something from every week of the past year
+        for w in 5..51 {
+            let day = now - chrono::Duration::weeks(w);
+            let from = day - chrono::Duration::days(3);
+            let to = day + chrono::Duration::days(3);
+            assert!(
+                kept.iter().any(|n| {
+                    let (ts, _) = parse_backup_filename(n).unwrap();
+                    let t =
+                        chrono::NaiveDateTime::parse_from_str(&ts, "%Y-%m-%dT%H-%M-%S").unwrap();
+                    t >= from && t <= to
+                }),
+                "nothing kept around {day}"
+            );
+        }
+
+        // Past a year: one per month
+        let year_ago = now - chrono::Duration::days(366);
+        let old_kept = kept
+            .iter()
+            .filter(|n| n.as_str() < backup_name(year_ago, "").as_str())
+            .count();
+        assert!(
+            (11..=14).contains(&old_kept),
+            "about one a month, got {old_kept}"
+        );
+
+        // Far fewer than the 1,460 we started with
+        assert!(kept.len() < 140, "kept {}", kept.len());
+    }
+
+    #[test]
+    fn prune_never_touches_unknown_names_or_small_sets() {
+        let now = at("2026-12-03", "12:00:00");
+        let mut names: Vec<String> = (0..3)
+            .map(|h| backup_name(now - chrono::Duration::hours(h), "auto"))
+            .collect();
+        assert!(backups_to_prune(&names, 30, now).is_empty());
+        names.push("my-manual-copy.zip".to_string());
+        names.push("backup_not-a-date.auto.zip".to_string());
+        let pruned = backups_to_prune(&names, 0, now);
+        assert!(!pruned.iter().any(|n| n == "my-manual-copy.zip"));
+        assert!(!pruned.iter().any(|n| n == "backup_not-a-date.auto.zip"));
     }
 }

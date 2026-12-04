@@ -10,6 +10,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-patch]
+
+### Fixed
+
+- Backups only kept the newest 30, so a day of restarting DartForge could push out every backup from before that day. Now it keeps the newest 30 plus one a day for the last month, one a week for the last year, and one a month before that
+
 ## [1.21.0] - 2026-12-04
 
 ### Added
