@@ -10,6 +10,13 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-patch]
+
+### Changed
+
+- Faster release builds and pull request checks. The online builds keep the compiled libraries from the last run instead of rebuilding them all every time, and use every processor the build machine has instead of two
+- Rust builds use every processor thread again. The two-thread limit was a workaround for compiler crashes in February; six clean full-speed builds ran without one, and a full rebuild on the dev machine went from about 4.5 minutes to about 2
+
 ## [1.23.0] - 2026-12-05
 
 ### Added

@@ -36,7 +36,16 @@ jobs:
           node-version-file: '.nvmrc'
           cache: 'npm'
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Match src-tauri/rust-toolchain.toml so cargo doesn't download a second toolchain.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.88.0
+
+      # Release runs are dispatched on main, so each one restores the last one's
+      # compiled dependencies instead of rebuilding them all.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
 
       - run: npm ci
 
