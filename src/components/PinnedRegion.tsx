@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import type { DockSide, PinnablePanel } from '../types';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
 import { cn } from '../lib/cn';
+import { canMoveAcross, dockIsRow } from '../lib/dockPlace';
 import { PinnedControlsProvider } from '../contexts/PinnedControlsContext';
 import { SkillPanel } from './SkillPanel';
 import { ChatPanel } from './ChatPanel';
@@ -105,7 +106,7 @@ const HANDLE_SIZE = 4;
 interface PinnedRegionProps {
   side: DockSide;
   panels: PinnablePanel[];
-  /** The dock's width beside the game screen, or its height above or below it */
+  /** The dock's width beside the game screen, or the top row's height */
   size: number;
   otherSidePanels: PinnablePanel[];
   onUnpin: (panel: PinnablePanel) => void;
@@ -128,16 +129,16 @@ export function PinnedRegion({
   heightRatios,
   onHeightRatiosChange,
 }: PinnedRegionProps) {
-  const { activePanel, stacked } = usePanelContext();
-  // A dock above or below the game screen lays its panels out in a row
-  const row = stacked[side];
+  const { activePanel, portrait, layout } = usePanelContext();
+  // The top row in portrait mode lays its panels out side by side
+  const row = dockIsRow(side, portrait);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const handleCount = Math.max(0, panels.length - 1);
   const totalHandleGap = handleCount * HANDLE_SIZE;
 
-  // Stacked in a dock beside the game screen; side by side in one above or
-  // below it. The same split ratios serve both.
+  // Stacked in a dock beside the game screen; side by side in the top row.
+  // The same split ratios serve both.
   const { ratios, handleMouseDown, isDragging, dragIndex } = useVerticalResize({
     axis: row ? 'x' : 'y',
     panelCount: panels.length,
@@ -149,7 +150,7 @@ export function PinnedRegion({
 
   if (panels.length === 0) return null;
 
-  const canSwapSide = otherSidePanels.length < 3;
+  const canSwapSide = canMoveAcross(layout, side, portrait);
 
   return (
     <div
@@ -203,9 +204,8 @@ export function PinnedRegion({
           </React.Fragment>
         );
       })}
-      {/* Blur overlay when a slide-out is open over the right pinned region
-          (a slide-out dropping from the top covers every dock alike) */}
-      {side === 'right' && !row && (
+      {/* Blur overlay when a slide-out is open over the right pinned region */}
+      {side === 'right' && (
         <div
           className={cn(
             'absolute inset-0 z-10 backdrop-blur-sm bg-bg-canvas/50 rounded-lg pointer-events-none transition-opacity duration-300',

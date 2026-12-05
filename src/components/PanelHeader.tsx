@@ -5,9 +5,7 @@ import { cn } from '../lib/cn';
 import { PinnedControls, DockPlaceArrow } from './PinnedControls';
 import { PopoverMenu } from './PopoverMenu';
 import { PinIcon, XIcon } from './icons';
-import { dockPlace, dockPlaceLabel } from '../lib/dockPlace';
-
-const MAX_PINNED = 3;
+import { dockCapacity, dockPlace, dockPlaceLabel } from '../lib/dockPlace';
 
 export interface PanelHeaderProps {
   icon: ReactNode;
@@ -59,13 +57,13 @@ function HeaderControl({
 }
 
 function PinControl({ panel }: { panel: PinnablePanel }) {
-  const { layout, pinPanel, stacked } = usePanelContext();
-  // Each dock's place around the game screen: left or top, right or bottom
-  const leftPlace = dockPlace('left', stacked);
-  const rightPlace = dockPlace('right', stacked);
+  const { layout, pinPanel, portrait } = usePanelContext();
+  // Each dock's place around the game screen: left (top in portrait mode), right
+  const leftPlace = dockPlace('left', portrait);
+  const rightPlace = dockPlace('right', portrait);
   const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null);
-  const leftFull = layout.left.length >= MAX_PINNED;
-  const rightFull = layout.right.length >= MAX_PINNED;
+  const leftFull = layout.left.length >= dockCapacity('left', portrait, layout.right.length);
+  const rightFull = layout.right.length >= dockCapacity('right', portrait, layout.left.length);
 
   const closeMenu = useCallback(() => setMenuPos(null), []);
 

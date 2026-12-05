@@ -3,7 +3,7 @@ import { useDataStore } from '../contexts/DataStoreContext';
 import { getPlatform } from '../lib/platform';
 import type { ChatFilters } from '../types/chat';
 import { DEFAULT_GAG_GROUPS, type GagGroupSettings } from '../lib/gagPatterns';
-import type { AnnounceMode, DockLayout, MudServer } from '../types';
+import type { AnnounceMode, MudServer } from '../types';
 import type { CustomSoundEntry } from './useSoundLibrary';
 import { DEFAULT_BETA_OUTLINE_COLOR } from '../lib/mudServer';
 
@@ -148,8 +148,9 @@ export function useAppSettings() {
   // Outline around the game screen while it shows beta
   const [betaOutlineEnabled, setBetaOutlineEnabled] = useState(true);
   const [betaOutlineColor, setBetaOutlineColor] = useState(DEFAULT_BETA_OUTLINE_COLOR);
-  // Pinned panels beside the game screen, above and below it, or by window shape
-  const [dockLayout, setDockLayout] = useState<DockLayout>('auto');
+  // Portrait mode: the left side's panels in a row above the game screen, and
+  // six panels shared with the right column (at most three on top)
+  const [portraitMode, setPortraitMode] = useState(false);
 
   // Loadout held-equipment refresh
   const [equipAutoRefreshEnabled, setEquipAutoRefreshEnabled] = useState(true);
@@ -279,11 +280,22 @@ export function useAppSettings() {
       await load('betaTabEnabled', setBetaTabEnabled);
       await load('betaOutlineEnabled', setBetaOutlineEnabled);
       await load('betaOutlineColor', setBetaOutlineColor, (v) => /^#[0-9a-f]{6}$/i.test(v));
-      await load<DockLayout>(
-        'dockLayout',
-        setDockLayout,
-        (v) => v === 'auto' || v === 'sides' || v === 'stacked' || v === 'top-right'
-      );
+      const savedPortrait = await ds.get<boolean>(SETTINGS_FILE, 'portraitMode');
+      if (typeof savedPortrait === 'boolean') {
+        setPortraitMode(savedPortrait);
+      } else {
+        // First run with the Portrait switch: carry over the old Pinned
+        // Panels choice (v1.22-1.23). Top/Right and Top/Bottom were portrait
+        // layouts, and Auto (the default) was one in a window taller than wide.
+        const old = await ds.get<string>(SETTINGS_FILE, 'dockLayout');
+        const on =
+          old === 'top-right' ||
+          old === 'stacked' ||
+          ((old == null || old === 'auto') && window.innerHeight > window.innerWidth);
+        setPortraitMode(on);
+        await ds.set(SETTINGS_FILE, 'portraitMode', on);
+        if (old != null) await ds.delete(SETTINGS_FILE, 'dockLayout');
+      }
       await load('babelEnabled', setBabelEnabled);
       await load('selectOnSend', setSelectOnSend);
       await load('showSkillCounts', setShowSkillCounts);
@@ -445,7 +457,7 @@ export function useAppSettings() {
       updateBetaTabEnabled: make(setBetaTabEnabled, 'betaTabEnabled'),
       updateBetaOutlineEnabled: make(setBetaOutlineEnabled, 'betaOutlineEnabled'),
       updateBetaOutlineColor: make(setBetaOutlineColor, 'betaOutlineColor'),
-      updateDockLayout: make<DockLayout>(setDockLayout, 'dockLayout'),
+      updatePortraitMode: make(setPortraitMode, 'portraitMode'),
       // Gag groups
       updateGagGroups: make(setGagGroups, 'gagGroups'),
       updateGaggedNpcs: make(setGaggedNpcs, 'gaggedNpcs'),
@@ -636,7 +648,7 @@ export function useAppSettings() {
       betaTabEnabled,
       betaOutlineEnabled,
       betaOutlineColor,
-      dockLayout,
+      portraitMode,
       whoFontSize,
       updateWhoFontSize,
       chatFontSize,
@@ -725,7 +737,7 @@ export function useAppSettings() {
       betaTabEnabled,
       betaOutlineEnabled,
       betaOutlineColor,
-      dockLayout,
+      portraitMode,
       whoFontSize,
       updateWhoFontSize,
       chatFontSize,

@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type { ChatFilters } from '../types/chat';
 import type { TimestampFormat, CharacterProfile } from '../hooks/useAppSettings';
 import type { GagGroupSettings } from '../lib/gagPatterns';
-import type { DockLayout, MudServer } from '../types';
+import type { MudServer } from '../types';
 
 export interface AppSettingsState {
   // Anti-idle
@@ -147,9 +147,10 @@ export interface AppSettingsState {
   updateBetaOutlineEnabled: (v: boolean) => void;
   betaOutlineColor: string;
   updateBetaOutlineColor: (v: string) => void;
-  // Pinned panels beside the game screen, above and below it, or by window shape
-  dockLayout: DockLayout;
-  updateDockLayout: (v: DockLayout) => void;
+  // Portrait mode: the left side's panels in a row above the game screen, and
+  // six panels shared with the right column (at most three on top)
+  portraitMode: boolean;
+  updatePortraitMode: (v: boolean) => void;
   // Command separator
   commandSeparator: string;
   updateCommandSeparator: (v: string) => void;

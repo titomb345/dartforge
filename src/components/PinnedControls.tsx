@@ -4,13 +4,12 @@ import type { PinnablePanel } from '../types';
 import { usePinnedControls } from '../contexts/PinnedControlsContext';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
 import { cn } from '../lib/cn';
-import { dockPlace, type DockPlace } from '../lib/dockPlace';
+import { dockIsRow, dockPlace, type DockPlace } from '../lib/dockPlace';
 import {
   PinOffIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   ArrowUpIcon,
-  ArrowDownIcon,
   ChevronUpIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -46,8 +45,6 @@ export function DockPlaceArrow({ place, size = 9 }: { place: DockPlace; size?: n
   switch (place) {
     case 'top':
       return <ArrowUpIcon size={size} />;
-    case 'bottom':
-      return <ArrowDownIcon size={size} />;
     case 'left':
       return <ArrowLeftIcon size={size} />;
     case 'right':
@@ -129,7 +126,7 @@ function SwapPicker({
         }}
         title={`Swap with ${dirLabel} panel`}
       >
-        <span className={cn('flex', (target === 'top' || target === 'bottom') && 'rotate-90')}>
+        <span className={cn('flex', target === 'top' && 'rotate-90')}>
           <SwapHorizontalIcon size={9} />
         </span>
       </HeaderBtn>
@@ -177,7 +174,7 @@ function SwapPicker({
  */
 export function PinnedControls() {
   const ctx = usePinnedControls();
-  const { stacked } = usePanelContext();
+  const { portrait } = usePanelContext();
   if (!ctx) return null;
 
   const {
@@ -192,16 +189,14 @@ export function PinnedControls() {
     onSwapWith,
   } = ctx;
 
-  // A stacked dock (above or below the game screen) runs its panels left to
-  // right; the swap arrow points at wherever the other dock sits
-  const row = stacked[side];
-  const target = dockPlace(side === 'left' ? 'right' : 'left', stacked);
+  // The top row in portrait mode runs its panels left to right; the swap
+  // arrow points at wherever the other dock sits
+  const row = dockIsRow(side, portrait);
+  const target = dockPlace(side === 'left' ? 'right' : 'left', portrait);
   const swapButton = onSwapSide ? (
     <HeaderBtn
       onClick={onSwapSide}
-      title={
-        target === 'left' || target === 'right' ? `Move to ${target} side` : `Move to ${target}`
-      }
+      title={target === 'top' ? 'Move to top' : `Move to ${target} side`}
     >
       <DockPlaceArrow place={target} />
     </HeaderBtn>

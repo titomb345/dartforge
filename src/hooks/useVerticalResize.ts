@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-const MIN_FRACTION = 0.15;
+/** The smallest share of a dock one panel can be dragged down to: 15%, or
+ *  less in a dock with more than three panels (up to six in the right column
+ *  in portrait mode), so they keep room to be resized */
+function minFraction(count: number): number {
+  return Math.min(0.15, 0.5 / count);
+}
 
 function equalRatios(count: number): number[] {
   if (count <= 0) return [];
@@ -86,13 +91,14 @@ export function useVerticalResize({
       let newBelow = below - deltaFraction;
 
       // Enforce minimums
-      if (newAbove < MIN_FRACTION) {
-        newAbove = MIN_FRACTION;
-        newBelow = above + below - MIN_FRACTION;
+      const min = minFraction(next.length);
+      if (newAbove < min) {
+        newAbove = min;
+        newBelow = above + below - min;
       }
-      if (newBelow < MIN_FRACTION) {
-        newBelow = MIN_FRACTION;
-        newAbove = above + below - MIN_FRACTION;
+      if (newBelow < min) {
+        newBelow = min;
+        newAbove = above + below - min;
       }
 
       next[dragIndex] = newAbove;

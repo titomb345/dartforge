@@ -71,11 +71,10 @@ export function Toolbar({
   onDisconnect,
   onScreenshot,
 }: ToolbarProps) {
-  // With a dock above the game screen (portrait layouts) the window is
-  // narrow, so instead of dropping the button names the bar keeps them and
-  // wraps onto more rows
-  const { activePanel, togglePanel, isPinned, stacked } = usePanelContext();
-  const wrap = stacked.left;
+  // In portrait mode the window is narrow, so instead of dropping the button
+  // names the bar keeps them and wraps onto more rows
+  const { activePanel, togglePanel, isPinned, portrait } = usePanelContext();
+  const wrap = portrait;
 
   /** Pinnable game panel: toggles open, shows pinned state. */
   const panel = (
