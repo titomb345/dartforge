@@ -67,7 +67,7 @@ const STATE_THEME_COLORS: Record<string, ThemeColorKey> = {
   vibrant: 'brightGreen',
   distant: 'brightYellow',
   receptive: 'brightBlue',
-  dim: 'brightBlack',
+  dim: 'brightRed',
 };
 
 /** States with no matching ANSI theme slot use a fixed accent color. */
