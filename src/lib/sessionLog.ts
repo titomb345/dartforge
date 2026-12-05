@@ -8,6 +8,7 @@
  *   [..]                                            a blank output line
  *   [..] >> door w                                  input as typed
  *   [..] >> [sent] unlock w door with key           a command actually sent
+ *   [..] << [gmcp] Char.Vitals {"hp":10}            a GMCP message (beta only)
  *
  * Server output is cut into lines exactly as the OutputFilter cuts it for
  * the parsers (the shared isCompletePartial rule): a line split across two
@@ -36,6 +37,10 @@ import { realTimers, type Timers } from './timers';
 export const TYPED_PREFIX = '>> ';
 /** A command as sent: what the live app tracked */
 export const SENT_PREFIX = '>> [sent] ';
+/** A GMCP message from the game (see lib/gmcp.ts). Only beta sends them,
+ *  so they only appear in session_beta_ logs; the replay tools pass them by
+ *  (parserText in scripts/lib/replayCorpus.ts). */
+export const GMCP_PREFIX = '<< [gmcp] ';
 
 /** The clock a log is stamped in (the app's timestamp setting) */
 export type LogStampFormat = '12h' | '24h';
@@ -218,6 +223,13 @@ export class SessionLogWriter {
   sent(command: string): void {
     if (!this.filename || this.passwordMode || !command.trim()) return;
     this.buffer.push(`[${this.stamp()}] ${SENT_PREFIX}${command}\n`);
+    this.scheduleWrite();
+  }
+
+  /** A GMCP message from the game, as sent */
+  gmcp(pkg: string, data: string): void {
+    if (!this.filename) return;
+    this.buffer.push(`[${this.stamp()}] ${GMCP_PREFIX}${pkg}${data ? ` ${data}` : ''}\n`);
     this.scheduleWrite();
   }
 

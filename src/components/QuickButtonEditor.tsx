@@ -1,70 +1,14 @@
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import type { QuickButton, QuickButtonToggle } from '../types';
-import { MudInput, MudButton } from './shared';
+import { MudInput, MudButton, ColorPicker, COLOR_PRESETS } from './shared';
 import { ScriptEditor } from './ScriptEditor';
-
-const COLOR_PRESETS = [
-  { hex: '#50fa7b', label: 'Green' },
-  { hex: '#ff5555', label: 'Red' },
-  { hex: '#8be9fd', label: 'Cyan' },
-  { hex: '#ffb86c', label: 'Orange' },
-  { hex: '#ff79c6', label: 'Pink' },
-  { hex: '#bd93f9', label: 'Purple' },
-  { hex: '#f1fa8c', label: 'Yellow' },
-  { hex: '#6272a4', label: 'Slate' },
-];
 
 interface QuickButtonEditorProps {
   button: QuickButton | null;
   anchorRect: DOMRect | null;
   onSave: (data: Omit<QuickButton, 'id'>) => void;
   onCancel: () => void;
-}
-
-/* ── Shared color picker row ─────────────────────────────────── */
-
-function ColorPicker({ value, onChange }: { value: string; onChange: (hex: string) => void }) {
-  const isCustom = !COLOR_PRESETS.some((c) => c.hex === value);
-
-  return (
-    <div className="flex gap-1 items-center">
-      {COLOR_PRESETS.map((c) => (
-        <button
-          key={c.hex}
-          onClick={() => onChange(c.hex)}
-          title={c.label}
-          className="w-[18px] h-[18px] rounded-full cursor-pointer transition-all duration-100 hover:scale-125"
-          style={{
-            backgroundColor: c.hex,
-            boxShadow:
-              value === c.hex
-                ? `0 0 0 2px #0d0d0d, 0 0 0 3.5px ${c.hex}, 0 0 8px ${c.hex}55`
-                : `inset 0 0 0 1px rgba(0,0,0,0.3)`,
-          }}
-        />
-      ))}
-      <label
-        title="Custom color"
-        className="relative w-[18px] h-[18px] rounded-full cursor-pointer transition-all duration-100 hover:scale-125 flex items-center justify-center"
-        style={{
-          background: isCustom
-            ? value
-            : 'conic-gradient(#ff5555, #f1fa8c, #50fa7b, #8be9fd, #bd93f9, #ff79c6, #ff5555)',
-          boxShadow: isCustom
-            ? `0 0 0 2px #0d0d0d, 0 0 0 3.5px ${value}, 0 0 8px ${value}55`
-            : 'inset 0 0 0 1px rgba(0,0,0,0.3)',
-        }}
-      >
-        <input
-          type="color"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-        />
-      </label>
-    </div>
-  );
 }
 
 /* ── Shared body mode toggle + editor ─────────────────────────── */

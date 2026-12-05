@@ -5,9 +5,11 @@ import {
   CONNECTION_STATUS_EVENT,
   BETA_MUD_OUTPUT_EVENT,
   BETA_CONNECTION_STATUS_EVENT,
+  GMCP_EVENT,
+  BETA_GMCP_EVENT,
 } from './tauriEvents';
 import type { MudTransport, MudSession, TransportCallbacks } from './transport';
-import type { MudOutputPayload, ConnectionStatusPayload, MudServer } from '../types';
+import type { MudOutputPayload, ConnectionStatusPayload, GmcpPayload, MudServer } from '../types';
 
 /**
  * One of the backend's game connections: 'main' (every panel and the Mobile
@@ -27,9 +29,13 @@ export class TauriTransport implements MudTransport {
       beta ? BETA_CONNECTION_STATUS_EVENT : CONNECTION_STATUS_EVENT,
       (event) => callbacks.onStatus(event.payload)
     );
+    const unlistenGmcp = await listen<GmcpPayload>(beta ? BETA_GMCP_EVENT : GMCP_EVENT, (event) =>
+      callbacks.onGmcp?.(event.payload)
+    );
     return () => {
       unlistenOutput();
       unlistenStatus();
+      unlistenGmcp();
     };
   }
 
@@ -47,5 +53,17 @@ export class TauriTransport implements MudTransport {
 
   async getStatus(): Promise<ConnectionStatusPayload> {
     return invoke<ConnectionStatusPayload>('get_connection_status', { session: this.session });
+  }
+
+  async sendGmcp(message: string): Promise<void> {
+    await invoke('send_gmcp', { message, session: this.session });
+  }
+
+  async gmcpHello(): Promise<void> {
+    await invoke('gmcp_hello', { session: this.session });
+  }
+
+  async gmcpStatus(): Promise<boolean> {
+    return invoke<boolean>('gmcp_status', { session: this.session });
   }
 }

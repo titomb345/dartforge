@@ -14,6 +14,8 @@ import { SKILL_TIERS, getTierForCount, getImprovesToNextTier } from './skillTier
 import type { Variable } from '../types/variable';
 import type { AnnounceMode } from '../types';
 import type { ImproveCounter } from '../types/counter';
+import type { MudTransport } from './transport';
+import { findGmcp, formatGmcpLine, gmcpSeen, isGmcpShown, setGmcpShown } from './gmcp';
 
 /** Shared context passed to all built-in command handlers */
 export interface BuiltinContext {
@@ -67,6 +69,8 @@ export interface BuiltinContext {
     clearCounter: (id: string) => void;
   };
   expandAndExecute: (action: string) => Promise<void>;
+  /** The connection's GMCP side (desktop only): /gmcp send and its status */
+  gmcpTransport?: Pick<MudTransport, 'sendGmcp' | 'gmcpStatus'>;
 }
 
 type Handler = (trimmed: string, ctx: BuiltinContext) => Promise<boolean>;
@@ -1152,6 +1156,80 @@ const handleDoor: Handler = async (trimmed, ctx) => {
   return true;
 };
 
+/**
+ * /gmcp: what the game has sent on its GMCP side channel (beta only; see
+ * lib/gmcp.ts). Every message is in the session log either way.
+ *   /gmcp            on or off, and every package received this run
+ *   /gmcp on|off     show messages on screen as they arrive
+ *   /gmcp <package>  the newest message of a package (name or its start)
+ *   /gmcp send <msg> send the game a GMCP message ("Core.Ping",
+ *                    "Core.Supports.Add [\"Char 1\"]"): to see what it answers
+ */
+const handleGmcp: Handler = async (trimmed, ctx) => {
+  const m = /^\/gmcp(?:\s+(.*))?$/i.exec(trimmed);
+  if (!m) return false;
+  const arg = (m[1] ?? '').trim();
+  const gmcp = ctx.gmcpTransport;
+  const send = /^send(?:\s+(.*))?$/i.exec(arg);
+  if (send) {
+    const message = (send[1] ?? '').trim();
+    if (!message) {
+      error(ctx, '[GMCP] Usage: /gmcp send <Package.Name> [json], e.g. /gmcp send Core.Ping');
+    } else if (!gmcp?.sendGmcp) {
+      error(ctx, '[GMCP] Only the desktop app can send GMCP.');
+    } else {
+      try {
+        await gmcp.sendGmcp(message);
+        echo(ctx, `[GMCP] Sent: ${message}`);
+      } catch (e) {
+        error(ctx, `[GMCP] Not sent: ${e}`);
+      }
+    }
+    return true;
+  }
+  if (/^(on|off)$/i.test(arg)) {
+    const on = arg.toLowerCase() === 'on';
+    setGmcpShown(on);
+    echo(
+      ctx,
+      on
+        ? '[GMCP] Showing GMCP messages as they arrive. /gmcp off to stop.'
+        : '[GMCP] Not showing GMCP messages. They still go in the session log.'
+    );
+    return true;
+  }
+  if (arg) {
+    const found = findGmcp(arg);
+    if (found.length === 0) {
+      error(ctx, `[GMCP] Nothing received for "${arg}" yet. /gmcp lists what has come in.`);
+      return true;
+    }
+    for (const [pkg, s] of found) {
+      echo(ctx, `[GMCP] ${pkg}, ${s.count} received, newest at ${s.at.toLocaleTimeString()}:`);
+      ctx.writeToTerm(formatGmcpLine({ package: pkg, data: s.last }));
+    }
+    return true;
+  }
+  const seen = gmcpSeen();
+  const agreed = (await gmcp?.gmcpStatus?.().catch(() => false)) ?? false;
+  echo(
+    ctx,
+    agreed
+      ? '[GMCP] This connection: on (the server agreed to GMCP)'
+      : '[GMCP] This connection: off (only beta speaks GMCP, and only once connected)'
+  );
+  echo(ctx, `[GMCP] Showing on screen: ${isGmcpShown() ? 'on' : 'off'} (/gmcp on|off)`);
+  if (seen.length === 0) {
+    echo(ctx, '[GMCP] Nothing received yet. Only the beta server sends GMCP.');
+    return true;
+  }
+  echo(ctx, `[GMCP] Received this run (/gmcp <name> shows the newest):`);
+  for (const [pkg, s] of seen) {
+    echo(ctx, `  ${pkg}  x${s.count}`);
+  }
+  return true;
+};
+
 /** Ordered list of built-in command handlers. Returns true if command was handled. */
 const BUILTIN_HANDLERS: Handler[] = [
   handleDoor,
@@ -1171,6 +1249,7 @@ const BUILTIN_HANDLERS: Handler[] = [
   handleCounter,
   handlePowercast,
   handleLevels,
+  handleGmcp,
 ];
 
 /**
@@ -1183,10 +1262,11 @@ const SESSION_FREE_HANDLERS: Handler[] = [
   handleVar,
   handleApt,
   handleLevels,
+  handleGmcp,
 ];
 
 /** Names of the built-ins the beta tab can run, for its "Live only" note */
-export const SESSION_FREE_COMMANDS = ['/door', '/convert', '/var', '/apt', '/levels'];
+export const SESSION_FREE_COMMANDS = ['/door', '/convert', '/var', '/apt', '/levels', '/gmcp'];
 
 /**
  * Try a built-in that is safe on any connection (see SESSION_FREE_HANDLERS).

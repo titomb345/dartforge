@@ -14,6 +14,9 @@ interface UseVerticalResizeOptions {
   handleGap: number;
   savedRatios?: number[];
   onRatiosChange?: (ratios: number[]) => void;
+  /** 'y' (default): panels stacked in a dock beside the game screen, dragged
+   *  up and down. 'x': panels side by side in a dock above or below it. */
+  axis?: 'x' | 'y';
 }
 
 export function useVerticalResize({
@@ -22,6 +25,7 @@ export function useVerticalResize({
   handleGap,
   savedRatios,
   onRatiosChange,
+  axis = 'y',
 }: UseVerticalResizeOptions) {
   const [ratios, setRatiosState] = useState<number[]>(() => {
     if (savedRatios && savedRatios.length === panelCount) return savedRatios;
@@ -29,7 +33,7 @@ export function useVerticalResize({
   });
   const [isDragging, setIsDragging] = useState(false);
   const [dragIndex, setDragIndex] = useState(-1);
-  const startYRef = useRef(0);
+  const startRef = useRef(0);
   const startRatiosRef = useRef<number[]>([]);
   const prevCountRef = useRef(panelCount);
 
@@ -53,12 +57,12 @@ export function useVerticalResize({
   const handleMouseDown = useCallback(
     (index: number, e: React.MouseEvent) => {
       e.preventDefault();
-      startYRef.current = e.clientY;
+      startRef.current = axis === 'x' ? e.clientX : e.clientY;
       startRatiosRef.current = [...ratios];
       setDragIndex(index);
       setIsDragging(true);
     },
-    [ratios]
+    [ratios, axis]
   );
 
   useEffect(() => {
@@ -67,11 +71,12 @@ export function useVerticalResize({
     const handleMouseMove = (e: MouseEvent) => {
       const container = containerRef.current;
       if (!container) return;
-      const containerHeight = container.clientHeight - handleGap;
-      if (containerHeight <= 0) return;
+      const containerSize =
+        (axis === 'x' ? container.clientWidth : container.clientHeight) - handleGap;
+      if (containerSize <= 0) return;
 
-      const deltaY = e.clientY - startYRef.current;
-      const deltaFraction = deltaY / containerHeight;
+      const delta = (axis === 'x' ? e.clientX : e.clientY) - startRef.current;
+      const deltaFraction = delta / containerSize;
 
       const next = [...startRatiosRef.current];
       const above = next[dragIndex];
@@ -106,7 +111,7 @@ export function useVerticalResize({
     };
 
     document.body.style.userSelect = 'none';
-    document.body.style.cursor = 'row-resize';
+    document.body.style.cursor = axis === 'x' ? 'col-resize' : 'row-resize';
 
     document.addEventListener('mousemove', handleMouseMove);
     document.addEventListener('mouseup', handleMouseUp);
@@ -117,7 +122,7 @@ export function useVerticalResize({
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isDragging, dragIndex, containerRef, handleGap, onRatiosChange]);
+  }, [isDragging, dragIndex, containerRef, handleGap, onRatiosChange, axis]);
 
   return { ratios, handleMouseDown, isDragging, dragIndex };
 }

@@ -2,12 +2,18 @@ import { type ReactNode, useState, useRef, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import type { PinnablePanel } from '../types';
 import { usePinnedControls } from '../contexts/PinnedControlsContext';
+import { usePanelContext } from '../contexts/PanelLayoutContext';
+import { cn } from '../lib/cn';
 import {
   PinOffIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
+  ArrowUpIcon,
+  ArrowDownIcon,
   ChevronUpIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   SwapHorizontalIcon,
   TrendingUpIcon,
   ChatIcon,
@@ -56,10 +62,13 @@ export function HeaderBtn({
 
 function SwapPicker({
   side,
+  portrait,
   otherSidePanels,
   onSwapWith,
 }: {
   side: 'left' | 'right';
+  /** Docks above and below the game screen rather than beside it */
+  portrait: boolean;
   otherSidePanels: PinnablePanel[];
   onSwapWith: (target: PinnablePanel) => void;
 }) {
@@ -94,7 +103,13 @@ function SwapPicker({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [open, updatePos]);
 
-  const dirLabel = side === 'left' ? 'right' : 'left';
+  const dirLabel = portrait
+    ? side === 'left'
+      ? 'bottom'
+      : 'top'
+    : side === 'left'
+      ? 'right'
+      : 'left';
 
   return (
     <div ref={btnRef}>
@@ -105,7 +120,9 @@ function SwapPicker({
         }}
         title={`Swap with ${dirLabel} panel`}
       >
-        <SwapHorizontalIcon size={9} />
+        <span className={cn('flex', portrait && 'rotate-90')}>
+          <SwapHorizontalIcon size={9} />
+        </span>
       </HeaderBtn>
       {open &&
         createPortal(
@@ -151,6 +168,7 @@ function SwapPicker({
  */
 export function PinnedControls() {
   const ctx = usePinnedControls();
+  const { portrait } = usePanelContext();
   if (!ctx) return null;
 
   const {
@@ -165,28 +183,41 @@ export function PinnedControls() {
     onSwapWith,
   } = ctx;
 
+  // In portrait the left dock sits above the game screen and the right one
+  // below, and panels within a dock run left to right
   const swapButton = onSwapSide ? (
-    <HeaderBtn
-      onClick={onSwapSide}
-      title={side === 'right' ? 'Move to left side' : 'Move to right side'}
-    >
-      {side === 'right' ? <ArrowLeftIcon size={9} /> : <ArrowRightIcon size={9} />}
-    </HeaderBtn>
+    portrait ? (
+      <HeaderBtn onClick={onSwapSide} title={side === 'right' ? 'Move to top' : 'Move to bottom'}>
+        {side === 'right' ? <ArrowUpIcon size={9} /> : <ArrowDownIcon size={9} />}
+      </HeaderBtn>
+    ) : (
+      <HeaderBtn
+        onClick={onSwapSide}
+        title={side === 'right' ? 'Move to left side' : 'Move to right side'}
+      >
+        {side === 'right' ? <ArrowLeftIcon size={9} /> : <ArrowRightIcon size={9} />}
+      </HeaderBtn>
+    )
   ) : otherSidePanels && otherSidePanels.length > 0 && onSwapWith ? (
-    <SwapPicker side={side} otherSidePanels={otherSidePanels} onSwapWith={onSwapWith} />
+    <SwapPicker
+      side={side}
+      portrait={portrait}
+      otherSidePanels={otherSidePanels}
+      onSwapWith={onSwapWith}
+    />
   ) : null;
 
   return (
     <>
       {side === 'right' && swapButton}
       {canMoveUp && onMoveUp && (
-        <HeaderBtn onClick={onMoveUp} title="Move up">
-          <ChevronUpIcon size={9} />
+        <HeaderBtn onClick={onMoveUp} title={portrait ? 'Move left' : 'Move up'}>
+          {portrait ? <ChevronLeftIcon size={9} /> : <ChevronUpIcon size={9} />}
         </HeaderBtn>
       )}
       {canMoveDown && onMoveDown && (
-        <HeaderBtn onClick={onMoveDown} title="Move down">
-          <ChevronDownIcon size={9} />
+        <HeaderBtn onClick={onMoveDown} title={portrait ? 'Move right' : 'Move down'}>
+          {portrait ? <ChevronRightIcon size={9} /> : <ChevronDownIcon size={9} />}
         </HeaderBtn>
       )}
       {onUnpin && (

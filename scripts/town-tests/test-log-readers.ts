@@ -25,7 +25,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { PAGER_PROMPT } from '../../src/lib/partialLine';
-import { SENT_PREFIX, TYPED_PREFIX } from '../../src/lib/sessionLog';
+import { GMCP_PREFIX, SENT_PREFIX, TYPED_PREFIX } from '../../src/lib/sessionLog';
 import { parseLogFile } from '../gt/lib/extract';
 import { isMarkedLog, loggedCommand, parserText } from '../lib/replayCorpus';
 
@@ -67,6 +67,7 @@ check(
   parserText('') === '' && parserText('  -----  ') === '  -----  ',
   'A: other lines as they are'
 );
+check(parserText(`${GMCP_PREFIX}Room.Info {"num":1}`) === null, 'A: a GMCP message is no line');
 
 // --- B: the oracle's extractor --------------------------------------------------------------
 {

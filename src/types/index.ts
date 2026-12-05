@@ -36,6 +36,10 @@ export type PinnablePanel =
   | 'babel'
   | 'loadout';
 export type DockSide = 'left' | 'right';
+/** Where the pinned panels go: beside the game screen, above and below it,
+ *  or whichever fits the window's shape ('auto': above and below when the
+ *  window is taller than wide) */
+export type DockLayout = 'auto' | 'sides' | 'stacked';
 
 export interface PanelLayout {
   left: PinnablePanel[];
@@ -66,6 +70,16 @@ export interface MudOutputPayload {
 export interface ConnectionStatusPayload {
   connected: boolean;
   message: string;
+}
+
+/**
+ * One GMCP message from the game (beta only): structured data sent beside
+ * the text. "Char.Vitals {...}" arrives as package "Char.Vitals" and data
+ * "{...}", the JSON as sent (empty when the message has none).
+ */
+export interface GmcpPayload {
+  package: string;
+  data: string;
 }
 
 /**

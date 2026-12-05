@@ -9,6 +9,9 @@ interface PanelContextValue {
   closePanel: () => void;
   pinPanel: (panel: PinnablePanel, side: DockSide) => void;
   isPinned: (panel: PinnablePanel) => boolean;
+  /** The window is taller than wide: the left dock sits above the game
+   *  screen and the right dock below it */
+  portrait: boolean;
 }
 
 const PanelContext = createContext<PanelContextValue | null>(null);
@@ -19,6 +22,7 @@ export function PanelProvider({
   togglePanel,
   closePanel,
   pinPanel,
+  portrait = false,
   children,
 }: {
   layout: PanelLayout;
@@ -26,6 +30,7 @@ export function PanelProvider({
   togglePanel: (panel: Panel) => void;
   closePanel: () => void;
   pinPanel: (panel: PinnablePanel, side: DockSide) => void;
+  portrait?: boolean;
   children: React.ReactNode;
 }) {
   const isPinned = useCallback(
@@ -34,8 +39,8 @@ export function PanelProvider({
   );
 
   const value = useMemo(
-    () => ({ layout, activePanel, togglePanel, closePanel, pinPanel, isPinned }),
-    [layout, activePanel, togglePanel, closePanel, pinPanel, isPinned]
+    () => ({ layout, activePanel, togglePanel, closePanel, pinPanel, isPinned, portrait }),
+    [layout, activePanel, togglePanel, closePanel, pinPanel, isPinned, portrait]
   );
 
   return <PanelContext.Provider value={value}>{children}</PanelContext.Provider>;

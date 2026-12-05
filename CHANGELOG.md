@@ -10,6 +10,14 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Added
+
+- GMCP on the beta server. Beta can send hidden game data next to the text (called GMCP), but only if the client asks for it, so DartForge now asks on every beta connection. Nothing uses the data yet. Every message goes in the beta session log, and the new `/gmcp` command shows them: `/gmcp on` prints each one on screen as it arrives, `/gmcp` lists what has come in and says whether GMCP is switched on for the connection, `/gmcp <name>` shows the newest of one kind, and `/gmcp send <message>` sends beta a GMCP message by hand to see what it answers. DartForge greets the GMCP server again after you log in, in case the game forgets what the login screen was told. When the main window logs in on beta, the status bar now fills in from the vitals beta sends by itself at login, so DartForge no longer sends `hp` and `score` there (it still does if beta's vitals haven't arrived within 5 seconds). Live doesn't offer GMCP, so nothing changes there
+- A thin amber outline around the game screen whenever the one you're looking at is beta: the Beta tab, or the main window set to the beta server. It disappears when you switch back to Live. Turn it off or pick its color under Settings > Characters
+- Portrait screens. When the window is taller than it is wide, like on a monitor turned on its side, pinned panels move above and below the game screen instead of beside it, so the game text gets the whole width and the empty space under it gets used. The left side's panels go on top and the right side's below, sitting side by side. The pin menu says Pin Top and Pin Bottom, the arrows on pinned panels point the right way, and you drag to set each row's height (kept separately from your side widths). Panels opened from the toolbar drop down from the top right, about half the window tall, instead of sliding in over the ends of the game's lines, so the newest text and the command line stay in view. The toolbar keeps its button names and wraps onto a second row instead of shrinking to small icons. If the window is too short for both rows of panels, they shrink together before folding into icons. Appearance > Pinned Panels picks the layout: Auto (by the window's shape), Sides, or Top/Bottom. Landscape windows on Auto work exactly as before
+
 ## [1.21.1] - 2026-12-04
 
 ### Fixed

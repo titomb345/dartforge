@@ -11,6 +11,9 @@ import type { MudServer } from '../types';
 
 export const BETA_HOST = 'beta.dartmud.com';
 
+/** The outline around the game screen while it shows beta: the BETA tag's amber */
+export const DEFAULT_BETA_OUTLINE_COLOR = '#f59e0b';
+
 /**
  * The name a character's kept-apart records are filed under: the character
  * on live, `<name>.beta` on beta (skills-<name>.beta.json, counters:<name>.beta).

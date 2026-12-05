@@ -1,5 +1,6 @@
 use log::{error, info, warn};
 use std::net::{SocketAddr, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -15,7 +16,7 @@ use tokio_rustls::TlsConnector;
 
 use crate::ansi;
 use crate::companion::CompanionMessage;
-use crate::events::{ConnectionStatusPayload, MudOutputPayload};
+use crate::events::{ConnectionStatusPayload, GmcpPayload, MudOutputPayload};
 
 /// Shared type for tracking the last connection status.
 pub type LastStatus = Arc<TokioMutex<Option<(bool, String)>>>;
@@ -32,6 +33,8 @@ async fn set_status(last_status: &LastStatus, connected: bool, message: &str) {
 pub struct SessionEvents {
     pub output: &'static str,
     pub status: &'static str,
+    /// GMCP messages, on a server that speaks it (beta)
+    pub gmcp: &'static str,
     pub companion: Option<tokio::sync::broadcast::Sender<CompanionMessage>>,
     /// Read back by get_connection_status after a webview reload
     pub last_status: LastStatus,
@@ -115,7 +118,40 @@ impl Server {
             Server::Beta => Some(BETA_CERT_NAMES),
         }
     }
+
+    /// Whether to ask for GMCP. Beta agrees when asked (it never offers it
+    /// unasked); live refuses it (checked Dec 2026).
+    fn speaks_gmcp(self) -> bool {
+        self == Server::Beta
+    }
 }
+
+/// What the frontend sends down a connection
+pub enum Outgoing {
+    /// A command line (CR LF is added)
+    Line(String),
+    /// A GMCP message ("Package.Name <json>"); dropped unless GMCP is on
+    Gmcp(String),
+    /// Say Core.Hello and Core.Supports.Set again (after login: the game may
+    /// keep what the login screen was told apart from the character)
+    GmcpHello,
+}
+
+/// What DartForge tells a GMCP server about itself once GMCP is on
+fn gmcp_hello() -> String {
+    format!(
+        "Core.Hello {{\"client\":\"DartForge\",\"version\":\"{}\"}}",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// The GMCP packages DartForge asks for. What DartMUD sends is unknown, so
+/// this asks for the common ones broadly; a server ignores names it doesn't
+/// have, and anything it sends unasked still arrives.
+const GMCP_SUPPORTS: &str = "Core.Supports.Set [\"Core 1\", \"Char 1\", \"Char.Vitals 1\", \
+\"Char.Status 1\", \"Char.Skills 1\", \"Char.Items 1\", \"Char.Afflictions 1\", \
+\"Char.Defences 1\", \"Room 1\", \"Room.Info 1\", \"Comm 1\", \"Comm.Channel 1\", \
+\"Group 1\", \"Game 1\", \"Client.Media 1\"]";
 
 type MudReader = Box<dyn AsyncRead + Unpin + Send>;
 type MudWriter = Box<dyn AsyncWrite + Unpin + Send>;
@@ -238,12 +274,24 @@ async fn connect_tls(
     Err(last_err)
 }
 
+/// The greeting sent when GMCP comes on, and again on request
+fn gmcp_greeting() -> [Vec<u8>; 2] {
+    [
+        ansi::gmcp_frame(&gmcp_hello()),
+        ansi::gmcp_frame(GMCP_SUPPORTS),
+    ]
+}
+
+/// `gmcp_on`: set here when the server agrees to GMCP, read by the
+/// gmcp_status command (and cleared when the session stops)
 pub async fn connect(
     app: AppHandle,
-    mut cmd_rx: mpsc::Receiver<String>,
+    mut cmd_rx: mpsc::Receiver<Outgoing>,
     events: SessionEvents,
     server: Server,
+    gmcp_on: Arc<AtomicBool>,
 ) {
+    gmcp_on.store(false, Ordering::SeqCst);
     let host = server.host();
     let addr = format!("{host}:{MUD_PORT}");
     info!("Connecting to {host}...");
@@ -375,17 +423,40 @@ pub async fn connect(
         }
     });
 
-    // Forward user commands to the write channel
+    // Forward user commands (and GMCP sends) to the write channel
+    let gmcp_on_for_cmds = gmcp_on.clone();
     let cmd_handle = tokio::spawn(async move {
-        while let Some(cmd) = cmd_rx.recv().await {
-            let mut data = Vec::with_capacity(cmd.len() + 2);
-            data.extend_from_slice(cmd.as_bytes());
-            data.extend_from_slice(b"\r\n");
-            if write_tx_for_cmds.send(data).await.is_err() {
-                break;
+        while let Some(out) = cmd_rx.recv().await {
+            let frames = match out {
+                Outgoing::Line(cmd) => {
+                    let mut data = Vec::with_capacity(cmd.len() + 2);
+                    data.extend_from_slice(cmd.as_bytes());
+                    data.extend_from_slice(b"\r\n");
+                    vec![data]
+                }
+                Outgoing::Gmcp(_) | Outgoing::GmcpHello
+                    if !gmcp_on_for_cmds.load(Ordering::SeqCst) =>
+                {
+                    warn!("GMCP is not on; not sending");
+                    continue;
+                }
+                Outgoing::Gmcp(message) => vec![ansi::gmcp_frame(&message)],
+                Outgoing::GmcpHello => gmcp_greeting().to_vec(),
+            };
+            for data in frames {
+                if write_tx_for_cmds.send(data).await.is_err() {
+                    return;
+                }
             }
         }
     });
+
+    // GMCP: ask first. The server's IAC WILL GMCP is its yes; then say who
+    // we are and what we'd like (once per connection).
+    let use_gmcp = server.speaks_gmcp();
+    if use_gmcp {
+        let _ = write_tx.send(ansi::gmcp_request()).await;
+    }
 
     // Read loop — remainder holds partial IAC sequences between reads
     let mut buf = vec![0u8; READ_BUF_SIZE];
@@ -421,7 +492,7 @@ pub async fn connect(
                     combined
                 };
 
-                let processed = ansi::process_output(&input);
+                let processed = ansi::process_output(&input, use_gmcp);
                 remainder = processed.remainder;
 
                 // Send telnet responses back to server
@@ -429,6 +500,16 @@ pub async fn connect(
                     if write_tx.send(response).await.is_err() {
                         break;
                     }
+                }
+
+                if processed.gmcp_will && !gmcp_on.swap(true, Ordering::SeqCst) {
+                    info!("GMCP on");
+                    for data in gmcp_greeting() {
+                        let _ = write_tx.send(data).await;
+                    }
+                }
+                for message in &processed.gmcp {
+                    let _ = app.emit(events.gmcp, GmcpPayload::parse(message));
                 }
 
                 // Emit display text to frontend (companion gets post-gag output from frontend)
@@ -451,6 +532,7 @@ pub async fn connect(
 
     cmd_handle.abort();
     write_handle.abort();
+    gmcp_on.store(false, Ordering::SeqCst);
 
     report_status(&app, &events, false, "Disconnected".to_string()).await;
 }

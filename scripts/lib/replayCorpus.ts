@@ -9,7 +9,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { PAGER_PROMPT } from '../../src/lib/partialLine';
-import { SENT_PREFIX } from '../../src/lib/sessionLog';
+import { GMCP_PREFIX, SENT_PREFIX } from '../../src/lib/sessionLog';
 import { rejoinFragments, type RejoinJoin } from './rejoin';
 import { parseStamp } from './replayInput';
 
@@ -93,9 +93,11 @@ export function loggedCommand(text: string): { command: string; sent: boolean } 
  * nothing: the pager's prompt (PAGER_PROMPT) ends a read with no newline
  * and goes to the screen only (src/lib/partialLine.ts), but the loggers
  * wrote it as a line of its own and a MUSHclient log glues the next page's
- * first line onto it.
+ * first line onto it. A GMCP message (beta logs) came beside the text and
+ * reached no parser.
  */
 export function parserText(text: string): string | null {
+  if (text.startsWith(GMCP_PREFIX)) return null;
   if (!text.startsWith(PAGER_PROMPT)) return text;
   return text.length > PAGER_PROMPT.length ? text.slice(PAGER_PROMPT.length) : null;
 }

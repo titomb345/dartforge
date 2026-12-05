@@ -34,12 +34,12 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Beta Server',
         description:
-          'To try the beta test copy of DartMUD (beta.dartmud.com), pick Beta under Settings > Characters > Server, then connect. An amber BETA tag sits next to the power button while it is picked. Beta connections are encrypted, so your password is not sent in the clear; hover the power button to see the connection. Skill counts, counters and session logs are kept apart from live (beta logs are named session_beta_...); aliases, triggers, settings and the map are shared. The first beta login starts your skill counts from your live ones. The change takes effect on the next connection.',
+          'To try the beta test copy of DartMUD (beta.dartmud.com), pick Beta under Settings > Characters > Server, then connect. An amber BETA tag sits next to the power button while it is picked. A thin amber outline goes around the game screen whenever the one you are looking at is beta; turn it off or change its color under Settings > Characters. Beta connections are encrypted, so your password is not sent in the clear; hover the power button to see the connection. Skill counts, counters and session logs are kept apart from live (beta logs are named session_beta_...); aliases, triggers, settings and the map are shared. The first beta login starts your skill counts from your live ones. The change takes effect on the next connection.',
       },
       {
         title: 'Beta Tab',
         description:
-          'Play live and beta at the same time. Turn on Settings > Characters > Beta tab and a Live / Beta switch appears above the game screen. The Beta tab has its own game screen, command line and connection to the beta server; press Enter there to connect, or use the power button at the end of the tabs. It runs your aliases, triggers and macros, plus /door, /convert, /var, /apt and /levels. Panels, the status bar, quick buttons, timers and automation commands like /autocast stay with Live. A dot on a tab means it is connected, and a pulsing dot means new text arrived while you were on the other tab.',
+          'Play live and beta at the same time. Turn on Settings > Characters > Beta tab and a Live / Beta switch appears above the game screen. The Beta tab has its own game screen, command line and connection to the beta server; press Enter there to connect, or use the power button at the end of the tabs. It runs your aliases, triggers and macros, plus /door, /convert, /var, /apt, /levels and /gmcp. Panels, the status bar, quick buttons, timers and automation commands like /autocast stay with Live. A dot on a tab means it is connected, and a pulsing dot means new text arrived while you were on the other tab.',
         kbd: ['Ctrl', 'Tab'],
         helpId: 'screen-tabs',
       },
@@ -75,7 +75,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Opening Panels',
         description:
-          'Click any panel button in the toolbar to open it as a slide-out overlay on the right side. Click again or click outside to close. Every toolbar button carries its name under the icon and is grouped by kind: Panels (game information you can pin), Tools (aliases, triggers, timers, and the rest), and App. If the window is too narrow for the names, the bar falls back to icons only.',
+          'Click any panel button in the toolbar to open it as a slide-out overlay on the right side (in a portrait window it drops down from the top instead). Click again or click outside to close. Every toolbar button carries its name under the icon and is grouped by kind: Panels (game information you can pin), Tools (aliases, triggers, timers, and the rest), and App. If the window is too narrow for the names, the bar falls back to icons only, except in portrait, where it keeps the names and wraps onto more rows.',
         helpId: 'toolbar-chat',
       },
       {
@@ -87,6 +87,11 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: 'Reorder & Swap',
         description:
           'Pinned panels show up/down arrows to reorder within a side, and a swap arrow to move to the opposite side.',
+      },
+      {
+        title: 'Portrait Screens',
+        description:
+          'When the window is taller than it is wide (a monitor turned on its side), pinned panels move above and below the game screen instead of beside it, so the game text gets the full width. To choose for yourself, set Appearance > Pinned Panels to Sides or Top/Bottom instead of Auto. If the window is too short for both rows at their heights, they shrink together before folding into icons. The left side goes on top and the right side below, with the panels in each sitting side by side. The pin menu then says "Pin Top" and "Pin Bottom", and the arrows move panels left, right, up or down to match. Drag the handle between the game screen and the panels to set their height; heights are kept separately from the side widths. Panels opened from the toolbar drop down from the top right instead of sliding in from the side, about half the window tall, so the newest game text and the command line stay in view. The toolbar keeps its button names and wraps onto more rows. Turn the window back to landscape and everything returns to the sides.',
       },
       {
         title: 'Resize Pinned Regions',
@@ -578,6 +583,11 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: '/levels',
         description:
           'Display a reference table of all DartMUD skill levels with their improve count ranges. Shows a two-column table from "unskilled" through "mythic".',
+      },
+      {
+        title: '/gmcp',
+        description:
+          'See the hidden game data the beta server sends next to the text (called GMCP). DartForge asks beta for it on every connection and writes every message to the session log. "/gmcp on" shows each message on screen as it arrives, "/gmcp off" stops that. "/gmcp" on its own lists everything received so far, and "/gmcp <name>" shows the newest message of one kind, for example "/gmcp room". It also says whether the connection has GMCP switched on. "/gmcp send <message>" sends the game a GMCP message of your own, for example "/gmcp send Core.Ping", to see what it answers. Live does not send this data. Works on the Beta tab too.',
       },
     ],
   },

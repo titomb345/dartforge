@@ -140,26 +140,38 @@ input[type='number'] {
   color: var(--color-text-dim);
   pointer-events: none;
 }
-/* Too narrow for words: fall back to the compact icon-only bar */
+/* Too narrow for words: fall back to the compact icon-only bar. Not in
+   portrait, where the bar keeps its words and wraps onto more rows. */
 @container toolbar (max-width: 1500px) {
-  .toolbar-label,
-  .toolbar-hint {
+  .toolbar:not(.toolbar-stacked) .toolbar-label,
+  .toolbar:not(.toolbar-stacked) .toolbar-hint {
     display: none;
   }
-  .icon-btn-labeled {
+  .toolbar:not(.toolbar-stacked) .icon-btn-labeled {
     height: 30px;
     min-width: 30px;
     width: 30px;
     padding: 0;
     gap: 0;
   }
-  .toolbar-icon {
+  .toolbar:not(.toolbar-stacked) .toolbar-icon {
     width: auto;
     height: auto;
   }
-  .toolbar-rule {
+  .toolbar:not(.toolbar-stacked) .toolbar-rule {
     height: 18px;
   }
+}
+/* Portrait: groups wrap as whole runs where they can, and within themselves
+   when a window is too narrow even for one; the gap between groups stands in
+   for the dividers, which would dangle at the end of a wrapped row */
+.toolbar-stacked .toolbar-group {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 4px;
+}
+.toolbar-stacked .toolbar-rule {
+  display: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .toolbar-label {

@@ -34,13 +34,29 @@ import {
 import type { CustomSoundEntry } from '../hooks/useSoundLibrary';
 import { PanelHeader } from './PanelHeader';
 import { DEFAULT_NUMPAD_MAPPINGS } from '../hooks/useAppSettings';
-import { MudInput, MudTextarea, MudNumberInput, ToggleSwitch } from './shared';
+import {
+  MudInput,
+  MudTextarea,
+  MudNumberInput,
+  ToggleSwitch,
+  ColorPicker,
+  COLOR_PRESETS,
+  type ColorPreset,
+} from './shared';
 import { cn } from '../lib/cn';
 import { useDataStore } from '../contexts/DataStoreContext';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { formatCountdown } from '../lib/panelUtils';
 import { getPlatform } from '../lib/platform';
 import { loadStorageMode } from '../lib/dropbox';
+import { DEFAULT_BETA_OUTLINE_COLOR } from '../lib/mudServer';
+
+/** The beta outline's color dots: the BETA tag's amber first, then the usual
+ *  ones (slate is too dark to see against the game screen) */
+const BETA_OUTLINE_PRESETS: ColorPreset[] = [
+  { hex: DEFAULT_BETA_OUTLINE_COLOR, label: 'Amber' },
+  ...COLOR_PRESETS.filter((c) => c.label !== 'Slate'),
+];
 
 /* ── Tauri imports (lazy) ─────────────────────────────────── */
 
@@ -454,6 +470,10 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
     updateMudServer,
     betaTabEnabled,
     updateBetaTabEnabled,
+    betaOutlineEnabled,
+    updateBetaOutlineEnabled,
+    betaOutlineColor,
+    updateBetaOutlineColor,
     activeServer,
   } = settings;
   const isTauri = getPlatform() === 'tauri';
@@ -551,7 +571,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
             accent="#56b6c2"
             open={openSection === 'characters'}
             onToggle={() => toggle('characters')}
-            keywords="login password account user name switch server beta live connect tab"
+            keywords="login password account user name switch server beta live connect tab outline border color"
           >
             {isTauri && (
               <>
@@ -594,6 +614,24 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
                   Ctrl+Tab. The beta tab runs your aliases, triggers and macros, plus /door,
                   /convert, /var, /apt and /levels. Panels, the status bar, timers and automation
                   commands like /autocast stay with Live.
+                </div>
+                <ToggleRow
+                  label="Beta outline"
+                  checked={betaOutlineEnabled}
+                  onChange={updateBetaOutlineEnabled}
+                  accent={betaOutlineColor}
+                />
+                <FieldRow label="Outline color" dimmed={!betaOutlineEnabled}>
+                  <ColorPicker
+                    value={betaOutlineColor}
+                    onChange={updateBetaOutlineColor}
+                    presets={BETA_OUTLINE_PRESETS}
+                  />
+                </FieldRow>
+                <div className="text-[9px] text-text-dim font-mono leading-relaxed">
+                  A thin outline around the game screen whenever the one you are looking at is beta:
+                  the Beta tab, or the main window set to the beta server. The rainbow dot picks any
+                  color.
                 </div>
               </>
             )}
