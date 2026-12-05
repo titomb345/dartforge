@@ -10,6 +10,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-patch]
+
+### Fixed
+
+- The Who panel showed players in the "Dim" state with a grey dot. It is now red, the color the game uses for Dim. Same on the phone companion page
+
 ## [1.24.1] - 2026-12-05
 
 ### Fixed
