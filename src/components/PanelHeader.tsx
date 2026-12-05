@@ -4,7 +4,7 @@ import { usePanelContext } from '../contexts/PanelLayoutContext';
 import { cn } from '../lib/cn';
 import { PinnedControls } from './PinnedControls';
 import { PopoverMenu } from './PopoverMenu';
-import { PinIcon, ArrowLeftIcon, ArrowRightIcon, XIcon } from './icons';
+import { PinIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, ArrowDownIcon, XIcon } from './icons';
 
 const MAX_PINNED = 3;
 
@@ -58,7 +58,7 @@ function HeaderControl({
 }
 
 function PinControl({ panel }: { panel: PinnablePanel }) {
-  const { layout, pinPanel } = usePanelContext();
+  const { layout, pinPanel, portrait } = usePanelContext();
   const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null);
   const leftFull = layout.left.length >= MAX_PINNED;
   const rightFull = layout.right.length >= MAX_PINNED;
@@ -106,7 +106,10 @@ function PinControl({ panel }: { panel: PinnablePanel }) {
             disabled={leftFull}
             className={`${itemClass} ${itemState(leftFull)}`}
           >
-            <ArrowLeftIcon size={9} /> Pin Left{leftFull ? ' (full)' : ''}
+            {/* In portrait the left dock sits above the game screen */}
+            {portrait ? <ArrowUpIcon size={9} /> : <ArrowLeftIcon size={9} />}{' '}
+            {portrait ? 'Pin Top' : 'Pin Left'}
+            {leftFull ? ' (full)' : ''}
           </button>
           <button
             type="button"
@@ -114,7 +117,9 @@ function PinControl({ panel }: { panel: PinnablePanel }) {
             disabled={rightFull}
             className={`${itemClass} ${itemState(rightFull)}`}
           >
-            <ArrowRightIcon size={9} /> Pin Right{rightFull ? ' (full)' : ''}
+            {portrait ? <ArrowDownIcon size={9} /> : <ArrowRightIcon size={9} />}{' '}
+            {portrait ? 'Pin Bottom' : 'Pin Right'}
+            {rightFull ? ' (full)' : ''}
           </button>
         </PopoverMenu>
       )}

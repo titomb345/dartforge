@@ -3,11 +3,13 @@ import type { DockSide, PinnablePanel } from '../types';
 import { PANEL_META } from './PinnedRegion';
 import { PinnedControlsProvider } from '../contexts/PinnedControlsContext';
 import { cn } from '../lib/cn';
+import { usePanelContext } from '../contexts/PanelLayoutContext';
 
 interface CollapsedPanelStripProps {
   side: DockSide;
   panels: PinnablePanel[];
-  panelWidth: number;
+  /** The full dock's width beside the game screen, or height above or below it */
+  panelSize: number;
   otherSidePanels: PinnablePanel[];
   onUnpin: (panel: PinnablePanel) => void;
   onSwapSide: (panel: PinnablePanel) => void;
@@ -20,7 +22,7 @@ interface CollapsedPanelStripProps {
 export function CollapsedPanelStrip({
   side,
   panels,
-  panelWidth,
+  panelSize,
   otherSidePanels,
   onUnpin,
   onSwapSide,
@@ -28,6 +30,7 @@ export function CollapsedPanelStrip({
   onMovePanel,
   onExpand,
 }: CollapsedPanelStripProps) {
+  const { portrait } = usePanelContext();
   const [openPanel, setOpenPanel] = useState<PinnablePanel | null>(null);
   // Keep the last panel rendered during close animation so content doesn't vanish mid-slide
   const [renderedPanel, setRenderedPanel] = useState<PinnablePanel | null>(null);
@@ -79,15 +82,29 @@ export function CollapsedPanelStrip({
       {/* Icon strip */}
       <div
         ref={stripRef}
-        className="w-[36px] flex flex-col gap-1 items-center py-1.5 bg-bg-primary rounded-lg self-stretch h-full"
+        className={cn(
+          'flex gap-1 items-center bg-bg-primary rounded-lg',
+          // A row of icons above or below the game screen in portrait
+          portrait ? 'h-[36px] flex-row px-1.5' : 'w-[36px] flex-col py-1.5 self-stretch h-full'
+        )}
       >
         {onExpand && (
           <button
             onClick={onExpand}
             title="Expand panel"
-            className="w-[28px] h-[28px] flex items-center justify-center rounded-[5px] cursor-pointer hover:bg-white/5 text-text-secondary hover:text-text-primary transition-colors duration-150 mb-0.5"
+            className={cn(
+              'w-[28px] h-[28px] flex items-center justify-center rounded-[5px] cursor-pointer hover:bg-white/5 text-text-secondary hover:text-text-primary transition-colors duration-150',
+              portrait ? 'mr-0.5' : 'mb-0.5'
+            )}
           >
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+            {/* Points toward the game screen; turned a quarter above or below it */}
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 12 12"
+              fill="none"
+              className={cn(portrait && 'rotate-90')}
+            >
               <path
                 d={side === 'left' ? 'M4 1L9 6L4 11' : 'M8 1L3 6L8 11'}
                 stroke="currentColor"
@@ -130,11 +147,13 @@ export function CollapsedPanelStrip({
       {/* Clip container — hides the overlay behind the icon strip edge */}
       <div
         className={cn(
-          'absolute top-0 bottom-0 z-[90] overflow-hidden',
-          side === 'left' ? 'left-[40px]' : 'right-[40px]',
+          'absolute z-[90] overflow-hidden',
+          portrait
+            ? cn('left-0 right-0', side === 'left' ? 'top-[40px]' : 'bottom-[40px]')
+            : cn('top-0 bottom-0', side === 'left' ? 'left-[40px]' : 'right-[40px]'),
           !openPanel && 'pointer-events-none'
         )}
-        style={{ width: panelWidth }}
+        style={portrait ? { height: panelSize } : { width: panelSize }}
       >
         {/* Overlay panel — slides in/out from the icon strip edge */}
         <div
@@ -142,10 +161,19 @@ export function CollapsedPanelStrip({
           className={cn(
             'h-full transition-transform duration-300 ease-in-out',
             openPanel
-              ? 'translate-x-0'
-              : side === 'left'
-                ? '-translate-x-full pointer-events-none'
-                : 'translate-x-full pointer-events-none'
+              ? portrait
+                ? 'translate-y-0'
+                : 'translate-x-0'
+              : cn(
+                  'pointer-events-none',
+                  portrait
+                    ? side === 'left'
+                      ? '-translate-y-full'
+                      : 'translate-y-full'
+                    : side === 'left'
+                      ? '-translate-x-full'
+                      : 'translate-x-full'
+                )
           )}
         >
           {renderedPanel &&

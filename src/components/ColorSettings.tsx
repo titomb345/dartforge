@@ -11,6 +11,17 @@ import { cn } from '../lib/cn';
 import { PaletteIcon } from './icons';
 import { PanelHeader } from './PanelHeader';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
+import type { DockLayout } from '../types';
+
+const DOCK_LAYOUT_OPTIONS: { value: DockLayout; label: string; title: string }[] = [
+  {
+    value: 'auto',
+    label: 'Auto',
+    title: 'Beside the game screen, or above and below it when the window is taller than wide',
+  },
+  { value: 'sides', label: 'Sides', title: 'Always beside the game screen' },
+  { value: 'stacked', label: 'Top/Bottom', title: 'Always above and below the game screen' },
+];
 
 interface ColorSettingsProps {
   theme: TerminalTheme;
@@ -179,7 +190,8 @@ export function ColorSettings({
   const bright = THEME_COLOR_META.filter((m) => m.group === 'bright');
   const [expandedKey, setExpandedKey] = useState<ThemeColorKey | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const { panelFontSize, updatePanelFontSize } = useAppSettingsContext();
+  const { panelFontSize, updatePanelFontSize, dockLayout, updateDockLayout } =
+    useAppSettingsContext();
 
   const toggleExpanded = (key: ThemeColorKey) => {
     setExpandedKey((prev) => (prev === key ? null : key));
@@ -293,6 +305,34 @@ export function ColorSettings({
               >
                 +
               </button>
+            </div>
+          </div>
+
+          {/* Where pinned panels go */}
+          <div className="px-2 py-1 flex items-center gap-2">
+            <span
+              className="text-xs text-text-label flex-1"
+              title="Where pinned panels go. Auto puts them beside the game screen, or above and below it when the window is taller than it is wide (a monitor turned on its side)."
+            >
+              Pinned Panels
+            </span>
+            <div className="flex items-center gap-0.5">
+              {DOCK_LAYOUT_OPTIONS.map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  onClick={() => updateDockLayout(o.value)}
+                  title={o.title}
+                  className={cn(
+                    'text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors',
+                    dockLayout === o.value
+                      ? 'text-cyan border-cyan/40 bg-cyan/10'
+                      : 'text-text-dim border-border-dim hover:border-cyan/30'
+                  )}
+                >
+                  {o.label}
+                </button>
+              ))}
             </div>
           </div>
 

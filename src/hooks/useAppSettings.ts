@@ -3,8 +3,9 @@ import { useDataStore } from '../contexts/DataStoreContext';
 import { getPlatform } from '../lib/platform';
 import type { ChatFilters } from '../types/chat';
 import { DEFAULT_GAG_GROUPS, type GagGroupSettings } from '../lib/gagPatterns';
-import type { AnnounceMode, MudServer } from '../types';
+import type { AnnounceMode, DockLayout, MudServer } from '../types';
 import type { CustomSoundEntry } from './useSoundLibrary';
+import { DEFAULT_BETA_OUTLINE_COLOR } from '../lib/mudServer';
 
 let invoke: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
 if (getPlatform() === 'tauri') {
@@ -144,6 +145,11 @@ export function useAppSettings() {
   const [mudServer, setMudServer] = useState<MudServer>('live');
   // A second game screen with its own connection to the beta server
   const [betaTabEnabled, setBetaTabEnabled] = useState(false);
+  // Outline around the game screen while it shows beta
+  const [betaOutlineEnabled, setBetaOutlineEnabled] = useState(true);
+  const [betaOutlineColor, setBetaOutlineColor] = useState(DEFAULT_BETA_OUTLINE_COLOR);
+  // Pinned panels beside the game screen, above and below it, or by window shape
+  const [dockLayout, setDockLayout] = useState<DockLayout>('auto');
 
   // Loadout held-equipment refresh
   const [equipAutoRefreshEnabled, setEquipAutoRefreshEnabled] = useState(true);
@@ -271,6 +277,13 @@ export function useAppSettings() {
       await load('equipRefreshMinutes', setEquipRefreshMinutes, (v) => v >= 1);
       await load<MudServer>('mudServer', setMudServer, (v) => v === 'live' || v === 'beta');
       await load('betaTabEnabled', setBetaTabEnabled);
+      await load('betaOutlineEnabled', setBetaOutlineEnabled);
+      await load('betaOutlineColor', setBetaOutlineColor, (v) => /^#[0-9a-f]{6}$/i.test(v));
+      await load<DockLayout>(
+        'dockLayout',
+        setDockLayout,
+        (v) => v === 'auto' || v === 'sides' || v === 'stacked'
+      );
       await load('babelEnabled', setBabelEnabled);
       await load('selectOnSend', setSelectOnSend);
       await load('showSkillCounts', setShowSkillCounts);
@@ -430,6 +443,9 @@ export function useAppSettings() {
       // Server picked for the next connection
       updateMudServer: make(setMudServer, 'mudServer'),
       updateBetaTabEnabled: make(setBetaTabEnabled, 'betaTabEnabled'),
+      updateBetaOutlineEnabled: make(setBetaOutlineEnabled, 'betaOutlineEnabled'),
+      updateBetaOutlineColor: make(setBetaOutlineColor, 'betaOutlineColor'),
+      updateDockLayout: make<DockLayout>(setDockLayout, 'dockLayout'),
       // Gag groups
       updateGagGroups: make(setGagGroups, 'gagGroups'),
       updateGaggedNpcs: make(setGaggedNpcs, 'gaggedNpcs'),
@@ -618,6 +634,9 @@ export function useAppSettings() {
       equipRefreshMinutes,
       mudServer,
       betaTabEnabled,
+      betaOutlineEnabled,
+      betaOutlineColor,
+      dockLayout,
       whoFontSize,
       updateWhoFontSize,
       chatFontSize,
@@ -704,6 +723,9 @@ export function useAppSettings() {
       equipRefreshMinutes,
       mudServer,
       betaTabEnabled,
+      betaOutlineEnabled,
+      betaOutlineColor,
+      dockLayout,
       whoFontSize,
       updateWhoFontSize,
       chatFontSize,

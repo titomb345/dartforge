@@ -17,6 +17,7 @@ import {
   SESSION_FREE_COMMANDS,
   type BuiltinContext,
 } from '../lib/builtinCommands';
+import type { GmcpPayload } from '../types';
 import type { Alias } from '../types/alias';
 import type { Trigger } from '../types/trigger';
 import type { CommandInputState } from '../contexts/CommandInputContext';
@@ -97,6 +98,7 @@ export function useBetaSession(deps: BetaSessionDeps) {
   const logOutputRef = useRef<(data: string) => void>(noop);
   const logCommandRef = useRef<(cmd: string) => void>(noop);
   const logSentRef = useRef<(cmd: string) => void>(noop);
+  const logGmcpRef = useRef<(p: GmcpPayload) => void>(noop);
   const sendRef = useRef<(cmd: string) => Promise<void>>(async () => {});
   const passwordModeRef = useRef(false);
 
@@ -121,13 +123,15 @@ export function useBetaSession(deps: BetaSessionDeps) {
         sendCommandViaRef: async () => sendOut,
         sendReleased: sendOut,
         movementMode: () => 'normal',
+        // GMCP goes to beta's connection, not the live tab's
+        gmcpTransport: transport,
         expandAndExecute: async (action) => {
           const runner = runnerRef.current;
           await executeCommands(runner.expand(action), runner);
         },
       });
     },
-    [write, sendOut]
+    [write, sendOut, transport]
   );
 
   /** A /command from an alias, trigger or script: run it here, or say it
@@ -219,6 +223,9 @@ export function useBetaSession(deps: BetaSessionDeps) {
     }
   }, []);
 
+  /** GMCP messages go in the beta session log */
+  const onGmcp = useCallback((p: GmcpPayload) => logGmcpRef.current(p), []);
+
   const connection = useMudConnection(
     terminalRef,
     deps.debugModeRef,
@@ -228,13 +235,15 @@ export function useBetaSession(deps: BetaSessionDeps) {
     undefined,
     outputFilterRef,
     undefined,
-    deps.autoLoginRef
+    deps.autoLoginRef,
+    undefined,
+    onGmcp
   );
   const { connected, passwordMode, skipHistory, sendCommand, reconnect, disconnect } = connection;
   sendRef.current = sendCommand;
   passwordModeRef.current = passwordMode;
 
-  const { logOutput, logCommand, logSent } = useSessionLogger(
+  const { logOutput, logCommand, logSent, logGmcp } = useSessionLogger(
     deps.sessionLoggingEnabled,
     passwordMode,
     deps.timestampFormat,
@@ -244,6 +253,7 @@ export function useBetaSession(deps: BetaSessionDeps) {
   logOutputRef.current = logOutput;
   logCommandRef.current = logCommand;
   logSentRef.current = logSent;
+  logGmcpRef.current = logGmcp;
 
   /** A line typed in the beta tab's command line: aliases, then out to beta */
   const send = useCallback(

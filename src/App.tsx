@@ -1,5 +1,6 @@
 import { useRef, useState, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 import { useLatestRef } from './hooks/useLatestRef';
+import { parseGmcpVitals } from './lib/gmcpVitals';
 import type { Terminal as XTerm } from '@xterm/xterm';
 import { getPlatform, getAppVersion, setWindowTitle } from './lib/platform';
 import { Terminal } from './components/Terminal';
@@ -52,7 +53,7 @@ import { expandInput, matchAlias } from './lib/aliasEngine';
 import { executeCommands, type CommandRunner } from './lib/commandUtils';
 import { OutputFilter, DEFAULT_FILTER_FLAGS, type FilterFlags } from './lib/outputFilter';
 import { matchSkillLine } from './lib/skillPatterns';
-import type { Panel, PanelLayout, PinnablePanel, DockSide, MudServer } from './types';
+import type { Panel, PanelLayout, PinnablePanel, DockSide, MudServer, GmcpPayload } from './types';
 import { recordsName, readSessionServer, writeSessionServer } from './lib/mudServer';
 import { PinnedRegion } from './components/PinnedRegion';
 import { CollapsedPanelStrip } from './components/CollapsedPanelStrip';
@@ -126,7 +127,12 @@ import type { WhoSnapshot } from './lib/whoPatterns';
 import type { ChatMessage } from './types/chat';
 import { ResizeHandle } from './components/ResizeHandle';
 import { useResize } from './hooks/useResize';
-import { useViewportBudget, MIN_TERMINAL_WIDTH } from './hooks/useViewportBudget';
+import {
+  useViewportBudget,
+  MIN_TERMINAL_WIDTH,
+  MIN_PANEL_WIDTH,
+  MIN_PANEL_HEIGHT,
+} from './hooks/useViewportBudget';
 import {
   AllocLineParser,
   parseAllocCommand,
@@ -172,6 +178,15 @@ if (getPlatform() === 'tauri') {
     }),
   ]).then(() => {});
 }
+
+/** Login commands that only read vitals. On beta, the GMCP Char.Vitals
+ *  message beta sends at login gives every one of these readings. */
+const LOGIN_VITALS_COMMANDS = new Set(['hp', 'score']);
+/** How long to wait for beta's login vitals before asking with hp and score
+ *  after all (ms) */
+const GMCP_LOGIN_VITALS_WAIT_MS = 5000;
+/** A Char.Vitals this recent when the wait starts is the login one (ms) */
+const GMCP_LOGIN_VITALS_FRESH_MS = 3000;
 
 /** Commands to send automatically after login */
 const LOGIN_COMMANDS = [
@@ -242,6 +257,12 @@ function AppMain() {
   const [pinnedWidths, setPinnedWidths] = useState<{ left: number; right: number }>({
     left: 320,
     right: 320,
+  });
+  // Portrait windows: the docks' heights above (left) and below (right) the
+  // game screen
+  const [pinnedHeights, setPinnedHeights] = useState<{ left: number; right: number }>({
+    left: 300,
+    right: 300,
   });
   const [panelHeights, setPanelHeights] = useState<{ left: number[]; right: number[] }>({
     left: [],
@@ -346,6 +367,17 @@ function AppMain() {
         typeof savedWidths.right === 'number'
       ) {
         setPinnedWidths(savedWidths);
+      }
+      const savedDockHeights = await dataStore.get<{ left: number; right: number }>(
+        'settings.json',
+        'pinnedHeights'
+      );
+      if (
+        savedDockHeights != null &&
+        typeof savedDockHeights.left === 'number' &&
+        typeof savedDockHeights.right === 'number'
+      ) {
+        setPinnedHeights(savedDockHeights);
       }
       const savedHeights = await dataStore.get<{ left: number[]; right: number[] }>(
         'settings.json',
@@ -468,10 +500,11 @@ function AppMain() {
     if (!panelLayoutLoadedRef.current) return;
     dataStore.set('settings.json', 'panelLayout', panelLayout).catch(console.error);
     dataStore.set('settings.json', 'pinnedWidths', pinnedWidths).catch(console.error);
+    dataStore.set('settings.json', 'pinnedHeights', pinnedHeights).catch(console.error);
     dataStore.set('settings.json', 'panelHeights', panelHeights).catch(console.error);
     dataStore.set('settings.json', 'collapsedSides', collapsedSides).catch(console.error);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- persist on layout changes only: dataStore.set is stable, and re-running on a data-dir switch would copy this session's layout over the new location's
-  }, [panelLayout, pinnedWidths, panelHeights, collapsedSides]);
+  }, [panelLayout, pinnedWidths, pinnedHeights, panelHeights, collapsedSides]);
 
   // Clear collapsed flag when a side has no pinned panels
   useEffect(() => {
@@ -491,14 +524,23 @@ function AppMain() {
     setPanelHeights((p) => ({ ...p, right: ratios }));
   }, []);
 
-  // Viewport-aware panel width budget
-  const budget = useViewportBudget(pinnedWidths, panelLayout);
+  // Viewport-aware dock budget. A window taller than wide (or the layout
+  // setting) stacks the docks above (left) and below (right) the game
+  // screen, sized by height.
+  const budget = useViewportBudget(
+    pinnedWidths,
+    pinnedHeights,
+    panelLayout,
+    appSettings.dockLayout
+  );
+  const portrait = budget.portrait;
+  const pinnedSizes = portrait ? pinnedHeights : pinnedWidths;
 
   // Merge manual collapse with viewport-auto-collapse
   const leftIsCollapsed = budget.leftCollapsed || collapsedSides.left;
   const rightIsCollapsed = budget.rightCollapsed || collapsedSides.right;
-  const effectiveLeftWidth = collapsedSides.left ? 0 : budget.effectiveLeftWidth;
-  const effectiveRightWidth = collapsedSides.right ? 0 : budget.effectiveRightWidth;
+  const effectiveLeftSize = collapsedSides.left ? 0 : budget.effectiveLeftSize;
+  const effectiveRightSize = collapsedSides.right ? 0 : budget.effectiveRightSize;
 
   const collapseLeft = useCallback(() => setCollapsedSides((p) => ({ ...p, left: true })), []);
   const expandLeft = useCallback(() => setCollapsedSides((p) => ({ ...p, left: false })), []);
@@ -506,17 +548,28 @@ function AppMain() {
   const expandRight = useCallback(() => setCollapsedSides((p) => ({ ...p, right: false })), []);
 
   // Resize hooks for pinned regions (dynamic max from budget)
+  const setPinnedSizes = portrait ? setPinnedHeights : setPinnedWidths;
   const leftResize = useResize({
     side: 'left',
-    initialWidth: pinnedWidths.left,
-    max: budget.maxLeftWidth,
-    onWidthChange: useCallback((w: number) => setPinnedWidths((p) => ({ ...p, left: w })), []),
+    axis: portrait ? 'y' : 'x',
+    initialSize: pinnedSizes.left,
+    min: portrait ? MIN_PANEL_HEIGHT : MIN_PANEL_WIDTH,
+    max: budget.maxLeftSize,
+    onSizeChange: useCallback(
+      (s: number) => setPinnedSizes((p) => ({ ...p, left: s })),
+      [setPinnedSizes]
+    ),
   });
   const rightResize = useResize({
     side: 'right',
-    initialWidth: pinnedWidths.right,
-    max: budget.maxRightWidth,
-    onWidthChange: useCallback((w: number) => setPinnedWidths((p) => ({ ...p, right: w })), []),
+    axis: portrait ? 'y' : 'x',
+    initialSize: pinnedSizes.right,
+    min: portrait ? MIN_PANEL_HEIGHT : MIN_PANEL_WIDTH,
+    max: budget.maxRightSize,
+    onSizeChange: useCallback(
+      (s: number) => setPinnedSizes((p) => ({ ...p, right: s })),
+      [setPinnedSizes]
+    ),
   });
 
   const { theme, updateColor, resetColor, display, updateDisplay, resetDisplay, resetAll } =
@@ -1164,6 +1217,62 @@ function AppMain() {
   const logOutputRef = useRef<((data: string) => void) | null>(null);
   const logCommandRef = useRef<((cmd: string) => void) | null>(null);
   const logSentRef = useRef<((cmd: string) => void) | null>(null);
+  const logGmcpRef = useRef<((p: GmcpPayload) => void) | null>(null);
+
+  // Beta's login vitals (GMCP) in place of hp and score: the status bar
+  // takes the first Char.Vitals after login. If none comes, hp and score go
+  // out after all.
+  const gmcpVitalsWaitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastGmcpVitalsRef = useRef<{ data: string; at: number } | null>(null);
+  const applyGmcpVitals = useCallback(
+    (data: string): boolean => {
+      const v = parseGmcpVitals(data);
+      if (!v) return false;
+      if (v.health) updateHealthRef.current(v.health);
+      if (v.concentration) updateConcentrationRef.current(v.concentration);
+      if (v.aura) updateAuraRef.current(v.aura);
+      if (v.hunger) updateHungerRef.current(v.hunger);
+      if (v.thirst) updateThirstRef.current(v.thirst);
+      if (v.movement) updateMovementRef.current(v.movement);
+      if (v.encumbrance) updateEncumbranceRef.current(v.encumbrance);
+      return true;
+    },
+    [
+      updateHealthRef,
+      updateConcentrationRef,
+      updateAuraRef,
+      updateHungerRef,
+      updateThirstRef,
+      updateMovementRef,
+      updateEncumbranceRef,
+    ]
+  );
+  const stopGmcpVitalsWait = useCallback(() => {
+    if (gmcpVitalsWaitRef.current) clearTimeout(gmcpVitalsWaitRef.current);
+    gmcpVitalsWaitRef.current = null;
+  }, []);
+  const awaitGmcpLoginVitals = useCallback(() => {
+    stopGmcpVitalsWait();
+    const last = lastGmcpVitalsRef.current;
+    if (last && Date.now() - last.at < GMCP_LOGIN_VITALS_FRESH_MS && applyGmcpVitals(last.data)) {
+      return;
+    }
+    gmcpVitalsWaitRef.current = setTimeout(() => {
+      gmcpVitalsWaitRef.current = null;
+      for (const cmd of LOGIN_VITALS_COMMANDS) sendCommandRef.current?.(cmd);
+    }, GMCP_LOGIN_VITALS_WAIT_MS);
+  }, [stopGmcpVitalsWait, applyGmcpVitals]);
+  useEffect(() => stopGmcpVitalsWait, [stopGmcpVitalsWait]);
+
+  const onGmcp = useCallback(
+    (p: GmcpPayload) => {
+      logGmcpRef.current?.(p);
+      if (p.package !== 'Char.Vitals') return;
+      lastGmcpVitalsRef.current = { data: p.data, at: Date.now() };
+      if (gmcpVitalsWaitRef.current && applyGmcpVitals(p.data)) stopGmcpVitalsWait();
+    },
+    [applyGmcpVitals, stopGmcpVitalsWait]
+  );
   /**
    * Where a command goes out to the MUD past the action blocker: the direct
    * path and every release of commands the blocker held (its automatic
@@ -1222,14 +1331,30 @@ function AppMain() {
   );
 
   const autoLoginActiveSlotRef = useLatestRef(autoLoginActiveSlot);
+  const activeServerRef = useLatestRef(activeServer);
+  const transport = useTransport();
   const onLogin = useCallback(
     (restored: boolean) => {
       // A new server session: the town map's localizer starts over (a webview
       // reload that picked the live session back up is no new session)
       if (!restored) mapNoteLoginRef.current();
-      outputFilterRef.current?.startSync();
-      for (const cmd of LOGIN_COMMANDS) {
-        sendCommandRef.current?.(cmd);
+      const sendLoginCommands = (gmcpVitals: boolean) => {
+        outputFilterRef.current?.startSync({ vitals: !gmcpVitals });
+        for (const cmd of LOGIN_COMMANDS) {
+          if (gmcpVitals && LOGIN_VITALS_COMMANDS.has(cmd)) continue;
+          sendCommandRef.current?.(cmd);
+        }
+        if (gmcpVitals) awaitGmcpLoginVitals();
+      };
+      // On beta with GMCP on, the vitals come by themselves at login. (A
+      // reload that picked the session back up gets no login vitals.)
+      if (activeServerRef.current === 'beta' && !restored && transport.gmcpStatus) {
+        transport
+          .gmcpStatus()
+          .catch(() => false)
+          .then(sendLoginCommands);
+      } else {
+        sendLoginCommands(false);
       }
       setLoggedIn(true);
       // A reload that picked the live session back up isn't a new login, so
@@ -1239,10 +1364,15 @@ function AppMain() {
       appSettings.updateLastLoginTimestamp(Date.now());
       appSettings.updateLastLoginSlot(autoLoginActiveSlotRef.current);
     },
-    [appSettings, autoLoginActiveSlotRef, mapNoteLoginRef]
+    [
+      appSettings,
+      autoLoginActiveSlotRef,
+      mapNoteLoginRef,
+      activeServerRef,
+      transport,
+      awaitGmcpLoginVitals,
+    ]
   );
-
-  const transport = useTransport();
 
   // Broadcast post-gag output to companion WebSocket clients
   const onFilteredOutput = useCallback((data: string) => {
@@ -1266,7 +1396,8 @@ function AppMain() {
     outputFilterRef,
     onLogin,
     autoLoginRef,
-    onFilteredOutput
+    onFilteredOutput,
+    onGmcp
   );
 
   // Every connection (Enter, the power button, a character switch, the
@@ -1281,7 +1412,7 @@ function AppMain() {
   const mainServerShown: MudServer = connected ? activeServer : mudServer;
 
   // Session logger
-  const { logOutput, logCommand, logSent } = useSessionLogger(
+  const { logOutput, logCommand, logSent, logGmcp } = useSessionLogger(
     appSettings.sessionLoggingEnabled,
     passwordMode,
     appSettings.timestampFormat,
@@ -1291,6 +1422,7 @@ function AppMain() {
   logOutputRef.current = logOutput;
   logCommandRef.current = logCommand;
   logSentRef.current = logSent;
+  logGmcpRef.current = logGmcp;
 
   sendReleasedRef.current = async (command: string) => {
     // Automapper — track outgoing movement commands (post movement-mode)
@@ -1581,6 +1713,12 @@ function AppMain() {
   const betaTabShown = getPlatform() === 'tauri' && appSettings.betaTabEnabled;
   const [screenTab, setScreenTab] = useState<ScreenTab>('live');
   const onBetaTab = betaTabShown && screenTab === 'beta';
+  /** The game screen in view is (or connects next to) beta: the beta tab, or
+   *  the main window set to beta. Outlines the game screen so beta and live
+   *  can't be mixed up. */
+  const viewingBeta = onBetaTab || mainServerShown === 'beta';
+  const showBetaOutline = viewingBeta && appSettings.betaOutlineEnabled;
+  const betaOutlineColor = appSettings.betaOutlineColor;
   const onBetaTabRef = useLatestRef(onBetaTab);
   const [unreadTabs, setUnreadTabs] = useState({ live: false, beta: false });
   const betaInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1663,6 +1801,7 @@ function AppMain() {
   builtinCtxRef.current = {
     writeToTerm,
     sendCommand,
+    gmcpTransport: transport,
     sendCommandViaRef: async () => sendCommandRef.current!,
     sendReleased: (cmd) => sendReleasedRef.current(cmd),
     actionBlocker: actionBlockerRef.current,
@@ -2739,6 +2878,7 @@ function AppMain() {
                                       togglePanel={togglePanel}
                                       closePanel={closePanel}
                                       pinPanel={pinPanel}
+                                      portrait={portrait}
                                     >
                                       <SpotlightProvider>
                                         <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-hidden">
@@ -2751,14 +2891,20 @@ function AppMain() {
                                             onDisconnect={handleDisconnect}
                                             onScreenshot={handleScreenshot}
                                           />
-                                          <div className="flex-1 overflow-hidden flex flex-row gap-1 relative">
-                                            {/* Left pinned region — full, collapsed strip, or hidden */}
-                                            {effectiveLeftWidth > 0 ? (
+                                          <div
+                                            className={cn(
+                                              'flex-1 overflow-hidden flex gap-1 relative',
+                                              portrait ? 'flex-col' : 'flex-row'
+                                            )}
+                                          >
+                                            {/* Left pinned region (above the game screen in portrait):
+                                                full, collapsed strip, or hidden */}
+                                            {effectiveLeftSize > 0 ? (
                                               <>
                                                 <PinnedRegion
                                                   side="left"
                                                   panels={panelLayout.left}
-                                                  width={effectiveLeftWidth}
+                                                  size={effectiveLeftSize}
                                                   otherSidePanels={panelLayout.right}
                                                   onUnpin={unpinPanel}
                                                   onSwapSide={swapPanelSide}
@@ -2770,10 +2916,11 @@ function AppMain() {
                                                 {panelLayout.left.length > 0 && (
                                                   <ResizeHandle
                                                     side="left"
+                                                    axis={portrait ? 'y' : 'x'}
                                                     onMouseDown={leftResize.handleMouseDown}
                                                     isDragging={leftResize.isDragging}
                                                     constrained={
-                                                      effectiveLeftWidth < pinnedWidths.left
+                                                      effectiveLeftSize < pinnedSizes.left
                                                     }
                                                     onCollapse={collapseLeft}
                                                   />
@@ -2783,7 +2930,7 @@ function AppMain() {
                                               <CollapsedPanelStrip
                                                 side="left"
                                                 panels={panelLayout.left}
-                                                panelWidth={pinnedWidths.left}
+                                                panelSize={pinnedSizes.left}
                                                 otherSidePanels={panelLayout.right}
                                                 onUnpin={unpinPanel}
                                                 onSwapSide={swapPanelSide}
@@ -2800,7 +2947,11 @@ function AppMain() {
                                             {/* Center: Terminal + bottom controls */}
                                             <div
                                               className="flex-1 overflow-hidden flex flex-col"
-                                              style={{ minWidth: MIN_TERMINAL_WIDTH }}
+                                              style={
+                                                portrait
+                                                  ? { minHeight: 0 }
+                                                  : { minWidth: MIN_TERMINAL_WIDTH }
+                                              }
                                             >
                                               {betaTabShown && (
                                                 <ScreenTabs
@@ -2872,6 +3023,21 @@ function AppMain() {
                                                     />
                                                   </div>
                                                 )}
+                                                {/* Beta outline: lies over the screen's own edge
+                                                    padding, so it covers no text and never takes
+                                                    a click */}
+                                                <div
+                                                  aria-hidden="true"
+                                                  className={cn(
+                                                    'absolute inset-0 pointer-events-none z-10 rounded-lg border-2 transition-opacity duration-200',
+                                                    showBetaOutline ? 'opacity-100' : 'opacity-0'
+                                                  )}
+                                                  style={{
+                                                    // #rrggbb plus an alpha pair: a 70% line, an 18% glow
+                                                    borderColor: `${betaOutlineColor}b3`,
+                                                    boxShadow: `inset 0 0 10px ${betaOutlineColor}2e`,
+                                                  }}
+                                                />
                                               </div>
                                               {/* Quick buttons (Live only: they drive the live game) */}
                                               <div className={onBetaTab ? 'hidden' : 'contents'}>
@@ -2950,16 +3116,18 @@ function AppMain() {
                                               </div>
                                             </div>
 
-                                            {/* Right pinned region — full, collapsed strip, or hidden */}
-                                            {effectiveRightWidth > 0 ? (
+                                            {/* Right pinned region (below the game screen in portrait):
+                                                full, collapsed strip, or hidden */}
+                                            {effectiveRightSize > 0 ? (
                                               <>
                                                 {panelLayout.right.length > 0 && (
                                                   <ResizeHandle
                                                     side="right"
+                                                    axis={portrait ? 'y' : 'x'}
                                                     onMouseDown={rightResize.handleMouseDown}
                                                     isDragging={rightResize.isDragging}
                                                     constrained={
-                                                      effectiveRightWidth < pinnedWidths.right
+                                                      effectiveRightSize < pinnedSizes.right
                                                     }
                                                     onCollapse={collapseRight}
                                                   />
@@ -2967,7 +3135,7 @@ function AppMain() {
                                                 <PinnedRegion
                                                   side="right"
                                                   panels={panelLayout.right}
-                                                  width={effectiveRightWidth}
+                                                  size={effectiveRightSize}
                                                   otherSidePanels={panelLayout.left}
                                                   onUnpin={unpinPanel}
                                                   onSwapSide={swapPanelSide}
@@ -2981,7 +3149,7 @@ function AppMain() {
                                               <CollapsedPanelStrip
                                                 side="right"
                                                 panels={panelLayout.right}
-                                                panelWidth={pinnedWidths.right}
+                                                panelSize={pinnedSizes.right}
                                                 otherSidePanels={panelLayout.left}
                                                 onUnpin={unpinPanel}
                                                 onSwapSide={swapPanelSide}

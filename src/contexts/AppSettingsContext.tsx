@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type { ChatFilters } from '../types/chat';
 import type { TimestampFormat, CharacterProfile } from '../hooks/useAppSettings';
 import type { GagGroupSettings } from '../lib/gagPatterns';
-import type { MudServer } from '../types';
+import type { DockLayout, MudServer } from '../types';
 
 export interface AppSettingsState {
   // Anti-idle
@@ -142,6 +142,14 @@ export interface AppSettingsState {
   // Beta tab: a second game screen connected to the beta server
   betaTabEnabled: boolean;
   updateBetaTabEnabled: (v: boolean) => void;
+  // Outline around the game screen while it shows beta, and its color
+  betaOutlineEnabled: boolean;
+  updateBetaOutlineEnabled: (v: boolean) => void;
+  betaOutlineColor: string;
+  updateBetaOutlineColor: (v: string) => void;
+  // Pinned panels beside the game screen, above and below it, or by window shape
+  dockLayout: DockLayout;
+  updateDockLayout: (v: DockLayout) => void;
   // Command separator
   commandSeparator: string;
   updateCommandSeparator: (v: string) => void;

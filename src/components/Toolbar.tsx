@@ -49,7 +49,7 @@ interface ToolbarProps {
 
 /** A run of related buttons, separated from the next run by a ToolbarRule. */
 function ToolbarGroup({ children }: { children: ReactNode }) {
-  return <div className="flex items-center gap-1">{children}</div>;
+  return <div className="toolbar-group flex items-center gap-1">{children}</div>;
 }
 
 /** "Chat (Ctrl+2)" for tooltips. */
@@ -71,7 +71,10 @@ export function Toolbar({
   onDisconnect,
   onScreenshot,
 }: ToolbarProps) {
-  const { activePanel, togglePanel, isPinned } = usePanelContext();
+  // Portrait (docks above and below the game screen): the window is narrow,
+  // so instead of dropping the button names the bar keeps them and wraps
+  // onto more rows
+  const { activePanel, togglePanel, isPinned, portrait } = usePanelContext();
 
   /** Pinnable game panel: toggles open, shows pinned state. */
   const panel = (
@@ -111,7 +114,12 @@ export function Toolbar({
   );
 
   return (
-    <div className="toolbar flex items-center px-2.5 py-1 bg-bg-primary rounded-lg shrink-0">
+    <div
+      className={cn(
+        'toolbar flex items-center px-2.5 py-1 bg-bg-primary rounded-lg shrink-0',
+        portrait && 'toolbar-stacked'
+      )}
+    >
       <button
         onClick={connected ? onDisconnect : onReconnect}
         title={
@@ -159,9 +167,14 @@ export function Toolbar({
         </span>
       )}
 
-      <div className="flex-1" />
+      {!portrait && <div className="flex-1" />}
 
-      <div className="flex items-center">
+      <div
+        className={cn(
+          'flex items-center',
+          portrait && 'flex-1 min-w-0 flex-wrap justify-end gap-x-3 gap-y-1'
+        )}
+      >
         {getPlatform() === 'web' && (
           <div className="flex items-center gap-1 mr-1.5">
             <DropboxButton />

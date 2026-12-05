@@ -34,6 +34,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import {
   LOG_WRITE_DELAY_MS,
+  GMCP_PREFIX,
   SENT_PREFIX,
   SessionLogWriter,
   TYPED_PREFIX,
@@ -186,6 +187,19 @@ function mountEffects(w: SessionLogWriter, enabled: boolean, connected: boolean)
     `B: each line carries its stamp (${JSON.stringify(h.appends[0].content.slice(0, 40))})`
   );
   check(!h.lines().some((l) => l.includes('hunter2')), 'B: the password is in no line');
+}
+{
+  const h = harness();
+  mountEffects(h.writer, true, true);
+  h.writer.output('Market\r\n');
+  h.writer.gmcp('Room.Info', '{"num":1}');
+  h.writer.gmcp('Core.Ping', '');
+  h.advance(LOG_WRITE_DELAY_MS);
+  check(
+    JSON.stringify(h.lines()) ===
+      JSON.stringify(['Market', `${GMCP_PREFIX}Room.Info {"num":1}`, `${GMCP_PREFIX}Core.Ping`]),
+    `B: a GMCP message is a line of its own, data after the package (${JSON.stringify(h.lines())})`
+  );
 }
 {
   const at = (h: number, m: number, s: number) => new Date(2026, 9, 3, h, m, s);

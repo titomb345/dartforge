@@ -225,3 +225,74 @@ export function ToggleSwitch({
     </button>
   );
 }
+
+/* ── ColorPicker ─────────────────────────────────────────────── */
+
+export interface ColorPreset {
+  hex: string;
+  label: string;
+}
+
+export const COLOR_PRESETS: ColorPreset[] = [
+  { hex: '#50fa7b', label: 'Green' },
+  { hex: '#ff5555', label: 'Red' },
+  { hex: '#8be9fd', label: 'Cyan' },
+  { hex: '#ffb86c', label: 'Orange' },
+  { hex: '#ff79c6', label: 'Pink' },
+  { hex: '#bd93f9', label: 'Purple' },
+  { hex: '#f1fa8c', label: 'Yellow' },
+  { hex: '#6272a4', label: 'Slate' },
+];
+
+/** A row of preset color dots, then a rainbow dot that opens the system color
+ *  dialog for any other color (it shows that color once one is picked). */
+export function ColorPicker({
+  value,
+  onChange,
+  presets = COLOR_PRESETS,
+}: {
+  value: string;
+  onChange: (hex: string) => void;
+  presets?: ColorPreset[];
+}) {
+  const isCustom = !presets.some((c) => c.hex === value);
+
+  return (
+    <div className="flex gap-1 items-center">
+      {presets.map((c) => (
+        <button
+          key={c.hex}
+          onClick={() => onChange(c.hex)}
+          title={c.label}
+          className="w-[18px] h-[18px] rounded-full cursor-pointer transition-all duration-100 hover:scale-125"
+          style={{
+            backgroundColor: c.hex,
+            boxShadow:
+              value === c.hex
+                ? `0 0 0 2px #0d0d0d, 0 0 0 3.5px ${c.hex}, 0 0 8px ${c.hex}55`
+                : `inset 0 0 0 1px rgba(0,0,0,0.3)`,
+          }}
+        />
+      ))}
+      <label
+        title="Custom color"
+        className="relative w-[18px] h-[18px] rounded-full cursor-pointer transition-all duration-100 hover:scale-125 flex items-center justify-center"
+        style={{
+          background: isCustom
+            ? value
+            : 'conic-gradient(#ff5555, #f1fa8c, #50fa7b, #8be9fd, #bd93f9, #ff79c6, #ff5555)',
+          boxShadow: isCustom
+            ? `0 0 0 2px #0d0d0d, 0 0 0 3.5px ${value}, 0 0 8px ${value}55`
+            : 'inset 0 0 0 1px rgba(0,0,0,0.3)',
+        }}
+      >
+        <input
+          type="color"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+        />
+      </label>
+    </div>
+  );
+}

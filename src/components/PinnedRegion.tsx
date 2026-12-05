@@ -99,13 +99,14 @@ export const PANEL_META: Record<
   },
 };
 
-/** Height in px of each vertical resize handle (matches h-1 = 4px, same as horizontal ResizeHandle) */
-const HANDLE_HEIGHT = 4;
+/** Thickness in px of each handle between panels (h-1 / w-1 = 4px, same as ResizeHandle) */
+const HANDLE_SIZE = 4;
 
 interface PinnedRegionProps {
   side: DockSide;
   panels: PinnablePanel[];
-  width: number;
+  /** The dock's width beside the game screen, or its height above or below it */
+  size: number;
   otherSidePanels: PinnablePanel[];
   onUnpin: (panel: PinnablePanel) => void;
   onSwapSide: (panel: PinnablePanel) => void;
@@ -118,7 +119,7 @@ interface PinnedRegionProps {
 export function PinnedRegion({
   side,
   panels,
-  width,
+  size,
   otherSidePanels,
   onUnpin,
   onSwapSide,
@@ -127,13 +128,16 @@ export function PinnedRegion({
   heightRatios,
   onHeightRatiosChange,
 }: PinnedRegionProps) {
-  const { activePanel } = usePanelContext();
+  const { activePanel, portrait } = usePanelContext();
   const containerRef = useRef<HTMLDivElement>(null);
 
   const handleCount = Math.max(0, panels.length - 1);
-  const totalHandleGap = handleCount * HANDLE_HEIGHT;
+  const totalHandleGap = handleCount * HANDLE_SIZE;
 
+  // Stacked in a dock beside the game screen; side by side in one above or
+  // below it. The same split ratios serve both.
   const { ratios, handleMouseDown, isDragging, dragIndex } = useVerticalResize({
+    axis: portrait ? 'x' : 'y',
     panelCount: panels.length,
     containerRef,
     handleGap: totalHandleGap,
@@ -146,22 +150,29 @@ export function PinnedRegion({
   const canSwapSide = otherSidePanels.length < 3;
 
   return (
-    <div ref={containerRef} className="flex flex-col relative" style={{ width }}>
+    <div
+      ref={containerRef}
+      className={cn('flex relative', portrait ? 'flex-row' : 'flex-col')}
+      style={portrait ? { height: size } : { width: size }}
+    >
       {panels.map((panelId, i) => {
         const { render } = PANEL_META[panelId];
-        // For a single panel, use flex-1. For multiple, use calculated height from ratios.
+        // For a single panel, use flex-1. For multiple, size each from the ratios.
         const useFlex = panels.length === 1;
         const style: React.CSSProperties = useFlex
-          ? { flex: 1, minHeight: 0 }
+          ? { flex: 1, minHeight: 0, minWidth: 0 }
           : {
               flex: 'none',
-              height: `calc((100% - ${totalHandleGap}px) * ${ratios[i] ?? 1 / panels.length})`,
+              [portrait ? 'width' : 'height']:
+                `calc((100% - ${totalHandleGap}px) * ${ratios[i] ?? 1 / panels.length})`,
               minHeight: 0,
+              minWidth: 0,
             };
         return (
           <React.Fragment key={panelId}>
             {i > 0 && (
               <VerticalResizeHandle
+                axis={portrait ? 'x' : 'y'}
                 index={i - 1}
                 onMouseDown={handleMouseDown}
                 isDragging={isDragging && dragIndex === i - 1}
@@ -190,8 +201,9 @@ export function PinnedRegion({
           </React.Fragment>
         );
       })}
-      {/* Blur overlay when a slide-out is open over the right pinned region */}
-      {side === 'right' && (
+      {/* Blur overlay when a slide-out is open over the right pinned region
+          (in portrait a slide-out covers the side of every dock alike) */}
+      {side === 'right' && !portrait && (
         <div
           className={cn(
             'absolute inset-0 z-10 backdrop-blur-sm bg-bg-canvas/50 rounded-lg pointer-events-none transition-opacity duration-300',

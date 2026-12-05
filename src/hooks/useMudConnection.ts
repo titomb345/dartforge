@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import type { MudTransport } from '../lib/transport';
-import { MudOutputPayload, ConnectionStatusPayload, MudServer } from '../types';
+import { MudOutputPayload, ConnectionStatusPayload, GmcpPayload, MudServer } from '../types';
 import { getConnectingSplash, getConnectedSplash, getDisconnectSplash } from '../lib/splash';
 import { smartWrite } from '../lib/terminalUtils';
 import { stripAnsi } from '../lib/ansiUtils';
 import type { OutputFilter } from '../lib/outputFilter';
+import { formatGmcpLine, isGmcpShown, recordGmcp } from '../lib/gmcp';
 
 /** ANSI SGR foreground color names (indexed 0-7 → 30-37 / 90-97). */
 const SGR_FG_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'];
@@ -148,7 +149,9 @@ export function useMudConnection(
   /** Fired when a login is detected, or (restored = true) when a reload finds a session already logged in. */
   onLogin?: (restored: boolean) => void,
   autoLoginRef?: React.RefObject<AutoLoginConfig | null>,
-  onFilteredOutput?: (data: string) => void
+  onFilteredOutput?: (data: string) => void,
+  /** A GMCP message arrived (after /gmcp's list and screen have it): the session log */
+  onGmcp?: (payload: GmcpPayload) => void
 ) {
   const [connected, setConnected] = useState(false);
   const [statusMessage, setStatusMessage] = useState('Connecting...');
@@ -172,6 +175,8 @@ export function useMudConnection(
   onLoginRef.current = onLogin;
   const onFilteredOutputRef = useRef(onFilteredOutput);
   onFilteredOutputRef.current = onFilteredOutput;
+  const onGmcpRef = useRef(onGmcp);
+  onGmcpRef.current = onGmcp;
 
   // Banner filtering state
   const filteringBannerRef = useRef(false);
@@ -231,6 +236,9 @@ export function useMudConnection(
             ) {
               loginFiredRef.current = true;
               writeSessionLoggedIn(transportRef.current, true);
+              // GMCP (beta): greet again now the character is in, in case
+              // the game kept what the login screen was told apart
+              transportRef.current.gmcpHello?.().catch(() => {});
               // Activate the character name only after login succeeds
               if (pendingNameRef.current) {
                 onCharacterNameRef.current?.(pendingNameRef.current);
@@ -324,6 +332,18 @@ export function useMudConnection(
           wasConnectedRef.current = payload.connected;
           setConnected(payload.connected);
           setStatusMessage(payload.message);
+        },
+
+        onGmcp: (payload: GmcpPayload) => {
+          if (cancelled) return;
+          recordGmcp(payload);
+          onGmcpRef.current?.(payload);
+          const term = terminalRef.current;
+          if (term && isGmcpShown()) {
+            // On a line of its own, even when a prompt is waiting
+            const midLine = term.buffer.active.cursorX > 0;
+            smartWrite(term, (midLine ? '\r\n' : '') + formatGmcpLine(payload));
+          }
         },
       });
 

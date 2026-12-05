@@ -4,13 +4,14 @@ mod connection;
 mod events;
 mod storage;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tokio::sync::Mutex as TokioMutex;
 use tokio::sync::{broadcast, mpsc};
 
 use companion::CompanionState;
-use connection::{LastStatus, SessionEvents};
+use connection::{LastStatus, Outgoing, SessionEvents};
 
 /// The two game connections the app can hold at once: the main one, which
 /// every panel, tracker and the Mobile Companion follow, and the beta tab's
@@ -33,14 +34,17 @@ impl Session {
 
 #[derive(Default)]
 struct SessionSlot {
-    cmd_tx: Mutex<Option<mpsc::Sender<String>>>,
+    cmd_tx: Mutex<Option<mpsc::Sender<Outgoing>>>,
     task_handle: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    /// The server agreed to GMCP on the current connection
+    gmcp_on: Arc<AtomicBool>,
 }
 
 impl SessionSlot {
     /// Drop the command sender and abort the connection task, if any
     fn stop(&self) {
         *self.cmd_tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.gmcp_on.store(false, Ordering::SeqCst);
         if let Some(h) = self
             .task_handle
             .lock()
@@ -75,12 +79,14 @@ impl ConnectionState {
             Session::Main => SessionEvents {
                 output: events::MUD_OUTPUT_EVENT,
                 status: events::CONNECTION_STATUS_EVENT,
+                gmcp: events::GMCP_EVENT,
                 companion: Some(companion_state.broadcast_tx.clone()),
                 last_status: companion_state.last_status.clone(),
             },
             Session::Beta => SessionEvents {
                 output: events::BETA_MUD_OUTPUT_EVENT,
                 status: events::BETA_CONNECTION_STATUS_EVENT,
+                gmcp: events::BETA_GMCP_EVENT,
                 companion: None,
                 last_status: self.beta_last_status.clone(),
             },
@@ -98,16 +104,36 @@ fn spawn_connection(
     let slot = state.slot(session);
     slot.stop();
 
-    let (tx, rx) = mpsc::channel::<String>(100);
+    let (tx, rx) = mpsc::channel::<Outgoing>(100);
     *slot.cmd_tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
 
     let app_handle = app.clone();
     let events = state.events(session, companion_state);
+    let gmcp_on = slot.gmcp_on.clone();
     let join = tauri::async_runtime::spawn(async move {
-        connection::connect(app_handle, rx, events, server).await;
+        connection::connect(app_handle, rx, events, server, gmcp_on).await;
     });
 
     *slot.task_handle.lock().unwrap_or_else(|e| e.into_inner()) = Some(join);
+}
+
+/// Send down a session's connection, if it has one
+async fn send_out(
+    state: &ConnectionState,
+    session: Option<String>,
+    out: Outgoing,
+) -> Result<(), String> {
+    let tx = {
+        let slot = state.slot(Session::from_name(session.as_deref()));
+        let guard = slot.cmd_tx.lock().map_err(|e| e.to_string())?;
+        guard.clone()
+    };
+    if let Some(tx) = tx {
+        tx.send(out).await.map_err(|e| e.to_string())?;
+        Ok(())
+    } else {
+        Err("Not connected".to_string())
+    }
 }
 
 #[tauri::command]
@@ -117,17 +143,51 @@ async fn send_command(
     // "main" (default) or "beta"
     session: Option<String>,
 ) -> Result<(), String> {
-    let tx = {
-        let slot = state.slot(Session::from_name(session.as_deref()));
-        let guard = slot.cmd_tx.lock().map_err(|e| e.to_string())?;
-        guard.clone()
-    };
-    if let Some(tx) = tx {
-        tx.send(command).await.map_err(|e| e.to_string())?;
-        Ok(())
-    } else {
-        Err("Not connected".to_string())
+    send_out(&state, session, Outgoing::Line(command)).await
+}
+
+/// Send a GMCP message ("Package.Name <json>") to the server. An error when
+/// the server hasn't agreed to GMCP on this connection.
+#[tauri::command]
+async fn send_gmcp(
+    state: tauri::State<'_, ConnectionState>,
+    message: String,
+    // "main" (default) or "beta"
+    session: Option<String>,
+) -> Result<(), String> {
+    let slot = state.slot(Session::from_name(session.as_deref()));
+    if !slot.gmcp_on.load(Ordering::SeqCst) {
+        return Err("GMCP is not on for this connection".to_string());
     }
+    send_out(&state, session, Outgoing::Gmcp(message)).await
+}
+
+/// Greet the GMCP server again (Core.Hello and Core.Supports.Set), if GMCP is
+/// on: sent after login, in case the game keeps the login screen's apart
+#[tauri::command]
+async fn gmcp_hello(
+    state: tauri::State<'_, ConnectionState>,
+    // "main" (default) or "beta"
+    session: Option<String>,
+) -> Result<(), String> {
+    let slot = state.slot(Session::from_name(session.as_deref()));
+    if !slot.gmcp_on.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    send_out(&state, session, Outgoing::GmcpHello).await
+}
+
+/// Whether the server agreed to GMCP on the session's current connection
+#[tauri::command]
+fn gmcp_status(
+    state: tauri::State<'_, ConnectionState>,
+    // "main" (default) or "beta"
+    session: Option<String>,
+) -> bool {
+    state
+        .slot(Session::from_name(session.as_deref()))
+        .gmcp_on
+        .load(Ordering::SeqCst)
 }
 
 #[tauri::command]
@@ -251,6 +311,9 @@ pub fn run() {
         .manage(CompanionState::new(broadcast_tx))
         .invoke_handler(tauri::generate_handler![
             send_command,
+            send_gmcp,
+            gmcp_hello,
+            gmcp_status,
             reconnect,
             disconnect,
             get_connection_status,

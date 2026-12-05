@@ -2,7 +2,7 @@ import { useRef, useCallback, useEffect } from 'react';
 import { getPlatform } from '../lib/platform';
 import { SessionLogWriter } from '../lib/sessionLog';
 import type { TimestampFormat } from './useAppSettings';
-import type { MudServer } from '../types';
+import type { GmcpPayload, MudServer } from '../types';
 
 let invoke: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
 if (getPlatform() === 'tauri') {
@@ -109,5 +109,13 @@ export function useSessionLogger(
     [writer, enabled]
   );
 
-  return { logOutput, logCommand, logSent };
+  /** A GMCP message from the game (beta only) */
+  const logGmcp = useCallback(
+    (p: GmcpPayload) => {
+      if (enabled) writer.gmcp(p.package, p.data);
+    },
+    [writer, enabled]
+  );
+
+  return { logOutput, logCommand, logSent, logGmcp };
 }
