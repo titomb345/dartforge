@@ -1,6 +1,6 @@
 [package]
 name = "dartforge"
-version = "1.24.1"
+version = "1.24.2"
 description = "DartForge — DartMUD Client"
 authors = ["you"]
 edition = "2021"
