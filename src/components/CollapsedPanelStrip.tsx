@@ -30,7 +30,9 @@ export function CollapsedPanelStrip({
   onMovePanel,
   onExpand,
 }: CollapsedPanelStripProps) {
-  const { portrait } = usePanelContext();
+  const { stacked } = usePanelContext();
+  // A dock above or below the game screen folds into a row of icons
+  const row = stacked[side];
   const [openPanel, setOpenPanel] = useState<PinnablePanel | null>(null);
   // Keep the last panel rendered during close animation so content doesn't vanish mid-slide
   const [renderedPanel, setRenderedPanel] = useState<PinnablePanel | null>(null);
@@ -84,8 +86,7 @@ export function CollapsedPanelStrip({
         ref={stripRef}
         className={cn(
           'flex gap-1 items-center bg-bg-primary rounded-lg',
-          // A row of icons above or below the game screen in portrait
-          portrait ? 'h-[36px] flex-row px-1.5' : 'w-[36px] flex-col py-1.5 self-stretch h-full'
+          row ? 'h-[36px] flex-row px-1.5' : 'w-[36px] flex-col py-1.5 self-stretch h-full'
         )}
       >
         {onExpand && (
@@ -94,7 +95,7 @@ export function CollapsedPanelStrip({
             title="Expand panel"
             className={cn(
               'w-[28px] h-[28px] flex items-center justify-center rounded-[5px] cursor-pointer hover:bg-white/5 text-text-secondary hover:text-text-primary transition-colors duration-150',
-              portrait ? 'mr-0.5' : 'mb-0.5'
+              row ? 'mr-0.5' : 'mb-0.5'
             )}
           >
             {/* Points toward the game screen; turned a quarter above or below it */}
@@ -103,7 +104,7 @@ export function CollapsedPanelStrip({
               height="12"
               viewBox="0 0 12 12"
               fill="none"
-              className={cn(portrait && 'rotate-90')}
+              className={cn(row && 'rotate-90')}
             >
               <path
                 d={side === 'left' ? 'M4 1L9 6L4 11' : 'M8 1L3 6L8 11'}
@@ -148,12 +149,12 @@ export function CollapsedPanelStrip({
       <div
         className={cn(
           'absolute z-[90] overflow-hidden',
-          portrait
+          row
             ? cn('left-0 right-0', side === 'left' ? 'top-[40px]' : 'bottom-[40px]')
             : cn('top-0 bottom-0', side === 'left' ? 'left-[40px]' : 'right-[40px]'),
           !openPanel && 'pointer-events-none'
         )}
-        style={portrait ? { height: panelSize } : { width: panelSize }}
+        style={row ? { height: panelSize } : { width: panelSize }}
       >
         {/* Overlay panel — slides in/out from the icon strip edge */}
         <div
@@ -161,12 +162,12 @@ export function CollapsedPanelStrip({
           className={cn(
             'h-full transition-transform duration-300 ease-in-out',
             openPanel
-              ? portrait
+              ? row
                 ? 'translate-y-0'
                 : 'translate-x-0'
               : cn(
                   'pointer-events-none',
-                  portrait
+                  row
                     ? side === 'left'
                       ? '-translate-y-full'
                       : 'translate-y-full'

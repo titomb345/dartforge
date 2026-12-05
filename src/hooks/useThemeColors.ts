@@ -37,6 +37,9 @@ export const DEFAULT_DISPLAY = {
   fontFamily: 'Courier New' as string,
   promptChar: '>' as string,
   promptColor: '#00ff00' as string,
+  /** Break long lines between words at this column (0 = off: lines run to
+   *  the screen edge) */
+  wrapColumn: 0,
 };
 
 export type DisplaySettings = typeof DEFAULT_DISPLAY;

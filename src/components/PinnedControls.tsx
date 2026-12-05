@@ -4,6 +4,7 @@ import type { PinnablePanel } from '../types';
 import { usePinnedControls } from '../contexts/PinnedControlsContext';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
 import { cn } from '../lib/cn';
+import { dockPlace, type DockPlace } from '../lib/dockPlace';
 import {
   PinOffIcon,
   ArrowLeftIcon,
@@ -40,6 +41,20 @@ const PANEL_INFO: Record<PinnablePanel, { label: string; icon: ReactNode }> = {
   loadout: { label: 'Loadout', icon: <LoadoutIcon size={10} /> },
 };
 
+/** An arrow pointing toward a dock's place around the game screen */
+export function DockPlaceArrow({ place, size = 9 }: { place: DockPlace; size?: number }) {
+  switch (place) {
+    case 'top':
+      return <ArrowUpIcon size={size} />;
+    case 'bottom':
+      return <ArrowDownIcon size={size} />;
+    case 'left':
+      return <ArrowLeftIcon size={size} />;
+    case 'right':
+      return <ArrowRightIcon size={size} />;
+  }
+}
+
 export function HeaderBtn({
   onClick,
   title,
@@ -62,13 +77,13 @@ export function HeaderBtn({
 
 function SwapPicker({
   side,
-  portrait,
+  target,
   otherSidePanels,
   onSwapWith,
 }: {
   side: 'left' | 'right';
-  /** Docks above and below the game screen rather than beside it */
-  portrait: boolean;
+  /** Where the other dock sits */
+  target: DockPlace;
   otherSidePanels: PinnablePanel[];
   onSwapWith: (target: PinnablePanel) => void;
 }) {
@@ -103,13 +118,7 @@ function SwapPicker({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [open, updatePos]);
 
-  const dirLabel = portrait
-    ? side === 'left'
-      ? 'bottom'
-      : 'top'
-    : side === 'left'
-      ? 'right'
-      : 'left';
+  const dirLabel = target;
 
   return (
     <div ref={btnRef}>
@@ -120,7 +129,7 @@ function SwapPicker({
         }}
         title={`Swap with ${dirLabel} panel`}
       >
-        <span className={cn('flex', portrait && 'rotate-90')}>
+        <span className={cn('flex', (target === 'top' || target === 'bottom') && 'rotate-90')}>
           <SwapHorizontalIcon size={9} />
         </span>
       </HeaderBtn>
@@ -168,7 +177,7 @@ function SwapPicker({
  */
 export function PinnedControls() {
   const ctx = usePinnedControls();
-  const { portrait } = usePanelContext();
+  const { stacked } = usePanelContext();
   if (!ctx) return null;
 
   const {
@@ -183,25 +192,23 @@ export function PinnedControls() {
     onSwapWith,
   } = ctx;
 
-  // In portrait the left dock sits above the game screen and the right one
-  // below, and panels within a dock run left to right
+  // A stacked dock (above or below the game screen) runs its panels left to
+  // right; the swap arrow points at wherever the other dock sits
+  const row = stacked[side];
+  const target = dockPlace(side === 'left' ? 'right' : 'left', stacked);
   const swapButton = onSwapSide ? (
-    portrait ? (
-      <HeaderBtn onClick={onSwapSide} title={side === 'right' ? 'Move to top' : 'Move to bottom'}>
-        {side === 'right' ? <ArrowUpIcon size={9} /> : <ArrowDownIcon size={9} />}
-      </HeaderBtn>
-    ) : (
-      <HeaderBtn
-        onClick={onSwapSide}
-        title={side === 'right' ? 'Move to left side' : 'Move to right side'}
-      >
-        {side === 'right' ? <ArrowLeftIcon size={9} /> : <ArrowRightIcon size={9} />}
-      </HeaderBtn>
-    )
+    <HeaderBtn
+      onClick={onSwapSide}
+      title={
+        target === 'left' || target === 'right' ? `Move to ${target} side` : `Move to ${target}`
+      }
+    >
+      <DockPlaceArrow place={target} />
+    </HeaderBtn>
   ) : otherSidePanels && otherSidePanels.length > 0 && onSwapWith ? (
     <SwapPicker
       side={side}
-      portrait={portrait}
+      target={target}
       otherSidePanels={otherSidePanels}
       onSwapWith={onSwapWith}
     />
@@ -211,13 +218,13 @@ export function PinnedControls() {
     <>
       {side === 'right' && swapButton}
       {canMoveUp && onMoveUp && (
-        <HeaderBtn onClick={onMoveUp} title={portrait ? 'Move left' : 'Move up'}>
-          {portrait ? <ChevronLeftIcon size={9} /> : <ChevronUpIcon size={9} />}
+        <HeaderBtn onClick={onMoveUp} title={row ? 'Move left' : 'Move up'}>
+          {row ? <ChevronLeftIcon size={9} /> : <ChevronUpIcon size={9} />}
         </HeaderBtn>
       )}
       {canMoveDown && onMoveDown && (
-        <HeaderBtn onClick={onMoveDown} title={portrait ? 'Move right' : 'Move down'}>
-          {portrait ? <ChevronRightIcon size={9} /> : <ChevronDownIcon size={9} />}
+        <HeaderBtn onClick={onMoveDown} title={row ? 'Move right' : 'Move down'}>
+          {row ? <ChevronRightIcon size={9} /> : <ChevronDownIcon size={9} />}
         </HeaderBtn>
       )}
       {onUnpin && (

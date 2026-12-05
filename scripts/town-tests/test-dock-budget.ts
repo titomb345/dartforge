@@ -7,7 +7,7 @@
  *
  *   npx tsx scripts/town-tests/test-dock-budget.ts
  */
-import { fitDocks } from '../../src/hooks/useViewportBudget';
+import { dockStacking, fitDocks } from '../../src/hooks/useViewportBudget';
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = '') {
@@ -58,5 +58,15 @@ check(
   JSON.stringify(lopsided)
 );
 
-if (failures === 0) console.log('PASS — dock budget (sides fold, stacked rows shrink first)');
+// Which docks stack for each Pinned Panels choice
+const same = (a: { left: boolean; right: boolean }, left: boolean, right: boolean) =>
+  a.left === left && a.right === right;
+check('auto, landscape: both beside', same(dockStacking('auto', false), false, false));
+check('auto, portrait: both stacked', same(dockStacking('auto', true), true, true));
+check('sides ignores the window', same(dockStacking('sides', true), false, false));
+check('top/bottom ignores the window', same(dockStacking('stacked', false), true, true));
+check('top/right: left on top, right beside', same(dockStacking('top-right', true), true, false));
+
+if (failures === 0)
+  console.log('PASS — dock budget (sides fold, stacked rows shrink first, layout choices)');
 else process.exit(1);

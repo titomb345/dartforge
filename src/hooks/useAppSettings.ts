@@ -282,7 +282,7 @@ export function useAppSettings() {
       await load<DockLayout>(
         'dockLayout',
         setDockLayout,
-        (v) => v === 'auto' || v === 'sides' || v === 'stacked'
+        (v) => v === 'auto' || v === 'sides' || v === 'stacked' || v === 'top-right'
       );
       await load('babelEnabled', setBabelEnabled);
       await load('selectOnSend', setSelectOnSend);

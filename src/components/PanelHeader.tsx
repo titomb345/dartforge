@@ -2,9 +2,10 @@ import { useCallback, useState, type MouseEvent, type ReactNode } from 'react';
 import type { PinnablePanel } from '../types';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
 import { cn } from '../lib/cn';
-import { PinnedControls } from './PinnedControls';
+import { PinnedControls, DockPlaceArrow } from './PinnedControls';
 import { PopoverMenu } from './PopoverMenu';
-import { PinIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, ArrowDownIcon, XIcon } from './icons';
+import { PinIcon, XIcon } from './icons';
+import { dockPlace, dockPlaceLabel } from '../lib/dockPlace';
 
 const MAX_PINNED = 3;
 
@@ -58,7 +59,10 @@ function HeaderControl({
 }
 
 function PinControl({ panel }: { panel: PinnablePanel }) {
-  const { layout, pinPanel, portrait } = usePanelContext();
+  const { layout, pinPanel, stacked } = usePanelContext();
+  // Each dock's place around the game screen: left or top, right or bottom
+  const leftPlace = dockPlace('left', stacked);
+  const rightPlace = dockPlace('right', stacked);
   const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null);
   const leftFull = layout.left.length >= MAX_PINNED;
   const rightFull = layout.right.length >= MAX_PINNED;
@@ -106,9 +110,7 @@ function PinControl({ panel }: { panel: PinnablePanel }) {
             disabled={leftFull}
             className={`${itemClass} ${itemState(leftFull)}`}
           >
-            {/* In portrait the left dock sits above the game screen */}
-            {portrait ? <ArrowUpIcon size={9} /> : <ArrowLeftIcon size={9} />}{' '}
-            {portrait ? 'Pin Top' : 'Pin Left'}
+            <DockPlaceArrow place={leftPlace} /> Pin {dockPlaceLabel(leftPlace)}
             {leftFull ? ' (full)' : ''}
           </button>
           <button
@@ -117,8 +119,7 @@ function PinControl({ panel }: { panel: PinnablePanel }) {
             disabled={rightFull}
             className={`${itemClass} ${itemState(rightFull)}`}
           >
-            {portrait ? <ArrowDownIcon size={9} /> : <ArrowRightIcon size={9} />}{' '}
-            {portrait ? 'Pin Bottom' : 'Pin Right'}
+            <DockPlaceArrow place={rightPlace} /> Pin {dockPlaceLabel(rightPlace)}
             {rightFull ? ' (full)' : ''}
           </button>
         </PopoverMenu>

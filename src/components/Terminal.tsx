@@ -5,6 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
 import { getStartupSplash } from '../lib/splash';
+import { rawWrite, screenTextWidth } from '../lib/terminalUtils';
 import type { DisplaySettings } from '../hooks/useThemeColors';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 
@@ -287,7 +288,7 @@ export function Terminal({
     // Initial fit + startup splash
     requestAnimationFrame(() => {
       fitAddon.fit();
-      term.write(getStartupSplash(term.cols));
+      rawWrite(term, getStartupSplash(screenTextWidth(term)));
     });
 
     // Preserve terminal selection text when data arrives (writes can clear it)
