@@ -10,6 +10,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-patch]
+
+### Fixed
+
+- A release could stop before it was built. The release automation gave up when GitHub said the version update was already ready to merge, which happened with 1.24.0. It now merges it directly and goes on to build the release
+
 ## [1.24.0] - 2026-12-05
 
 ### Changed
