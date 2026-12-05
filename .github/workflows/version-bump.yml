@@ -68,7 +68,11 @@ jobs:
           gh api repos/${{ github.repository }}/statuses/$BUMP_SHA \
             -f state=success -f context=changelog -f description="Skipped for version bump"
 
-          gh pr merge "$BRANCH" --squash --auto --delete-branch
+          # GitHub refuses auto-merge on a PR that is already mergeable (the
+          # statuses above can make it so before this runs). Merge it directly
+          # then, so this step passes and the build below still gets triggered.
+          gh pr merge "$BRANCH" --squash --auto --delete-branch \
+            || gh pr merge "$BRANCH" --squash --delete-branch
 
       - name: Trigger build
         if: steps.check.outputs.has_unreleased == 'true'
