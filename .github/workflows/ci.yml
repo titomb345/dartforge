@@ -3,9 +3,14 @@ name: CI
 on:
   pull_request:
     branches: [main]
+  # Runs on main only to save a compiled-dependency cache that PR runs can restore
+  # (PR-scoped caches are invisible to other PRs).
+  push:
+    branches: [main]
 
 jobs:
   changelog:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,9 +35,16 @@ jobs:
           node-version-file: '.nvmrc'
           cache: 'npm'
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Match src-tauri/rust-toolchain.toml so cargo doesn't download a second toolchain.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.88.0
           components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install system dependencies
         run: |
