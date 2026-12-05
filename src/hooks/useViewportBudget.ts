@@ -1,45 +1,24 @@
 import { useLayoutEffect, useState } from 'react';
-import type { DockLayout, DockStacking, PanelLayout } from '../types';
+import type { PanelLayout } from '../types';
 
 const MIN_TERMINAL_WIDTH = 700;
 const MIN_PANEL_WIDTH = 300;
 const MAX_PANEL_WIDTH = 600;
-/** Portrait: the game screen column (tabs, screen, quick buttons, status bar,
- *  command line) keeps at least this much height */
+/** Portrait mode: the game screen column (tabs, screen, quick buttons,
+ *  status bar, command line) keeps at least this much height under the top
+ *  row */
 const MIN_TERMINAL_HEIGHT = 420;
 const MIN_PANEL_HEIGHT = 160;
 const MAX_PANEL_HEIGHT = 900;
-/** Portrait: the toolbar (which keeps its button names there and wraps to
- *  about two rows on a portrait screen) and window padding above the docks */
+/** Portrait mode: the toolbar (which keeps its button names there and wraps
+ *  to about two rows on a portrait screen) and window padding above the top
+ *  row */
 const TOOLBAR_ALLOWANCE = 104;
 export { MIN_TERMINAL_WIDTH, MIN_PANEL_WIDTH, MIN_PANEL_HEIGHT };
 
-/** A window taller than it is wide (a monitor turned on its side) stacks the
- *  docks above and below the game screen instead of beside it */
-export function isPortraitWindow(width: number, height: number): boolean {
-  return height > width;
-}
-
-/** Which docks sit above or below the game screen for a layout setting */
-export function dockStacking(layout: DockLayout, portraitWindow: boolean): DockStacking {
-  switch (layout) {
-    case 'sides':
-      return { left: false, right: false };
-    case 'stacked':
-      return { left: true, right: true };
-    case 'top-right':
-      return { left: true, right: false };
-    default:
-      return { left: portraitWindow, right: portraitWindow };
-  }
-}
-
 interface ViewportBudget {
-  /** Which docks sit above (left) or below (right) the game screen instead
-   *  of beside it: from the layout setting, or on 'auto' the window's shape */
-  stacked: DockStacking;
-  /** Each dock's size along the layout: its width side by side, its height
-   *  stacked */
+  /** Each dock's size along the layout: its width beside the game screen,
+   *  or for the top row in portrait mode its height */
   effectiveLeftSize: number;
   effectiveRightSize: number;
   maxLeftSize: number;
@@ -51,10 +30,8 @@ interface ViewportBudget {
 /**
  * Fit the docks around the game screen along one direction: shrink a lone
  * dock to leave the game screen its minimum, and collapse docks to icon
- * strips when they can't fit. `shrinkBoth`: two docks that don't fit shrink
- * together, keeping their proportions, and only collapse once both would be
- * under their minimum (docks above and below the game screen, whose panels
- * scroll and work fine short).
+ * strips when they can't fit. Two docks in use that don't fit collapse
+ * together.
  */
 export function fitDocks(
   available: number,
@@ -64,9 +41,8 @@ export function fitDocks(
   hasRight: boolean,
   minTerminal: number,
   minPanel: number,
-  maxPanel: number,
-  shrinkBoth = false
-): Omit<ViewportBudget, 'stacked'> {
+  maxPanel: number
+): ViewportBudget {
   let effectiveLeft = desiredLeft;
   let effectiveRight = desiredRight;
   let leftCollapsed = false;
@@ -75,16 +51,7 @@ export function fitDocks(
   const terminalBudget = available - effectiveLeft - effectiveRight;
 
   if (terminalBudget < minTerminal && (hasLeft || hasRight)) {
-    const room = available - minTerminal;
-    if (hasLeft && hasRight && shrinkBoth && room >= 2 * minPanel) {
-      // Both docks shrink, in proportion, to leave the game screen its minimum
-      effectiveLeft = Math.max(
-        minPanel,
-        Math.floor((room * desiredLeft) / (desiredLeft + desiredRight))
-      );
-      effectiveRight = Math.max(minPanel, room - effectiveLeft);
-      effectiveLeft = room - effectiveRight;
-    } else if (hasLeft && hasRight) {
+    if (hasLeft && hasRight) {
       // Both docks in use: collapse both to icon strips together
       effectiveLeft = 0;
       effectiveRight = 0;
@@ -121,11 +88,75 @@ export function fitDocks(
   };
 }
 
+/**
+ * Size the docks for the window. Side by side, both docks share the window's
+ * width with the game screen. In portrait mode the left dock is a row above
+ * everything, sharing the window's height with the game screen, and the
+ * right dock shares the width under that row.
+ */
+export function dockBudget(
+  viewport: { width: number; height: number },
+  pinnedWidths: { left: number; right: number },
+  topHeight: number,
+  hasLeft: boolean,
+  hasRight: boolean,
+  portrait: boolean
+): ViewportBudget {
+  // Each dock in use takes an 8px gap for its resize handle
+  const leftGap = hasLeft ? 8 : 0;
+  const rightGap = hasRight ? 8 : 0;
+
+  if (!portrait) {
+    return fitDocks(
+      viewport.width - 8 - leftGap - rightGap,
+      hasLeft ? pinnedWidths.left : 0,
+      hasRight ? pinnedWidths.right : 0,
+      hasLeft,
+      hasRight,
+      MIN_TERMINAL_WIDTH,
+      MIN_PANEL_WIDTH,
+      MAX_PANEL_WIDTH
+    );
+  }
+
+  // Above the top row: the toolbar, which wraps in portrait mode, and the
+  // window padding
+  const top = fitDocks(
+    viewport.height - TOOLBAR_ALLOWANCE - leftGap,
+    hasLeft ? topHeight : 0,
+    0,
+    hasLeft,
+    false,
+    MIN_TERMINAL_HEIGHT,
+    MIN_PANEL_HEIGHT,
+    MAX_PANEL_HEIGHT
+  );
+  const right = fitDocks(
+    viewport.width - 8 - rightGap,
+    0,
+    hasRight ? pinnedWidths.right : 0,
+    false,
+    hasRight,
+    MIN_TERMINAL_WIDTH,
+    MIN_PANEL_WIDTH,
+    MAX_PANEL_WIDTH
+  );
+  return {
+    effectiveLeftSize: top.effectiveLeftSize,
+    maxLeftSize: top.maxLeftSize,
+    leftCollapsed: top.leftCollapsed,
+    effectiveRightSize: right.effectiveRightSize,
+    maxRightSize: right.maxRightSize,
+    rightCollapsed: right.rightCollapsed,
+  };
+}
+
 export function useViewportBudget(
   pinnedWidths: { left: number; right: number },
-  pinnedHeights: { left: number; right: number },
+  /** Portrait mode: the top row's height */
+  topHeight: number,
   panelLayout: PanelLayout,
-  dockLayout: DockLayout = 'auto'
+  portrait: boolean
 ): ViewportBudget {
   const [viewport, setViewport] = useState(() => ({
     width: window.innerWidth,
@@ -139,54 +170,12 @@ export function useViewportBudget(
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  const hasLeft = panelLayout.left.length > 0;
-  const hasRight = panelLayout.right.length > 0;
-  const stacked = dockStacking(dockLayout, isPortraitWindow(viewport.width, viewport.height));
-  // Each dock in use takes an 8px gap for its resize handle
-  const leftGap = hasLeft ? 8 : 0;
-  const rightGap = hasRight ? 8 : 0;
-  // Above the docks: the toolbar (two rows when it wraps, which it does
-  // whenever there is a top dock) and the window padding
-  const toolbar = stacked.left ? TOOLBAR_ALLOWANCE : 8;
-
-  const acrossBudget = (left: boolean, right: boolean) =>
-    fitDocks(
-      viewport.width - 8 - (left ? leftGap : 0) - (right ? rightGap : 0),
-      left && hasLeft ? pinnedWidths.left : 0,
-      right && hasRight ? pinnedWidths.right : 0,
-      left && hasLeft,
-      right && hasRight,
-      MIN_TERMINAL_WIDTH,
-      MIN_PANEL_WIDTH,
-      MAX_PANEL_WIDTH
-    );
-  const downBudget = (left: boolean, right: boolean) =>
-    fitDocks(
-      viewport.height - toolbar - (left ? leftGap : 0) - (right ? rightGap : 0),
-      left && hasLeft ? pinnedHeights.left : 0,
-      right && hasRight ? pinnedHeights.right : 0,
-      left && hasLeft,
-      right && hasRight,
-      MIN_TERMINAL_HEIGHT,
-      MIN_PANEL_HEIGHT,
-      MAX_PANEL_HEIGHT,
-      true
-    );
-
-  if (stacked.left && stacked.right) return { stacked, ...downBudget(true, true) };
-  if (!stacked.left && !stacked.right) return { stacked, ...acrossBudget(true, true) };
-
-  // Top/Right: the top dock shares the height of the game column, the right
-  // dock shares the window's width with it
-  const top = downBudget(true, false);
-  const right = acrossBudget(false, true);
-  return {
-    stacked,
-    effectiveLeftSize: top.effectiveLeftSize,
-    maxLeftSize: top.maxLeftSize,
-    leftCollapsed: top.leftCollapsed,
-    effectiveRightSize: right.effectiveRightSize,
-    maxRightSize: right.maxRightSize,
-    rightCollapsed: right.rightCollapsed,
-  };
+  return dockBudget(
+    viewport,
+    pinnedWidths,
+    topHeight,
+    panelLayout.left.length > 0,
+    panelLayout.right.length > 0,
+    portrait
+  );
 }

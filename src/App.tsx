@@ -134,6 +134,7 @@ import {
   MIN_PANEL_WIDTH,
   MIN_PANEL_HEIGHT,
 } from './hooks/useViewportBudget';
+import { canMoveAcross, dockCapacity, fitLayoutToMode } from './lib/dockPlace';
 import {
   AllocLineParser,
   parseAllocCommand,
@@ -259,8 +260,8 @@ function AppMain() {
     left: 320,
     right: 320,
   });
-  // Portrait windows: the docks' heights above (left) and below (right) the
-  // game screen
+  // Portrait mode: the top row's height (left). Right is unused, kept so the
+  // saved shape stays the same.
   const [pinnedHeights, setPinnedHeights] = useState<{ left: number; right: number }>({
     left: 300,
     right: 300,
@@ -418,19 +419,25 @@ function AppMain() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load once at mount: re-running on a new dataStore / CRUD identity would reload saved layout over the session's edits
   }, []);
 
-  // Panel docking helpers
-  const pinPanel = useCallback((panel: PinnablePanel, side: DockSide) => {
-    setPanelLayout((prev) => {
-      const left = prev.left.filter((p): p is PinnablePanel => p !== panel);
-      const right = prev.right.filter((p): p is PinnablePanel => p !== panel);
-      const next: PanelLayout = { left, right };
-      if (next[side].length < 3) {
-        next[side] = [...next[side], panel];
-      }
-      return next;
-    });
-    setActivePanel(null);
-  }, []);
+  // Panel docking helpers. Side by side each dock holds three panels; in
+  // portrait mode the top row and right column share six, at most three on top.
+  const portrait = appSettings.portraitMode;
+  const pinPanel = useCallback(
+    (panel: PinnablePanel, side: DockSide) => {
+      setPanelLayout((prev) => {
+        const left = prev.left.filter((p): p is PinnablePanel => p !== panel);
+        const right = prev.right.filter((p): p is PinnablePanel => p !== panel);
+        const next: PanelLayout = { left, right };
+        const other = side === 'left' ? right : left;
+        if (next[side].length < dockCapacity(side, portrait, other.length)) {
+          next[side] = [...next[side], panel];
+        }
+        return next;
+      });
+      setActivePanel(null);
+    },
+    [portrait]
+  );
 
   const unpinPanel = useCallback((panel: PinnablePanel) => {
     setPanelLayout((prev) => ({
@@ -439,23 +446,27 @@ function AppMain() {
     }));
   }, []);
 
-  const swapPanelSide = useCallback((panel: PinnablePanel) => {
-    setPanelLayout((prev) => {
-      if (prev.left.includes(panel)) {
-        return {
-          left: prev.left.filter((p): p is PinnablePanel => p !== panel),
-          right: prev.right.length < 3 ? [...prev.right, panel] : prev.right,
-        };
-      }
-      if (prev.right.includes(panel)) {
-        return {
-          left: prev.left.length < 3 ? [...prev.left, panel] : prev.left,
-          right: prev.right.filter((p): p is PinnablePanel => p !== panel),
-        };
-      }
-      return prev;
-    });
-  }, []);
+  const swapPanelSide = useCallback(
+    (panel: PinnablePanel) => {
+      setPanelLayout((prev) => {
+        // Only move when the other dock has room (its controls only offer it then)
+        if (prev.left.includes(panel) && canMoveAcross(prev, 'left', portrait)) {
+          return {
+            left: prev.left.filter((p): p is PinnablePanel => p !== panel),
+            right: [...prev.right, panel],
+          };
+        }
+        if (prev.right.includes(panel) && canMoveAcross(prev, 'right', portrait)) {
+          return {
+            left: [...prev.left, panel],
+            right: prev.right.filter((p): p is PinnablePanel => p !== panel),
+          };
+        }
+        return prev;
+      });
+    },
+    [portrait]
+  );
 
   const swapPanelsWith = useCallback((panel: PinnablePanel, target: PinnablePanel) => {
     setPanelLayout((prev) => {
@@ -525,21 +536,13 @@ function AppMain() {
     setPanelHeights((p) => ({ ...p, right: ratios }));
   }, []);
 
-  // Viewport-aware dock budget. A window taller than wide (or the layout
-  // setting) stacks the docks above (left) and below (right) the game
-  // screen, sized by height.
-  const budget = useViewportBudget(
-    pinnedWidths,
-    pinnedHeights,
-    panelLayout,
-    appSettings.dockLayout
-  );
-  // Each dock on its own: a stacked dock (above or below the game screen)
-  // is sized by height, one beside it by width
-  const stacked = budget.stacked;
+  // Viewport-aware dock budget. In portrait mode the left dock is a row
+  // above the game screen, sized by height; the right dock is always a
+  // column, sized by width.
+  const budget = useViewportBudget(pinnedWidths, pinnedHeights.left, panelLayout, portrait);
   const pinnedSizes = {
-    left: stacked.left ? pinnedHeights.left : pinnedWidths.left,
-    right: stacked.right ? pinnedHeights.right : pinnedWidths.right,
+    left: portrait ? pinnedHeights.left : pinnedWidths.left,
+    right: pinnedWidths.right,
   };
 
   // Merge manual collapse with viewport-auto-collapse
@@ -554,13 +557,12 @@ function AppMain() {
   const expandRight = useCallback(() => setCollapsedSides((p) => ({ ...p, right: false })), []);
 
   // Resize hooks for pinned regions (dynamic max from budget)
-  const setLeftSize = stacked.left ? setPinnedHeights : setPinnedWidths;
-  const setRightSize = stacked.right ? setPinnedHeights : setPinnedWidths;
+  const setLeftSize = portrait ? setPinnedHeights : setPinnedWidths;
   const leftResize = useResize({
     side: 'left',
-    axis: stacked.left ? 'y' : 'x',
+    axis: portrait ? 'y' : 'x',
     initialSize: pinnedSizes.left,
-    min: stacked.left ? MIN_PANEL_HEIGHT : MIN_PANEL_WIDTH,
+    min: portrait ? MIN_PANEL_HEIGHT : MIN_PANEL_WIDTH,
     max: budget.maxLeftSize,
     onSizeChange: useCallback(
       (s: number) => setLeftSize((p) => ({ ...p, left: s })),
@@ -569,14 +571,11 @@ function AppMain() {
   });
   const rightResize = useResize({
     side: 'right',
-    axis: stacked.right ? 'y' : 'x',
+    axis: 'x',
     initialSize: pinnedSizes.right,
-    min: stacked.right ? MIN_PANEL_HEIGHT : MIN_PANEL_WIDTH,
+    min: MIN_PANEL_WIDTH,
     max: budget.maxRightSize,
-    onSizeChange: useCallback(
-      (s: number) => setRightSize((p) => ({ ...p, right: s })),
-      [setRightSize]
-    ),
+    onSizeChange: useCallback((s: number) => setPinnedWidths((p) => ({ ...p, right: s })), []),
   });
 
   const { theme, updateColor, resetColor, display, updateDisplay, resetDisplay, resetAll } =
@@ -2855,14 +2854,26 @@ function AppMain() {
     [screenshotOf, beta.terminalRef]
   );
 
+  // Turning portrait mode off takes the right column back to three panels:
+  // the rest move to the left side while it has room, or are unpinned
+  const { updatePortraitMode } = appSettings;
+  const setPortraitMode = useCallback(
+    (on: boolean) => {
+      updatePortraitMode(on);
+      setPanelLayout((prev) => fitLayoutToMode(prev, on));
+    },
+    [updatePortraitMode]
+  );
+
   const appSettingsWithExtras = useMemo(
     () => ({
       ...appSettings,
+      updatePortraitMode: setPortraitMode,
       onSwitchCharacter: switchCharacter,
       connected,
       activeServer,
     }),
-    [appSettings, switchCharacter, connected, activeServer]
+    [appSettings, setPortraitMode, switchCharacter, connected, activeServer]
   );
 
   return (
@@ -2888,7 +2899,7 @@ function AppMain() {
                                       togglePanel={togglePanel}
                                       closePanel={closePanel}
                                       pinPanel={pinPanel}
-                                      stacked={stacked}
+                                      portrait={portrait}
                                     >
                                       <SpotlightProvider>
                                         <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-hidden">
@@ -2904,7 +2915,7 @@ function AppMain() {
                                           <div
                                             className={cn(
                                               'flex-1 overflow-hidden flex gap-1 relative',
-                                              stacked.left ? 'flex-col' : 'flex-row'
+                                              portrait ? 'flex-col' : 'flex-row'
                                             )}
                                           >
                                             {/* Left pinned region: beside the game screen, or a full-width row
@@ -2926,7 +2937,7 @@ function AppMain() {
                                                 {panelLayout.left.length > 0 && (
                                                   <ResizeHandle
                                                     side="left"
-                                                    axis={stacked.left ? 'y' : 'x'}
+                                                    axis={portrait ? 'y' : 'x'}
                                                     onMouseDown={leftResize.handleMouseDown}
                                                     isDragging={leftResize.isDragging}
                                                     constrained={
@@ -2954,23 +2965,14 @@ function AppMain() {
                                               />
                                             ) : null}
 
-                                            {/* The game screen and the right dock: side by side, or the dock
-                                                below it. Always rendered, so a layout change never remounts the
-                                                game screen. */}
-                                            <div
-                                              className={cn(
-                                                'flex-1 min-w-0 min-h-0 overflow-hidden flex gap-1',
-                                                stacked.right ? 'flex-col' : 'flex-row'
-                                              )}
-                                            >
+                                            {/* The game screen and the right dock beside it. Always rendered,
+                                                so turning portrait mode on or off never remounts the game
+                                                screen. */}
+                                            <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-row gap-1">
                                               {/* Center: Terminal + bottom controls */}
                                               <div
                                                 className="flex-1 overflow-hidden flex flex-col"
-                                                style={
-                                                  stacked.right
-                                                    ? { minHeight: 0 }
-                                                    : { minWidth: MIN_TERMINAL_WIDTH }
-                                                }
+                                                style={{ minWidth: MIN_TERMINAL_WIDTH }}
                                               >
                                                 {betaTabShown && (
                                                   <ScreenTabs
@@ -3142,14 +3144,14 @@ function AppMain() {
                                                 </div>
                                               </div>
 
-                                              {/* Right pinned region: beside the game screen (under a top row), or
-                                                a row below it. Full, collapsed strip, or hidden */}
+                                              {/* Right pinned region: beside the game screen (under the top row in
+                                                portrait mode). Full, collapsed strip, or hidden */}
                                               {effectiveRightSize > 0 ? (
                                                 <>
                                                   {panelLayout.right.length > 0 && (
                                                     <ResizeHandle
                                                       side="right"
-                                                      axis={stacked.right ? 'y' : 'x'}
+                                                      axis="x"
                                                       onMouseDown={rightResize.handleMouseDown}
                                                       isDragging={rightResize.isDragging}
                                                       constrained={

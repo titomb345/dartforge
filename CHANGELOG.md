@@ -10,6 +10,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Changed
+
+- Portrait Mode replaces the Pinned Panels choice in Appearance. It's one on/off switch. On: the left side's panels go in a full-width row above the game screen, and the right side becomes a tall column under that row. The two share 6 panels: the right column can take all 6, and the top row at most 3 (so with 4 on the right, the top has room for 2). Off: panels sit on the left and right, up to 3 each, as before. The Auto, Sides, Top/Bottom and Top/Right choices are gone, the layout no longer changes by itself when the window is taller than it is wide, and panels opened from the toolbar always slide in from the right. Your old choice carries over: Top/Right and Top/Bottom turn Portrait Mode on, and so does Auto if the window is taller than wide. Turning Portrait Mode off with more than 3 panels on the right moves the extras to the left side while it has room, and unpins any left over
+
 ## [1.23.1] - 2026-12-05
 
 ### Changed

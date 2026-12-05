@@ -4,11 +4,12 @@ import { PANEL_META } from './PinnedRegion';
 import { PinnedControlsProvider } from '../contexts/PinnedControlsContext';
 import { cn } from '../lib/cn';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
+import { canMoveAcross, dockIsRow } from '../lib/dockPlace';
 
 interface CollapsedPanelStripProps {
   side: DockSide;
   panels: PinnablePanel[];
-  /** The full dock's width beside the game screen, or height above or below it */
+  /** The full dock's width beside the game screen, or the top row's height */
   panelSize: number;
   otherSidePanels: PinnablePanel[];
   onUnpin: (panel: PinnablePanel) => void;
@@ -30,9 +31,9 @@ export function CollapsedPanelStrip({
   onMovePanel,
   onExpand,
 }: CollapsedPanelStripProps) {
-  const { stacked } = usePanelContext();
-  // A dock above or below the game screen folds into a row of icons
-  const row = stacked[side];
+  const { portrait, layout } = usePanelContext();
+  // The top row in portrait mode folds into a row of icons
+  const row = dockIsRow(side, portrait);
   const [openPanel, setOpenPanel] = useState<PinnablePanel | null>(null);
   // Keep the last panel rendered during close animation so content doesn't vanish mid-slide
   const [renderedPanel, setRenderedPanel] = useState<PinnablePanel | null>(null);
@@ -54,7 +55,7 @@ export function CollapsedPanelStrip({
     if (openPanel && !panels.includes(openPanel)) setOpenPanel(null);
   }, [openPanel, panels]);
 
-  const canSwapSide = otherSidePanels.length < 3;
+  const canSwapSide = canMoveAcross(layout, side, portrait);
 
   // Close overlay on outside click (ignore portal dropdowns like SwapPicker)
   useEffect(() => {
@@ -98,7 +99,7 @@ export function CollapsedPanelStrip({
               row ? 'mr-0.5' : 'mb-0.5'
             )}
           >
-            {/* Points toward the game screen; turned a quarter above or below it */}
+            {/* Points toward the game screen; turned a quarter for the top row */}
             <svg
               width="12"
               height="12"
@@ -150,7 +151,7 @@ export function CollapsedPanelStrip({
         className={cn(
           'absolute z-[90] overflow-hidden',
           row
-            ? cn('left-0 right-0', side === 'left' ? 'top-[40px]' : 'bottom-[40px]')
+            ? 'left-0 right-0 top-[40px]'
             : cn('top-0 bottom-0', side === 'left' ? 'left-[40px]' : 'right-[40px]'),
           !openPanel && 'pointer-events-none'
         )}
@@ -168,9 +169,7 @@ export function CollapsedPanelStrip({
               : cn(
                   'pointer-events-none',
                   row
-                    ? side === 'left'
-                      ? '-translate-y-full'
-                      : 'translate-y-full'
+                    ? '-translate-y-full'
                     : side === 'left'
                       ? '-translate-x-full'
                       : 'translate-x-full'

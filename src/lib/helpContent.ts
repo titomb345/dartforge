@@ -80,13 +80,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Opening Panels',
         description:
-          'Click any panel button in the toolbar to open it as a slide-out overlay on the right side (in a portrait window it drops down from the top instead). Click again or click outside to close. Every toolbar button carries its name under the icon and is grouped by kind: Panels (game information you can pin), Tools (aliases, triggers, timers, and the rest), and App. If the window is too narrow for the names, the bar falls back to icons only, except in portrait, where it keeps the names and wraps onto more rows.',
+          'Click any panel button in the toolbar to open it as a slide-out overlay on the right side. Click again or click outside to close. Every toolbar button carries its name under the icon and is grouped by kind: Panels (game information you can pin), Tools (aliases, triggers, timers, and the rest), and App. If the window is too narrow for the names, the bar falls back to icons only, except in Portrait Mode, where it keeps the names and wraps onto more rows.',
         helpId: 'toolbar-chat',
       },
       {
         title: 'Pinning Panels',
         description:
-          'Eight panels (Who, Chat, Counters, Skills, Notes, Allocations, Currency, Babel) can be pinned to the left or right side. Click the pin icon in the panel header, then choose "Pin Left" or "Pin Right". Up to 3 panels per side.',
+          'Ten panels (Who, Chat, Counters, Skills, Notes, Map, Allocations, Currency, Babel, Loadout) can be pinned to the left or right side. Click the pin icon in the panel header, then choose "Pin Left" or "Pin Right". Up to 3 panels per side. In Portrait Mode the choices are "Pin Top" and "Pin Right", which share 6 spots, with at most 3 on top.',
       },
       {
         title: 'Reorder & Swap',
@@ -96,7 +96,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Portrait Screens',
         description:
-          'When the window is taller than it is wide (a monitor turned on its side), pinned panels move above and below the game screen instead of beside it, so the game text gets the full width. To choose for yourself, set Appearance > Pinned Panels to Sides or Top/Bottom instead of Auto. Top/Right puts the left side panels in a full-width row on top and keeps the right side panels in a column beside the game screen, under that row. If the window is too short for both rows at their heights, they shrink together before folding into icons. The left side goes on top and the right side below, with the panels in each sitting side by side. The pin menu then says "Pin Top" and "Pin Bottom", and the arrows move panels left, right, up or down to match. Drag the handle between the game screen and the panels to set their height; heights are kept separately from the side widths. Panels opened from the toolbar drop down from the top right instead of sliding in from the side, about half the window tall, so the newest game text and the command line stay in view. The toolbar keeps its button names and wraps onto more rows. Turn the window back to landscape and everything returns to the sides.',
+          'For a monitor turned on its side, turn on Appearance > Portrait Mode. The left side panels move to a full-width row above the game screen, sitting side by side, and the right side becomes a tall column beside the game screen, under that row. The two share 6 spots: the right column can take all 6, and the top row takes at most 3 (so with 4 on the right, the top has room for 2). The pin menu says "Pin Top" and "Pin Right", and the arrows move panels left, right, or up to match. Drag the handle under the top row to set its height; it is kept separately from the side widths. The toolbar keeps its button names and wraps onto more rows. Turn Portrait Mode off and the top row goes back to the left side. If the right column had more than 3 panels, the extras move to the left side while it has room, and any left over are unpinned (they are still in the toolbar).',
       },
       {
         title: 'Resize Pinned Regions',
@@ -784,7 +784,7 @@ export const QUICK_TOUR_STEPS: SpotlightStep[] = [
   {
     helpId: 'toolbar-chat',
     tooltip:
-      'These are your panel buttons. Click to open, or pin them to either side of the screen for a persistent view. Up to 3 panels per side.',
+      'These are your panel buttons. Click to open, or pin them to either side of the screen for a persistent view. Up to 3 panels per side (in Portrait Mode, 6 in all, at most 3 on top).',
   },
   {
     helpId: 'status-bar',
