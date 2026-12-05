@@ -10,6 +10,13 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Added
+
+- Word wrap. Appearance > Wrap At breaks long lines between words at a width you pick (60 to 200 characters) instead of letting them run to the edge of the game screen, where they got cut mid-word. It catches the lines the game doesn't break itself, like the welcome text and long messages, and keeps the text in a readable column on a wide screen. Off by default. Session logs and the phone app still get the lines unbroken
+- A Top/Right choice in Appearance > Pinned Panels: the left side's panels go in a full-width row above the game screen, and the right side's stay in a column beside it, under that row. The pin menu and the arrows on pinned panels name each place to match
+
 ## [1.22.0] - 2026-12-05
 
 ### Added

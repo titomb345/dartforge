@@ -3,7 +3,7 @@ import type { Terminal } from '@xterm/xterm';
 import type { MudTransport } from '../lib/transport';
 import { MudOutputPayload, ConnectionStatusPayload, GmcpPayload, MudServer } from '../types';
 import { getConnectingSplash, getConnectedSplash, getDisconnectSplash } from '../lib/splash';
-import { smartWrite } from '../lib/terminalUtils';
+import { rawWrite, screenTextWidth, smartWrite } from '../lib/terminalUtils';
 import { stripAnsi } from '../lib/ansiUtils';
 import type { OutputFilter } from '../lib/outputFilter';
 import { formatGmcpLine, isGmcpShown, recordGmcp } from '../lib/gmcp';
@@ -309,7 +309,7 @@ export function useMudConnection(
           if (payload.connected && !wasConnectedRef.current && term) {
             // Just connected — clear terminal, show our splash, start filtering banner
             term.clear();
-            term.write(getConnectedSplash(term.cols));
+            rawWrite(term, getConnectedSplash(screenTextWidth(term)));
             filteringBannerRef.current = true;
             bannerBufferRef.current = '';
             loginFiredRef.current = false;
@@ -325,7 +325,7 @@ export function useMudConnection(
             skipHistoryRef.current = false;
             setSkipHistory(false);
             outputFilterRef?.current?.reset();
-            smartWrite(term, getDisconnectSplash(term.cols));
+            smartWrite(term, getDisconnectSplash(screenTextWidth(term)));
           }
 
           if (!payload.connected) writeSessionLoggedIn(transportRef.current, false);
@@ -418,7 +418,7 @@ export function useMudConnection(
         const term = terminalRef.current;
         if (term) {
           term.clear();
-          term.write(getConnectingSplash(term.cols, server === 'beta'));
+          rawWrite(term, getConnectingSplash(screenTextWidth(term), server === 'beta'));
         }
         await transportRef.current.reconnect(server);
       } catch (e) {

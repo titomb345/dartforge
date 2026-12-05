@@ -1,5 +1,5 @@
 import { createContext, useContext, useCallback, useMemo } from 'react';
-import type { Panel, PanelLayout, PinnablePanel, DockSide } from '../types';
+import type { Panel, PanelLayout, PinnablePanel, DockSide, DockStacking } from '../types';
 
 interface PanelContextValue {
   layout: PanelLayout;
@@ -9,12 +9,14 @@ interface PanelContextValue {
   closePanel: () => void;
   pinPanel: (panel: PinnablePanel, side: DockSide) => void;
   isPinned: (panel: PinnablePanel) => boolean;
-  /** The window is taller than wide: the left dock sits above the game
-   *  screen and the right dock below it */
-  portrait: boolean;
+  /** Which docks sit above (left) or below (right) the game screen instead
+   *  of beside it */
+  stacked: DockStacking;
 }
 
 const PanelContext = createContext<PanelContextValue | null>(null);
+
+const NOT_STACKED: DockStacking = { left: false, right: false };
 
 export function PanelProvider({
   layout,
@@ -22,7 +24,7 @@ export function PanelProvider({
   togglePanel,
   closePanel,
   pinPanel,
-  portrait = false,
+  stacked = NOT_STACKED,
   children,
 }: {
   layout: PanelLayout;
@@ -30,7 +32,7 @@ export function PanelProvider({
   togglePanel: (panel: Panel) => void;
   closePanel: () => void;
   pinPanel: (panel: PinnablePanel, side: DockSide) => void;
-  portrait?: boolean;
+  stacked?: DockStacking;
   children: React.ReactNode;
 }) {
   const isPinned = useCallback(
@@ -39,8 +41,8 @@ export function PanelProvider({
   );
 
   const value = useMemo(
-    () => ({ layout, activePanel, togglePanel, closePanel, pinPanel, isPinned, portrait }),
-    [layout, activePanel, togglePanel, closePanel, pinPanel, isPinned, portrait]
+    () => ({ layout, activePanel, togglePanel, closePanel, pinPanel, isPinned, stacked }),
+    [layout, activePanel, togglePanel, closePanel, pinPanel, isPinned, stacked]
   );
 
   return <PanelContext.Provider value={value}>{children}</PanelContext.Provider>;

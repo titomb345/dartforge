@@ -44,6 +44,11 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         helpId: 'screen-tabs',
       },
       {
+        title: 'Word Wrap',
+        description:
+          'Long lines that the game does not break itself (the welcome text, long messages, chat) run to the edge of the game screen and get cut mid-word there. Appearance > Wrap At breaks them between words at a set width instead, from 60 to 200 characters, which also keeps the text in a readable column on a wide screen. Off by default. The session log and the phone app get the lines unbroken.',
+      },
+      {
         title: 'Terminal Font Zoom',
         description:
           'Adjust the terminal font size on the fly. Ctrl and + to zoom in, Ctrl and - to zoom out, Ctrl and 0 to reset.',
@@ -91,7 +96,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Portrait Screens',
         description:
-          'When the window is taller than it is wide (a monitor turned on its side), pinned panels move above and below the game screen instead of beside it, so the game text gets the full width. To choose for yourself, set Appearance > Pinned Panels to Sides or Top/Bottom instead of Auto. If the window is too short for both rows at their heights, they shrink together before folding into icons. The left side goes on top and the right side below, with the panels in each sitting side by side. The pin menu then says "Pin Top" and "Pin Bottom", and the arrows move panels left, right, up or down to match. Drag the handle between the game screen and the panels to set their height; heights are kept separately from the side widths. Panels opened from the toolbar drop down from the top right instead of sliding in from the side, about half the window tall, so the newest game text and the command line stay in view. The toolbar keeps its button names and wraps onto more rows. Turn the window back to landscape and everything returns to the sides.',
+          'When the window is taller than it is wide (a monitor turned on its side), pinned panels move above and below the game screen instead of beside it, so the game text gets the full width. To choose for yourself, set Appearance > Pinned Panels to Sides or Top/Bottom instead of Auto. Top/Right puts the left side panels in a full-width row on top and keeps the right side panels in a column beside the game screen, under that row. If the window is too short for both rows at their heights, they shrink together before folding into icons. The left side goes on top and the right side below, with the panels in each sitting side by side. The pin menu then says "Pin Top" and "Pin Bottom", and the arrows move panels left, right, up or down to match. Drag the handle between the game screen and the panels to set their height; heights are kept separately from the side widths. Panels opened from the toolbar drop down from the top right instead of sliding in from the side, about half the window tall, so the newest game text and the command line stay in view. The toolbar keeps its button names and wraps onto more rows. Turn the window back to landscape and everything returns to the sides.',
       },
       {
         title: 'Resize Pinned Regions',

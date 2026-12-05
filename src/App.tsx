@@ -82,6 +82,7 @@ import { executeAliasScript, stampUserInput } from './lib/scriptEngine';
 import { useGlobalScript } from './hooks/useGlobalScript';
 import { ScriptPanel } from './components/ScriptPanel';
 import { smartWrite } from './lib/terminalUtils';
+import { setWrapColumn } from './lib/wordWrap';
 import { captureTerminalScreenshot } from './lib/screenshotCapture';
 import { ActionBlocker } from './lib/actionBlocker';
 import { AutoInscriber } from './lib/autoInscriber';
@@ -533,8 +534,13 @@ function AppMain() {
     panelLayout,
     appSettings.dockLayout
   );
-  const portrait = budget.portrait;
-  const pinnedSizes = portrait ? pinnedHeights : pinnedWidths;
+  // Each dock on its own: a stacked dock (above or below the game screen)
+  // is sized by height, one beside it by width
+  const stacked = budget.stacked;
+  const pinnedSizes = {
+    left: stacked.left ? pinnedHeights.left : pinnedWidths.left,
+    right: stacked.right ? pinnedHeights.right : pinnedWidths.right,
+  };
 
   // Merge manual collapse with viewport-auto-collapse
   const leftIsCollapsed = budget.leftCollapsed || collapsedSides.left;
@@ -548,33 +554,37 @@ function AppMain() {
   const expandRight = useCallback(() => setCollapsedSides((p) => ({ ...p, right: false })), []);
 
   // Resize hooks for pinned regions (dynamic max from budget)
-  const setPinnedSizes = portrait ? setPinnedHeights : setPinnedWidths;
+  const setLeftSize = stacked.left ? setPinnedHeights : setPinnedWidths;
+  const setRightSize = stacked.right ? setPinnedHeights : setPinnedWidths;
   const leftResize = useResize({
     side: 'left',
-    axis: portrait ? 'y' : 'x',
+    axis: stacked.left ? 'y' : 'x',
     initialSize: pinnedSizes.left,
-    min: portrait ? MIN_PANEL_HEIGHT : MIN_PANEL_WIDTH,
+    min: stacked.left ? MIN_PANEL_HEIGHT : MIN_PANEL_WIDTH,
     max: budget.maxLeftSize,
     onSizeChange: useCallback(
-      (s: number) => setPinnedSizes((p) => ({ ...p, left: s })),
-      [setPinnedSizes]
+      (s: number) => setLeftSize((p) => ({ ...p, left: s })),
+      [setLeftSize]
     ),
   });
   const rightResize = useResize({
     side: 'right',
-    axis: portrait ? 'y' : 'x',
+    axis: stacked.right ? 'y' : 'x',
     initialSize: pinnedSizes.right,
-    min: portrait ? MIN_PANEL_HEIGHT : MIN_PANEL_WIDTH,
+    min: stacked.right ? MIN_PANEL_HEIGHT : MIN_PANEL_WIDTH,
     max: budget.maxRightSize,
     onSizeChange: useCallback(
-      (s: number) => setPinnedSizes((p) => ({ ...p, right: s })),
-      [setPinnedSizes]
+      (s: number) => setRightSize((p) => ({ ...p, right: s })),
+      [setRightSize]
     ),
   });
 
   const { theme, updateColor, resetColor, display, updateDisplay, resetDisplay, resetAll } =
     useThemeColors();
   const xtermTheme = useMemo(() => buildXtermTheme(theme), [theme]);
+  // Word wrap column (Appearance > Wrap At) for everything written to the
+  // game screens. Set during render so the first write after a change uses it.
+  setWrapColumn(display.wrapColumn);
 
   // Output processor for skill detection
   const processorRef = useRef<OutputProcessor | null>(null);
@@ -2878,7 +2888,7 @@ function AppMain() {
                                       togglePanel={togglePanel}
                                       closePanel={closePanel}
                                       pinPanel={pinPanel}
-                                      portrait={portrait}
+                                      stacked={stacked}
                                     >
                                       <SpotlightProvider>
                                         <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-hidden">
@@ -2894,11 +2904,11 @@ function AppMain() {
                                           <div
                                             className={cn(
                                               'flex-1 overflow-hidden flex gap-1 relative',
-                                              portrait ? 'flex-col' : 'flex-row'
+                                              stacked.left ? 'flex-col' : 'flex-row'
                                             )}
                                           >
-                                            {/* Left pinned region (above the game screen in portrait):
-                                                full, collapsed strip, or hidden */}
+                                            {/* Left pinned region: beside the game screen, or a full-width row
+                                                above it (and above the right dock). Full, collapsed strip, or hidden */}
                                             {effectiveLeftSize > 0 ? (
                                               <>
                                                 <PinnedRegion
@@ -2916,7 +2926,7 @@ function AppMain() {
                                                 {panelLayout.left.length > 0 && (
                                                   <ResizeHandle
                                                     side="left"
-                                                    axis={portrait ? 'y' : 'x'}
+                                                    axis={stacked.left ? 'y' : 'x'}
                                                     onMouseDown={leftResize.handleMouseDown}
                                                     isDragging={leftResize.isDragging}
                                                     constrained={
@@ -2944,224 +2954,242 @@ function AppMain() {
                                               />
                                             ) : null}
 
-                                            {/* Center: Terminal + bottom controls */}
+                                            {/* The game screen and the right dock: side by side, or the dock
+                                                below it. Always rendered, so a layout change never remounts the
+                                                game screen. */}
                                             <div
-                                              className="flex-1 overflow-hidden flex flex-col"
-                                              style={
-                                                portrait
-                                                  ? { minHeight: 0 }
-                                                  : { minWidth: MIN_TERMINAL_WIDTH }
-                                              }
-                                            >
-                                              {betaTabShown && (
-                                                <ScreenTabs
-                                                  active={screenTab}
-                                                  live={{
-                                                    label:
-                                                      mainServerShown === 'beta' ? 'Main' : 'Live',
-                                                    connected,
-                                                    unread: unreadTabs.live,
-                                                    status: statusMessage,
-                                                    color:
-                                                      mainServerShown === 'beta'
-                                                        ? '#f59e0b'
-                                                        : '#56b6c2',
-                                                  }}
-                                                  beta={{
-                                                    label: 'Beta',
-                                                    connected: beta.connected,
-                                                    unread: unreadTabs.beta,
-                                                    status: beta.statusMessage,
-                                                    color: '#f59e0b',
-                                                  }}
-                                                  onSelect={selectScreenTab}
-                                                  onBetaPower={
-                                                    beta.connected ? beta.disconnect : beta.connect
-                                                  }
-                                                />
+                                              className={cn(
+                                                'flex-1 min-w-0 min-h-0 overflow-hidden flex gap-1',
+                                                stacked.right ? 'flex-col' : 'flex-row'
                                               )}
-                                              {/* Both screens stay laid out so each keeps its size; the one
-                                                  in the background is just hidden */}
-                                              <div className="flex-1 overflow-hidden rounded-lg flex flex-col relative">
-                                                <div
-                                                  className={cn(
-                                                    'absolute inset-0 flex flex-col',
-                                                    onBetaTab && 'invisible pointer-events-none'
-                                                  )}
-                                                >
-                                                  <Terminal
-                                                    terminalRef={terminalRef}
-                                                    inputRef={inputRef}
-                                                    theme={xtermTheme}
-                                                    display={display}
-                                                    onUpdateDisplay={updateDisplay}
-                                                    onAddToTrigger={handleAddToTrigger}
-                                                    onGagLine={handleGagLine}
-                                                    onOpenInNotes={handleOpenInNotes}
-                                                    onScreenshot={handleScreenshot}
-                                                    active={!onBetaTab}
-                                                  />
-                                                </div>
+                                            >
+                                              {/* Center: Terminal + bottom controls */}
+                                              <div
+                                                className="flex-1 overflow-hidden flex flex-col"
+                                                style={
+                                                  stacked.right
+                                                    ? { minHeight: 0 }
+                                                    : { minWidth: MIN_TERMINAL_WIDTH }
+                                                }
+                                              >
                                                 {betaTabShown && (
+                                                  <ScreenTabs
+                                                    active={screenTab}
+                                                    live={{
+                                                      label:
+                                                        mainServerShown === 'beta'
+                                                          ? 'Main'
+                                                          : 'Live',
+                                                      connected,
+                                                      unread: unreadTabs.live,
+                                                      status: statusMessage,
+                                                      color:
+                                                        mainServerShown === 'beta'
+                                                          ? '#f59e0b'
+                                                          : '#56b6c2',
+                                                    }}
+                                                    beta={{
+                                                      label: 'Beta',
+                                                      connected: beta.connected,
+                                                      unread: unreadTabs.beta,
+                                                      status: beta.statusMessage,
+                                                      color: '#f59e0b',
+                                                    }}
+                                                    onSelect={selectScreenTab}
+                                                    onBetaPower={
+                                                      beta.connected
+                                                        ? beta.disconnect
+                                                        : beta.connect
+                                                    }
+                                                  />
+                                                )}
+                                                {/* Both screens stay laid out so each keeps its size; the one
+                                                  in the background is just hidden */}
+                                                <div className="flex-1 overflow-hidden rounded-lg flex flex-col relative">
                                                   <div
                                                     className={cn(
                                                       'absolute inset-0 flex flex-col',
-                                                      !onBetaTab && 'invisible pointer-events-none'
+                                                      onBetaTab && 'invisible pointer-events-none'
                                                     )}
                                                   >
                                                     <Terminal
-                                                      terminalRef={beta.terminalRef}
-                                                      inputRef={betaInputRef}
+                                                      terminalRef={terminalRef}
+                                                      inputRef={inputRef}
                                                       theme={xtermTheme}
                                                       display={display}
                                                       onUpdateDisplay={updateDisplay}
                                                       onAddToTrigger={handleAddToTrigger}
                                                       onGagLine={handleGagLine}
                                                       onOpenInNotes={handleOpenInNotes}
-                                                      onScreenshot={handleBetaScreenshot}
-                                                      active={onBetaTab}
+                                                      onScreenshot={handleScreenshot}
+                                                      active={!onBetaTab}
                                                     />
                                                   </div>
-                                                )}
-                                                {/* Beta outline: lies over the screen's own edge
+                                                  {betaTabShown && (
+                                                    <div
+                                                      className={cn(
+                                                        'absolute inset-0 flex flex-col',
+                                                        !onBetaTab &&
+                                                          'invisible pointer-events-none'
+                                                      )}
+                                                    >
+                                                      <Terminal
+                                                        terminalRef={beta.terminalRef}
+                                                        inputRef={betaInputRef}
+                                                        theme={xtermTheme}
+                                                        display={display}
+                                                        onUpdateDisplay={updateDisplay}
+                                                        onAddToTrigger={handleAddToTrigger}
+                                                        onGagLine={handleGagLine}
+                                                        onOpenInNotes={handleOpenInNotes}
+                                                        onScreenshot={handleBetaScreenshot}
+                                                        active={onBetaTab}
+                                                      />
+                                                    </div>
+                                                  )}
+                                                  {/* Beta outline: lies over the screen's own edge
                                                     padding, so it covers no text and never takes
                                                     a click */}
-                                                <div
-                                                  aria-hidden="true"
-                                                  className={cn(
-                                                    'absolute inset-0 pointer-events-none z-10 rounded-lg border-2 transition-opacity duration-200',
-                                                    showBetaOutline ? 'opacity-100' : 'opacity-0'
-                                                  )}
-                                                  style={{
-                                                    // #rrggbb plus an alpha pair: a 70% line, an 18% glow
-                                                    borderColor: `${betaOutlineColor}b3`,
-                                                    boxShadow: `inset 0 0 10px ${betaOutlineColor}2e`,
-                                                  }}
-                                                />
-                                              </div>
-                                              {/* Quick buttons (Live only: they drive the live game) */}
-                                              <div className={onBetaTab ? 'hidden' : 'contents'}>
-                                                <QuickButtonBar
-                                                  buttons={quickButtonsCRUD.items}
-                                                  onFire={fireQuickButton}
-                                                  onAdd={quickButtonsCRUD.add}
-                                                  onUpdate={quickButtonsCRUD.update}
-                                                  onDelete={quickButtonsCRUD.remove}
-                                                  onReorder={quickButtonsCRUD.reorder}
-                                                  getVariable={getVariableByName}
-                                                />
-                                              </div>
-                                              {/* Status bar + command input */}
-                                              <div className="rounded-lg bg-bg-primary overflow-hidden shrink-0">
-                                                <div
-                                                  ref={statusBarRef}
-                                                  data-help-id="status-bar"
-                                                  className={cn(
-                                                    'flex items-center gap-1 px-1.5 py-0.5',
-                                                    onBetaTab && 'hidden'
-                                                  )}
-                                                  style={{
-                                                    background:
-                                                      'linear-gradient(to bottom, #1e1e1e, #1a1a1a)',
-                                                  }}
-                                                >
-                                                  {loggedIn && (
-                                                    <SortableStatusBar
-                                                      items={readoutConfigs}
-                                                      order={statusBarOrder}
-                                                      onReorder={reorderStatusBar}
-                                                      theme={theme}
-                                                      autoCompact={autoCompact}
-                                                      compactReadouts={compactReadouts}
-                                                      filterFlags={filterFlags}
-                                                      toggleFilter={toggleFilter}
-                                                      toggleCompactReadout={toggleCompactReadout}
-                                                    />
-                                                  )}
-                                                  <div className="ml-auto">
-                                                    <GameClock
-                                                      compact={
-                                                        autoCompact || !!compactReadouts.clock
-                                                      }
-                                                      onToggleCompact={() =>
-                                                        toggleCompactReadout('clock')
-                                                      }
-                                                    />
-                                                  </div>
-                                                </div>
-                                                <div className={onBetaTab ? 'hidden' : 'contents'}>
-                                                  <CommandInput
-                                                    ref={inputRef}
-                                                    onSend={handleSend}
-                                                    onReconnect={reconnect}
-                                                    promptChar={display.promptChar}
-                                                    promptColor={display.promptColor}
-                                                  />
-                                                </div>
-                                                {betaTabShown && (
                                                   <div
-                                                    className={onBetaTab ? 'contents' : 'hidden'}
-                                                  >
-                                                    <CommandInputProvider value={beta.inputState}>
-                                                      <CommandInput
-                                                        ref={betaInputRef}
-                                                        onSend={beta.send}
-                                                        onReconnect={beta.connect}
-                                                        promptChar={display.promptChar}
-                                                        promptColor={display.promptColor}
-                                                      />
-                                                    </CommandInputProvider>
-                                                  </div>
-                                                )}
-                                              </div>
-                                            </div>
-
-                                            {/* Right pinned region (below the game screen in portrait):
-                                                full, collapsed strip, or hidden */}
-                                            {effectiveRightSize > 0 ? (
-                                              <>
-                                                {panelLayout.right.length > 0 && (
-                                                  <ResizeHandle
-                                                    side="right"
-                                                    axis={portrait ? 'y' : 'x'}
-                                                    onMouseDown={rightResize.handleMouseDown}
-                                                    isDragging={rightResize.isDragging}
-                                                    constrained={
-                                                      effectiveRightSize < pinnedSizes.right
-                                                    }
-                                                    onCollapse={collapseRight}
+                                                    aria-hidden="true"
+                                                    className={cn(
+                                                      'absolute inset-0 pointer-events-none z-10 rounded-lg border-2 transition-opacity duration-200',
+                                                      showBetaOutline ? 'opacity-100' : 'opacity-0'
+                                                    )}
+                                                    style={{
+                                                      // #rrggbb plus an alpha pair: a 70% line, an 18% glow
+                                                      borderColor: `${betaOutlineColor}b3`,
+                                                      boxShadow: `inset 0 0 10px ${betaOutlineColor}2e`,
+                                                    }}
                                                   />
-                                                )}
-                                                <PinnedRegion
+                                                </div>
+                                                {/* Quick buttons (Live only: they drive the live game) */}
+                                                <div className={onBetaTab ? 'hidden' : 'contents'}>
+                                                  <QuickButtonBar
+                                                    buttons={quickButtonsCRUD.items}
+                                                    onFire={fireQuickButton}
+                                                    onAdd={quickButtonsCRUD.add}
+                                                    onUpdate={quickButtonsCRUD.update}
+                                                    onDelete={quickButtonsCRUD.remove}
+                                                    onReorder={quickButtonsCRUD.reorder}
+                                                    getVariable={getVariableByName}
+                                                  />
+                                                </div>
+                                                {/* Status bar + command input */}
+                                                <div className="rounded-lg bg-bg-primary overflow-hidden shrink-0">
+                                                  <div
+                                                    ref={statusBarRef}
+                                                    data-help-id="status-bar"
+                                                    className={cn(
+                                                      'flex items-center gap-1 px-1.5 py-0.5',
+                                                      onBetaTab && 'hidden'
+                                                    )}
+                                                    style={{
+                                                      background:
+                                                        'linear-gradient(to bottom, #1e1e1e, #1a1a1a)',
+                                                    }}
+                                                  >
+                                                    {loggedIn && (
+                                                      <SortableStatusBar
+                                                        items={readoutConfigs}
+                                                        order={statusBarOrder}
+                                                        onReorder={reorderStatusBar}
+                                                        theme={theme}
+                                                        autoCompact={autoCompact}
+                                                        compactReadouts={compactReadouts}
+                                                        filterFlags={filterFlags}
+                                                        toggleFilter={toggleFilter}
+                                                        toggleCompactReadout={toggleCompactReadout}
+                                                      />
+                                                    )}
+                                                    <div className="ml-auto">
+                                                      <GameClock
+                                                        compact={
+                                                          autoCompact || !!compactReadouts.clock
+                                                        }
+                                                        onToggleCompact={() =>
+                                                          toggleCompactReadout('clock')
+                                                        }
+                                                      />
+                                                    </div>
+                                                  </div>
+                                                  <div
+                                                    className={onBetaTab ? 'hidden' : 'contents'}
+                                                  >
+                                                    <CommandInput
+                                                      ref={inputRef}
+                                                      onSend={handleSend}
+                                                      onReconnect={reconnect}
+                                                      promptChar={display.promptChar}
+                                                      promptColor={display.promptColor}
+                                                    />
+                                                  </div>
+                                                  {betaTabShown && (
+                                                    <div
+                                                      className={onBetaTab ? 'contents' : 'hidden'}
+                                                    >
+                                                      <CommandInputProvider value={beta.inputState}>
+                                                        <CommandInput
+                                                          ref={betaInputRef}
+                                                          onSend={beta.send}
+                                                          onReconnect={beta.connect}
+                                                          promptChar={display.promptChar}
+                                                          promptColor={display.promptColor}
+                                                        />
+                                                      </CommandInputProvider>
+                                                    </div>
+                                                  )}
+                                                </div>
+                                              </div>
+
+                                              {/* Right pinned region: beside the game screen (under a top row), or
+                                                a row below it. Full, collapsed strip, or hidden */}
+                                              {effectiveRightSize > 0 ? (
+                                                <>
+                                                  {panelLayout.right.length > 0 && (
+                                                    <ResizeHandle
+                                                      side="right"
+                                                      axis={stacked.right ? 'y' : 'x'}
+                                                      onMouseDown={rightResize.handleMouseDown}
+                                                      isDragging={rightResize.isDragging}
+                                                      constrained={
+                                                        effectiveRightSize < pinnedSizes.right
+                                                      }
+                                                      onCollapse={collapseRight}
+                                                    />
+                                                  )}
+                                                  <PinnedRegion
+                                                    side="right"
+                                                    panels={panelLayout.right}
+                                                    size={effectiveRightSize}
+                                                    otherSidePanels={panelLayout.left}
+                                                    onUnpin={unpinPanel}
+                                                    onSwapSide={swapPanelSide}
+                                                    onSwapWith={swapPanelsWith}
+                                                    onMovePanel={movePanel}
+                                                    heightRatios={panelHeights.right}
+                                                    onHeightRatiosChange={onRightHeightRatiosChange}
+                                                  />
+                                                </>
+                                              ) : rightIsCollapsed &&
+                                                panelLayout.right.length > 0 ? (
+                                                <CollapsedPanelStrip
                                                   side="right"
                                                   panels={panelLayout.right}
-                                                  size={effectiveRightSize}
+                                                  panelSize={pinnedSizes.right}
                                                   otherSidePanels={panelLayout.left}
                                                   onUnpin={unpinPanel}
                                                   onSwapSide={swapPanelSide}
                                                   onSwapWith={swapPanelsWith}
                                                   onMovePanel={movePanel}
-                                                  heightRatios={panelHeights.right}
-                                                  onHeightRatiosChange={onRightHeightRatiosChange}
+                                                  onExpand={
+                                                    collapsedSides.right && !budget.rightCollapsed
+                                                      ? expandRight
+                                                      : undefined
+                                                  }
                                                 />
-                                              </>
-                                            ) : rightIsCollapsed && panelLayout.right.length > 0 ? (
-                                              <CollapsedPanelStrip
-                                                side="right"
-                                                panels={panelLayout.right}
-                                                panelSize={pinnedSizes.right}
-                                                otherSidePanels={panelLayout.left}
-                                                onUnpin={unpinPanel}
-                                                onSwapSide={swapPanelSide}
-                                                onSwapWith={swapPanelsWith}
-                                                onMovePanel={movePanel}
-                                                onExpand={
-                                                  collapsedSides.right && !budget.rightCollapsed
-                                                    ? expandRight
-                                                    : undefined
-                                                }
-                                              />
-                                            ) : null}
+                                              ) : null}
+                                            </div>
 
                                             {/* Slide-out overlays */}
                                             <SlideOut panel="appearance">

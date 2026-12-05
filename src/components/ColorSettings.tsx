@@ -13,6 +13,15 @@ import { PanelHeader } from './PanelHeader';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import type { DockLayout } from '../types';
 
+/** Wrap At steps: off, then columns. 60 is the floor so the splash art
+ *  (about 60 wide) always fits. */
+const WRAP_STEPS = [0, 60, 70, 80, 90, 100, 110, 120, 140, 160, 200];
+
+function nextWrapStep(current: number, dir: 1 | -1): number {
+  if (dir > 0) return WRAP_STEPS.find((s) => s > current) ?? current;
+  return [...WRAP_STEPS].reverse().find((s) => s < current) ?? current;
+}
+
 const DOCK_LAYOUT_OPTIONS: { value: DockLayout; label: string; title: string }[] = [
   {
     value: 'auto',
@@ -21,6 +30,11 @@ const DOCK_LAYOUT_OPTIONS: { value: DockLayout; label: string; title: string }[]
   },
   { value: 'sides', label: 'Sides', title: 'Always beside the game screen' },
   { value: 'stacked', label: 'Top/Bottom', title: 'Always above and below the game screen' },
+  {
+    value: 'top-right',
+    label: 'Top/Right',
+    title: 'A full-width row above the game screen, and a column on its right below that row',
+  },
 ];
 
 interface ColorSettingsProps {
@@ -277,6 +291,42 @@ export function ColorSettings({
             </div>
           </div>
 
+          {/* Word wrap column */}
+          <div className="px-2 py-1 flex items-center gap-2">
+            <span
+              className="text-xs text-text-label flex-1"
+              title="Break long lines between words at this many characters, instead of letting them run to the edge of the game screen. Off: lines run to the edge."
+            >
+              Wrap At
+            </span>
+            {display.wrapColumn !== DEFAULT_DISPLAY.wrapColumn && (
+              <button
+                onClick={() => onResetDisplay('wrapColumn')}
+                className="bg-transparent border-none text-[#555] hover:text-text-label text-sm cursor-pointer px-0.5 leading-none"
+                title="Reset to default (off)"
+              >
+                ↺
+              </button>
+            )}
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => onUpdateDisplay('wrapColumn', nextWrapStep(display.wrapColumn, -1))}
+                className="w-[22px] h-[22px] bg-bg-input border border-border rounded text-text-label text-sm cursor-pointer flex items-center justify-center leading-none p-0"
+              >
+                −
+              </button>
+              <span className="text-xs font-mono text-text-heading min-w-[28px] text-center">
+                {display.wrapColumn > 0 ? display.wrapColumn : 'Off'}
+              </span>
+              <button
+                onClick={() => onUpdateDisplay('wrapColumn', nextWrapStep(display.wrapColumn, 1))}
+                className="w-[22px] h-[22px] bg-bg-input border border-border rounded text-text-label text-sm cursor-pointer flex items-center justify-center leading-none p-0"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
           {/* Panel font size */}
           <div className="px-2 py-1 flex items-center gap-2">
             <span className="text-xs text-text-label flex-1">Panel Font</span>
@@ -312,7 +362,7 @@ export function ColorSettings({
           <div className="px-2 py-1 flex items-center gap-2">
             <span
               className="text-xs text-text-label flex-1"
-              title="Where pinned panels go. Auto puts them beside the game screen, or above and below it when the window is taller than it is wide (a monitor turned on its side)."
+              title="Where pinned panels go. Auto puts them beside the game screen, or above and below it when the window is taller than it is wide (a monitor turned on its side). Top/Right puts the left side's panels in a row on top and keeps the right side's in a column."
             >
               Pinned Panels
             </span>

@@ -36,10 +36,14 @@ export type PinnablePanel =
   | 'babel'
   | 'loadout';
 export type DockSide = 'left' | 'right';
-/** Where the pinned panels go: beside the game screen, above and below it,
- *  or whichever fits the window's shape ('auto': above and below when the
- *  window is taller than wide) */
-export type DockLayout = 'auto' | 'sides' | 'stacked';
+/** Where the pinned panels go: beside the game screen ('sides'), above and
+ *  below it ('stacked'), above it and in a column on its right
+ *  ('top-right'), or whichever fits the window's shape ('auto': above and
+ *  below when the window is taller than wide) */
+export type DockLayout = 'auto' | 'sides' | 'stacked' | 'top-right';
+/** Which docks sit above or below the game screen (true) rather than beside
+ *  it: the left dock goes on top, the right one below */
+export type DockStacking = { left: boolean; right: boolean };
 
 export interface PanelLayout {
   left: PinnablePanel[];

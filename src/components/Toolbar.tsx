@@ -71,10 +71,11 @@ export function Toolbar({
   onDisconnect,
   onScreenshot,
 }: ToolbarProps) {
-  // Portrait (docks above and below the game screen): the window is narrow,
-  // so instead of dropping the button names the bar keeps them and wraps
-  // onto more rows
-  const { activePanel, togglePanel, isPinned, portrait } = usePanelContext();
+  // With a dock above the game screen (portrait layouts) the window is
+  // narrow, so instead of dropping the button names the bar keeps them and
+  // wraps onto more rows
+  const { activePanel, togglePanel, isPinned, stacked } = usePanelContext();
+  const wrap = stacked.left;
 
   /** Pinnable game panel: toggles open, shows pinned state. */
   const panel = (
@@ -117,7 +118,7 @@ export function Toolbar({
     <div
       className={cn(
         'toolbar flex items-center px-2.5 py-1 bg-bg-primary rounded-lg shrink-0',
-        portrait && 'toolbar-stacked'
+        wrap && 'toolbar-stacked'
       )}
     >
       <button
@@ -167,12 +168,12 @@ export function Toolbar({
         </span>
       )}
 
-      {!portrait && <div className="flex-1" />}
+      {!wrap && <div className="flex-1" />}
 
       <div
         className={cn(
           'flex items-center',
-          portrait && 'flex-1 min-w-0 flex-wrap justify-end gap-x-3 gap-y-1'
+          wrap && 'flex-1 min-w-0 flex-wrap justify-end gap-x-3 gap-y-1'
         )}
       >
         {getPlatform() === 'web' && (

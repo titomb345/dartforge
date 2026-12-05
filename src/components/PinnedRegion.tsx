@@ -128,7 +128,9 @@ export function PinnedRegion({
   heightRatios,
   onHeightRatiosChange,
 }: PinnedRegionProps) {
-  const { activePanel, portrait } = usePanelContext();
+  const { activePanel, stacked } = usePanelContext();
+  // A dock above or below the game screen lays its panels out in a row
+  const row = stacked[side];
   const containerRef = useRef<HTMLDivElement>(null);
 
   const handleCount = Math.max(0, panels.length - 1);
@@ -137,7 +139,7 @@ export function PinnedRegion({
   // Stacked in a dock beside the game screen; side by side in one above or
   // below it. The same split ratios serve both.
   const { ratios, handleMouseDown, isDragging, dragIndex } = useVerticalResize({
-    axis: portrait ? 'x' : 'y',
+    axis: row ? 'x' : 'y',
     panelCount: panels.length,
     containerRef,
     handleGap: totalHandleGap,
@@ -152,8 +154,8 @@ export function PinnedRegion({
   return (
     <div
       ref={containerRef}
-      className={cn('flex relative', portrait ? 'flex-row' : 'flex-col')}
-      style={portrait ? { height: size } : { width: size }}
+      className={cn('flex relative', row ? 'flex-row' : 'flex-col')}
+      style={row ? { height: size } : { width: size }}
     >
       {panels.map((panelId, i) => {
         const { render } = PANEL_META[panelId];
@@ -163,7 +165,7 @@ export function PinnedRegion({
           ? { flex: 1, minHeight: 0, minWidth: 0 }
           : {
               flex: 'none',
-              [portrait ? 'width' : 'height']:
+              [row ? 'width' : 'height']:
                 `calc((100% - ${totalHandleGap}px) * ${ratios[i] ?? 1 / panels.length})`,
               minHeight: 0,
               minWidth: 0,
@@ -172,7 +174,7 @@ export function PinnedRegion({
           <React.Fragment key={panelId}>
             {i > 0 && (
               <VerticalResizeHandle
-                axis={portrait ? 'x' : 'y'}
+                axis={row ? 'x' : 'y'}
                 index={i - 1}
                 onMouseDown={handleMouseDown}
                 isDragging={isDragging && dragIndex === i - 1}
@@ -202,8 +204,8 @@ export function PinnedRegion({
         );
       })}
       {/* Blur overlay when a slide-out is open over the right pinned region
-          (in portrait a slide-out covers the side of every dock alike) */}
-      {side === 'right' && !portrait && (
+          (a slide-out dropping from the top covers every dock alike) */}
+      {side === 'right' && !row && (
         <div
           className={cn(
             'absolute inset-0 z-10 backdrop-blur-sm bg-bg-canvas/50 rounded-lg pointer-events-none transition-opacity duration-300',
