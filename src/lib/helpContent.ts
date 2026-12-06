@@ -594,6 +594,11 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         description:
           'See the hidden game data the beta server sends next to the text (called GMCP). DartForge asks beta for it on every connection and writes every message to the session log. "/gmcp on" shows each message on screen as it arrives, "/gmcp off" stops that. "/gmcp" on its own lists everything received so far, and "/gmcp <name>" shows the newest message of one kind, for example "/gmcp room". It also says whether the connection has GMCP switched on. "/gmcp send <message>" sends the game a GMCP message of your own, for example "/gmcp send Core.Ping", to see what it answers. Live does not send this data. Works on the Beta tab too.',
       },
+      {
+        title: '/alloc',
+        description:
+          'Set combat allocations from the command line and keep the Allocations panel in step. "/alloc ll d 78 s 95 a 100" sets daring, speed and aim on the lower left hand: name a limb in full or by its initials (ll, ur, llh, or l and r for a two-handed body), then any of b d s a p c with a number. "+1" or "-2" moves a slot from where it is. Slots you leave out keep their numbers, and anything over a limb\'s 300 points is refused before it reaches the game. The change goes to the game, the Live view and the active profile (the one you last applied), so the profile always holds what is set. "/alloc" on its own lists each limb and says whether the active profile matches. "/alloc apply <profile>" applies a saved profile and makes it the active one. "/alloc save" copies what is set now into the active profile ("/alloc save <profile>" for another one). Plain "set combat allocation" commands still only change the Live view.',
+      },
     ],
   },
   {

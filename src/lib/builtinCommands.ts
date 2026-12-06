@@ -16,6 +16,8 @@ import type { AnnounceMode } from '../types';
 import type { ImproveCounter } from '../types/counter';
 import type { MudTransport } from './transport';
 import { findGmcp, formatGmcpLine, gmcpSeen, isGmcpShown, setGmcpShown } from './gmcp';
+import { applyAllocChange, formatLimbAlloc, parseAllocArgs, sameLimbAlloc } from './allocPatterns';
+import { EMPTY_LIMB, type AllocData, type AllocProfile, type LimbAllocation } from '../types/alloc';
 
 /** Shared context passed to all built-in command handlers */
 export interface BuiltinContext {
@@ -71,6 +73,18 @@ export interface BuiltinContext {
   expandAndExecute: (action: string) => Promise<void>;
   /** The connection's GMCP side (desktop only): /gmcp send and its status */
   gmcpTransport?: Pick<MudTransport, 'sendGmcp' | 'gmcpStatus'>;
+  /** The Allocations panel, for /alloc (main session only) */
+  alloc: () => AllocCommandTarget;
+}
+
+/** What /alloc needs from the Allocations panel (useAllocations provides it). */
+export interface AllocCommandTarget {
+  /** The newest data, including /alloc changes the panel hasn't drawn yet */
+  getData: () => AllocData;
+  setLimbAllocation: (limb: string, alloc: LimbAllocation) => Promise<string | null>;
+  applyAll: (profileId: string) => void;
+  setCurrentProfileIndex: (idx: number) => void;
+  updateProfileFromLive: (profileId: string) => void;
 }
 
 type Handler = (trimmed: string, ctx: BuiltinContext) => Promise<boolean>;
@@ -1230,6 +1244,136 @@ const handleGmcp: Handler = async (trimmed, ctx) => {
   return true;
 };
 
+const ALLOC_USAGE = [
+  '[Alloc] /alloc                      show what is set on each limb and the active profile',
+  '[Alloc] /alloc <limb> <slot> <n>    set slots on one limb, e.g. /alloc ll d 78 s 95 a 100',
+  '[Alloc]    limb: its name or initials (ll, ur, llh); slots: b d s a p c; +n or -n moves a slot',
+  '[Alloc]    the active profile is updated too, so it stays in step with the game',
+  '[Alloc] /alloc apply <profile>      apply a saved profile and make it the active one',
+  '[Alloc] /alloc save [profile]       copy what is set now into the active (or named) profile',
+];
+
+/** A profile by name: exact (any case) first, then a single name starting with it. */
+function findAllocProfile(profiles: AllocProfile[], typed: string): number {
+  const t = typed.trim().toLowerCase();
+  const exact = profiles.findIndex((p) => p.name.toLowerCase() === t);
+  if (exact >= 0) return exact;
+  const starts = profiles
+    .map((p, i) => (p.name.toLowerCase().startsWith(t) ? i : -1))
+    .filter((i) => i >= 0);
+  return starts.length === 1 ? starts[0] : -1;
+}
+
+function allocLimbs(data: AllocData): string[] {
+  return data.detectedLimbs.length > 0 ? data.detectedLimbs : Object.keys(data.liveAllocations);
+}
+
+function showAlloc(ctx: BuiltinContext, data: AllocData): void {
+  const limbs = allocLimbs(data);
+  const active = data.profiles.find((p) => p.isActive) ?? null;
+  let profileNote = 'no active profile';
+  if (active) {
+    const differs = limbs.filter((l) => {
+      const live = data.liveAllocations[l];
+      const saved = active.limbs[l];
+      return !live || !saved || !sameLimbAlloc(live, saved);
+    });
+    profileNote =
+      differs.length === 0
+        ? `active profile ${active.name}, in step`
+        : `active profile ${active.name}, differs on ${differs.join(', ')}`;
+  }
+  if (limbs.length === 0) {
+    echo(ctx, `[Alloc] No limbs seen yet (${profileNote}). Try "show combat allocation:all"`);
+    return;
+  }
+  echo(ctx, `[Alloc] Set now (${profileNote}):`);
+  const width = Math.max(...limbs.map((l) => l.length));
+  for (const limb of limbs) {
+    const live = data.liveAllocations[limb];
+    echo(ctx, `  ${limb.padEnd(width)}  ${live ? formatLimbAlloc(live) : 'not seen yet'}`);
+  }
+}
+
+const handleAlloc: Handler = async (trimmed, ctx) => {
+  if (!/^\/alloc\b/i.test(trimmed)) return false;
+  const arg = trimmed.slice('/alloc'.length).trim();
+  const target = ctx.alloc();
+  const data = target.getData();
+
+  if (!arg) {
+    showAlloc(ctx, data);
+    return true;
+  }
+  if (/^(help|\?)$/i.test(arg)) {
+    for (const line of ALLOC_USAGE) echo(ctx, line);
+    return true;
+  }
+
+  const apply = /^apply\s+(.+)$/i.exec(arg);
+  if (apply) {
+    const idx = findAllocProfile(data.profiles, apply[1]);
+    if (idx < 0) {
+      const names = data.profiles.map((p) => p.name).join(', ') || 'none saved';
+      error(ctx, `[Alloc] No profile called "${apply[1].trim()}". Profiles: ${names}`);
+      return true;
+    }
+    const profile = data.profiles[idx];
+    target.setCurrentProfileIndex(idx);
+    target.applyAll(profile.id);
+    echo(ctx, `[Alloc] Applied ${profile.name}. It is now the active profile`);
+    return true;
+  }
+
+  const save = /^save(?:\s+(.+))?$/i.exec(arg);
+  if (save) {
+    let profile: AllocProfile | null;
+    if (save[1]) {
+      const idx = findAllocProfile(data.profiles, save[1]);
+      profile = idx >= 0 ? data.profiles[idx] : null;
+      if (!profile) {
+        error(ctx, `[Alloc] No profile called "${save[1].trim()}"`);
+        return true;
+      }
+    } else {
+      profile = data.profiles.find((p) => p.isActive) ?? null;
+      if (!profile) {
+        error(ctx, '[Alloc] No active profile. Name one: /alloc save <profile>');
+        return true;
+      }
+    }
+    target.updateProfileFromLive(profile.id);
+    echo(ctx, `[Alloc] Saved what is set now into ${profile.name}`);
+    return true;
+  }
+
+  const parsed = parseAllocArgs(arg, allocLimbs(data));
+  if (!parsed.ok) {
+    error(ctx, `[Alloc] ${parsed.error}`);
+    return true;
+  }
+  const base = data.liveAllocations[parsed.limb] ?? { ...EMPTY_LIMB };
+  if (parsed.updates.length === 0) {
+    echo(ctx, `[Alloc] ${parsed.limb}: ${formatLimbAlloc(base)}`);
+    return true;
+  }
+  const change = applyAllocChange(base, parsed.updates);
+  if (!change.ok) {
+    error(ctx, `[Alloc] ${parsed.limb}: ${change.error}. Nothing was sent`);
+    return true;
+  }
+  let profileName: string | null;
+  try {
+    profileName = await target.setLimbAllocation(parsed.limb, change.alloc);
+  } catch (e) {
+    error(ctx, `[Alloc] Could not send: ${e instanceof Error ? e.message : String(e)}`);
+    return true;
+  }
+  const where = profileName ? `saved to ${profileName}` : 'no active profile, so only the game';
+  echo(ctx, `[Alloc] ${parsed.limb}: ${formatLimbAlloc(change.alloc)}, ${where}`);
+  return true;
+};
+
 /** Ordered list of built-in command handlers. Returns true if command was handled. */
 const BUILTIN_HANDLERS: Handler[] = [
   handleDoor,
@@ -1250,6 +1394,7 @@ const BUILTIN_HANDLERS: Handler[] = [
   handlePowercast,
   handleLevels,
   handleGmcp,
+  handleAlloc,
 ];
 
 /**

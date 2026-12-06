@@ -72,6 +72,7 @@ dartforge/
 - **Tauri IPC events**: `mud:output` (server → frontend), `mud:connection-status` (status updates)
 - **Tauri commands**: `send_command` (frontend → server), `get_connection_status` (last known status; read on startup so a webview reload picks the live session back up)
 - **State**: `Mutex<Option<mpsc::Sender<String>>>` for command channel
+- **Automation through the companion socket** (`ws://127.0.0.1:3333/ws`, `companion.rs`): a text frame runs through the full command pipeline like typing (aliases, `/` built-ins). `state` frames carry keyed snapshots (`clock`, `who`, `counters`, `quickbuttons`, `alloc`), and the latest of each is replayed on connect, so a one-shot script can read panel state. `alloc` holds each limb's live allocation (with `null`), every profile and the active one. To change allocations and keep the active profile in step, send `/alloc <limb> <slot> <n>`; a raw `set combat allocation` only updates the Live view
 
 ## Settings & Migrations
 Settings are persisted via `@tauri-apps/plugin-store` in `settings.json` (Tauri app data dir). On load, a migration pipeline in `src/lib/settingsMigrations.ts` runs before settings are read:

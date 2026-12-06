@@ -73,6 +73,8 @@ export interface AllocState {
   applyLiveLimb: (limb: string) => void;
   applyLiveAll: () => void;
   loadProfileToLive: (profileId: string) => void;
+  setLimbAllocation: (limb: string, alloc: LimbAllocation) => Promise<string | null>;
+  getData: () => AllocData;
 
   // Tab toggle
   allocTab: AllocTab;
@@ -563,6 +565,40 @@ export function useAllocations(
     })().catch(console.error);
   }, [sendCommandRef]);
 
+  /**
+   * Set one limb in the game and keep the panel in step with it: the live
+   * view and the active profile (the one last applied) both take the new
+   * numbers. Returns the name of the profile that was updated, or null when
+   * no profile is active.
+   */
+  const setLimbAllocation = useCallback(
+    async (limb: string, alloc: LimbAllocation): Promise<string | null> => {
+      const send = sendCommandRef.current;
+      if (!send) throw new Error('not connected');
+      await send(buildAllocCommand(limb, alloc));
+      const active = dataRef.current.profiles.find((p) => p.isActive) ?? null;
+      const withLimb = (prev: AllocData): AllocData => ({
+        ...prev,
+        detectedLimbs: prev.detectedLimbs.includes(limb)
+          ? prev.detectedLimbs
+          : [...prev.detectedLimbs, limb],
+        liveAllocations: { ...prev.liveAllocations, [limb]: { ...alloc } },
+        profiles: prev.profiles.map((p) =>
+          p.isActive ? { ...p, limbs: { ...p.limbs, [limb]: { ...alloc } } } : p
+        ),
+      });
+      // Right away too, not only at the next render: a second /alloc on the
+      // same limb in the same line must start from this one's numbers
+      dataRef.current = withLimb(dataRef.current);
+      setData(withLimb);
+      return active?.name ?? null;
+    },
+    [sendCommandRef]
+  );
+
+  /** The newest allocation data, including changes not rendered yet. */
+  const getData = useCallback(() => dataRef.current, []);
+
   /** Load a profile's allocations into the live view. */
   const loadProfileToLive = useCallback((profileId: string) => {
     setData((prev) => {
@@ -784,6 +820,8 @@ export function useAllocations(
       applyLiveLimb,
       applyLiveAll,
       loadProfileToLive,
+      setLimbAllocation,
+      getData,
 
       // Tab
       allocTab,
