@@ -1205,12 +1205,12 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
             accent="#ffb86c"
             open={openSection === 'notifications'}
             onToggle={() => toggle('notifications')}
-            keywords="taskbar flash alert chat tells say shout ooc sz unfocused"
+            keywords="taskbar flash alert chat tells say shout yell ooc sz unfocused"
           >
             {(['say', 'shout', 'ooc', 'tell', 'sz'] as const).map((type) => (
               <ToggleRow
                 key={type}
-                label={type.toUpperCase()}
+                label={type === 'shout' ? 'SHOUT/YELL' : type.toUpperCase()}
                 checked={chatNotifications[type]}
                 onChange={() => toggleChatNotification(type)}
                 accent="#ffb86c"
