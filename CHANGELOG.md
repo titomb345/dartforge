@@ -10,6 +10,13 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Added
+
+- `/alloc` sets combat allocations from the command line and keeps the Allocations panel in step. `/alloc ll d 78 s 95 a 100` changes the lower left hand in the game, the Live view and the active profile together, so the profile always holds what is set. Limbs can be typed as initials, `+1` and `-2` move a slot, and a limb over 300 points is refused before anything is sent. `/alloc` alone lists every limb and whether the active profile matches, `/alloc apply <profile>` applies a saved profile, and `/alloc save` copies what is set into the active profile
+- The phone companion connection now also carries the Allocations panel (what is set on each limb, every saved profile and which one is active), so a script talking to DartForge can read it. The phone page itself doesn't show it
+
 ## [1.24.2] - 2026-12-05
 
 ### Fixed

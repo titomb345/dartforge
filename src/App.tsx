@@ -142,7 +142,10 @@ import {
   MagicLineParser,
   parseMagicAllocCommand,
   applyMagicAllocUpdates,
+  calcNull,
+  calcArcane,
 } from './lib/allocPatterns';
+import type { LimbAllocation } from './types/alloc';
 import { useAppSettings } from './hooks/useAppSettings';
 import type { AutoLoginConfig } from './hooks/useMudConnection';
 import { useCommandHistory } from './hooks/useCommandHistory';
@@ -1188,6 +1191,7 @@ function AppMain() {
 
   // Allocation tracker
   const allocState = useAllocations(sendCommandRef, dataStore, activeCharacter);
+  const allocStateRef = useLatestRef(allocState);
   const handleAllocParseRef = useLatestRef(allocState.handleAllocParse);
   const handleMagicParseRef = useLatestRef(allocState.handleMagicParse);
   const liveAllocationsRef = useLatestRef(allocState.data.liveAllocations);
@@ -1838,6 +1842,7 @@ function AppMain() {
     vitals: () => ({ conc: concentrationRef.current, aura: auraRef.current }),
     improveCounters: () => improveCountersRef.current,
     counterValue: () => counterValueRef.current,
+    alloc: () => allocStateRef.current,
     expandAndExecute: async (action) => {
       const result = expandInput(action, mergedAliasesRef.current, {
         enableSpeedwalk: enableSpeedwalkRef.current,
@@ -2498,6 +2503,38 @@ function AppMain() {
       });
     tauriInvoke?.('broadcast_companion_state', { key: 'counters', data });
   }, [improveCounters.counters, improveCounters.activeCounterId]);
+
+  // Mirror the Allocations panel to companion clients, so a script on the
+  // socket can read what is set on each limb and what each profile holds.
+  // The phone page ignores it; it is for automation.
+  const allocData = allocState.data;
+  const magicAllocData = allocState.magicData;
+  useEffect(() => {
+    const withNull = (limbs: Record<string, LimbAllocation>) =>
+      Object.fromEntries(
+        Object.entries(limbs).map(([limb, a]) => [limb, { ...a, null: calcNull(a) }])
+      );
+    const magicLive = magicAllocData.liveAllocation;
+    tauriInvoke?.('broadcast_companion_state', {
+      key: 'alloc',
+      data: {
+        character: activeCharacter,
+        limbs: allocData.detectedLimbs,
+        live: withNull(allocData.liveAllocations),
+        activeProfile: allocData.profiles.find((p) => p.isActive)?.name ?? null,
+        selectedProfile: allocData.profiles[allocData.currentProfileIndex]?.name ?? null,
+        profiles: allocData.profiles.map((p) => ({
+          name: p.name,
+          active: p.isActive,
+          limbs: withNull(p.limbs),
+        })),
+        magic: {
+          live: { ...magicLive, arcane: calcArcane(magicLive) },
+          activeProfile: magicAllocData.profiles.find((p) => p.isActive)?.name ?? null,
+        },
+      },
+    });
+  }, [allocData, magicAllocData, activeCharacter]);
 
   // Mirror quick buttons (with resolved toggle state) to companion clients.
   useEffect(() => {

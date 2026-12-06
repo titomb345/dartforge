@@ -290,6 +290,123 @@ export function updateSlot(
 }
 
 /* ------------------------------------------------------------------ */
+/*  /alloc built-in: typed limbs and slots                             */
+/* ------------------------------------------------------------------ */
+
+/** The words /alloc takes for a slot: the game's letters or the names. */
+const SLOT_WORDS: Record<string, AllocSlot> = {
+  ...SHORT_TO_SLOT,
+  bonus: 'bonus',
+  daring: 'daring',
+  speed: 'speed',
+  aim: 'aiming',
+  aiming: 'aiming',
+  parry: 'parry',
+  control: 'control',
+};
+
+/** What a limb answers to besides its name: "upper left hand" is "ulh" and "ul". */
+function limbShortForms(limb: string): string[] {
+  const words = limb.toLowerCase().split(/\s+/).filter(Boolean);
+  const initials = words.map((w) => w[0]).join('');
+  const forms = [initials];
+  if (words.length > 1 && words[words.length - 1] === 'hand') forms.push(initials.slice(0, -1));
+  return forms;
+}
+
+/**
+ * The limb a typed name means: its full name ("lower left hand") or its
+ * initials, with or without the hand ("llh", "ll"). Null when nothing or more
+ * than one limb matches.
+ */
+export function resolveLimb(typed: string, limbs: string[]): string | null {
+  const t = typed.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!t) return null;
+  const exact = limbs.find((l) => l.toLowerCase() === t);
+  if (exact) return exact;
+  const short = limbs.filter((l) => limbShortForms(l).includes(t));
+  return short.length === 1 ? short[0] : null;
+}
+
+export type AllocArgsResult =
+  | { ok: true; limb: string; updates: SlotUpdate[] }
+  | { ok: false; error: string };
+
+/**
+ * Read "/alloc <hand> <letter> <number> ..." (everything after "/alloc"),
+ * e.g. "ll a 119 b 119 c 60" or "lower left hand d 78". Any of the six
+ * letters, in any order; a + or - number moves the slot by that much. With
+ * no letters it just names the hand. When no hands are known yet, the full
+ * name is taken as typed.
+ */
+export function parseAllocArgs(args: string, limbs: string[]): AllocArgsResult {
+  const tokens = args.trim().split(/\s+/).filter(Boolean);
+
+  let i = 0;
+  const limbWords: string[] = [];
+  while (i < tokens.length && !SLOT_WORDS[tokens[i].toLowerCase()]) limbWords.push(tokens[i++]);
+  if (limbWords.length === 0)
+    return { ok: false, error: 'Which hand? For example: /alloc ll d 78' };
+  const typed = limbWords.join(' ').toLowerCase();
+  const limb = limbs.length > 0 ? resolveLimb(typed, limbs) : typed;
+  if (!limb) {
+    // "ll x 5": the hand was fine, the word after it is the mistake
+    for (let k = limbWords.length - 1; k > 0; k--) {
+      if (resolveLimb(limbWords.slice(0, k).join(' '), limbs)) {
+        return { ok: false, error: `"${limbWords[k]}" is not a slot. Slots are b d s a p c` };
+      }
+    }
+    return { ok: false, error: `No hand called "${typed}". Hands: ${limbs.join(', ')}` };
+  }
+
+  const updates: SlotUpdate[] = [];
+  while (i < tokens.length) {
+    const slot = SLOT_WORDS[tokens[i].toLowerCase()];
+    if (!slot) {
+      return { ok: false, error: `"${tokens[i]}" is not a slot. Slots are b d s a p c` };
+    }
+    const raw = tokens[i + 1];
+    if (raw === undefined || !/^[+-]?\d+$/.test(raw)) {
+      return { ok: false, error: `${slot} needs a number after it` };
+    }
+    updates.push({ slot, value: parseInt(raw, 10), relative: /^[+-]/.test(raw) });
+    i += 2;
+  }
+  return { ok: true, limb, updates };
+}
+
+export type AllocChangeResult = { ok: true; alloc: LimbAllocation } | { ok: false; error: string };
+
+/**
+ * Apply typed slot changes to a limb, refusing (rather than squeezing) a
+ * result the game would not take: a slot below 0 or a limb over its points.
+ */
+export function applyAllocChange(base: LimbAllocation, updates: SlotUpdate[]): AllocChangeResult {
+  const alloc = { ...base };
+  for (const u of updates) {
+    const value = u.relative ? alloc[u.slot] + u.value : u.value;
+    if (value < 0) return { ok: false, error: `${u.slot} would go below 0` };
+    alloc[u.slot] = value;
+  }
+  const sum = ALLOC_SLOTS.reduce((acc, s) => acc + alloc[s], 0);
+  if (sum > POINTS_PER_LIMB) {
+    return { ok: false, error: `that adds up to ${sum}, and a limb only has ${POINTS_PER_LIMB}` };
+  }
+  return { ok: true, alloc };
+}
+
+/** One limb in short form, e.g. "d 84 s 84 a 84 (null 48)". */
+export function formatLimbAlloc(alloc: LimbAllocation): string {
+  const parts = ALLOC_SLOTS.filter((s) => alloc[s] > 0).map((s) => `${SLOT_SHORT[s]} ${alloc[s]}`);
+  return `${parts.length > 0 ? parts.join(' ') : 'nothing set'} (null ${calcNull(alloc)})`;
+}
+
+/** True when two limbs hold the same numbers in every slot. */
+export function sameLimbAlloc(a: LimbAllocation, b: LimbAllocation): boolean {
+  return ALLOC_SLOTS.every((s) => a[s] === b[s]);
+}
+
+/* ------------------------------------------------------------------ */
 /*  Magic allocation parsing & commands                                 */
 /* ------------------------------------------------------------------ */
 
