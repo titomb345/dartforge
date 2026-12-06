@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../types/chat';
+import { isYell } from '../lib/chatPatterns';
 import { VolumeOffIcon } from './icons';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
@@ -117,6 +118,9 @@ const TYPE_BADGES: Record<string, { label: string; color: string }> = {
   sz: { label: 'SZ', color: 'text-cyan' },
 };
 
+/** Yells share the shout filter but say what they were */
+const YELL_BADGE = { label: 'YELL', color: 'text-amber' };
+
 export function ChatMessageRow({
   msg,
   now,
@@ -135,7 +139,7 @@ export function ChatMessageRow({
   onDelete?: (msgId: number) => void;
 }) {
   const { timestampFormat } = useAppSettingsContext();
-  const badge = TYPE_BADGES[msg.type];
+  const badge = isYell(msg) ? YELL_BADGE : TYPE_BADGES[msg.type];
   const knownSender = msg.sender !== 'Unknown';
 
   return (

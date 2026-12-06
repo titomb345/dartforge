@@ -27,7 +27,7 @@ import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 
 const CHAT_TYPE_LABELS: Record<ChatType, string> = {
   say: 'Say',
-  shout: 'Shout',
+  shout: 'Shout/Yell',
   ooc: 'OOC',
   tell: 'Tell',
   sz: 'SZ',

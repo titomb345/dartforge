@@ -6,7 +6,8 @@ import { cleanLine } from './lineUtils';
 const SAY_RE = /^(\w+) (says|asks|exclaims)(?: (?:to )?(?:you|\w+))? in (\w+), '(.+)'$/;
 const SAY_DIRECTED_RE = /^(\w+) (?:says|asks|exclaims) (?:to )?you in /;
 
-// Shout/Yell: "Name shouts/yells in lang, 'msg'"
+// Shout/Yell: "Name shouts/yells in lang, 'msg'". Both are type 'shout' (one
+// filter); isYell tells them apart for the label.
 const SHOUT_RE = /^(\w+) (shouts|yells) in (\w+), '(.+)'$/;
 
 // Speech with no language: Creators ("Sindri says, 'msg'"), and also animals
@@ -40,6 +41,17 @@ const OWN_OOC_RE = /^You say \(OOC\),\s*'(.+)'$/;
  */
 function extractSender(msg: string): { sender: string; message: string } {
   return { message: msg, sender: 'Unknown' };
+}
+
+/** "Wazir yells ..." / "You yell ..." at the start of a message's line */
+const YELL_RE = /^\w+ yells?\b/;
+
+/**
+ * Was this shout-type message a yell? Read from the line itself, so messages
+ * saved before yells were told apart get the right label too.
+ */
+export function isYell(msg: Pick<ChatMessage, 'type' | 'raw'>): boolean {
+  return msg.type === 'shout' && YELL_RE.test(msg.raw);
 }
 
 let nextId = 1;

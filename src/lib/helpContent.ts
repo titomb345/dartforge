@@ -123,7 +123,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Chat Panel',
         description:
-          'Filtered chat with color-coded message types (Say, Shout, OOC, Tell, SZ). Mute senders, choose which languages ping or show, identify anonymous tells, toggle sound alerts, and search through message history. The log belongs to the active character, so each one keeps its own conversations; filters, sound alerts, and muted senders are shared.',
+          'Filtered chat with color-coded message types (Say, Shout/Yell, OOC, Tell, SZ). Mute senders, choose which languages ping or show, identify anonymous tells, toggle sound alerts, and search through message history. The log belongs to the active character, so each one keeps its own conversations; filters, sound alerts, and muted senders are shared.',
         helpId: 'toolbar-chat',
       },
       {
@@ -302,7 +302,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Chat Sound Alerts',
         description:
-          'Right-click a chat filter pill (Say, Shout, OOC, Tell, SZ) to toggle sound alerts for that message type.',
+          'Right-click a chat filter pill (Say, Shout/Yell, OOC, Tell, SZ) to toggle sound alerts for that message type.',
         helpId: 'chat-filters',
         interaction: 'right-click',
       },
