@@ -10,6 +10,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-patch]
+
+### Fixed
+
+- A multi-line trigger with gag turned on only hid the last line of the block, because the earlier lines were already on screen by the time the end pattern matched. It now hides every line from the start pattern through the end pattern. A block can also run to 20 lines now instead of 10, enough for an NPC's speech wrapped across several lines
+
 ## [1.25.1] - 2026-12-06
 
 ### Fixed

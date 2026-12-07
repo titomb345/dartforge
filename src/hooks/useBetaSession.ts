@@ -185,15 +185,20 @@ export function useBetaSession(deps: BetaSessionDeps) {
     outputFilterRef.current = new OutputFilter({
       onLine: (stripped, raw) => {
         const d = depsRef.current;
-        const matches = matchTriggers(stripped, raw, d.mergedTriggersRef.current ?? []);
-        if (matches.length === 0) return undefined;
-        return applyTriggerMatches(matches, {
+        const { matches, blockGag } = matchTriggers(
+          stripped,
+          raw,
+          d.mergedTriggersRef.current ?? []
+        );
+        if (matches.length === 0) return blockGag ? { gag: true, highlight: null } : undefined;
+        const effect = applyTriggerMatches(matches, {
           activeCharacter: d.activeCharacterRef.current,
           runner: runnerRef.current,
           globalScript: d.globalScriptRef.current ?? '',
           separator: d.commandSeparatorRef.current ?? ';;',
           playSound: d.playSound,
         });
+        return blockGag ? { ...effect, gag: true } : effect;
       },
     });
   }

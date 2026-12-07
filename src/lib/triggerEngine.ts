@@ -21,21 +21,32 @@ const regexCache = new Map<string, RegExp | null>();
 
 /** Active multi-line buffers: triggerId → accumulated lines */
 const mlBuffers = new Map<string, { stripped: string[]; raw: string[] }>();
-const ML_MAX_LINES = 10;
+const ML_MAX_LINES = 20;
 
-/**
- * Match a single stripped output line against the trigger list.
- * Returns all matching triggers (multiple triggers can fire on the same line).
- * Respects cooldown and global rate limit.
- */
+/** What the trigger list made of one output line */
+export interface TriggerLineResult {
+  /** Triggers that fired on this line (multiple triggers can fire on the same line) */
+  matches: TriggerMatch[];
+  /**
+   * The line opens or continues a multi-line block held by a gag trigger.
+   * Lines show as they arrive, so the block's earlier lines have to be hidden
+   * here; the line that completes the block is gagged by its match.
+   */
+  blockGag: boolean;
+}
+
 /** Counter to throttle cooldownMap pruning (runs every ~100 calls) */
 let pruneCounter = 0;
 
+/**
+ * Match a single stripped output line against the trigger list.
+ * Respects cooldown and global rate limit.
+ */
 export function matchTriggers(
   strippedLine: string,
   rawLine: string,
   triggers: Trigger[]
-): TriggerMatch[] {
+): TriggerLineResult {
   const now = Date.now();
 
   // Prune old entries from global rate limiter
@@ -51,6 +62,7 @@ export function matchTriggers(
   }
 
   const matches: TriggerMatch[] = [];
+  let blockGag = false;
 
   // Sort by specificity
   const sorted = [...triggers].sort(
@@ -89,6 +101,7 @@ export function matchTriggers(
 
     buf.stripped.push(strippedLine);
     buf.raw.push(rawLine);
+    if (trigger.gag) blockGag = true;
 
     const endMatched = testEndPattern(trigger.endPattern, strippedLine);
     if (endMatched || buf.stripped.length >= ML_MAX_LINES) {
@@ -129,11 +142,12 @@ export function matchTriggers(
         }
       } else {
         mlBuffers.set(trigger.id, buf);
+        if (trigger.gag) blockGag = true;
       }
     }
   }
 
-  return matches;
+  return { matches, blockGag };
 }
 
 /** Test an end pattern (regex) against a stripped line */

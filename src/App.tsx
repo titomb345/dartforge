@@ -744,12 +744,13 @@ function AppMain() {
           if (transformed) replacement = transformed;
         }
 
-        const matches = matchTriggers(stripped, raw, mergedTriggersRef.current);
+        const { matches, blockGag } = matchTriggers(stripped, raw, mergedTriggersRef.current);
         if (matches.length === 0) {
+          if (blockGag) return { gag: true, highlight: null };
           return replacement ? { gag: false, highlight: null, replacement } : undefined;
         }
 
-        return applyTriggerMatches(
+        const effect = applyTriggerMatches(
           matches,
           {
             activeCharacter: activeCharacterRef.current,
@@ -760,6 +761,7 @@ function AppMain() {
           },
           replacement
         );
+        return blockGag ? { ...effect, gag: true } : effect;
       },
     });
   }
