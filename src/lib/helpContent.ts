@@ -630,7 +630,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Triggers',
         description:
-          'Auto-react to MUD output. Match patterns with Substring, Exact, or Regex. Supports gag (hide line), highlight (color line), cooldown, and sound selection (pick any sound from the library). Multi-line mode buffers lines between a start pattern and an end pattern (regex), then fires with the joined text — ideal for tells and messages that wrap across multiple lines.',
+          'Auto-react to MUD output. Match patterns with Substring, Exact, or Regex. Supports gag (hide line), highlight (color line), cooldown, and sound selection (pick any sound from the library). Multi-line mode buffers lines between a start pattern and an end pattern (regex), then fires with the joined text — ideal for tells and messages that wrap across multiple lines. A multi-line trigger with gag on hides every line from the start pattern through the end pattern.',
         helpId: 'toolbar-triggers',
       },
       {

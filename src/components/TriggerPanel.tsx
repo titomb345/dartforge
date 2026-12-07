@@ -374,7 +374,7 @@ function TriggerEditor({
       updatedAt: '',
     };
     try {
-      const matches = matchTriggers(testInput, testInput, [tempTrigger]);
+      const { matches } = matchTriggers(testInput, testInput, [tempTrigger]);
       if (matches.length === 0) return { matched: false, text: 'No match' };
       const commands = expandTriggerBody(body, matches[0], activeCharacter, commandSeparator);
       const text = formatCommandPreview(commands).join('\n');
@@ -534,7 +534,8 @@ function TriggerEditor({
             <span className="text-[#bd93f9]">Multi-line mode:</span> Pattern above is the{' '}
             <strong>start</strong> pattern. Lines are buffered until the{' '}
             <strong>end pattern</strong> (regex) matches. The joined text is then matched against
-            the start pattern for captures ($0, $1, etc.). Max 10 lines.
+            the start pattern for captures ($0, $1, etc.). With gag on, every line from start to end
+            is hidden. Max 20 lines.
           </div>
         )}
 
