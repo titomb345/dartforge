@@ -13,6 +13,7 @@ import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { FilterPill } from './FilterPill';
 import { MudInput, MudTextarea, MudButton } from './shared';
 import { ScriptEditor } from './ScriptEditor';
+import { TemporaryBadge, TemporaryCheckbox } from './TemporaryControls';
 import { SyntaxHelpTable, SCRIPT_API_HELP_ROWS, SCRIPT_ACCENT } from './SyntaxHelpTable';
 import type { HelpRow } from './SyntaxHelpTable';
 
@@ -63,6 +64,7 @@ function AliasRow({
       >
         {alias.name || alias.pattern}
       </span>
+      {alias.temporary && <TemporaryBadge />}
       {alias.bodyMode === 'script' && (
         <span
           title="JavaScript script mode"
@@ -213,6 +215,7 @@ function AliasEditor({
       body: string;
       group: string;
       bodyMode?: AliasBodyMode;
+      temporary?: boolean;
     },
     scope: AliasScope,
     existingId?: AliasId
@@ -226,6 +229,7 @@ function AliasEditor({
   const [group, setGroup] = useState(alias?.group ?? '');
   const [scope, setScope] = useState<AliasScope>(initialScope);
   const [bodyMode, setBodyMode] = useState<AliasBodyMode>(alias?.bodyMode ?? 'text');
+  const [temporary, setTemporary] = useState(alias?.temporary ?? false);
   const [testInput, setTestInput] = useState('');
   const [showHelp, setShowHelp] = useState(false);
   const patternRef = useRef<HTMLInputElement>(null);
@@ -276,6 +280,8 @@ function AliasEditor({
           body,
           group: group.trim() || 'General',
           bodyMode,
+          // undefined, not false, so unticking clears the flag without writing it to disk
+          temporary: temporary || undefined,
         },
         scope,
         alias?.id
@@ -307,6 +313,7 @@ function AliasEditor({
                     body,
                     group: group.trim() || 'General',
                     bodyMode,
+                    temporary: temporary || undefined,
                   },
                   scope,
                   alias?.id
@@ -463,6 +470,8 @@ function AliasEditor({
           </div>
         </div>
 
+        <TemporaryCheckbox checked={temporary} onChange={setTemporary} accent={ALIAS_ACCENT} />
+
         {/* Live preview (text mode only — can't safely preview scripts) */}
         {bodyMode !== 'script' && (
           <div className="border-t border-[#444] pt-2">
@@ -534,6 +543,7 @@ export function AliasPanel({ onClose }: AliasPanelProps) {
         body: string;
         group: string;
         bodyMode?: AliasBodyMode;
+        temporary?: boolean;
       },
       saveScope: AliasScope,
       existingId?: AliasId

@@ -47,6 +47,8 @@ export interface Trigger {
   multiLine?: boolean;
   /** Regex pattern that signals the end of a multi-line buffer */
   endPattern?: string;
+  /** Never written to disk: works this session, gone the next time DartForge opens */
+  temporary?: boolean;
   /** When this trigger was created (ISO string) */
   createdAt: string;
   /** When this trigger was last modified (ISO string) */

@@ -24,6 +24,8 @@ export interface Timer {
   showInStatusBar?: boolean;
   /** User-assigned group for organization */
   group: string;
+  /** Never written to disk: works this session, gone the next time DartForge opens */
+  temporary?: boolean;
   /** When this timer was created (ISO string) */
   createdAt: string;
   /** When this timer was last modified (ISO string) */

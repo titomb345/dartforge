@@ -27,6 +27,8 @@ export interface Alias {
   enabled: boolean;
   /** User-assigned group for organization */
   group: string;
+  /** Never written to disk: works this session, gone the next time DartForge opens */
+  temporary?: boolean;
   /** When this alias was created (ISO string) */
   createdAt: string;
   /** When this alias was last modified (ISO string) */

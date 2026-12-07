@@ -13,6 +13,7 @@ import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { FilterPill } from './FilterPill';
 import { MudInput, MudTextarea, MudButton, MudNumberInput } from './shared';
 import { ScriptEditor } from './ScriptEditor';
+import { TemporaryBadge, TemporaryCheckbox } from './TemporaryControls';
 import { SyntaxHelpTable, SCRIPT_API_HELP_ROWS, SCRIPT_ACCENT } from './SyntaxHelpTable';
 import type { HelpRow } from './SyntaxHelpTable';
 
@@ -55,6 +56,7 @@ function TimerRow({
       >
         {timer.name}
       </span>
+      {timer.temporary && <TemporaryBadge />}
       {timer.bodyMode === 'script' && (
         <span
           title="JavaScript script mode"
@@ -161,6 +163,7 @@ function TimerEditor({
       intervalSeconds: number;
       group: string;
       showInStatusBar: boolean;
+      temporary?: boolean;
     },
     scope: TimerScope,
     existingId?: TimerId
@@ -172,6 +175,7 @@ function TimerEditor({
   const [bodyMode, setBodyMode] = useState<TimerBodyMode>(timer?.bodyMode ?? 'text');
   const [group, setGroup] = useState(timer?.group ?? '');
   const [showInStatusBar, setShowInStatusBar] = useState(timer?.showInStatusBar !== false);
+  const [temporary, setTemporary] = useState(timer?.temporary ?? false);
   const [scope, setScope] = useState<TimerScope>(initialScope);
   const { commandSeparator } = useAppSettingsContext();
   const [intervalValue, setIntervalValue] = useState(() => {
@@ -218,6 +222,8 @@ function TimerEditor({
     intervalSeconds,
     group: group.trim() || 'General',
     showInStatusBar,
+    // undefined, not false, so unticking clears the flag without writing it to disk
+    temporary: temporary || undefined,
   });
 
   const handleFieldKeyDown = (e: React.KeyboardEvent) => {
@@ -400,6 +406,8 @@ function TimerEditor({
           <span className="text-[10px] text-text-dim">Show countdown in status bar</span>
         </label>
 
+        <TemporaryCheckbox checked={temporary} onChange={setTemporary} accent={ACCENT} />
+
         {/* Command preview */}
         {preview && (
           <div className="border-t border-[#444] pt-2">
@@ -448,6 +456,7 @@ export function TimerPanel({ onClose }: TimerPanelProps) {
         intervalSeconds: number;
         group: string;
         showInStatusBar: boolean;
+        temporary?: boolean;
       },
       saveScope: TimerScope,
       existingId?: TimerId

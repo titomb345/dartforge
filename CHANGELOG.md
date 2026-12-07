@@ -10,6 +10,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Added
+
+- Aliases, triggers and timers can be marked temporary with a checkbox in their editors. A temporary one works normally until you close DartForge, but it is never saved, so it is gone the next time DartForge opens. Reloading the window, or switching characters for a character-only one, also clears it. Temporary entries show a dashed TEMP tag in their lists. Untick the box to keep one for good
+
 ## [1.25.2] - 2026-12-07
 
 ### Fixed

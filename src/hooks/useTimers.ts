@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { DataStore } from '../contexts/DataStoreContext';
 import type { Timer, TimerId, TimerScope, TimerBodyMode } from '../types/timer';
+import { withoutTemporary } from '../lib/temporaryRecords';
 
 const TIMERS_FILE = 'timers.json';
 const GLOBAL_KEY = 'global';
@@ -27,7 +28,7 @@ export function useTimers(dataStore: DataStore, activeCharacter: string | null) 
     (async () => {
       try {
         const savedGlobal = await ds.get<Record<TimerId, Timer>>(TIMERS_FILE, GLOBAL_KEY);
-        if (savedGlobal) setGlobalTimers(savedGlobal);
+        if (savedGlobal) setGlobalTimers(withoutTemporary(savedGlobal));
       } catch (e) {
         console.error('Failed to load global timers:', e);
       }
@@ -48,7 +49,7 @@ export function useTimers(dataStore: DataStore, activeCharacter: string | null) 
     (async () => {
       try {
         const saved = await ds.get<Record<TimerId, Timer>>(TIMERS_FILE, charKey);
-        setCharacterTimers(saved ?? {});
+        setCharacterTimers(withoutTemporary(saved ?? {}));
       } catch (e) {
         console.error('Failed to load character timers:', e);
         setCharacterTimers({});
@@ -61,7 +62,7 @@ export function useTimers(dataStore: DataStore, activeCharacter: string | null) 
   useEffect(() => {
     if (!loadedRef.current) return;
     const ds = dataStoreRef.current;
-    ds.set(TIMERS_FILE, GLOBAL_KEY, globalTimers)
+    ds.set(TIMERS_FILE, GLOBAL_KEY, withoutTemporary(globalTimers))
       .then(() => ds.save(TIMERS_FILE))
       .catch(console.error);
   }, [globalTimers]);
@@ -71,7 +72,7 @@ export function useTimers(dataStore: DataStore, activeCharacter: string | null) 
     if (!charLoadedRef.current || !activeCharRef.current) return;
     const ds = dataStoreRef.current;
     const charKey = activeCharRef.current.toLowerCase();
-    ds.set(TIMERS_FILE, charKey, characterTimers)
+    ds.set(TIMERS_FILE, charKey, withoutTemporary(characterTimers))
       .then(() => ds.save(TIMERS_FILE))
       .catch(console.error);
   }, [characterTimers]);
@@ -87,6 +88,7 @@ export function useTimers(dataStore: DataStore, activeCharacter: string | null) 
         intervalSeconds: number;
         group: string;
         showInStatusBar?: boolean;
+        temporary?: boolean;
       },
       scope: TimerScope
     ): TimerId => {
@@ -100,6 +102,7 @@ export function useTimers(dataStore: DataStore, activeCharacter: string | null) 
         enabled: true,
         ...(partial.showInStatusBar === false ? { showInStatusBar: false } : {}),
         group: partial.group,
+        ...(partial.temporary ? { temporary: true } : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -177,6 +180,7 @@ export function useTimers(dataStore: DataStore, activeCharacter: string | null) 
           intervalSeconds: original.intervalSeconds,
           group: original.group,
           showInStatusBar: original.showInStatusBar,
+          temporary: original.temporary,
         },
         scope
       );

@@ -20,6 +20,7 @@ import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { FilterPill } from './FilterPill';
 import { MudInput, MudTextarea, MudButton, MudNumberInput, ToggleSwitch } from './shared';
 import { ScriptEditor } from './ScriptEditor';
+import { TemporaryBadge, TemporaryCheckbox } from './TemporaryControls';
 import { SyntaxHelpTable, SCRIPT_API_HELP_ROWS, SCRIPT_ACCENT } from './SyntaxHelpTable';
 import type { HelpRow } from './SyntaxHelpTable';
 import { GAG_GROUPS, NPC_GAG_DISPLAY_PATTERNS } from '../lib/gagPatterns';
@@ -116,6 +117,7 @@ function TriggerRow({
       >
         {trigger.name || trigger.pattern}
       </span>
+      {trigger.temporary && <TemporaryBadge />}
       {trigger.multiLine && (
         <span
           title="Multi-line trigger"
@@ -298,6 +300,7 @@ function TriggerEditor({
       bodyMode?: BodyMode;
       multiLine?: boolean;
       endPattern?: string;
+      temporary?: boolean;
     },
     scope: TriggerScope,
     existingId?: TriggerId
@@ -333,6 +336,7 @@ function TriggerEditor({
   );
   const [multiLine, setMultiLine] = useState(trigger?.multiLine ?? false);
   const [endPattern, setEndPattern] = useState(trigger?.endPattern ?? '');
+  const [temporary, setTemporary] = useState(trigger?.temporary ?? false);
   const { commandSeparator } = useAppSettingsContext();
 
   // Custom highlight color state
@@ -404,6 +408,8 @@ function TriggerEditor({
           soundName,
           bodyMode,
           ...(multiLine ? { multiLine: true, endPattern: endPattern.trim() } : {}),
+          // undefined, not false, so unticking clears the flag without writing it to disk
+          temporary: temporary || undefined,
         },
         scope,
         trigger?.id
@@ -441,6 +447,7 @@ function TriggerEditor({
                     soundName,
                     bodyMode,
                     ...(multiLine ? { multiLine: true, endPattern: endPattern.trim() } : {}),
+                    temporary: temporary || undefined,
                   },
                   scope,
                   trigger?.id
@@ -879,6 +886,8 @@ function TriggerEditor({
           </div>
         </div>
 
+        <TemporaryCheckbox checked={temporary} onChange={setTemporary} accent={TRIGGER_ACCENT} />
+
         {/* Live preview (text mode only — can't safely preview scripts) */}
         {bodyMode !== 'script' && (
           <div className="border-t border-[#444] pt-2">
@@ -981,6 +990,7 @@ export function TriggerPanel({ onClose, onTestSound }: TriggerPanelProps) {
         bodyMode?: BodyMode;
         multiLine?: boolean;
         endPattern?: string;
+        temporary?: boolean;
       },
       saveScope: TriggerScope,
       existingId?: TriggerId

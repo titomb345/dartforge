@@ -9,6 +9,7 @@ import type {
   TriggerScope,
 } from '../types/trigger';
 import { sanitizeRecordMap } from '../lib/sanitizeRecords';
+import { withoutTemporary } from '../lib/temporaryRecords';
 
 const TRIGGERS_FILE = 'triggers.json';
 const GLOBAL_KEY = 'global';
@@ -35,7 +36,8 @@ export function useTriggers(dataStore: DataStore, activeCharacter: string | null
     (async () => {
       try {
         const savedGlobal = await ds.get<Record<TriggerId, Trigger>>(TRIGGERS_FILE, GLOBAL_KEY);
-        if (savedGlobal) setGlobalTriggers(sanitizeRecordMap<Trigger>(savedGlobal, 'pattern'));
+        if (savedGlobal)
+          setGlobalTriggers(withoutTemporary(sanitizeRecordMap<Trigger>(savedGlobal, 'pattern')));
       } catch (e) {
         console.error('Failed to load global triggers:', e);
       }
@@ -56,7 +58,7 @@ export function useTriggers(dataStore: DataStore, activeCharacter: string | null
     (async () => {
       try {
         const saved = await ds.get<Record<TriggerId, Trigger>>(TRIGGERS_FILE, charKey);
-        setCharacterTriggers(sanitizeRecordMap<Trigger>(saved, 'pattern'));
+        setCharacterTriggers(withoutTemporary(sanitizeRecordMap<Trigger>(saved, 'pattern')));
       } catch (e) {
         console.error('Failed to load character triggers:', e);
         setCharacterTriggers({});
@@ -69,7 +71,7 @@ export function useTriggers(dataStore: DataStore, activeCharacter: string | null
   useEffect(() => {
     if (!loadedRef.current) return;
     const ds = dataStoreRef.current;
-    ds.set(TRIGGERS_FILE, GLOBAL_KEY, globalTriggers)
+    ds.set(TRIGGERS_FILE, GLOBAL_KEY, withoutTemporary(globalTriggers))
       .then(() => ds.save(TRIGGERS_FILE))
       .catch(console.error);
   }, [globalTriggers]);
@@ -79,7 +81,7 @@ export function useTriggers(dataStore: DataStore, activeCharacter: string | null
     if (!charLoadedRef.current || !activeCharRef.current) return;
     const ds = dataStoreRef.current;
     const charKey = activeCharRef.current.toLowerCase();
-    ds.set(TRIGGERS_FILE, charKey, characterTriggers)
+    ds.set(TRIGGERS_FILE, charKey, withoutTemporary(characterTriggers))
       .then(() => ds.save(TRIGGERS_FILE))
       .catch(console.error);
   }, [characterTriggers]);
@@ -103,6 +105,7 @@ export function useTriggers(dataStore: DataStore, activeCharacter: string | null
         bodyMode?: BodyMode;
         multiLine?: boolean;
         endPattern?: string;
+        temporary?: boolean;
       },
       scope: TriggerScope
     ): TriggerId => {
@@ -124,6 +127,7 @@ export function useTriggers(dataStore: DataStore, activeCharacter: string | null
         bodyMode: partial.bodyMode,
         multiLine: partial.multiLine,
         endPattern: partial.endPattern,
+        ...(partial.temporary ? { temporary: true } : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -233,6 +237,7 @@ export function useTriggers(dataStore: DataStore, activeCharacter: string | null
           bodyMode: original.bodyMode,
           multiLine: original.multiLine,
           endPattern: original.endPattern,
+          temporary: original.temporary,
         },
         scope
       );
