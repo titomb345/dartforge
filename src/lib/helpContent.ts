@@ -634,6 +634,11 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         helpId: 'toolbar-triggers',
       },
       {
+        title: 'Temporary Aliases, Triggers & Timers',
+        description:
+          'Tick "Temporary" in the alias, trigger or timer editor for something you only need tonight. It works like any other until you close DartForge, but it is never saved, so it is gone the next time DartForge opens. Reloading the window, or switching characters for a character-only one, also clears it. Temporary entries show a dashed TEMP tag in their lists. Untick the box to keep one for good.',
+      },
+      {
         title: 'Gag Groups',
         description:
           'Built-in pattern sets that suppress noisy MUD output. Toggle groups on/off in the Triggers panel: Pets, Creatures, Citizens, Trainers, Sparring, Channels, and Quests.',

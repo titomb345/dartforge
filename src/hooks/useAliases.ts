@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { DataStore } from '../contexts/DataStoreContext';
 import type { Alias, AliasBodyMode, AliasId, AliasMatchMode, AliasScope } from '../types/alias';
 import { sanitizeRecordMap } from '../lib/sanitizeRecords';
+import { withoutTemporary } from '../lib/temporaryRecords';
 
 const ALIASES_FILE = 'aliases.json';
 const SETTINGS_FILE = 'settings.json';
@@ -31,7 +32,8 @@ export function useAliases(dataStore: DataStore, activeCharacter: string | null)
     (async () => {
       try {
         const savedGlobal = await ds.get<Record<AliasId, Alias>>(ALIASES_FILE, GLOBAL_KEY);
-        if (savedGlobal) setGlobalAliases(sanitizeRecordMap<Alias>(savedGlobal, 'pattern'));
+        if (savedGlobal)
+          setGlobalAliases(withoutTemporary(sanitizeRecordMap<Alias>(savedGlobal, 'pattern')));
 
         const savedSpeedwalk = await ds.get<boolean>(SETTINGS_FILE, SPEEDWALK_KEY);
         if (savedSpeedwalk != null) setEnableSpeedwalkState(savedSpeedwalk);
@@ -55,7 +57,7 @@ export function useAliases(dataStore: DataStore, activeCharacter: string | null)
     (async () => {
       try {
         const saved = await ds.get<Record<AliasId, Alias>>(ALIASES_FILE, charKey);
-        setCharacterAliases(sanitizeRecordMap<Alias>(saved, 'pattern'));
+        setCharacterAliases(withoutTemporary(sanitizeRecordMap<Alias>(saved, 'pattern')));
       } catch (e) {
         console.error('Failed to load character aliases:', e);
         setCharacterAliases({});
@@ -68,7 +70,7 @@ export function useAliases(dataStore: DataStore, activeCharacter: string | null)
   useEffect(() => {
     if (!loadedRef.current) return;
     const ds = dataStoreRef.current;
-    ds.set(ALIASES_FILE, GLOBAL_KEY, globalAliases)
+    ds.set(ALIASES_FILE, GLOBAL_KEY, withoutTemporary(globalAliases))
       .then(() => ds.save(ALIASES_FILE))
       .catch(console.error);
   }, [globalAliases]);
@@ -78,7 +80,7 @@ export function useAliases(dataStore: DataStore, activeCharacter: string | null)
     if (!charLoadedRef.current || !activeCharRef.current) return;
     const ds = dataStoreRef.current;
     const charKey = activeCharRef.current.toLowerCase();
-    ds.set(ALIASES_FILE, charKey, characterAliases)
+    ds.set(ALIASES_FILE, charKey, withoutTemporary(characterAliases))
       .then(() => ds.save(ALIASES_FILE))
       .catch(console.error);
   }, [characterAliases]);
@@ -106,6 +108,7 @@ export function useAliases(dataStore: DataStore, activeCharacter: string | null)
         body: string;
         group: string;
         bodyMode?: AliasBodyMode;
+        temporary?: boolean;
       },
       scope: AliasScope
     ): AliasId => {
@@ -119,6 +122,7 @@ export function useAliases(dataStore: DataStore, activeCharacter: string | null)
         enabled: true,
         group: partial.group,
         bodyMode: partial.bodyMode,
+        ...(partial.temporary ? { temporary: true } : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -219,6 +223,7 @@ export function useAliases(dataStore: DataStore, activeCharacter: string | null)
           body: original.body,
           group: original.group,
           bodyMode: original.bodyMode,
+          temporary: original.temporary,
         },
         scope
       );
