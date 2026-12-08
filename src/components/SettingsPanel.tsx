@@ -1126,12 +1126,13 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
               onChange={updateTerminalScrollback}
               accent="cyan"
               min={1000}
-              max={100000}
+              max={500000}
               unit="lines"
               width="w-[72px]"
             />
             <div className="text-[9px] text-text-dim font-mono leading-relaxed mt-1">
-              Terminal scrollback history. Takes effect on next session.
+              Terminal scrollback history. Takes effect on next session. Bigger uses more memory:
+              about 200 MB per 100,000 lines on a wide screen, and the beta tab keeps its own.
             </div>
             <NumberRow
               label="Command history"

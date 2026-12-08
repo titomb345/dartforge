@@ -6,6 +6,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
 import { getStartupSplash } from '../lib/splash';
 import { rawWrite, screenTextWidth } from '../lib/terminalUtils';
+import { formatLineTime, lineTimeWidth, visibleLineTimes } from '../lib/lineTimes';
 import type { DisplaySettings } from '../hooks/useThemeColors';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 
@@ -47,6 +48,28 @@ interface CtxMenuState {
   clickedLine: string;
 }
 
+/** What the line-time column shows: one time per row in view, and the
+ *  screen's cell size and top edge to line them up with the text */
+interface TimeColumn {
+  times: (number | null)[];
+  cellW: number;
+  cellH: number;
+  top: number;
+  /** Where the text starts, inside the screen's padding */
+  left: number;
+}
+
+function sameTimeColumn(a: TimeColumn, b: TimeColumn): boolean {
+  if (a.cellW !== b.cellW || a.cellH !== b.cellH || a.top !== b.top || a.left !== b.left) {
+    return false;
+  }
+  if (a.times.length !== b.times.length) return false;
+  return a.times.every((t, i) => t === b.times[i]);
+}
+
+/** How long the line-time column takes to slide in or out */
+const TIME_SLIDE = 'transform 150ms ease-out';
+
 function TerminalContextMenu({
   x,
   y,
@@ -61,6 +84,8 @@ function TerminalContextMenu({
   onScrollToBottom,
   onClearTerminal,
   onSearch,
+  timesPinned,
+  onToggleTimes,
   onAddToTrigger,
   onGagLine,
   onOpenInNotes,
@@ -80,6 +105,8 @@ function TerminalContextMenu({
   onScrollToBottom: () => void;
   onClearTerminal: () => void;
   onSearch: () => void;
+  timesPinned: boolean;
+  onToggleTimes: () => void;
   onAddToTrigger?: (text: string) => void;
   onGagLine?: (text: string) => void;
   onOpenInNotes?: (text: string) => void;
@@ -179,6 +206,13 @@ function TerminalContextMenu({
       <button onClick={onScrollToBottom} className={activeClass}>
         Scroll to Bottom
       </button>
+      <button
+        onClick={onToggleTimes}
+        className={`${activeClass} flex items-center justify-between gap-3`}
+      >
+        <span>{timesPinned ? 'Hide Line Times' : 'Show Line Times'}</span>
+        <span className="text-[10px] text-text-dim">hold Alt+W</span>
+      </button>
       <button onClick={onClearTerminal} className={activeClass}>
         Clear Terminal
       </button>
@@ -247,7 +281,18 @@ export function Terminal({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const { terminalScrollback } = useAppSettingsContext();
+  const { terminalScrollback, timestampFormat } = useAppSettingsContext();
+  // Line times: shown while Alt+W is held, or kept on from the right-click menu
+  const [timesHeld, setTimesHeld] = useState(false);
+  const [timesPinned, setTimesPinned] = useState(false);
+  const [timeColumn, setTimeColumn] = useState<TimeColumn>({
+    times: [],
+    cellW: 0,
+    cellH: 0,
+    top: 0,
+    left: 0,
+  });
+  const showTimes = timesHeld || timesPinned;
 
   useEffect(() => {
     if (!innerRef.current) return;
@@ -301,6 +346,13 @@ export function Terminal({
     // Ctrl+C to copy terminal selection
     const handleKeyboard = (e: KeyboardEvent) => {
       if (!activeRef.current) return;
+      // Hold Alt+W to slide in line times (a user macro on Alt+W wins:
+      // macros run first and stop the key)
+      if (e.altKey && e.code === 'KeyW' && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+        e.preventDefault();
+        setTimesHeld(true);
+        return;
+      }
       if (e.ctrlKey && e.key === 'c') {
         const sel = term.getSelection() || lastSelection;
         if (sel) {
@@ -424,6 +476,57 @@ export function Terminal({
     if (searchOpen) searchInputRef.current?.focus();
   }, [searchOpen]);
 
+  // Line times slide away when W or Alt comes up, or when the window loses
+  // focus mid-hold (Alt+Tab would otherwise leave them stuck out)
+  useEffect(() => {
+    const release = (e: KeyboardEvent) => {
+      if (e.code === 'KeyW' || e.key === 'Alt') setTimesHeld(false);
+    };
+    const blur = () => setTimesHeld(false);
+    window.addEventListener('keyup', release);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keyup', release);
+      window.removeEventListener('blur', blur);
+    };
+  }, []);
+
+  // A screen moved behind the other tab lets go of a held Alt+W
+  useEffect(() => {
+    if (!active) setTimesHeld(false);
+  }, [active]);
+
+  // While line times show, follow the screen: new output, scrolling, resizing
+  useEffect(() => {
+    const term = terminalRef.current;
+    if (!showTimes || !term) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const screen = term.element?.querySelector('.xterm-screen') as HTMLElement | null;
+      const outer = outerRef.current;
+      if (!screen || !outer) return;
+      const rect = screen.getBoundingClientRect();
+      const next: TimeColumn = {
+        times: visibleLineTimes(term),
+        cellW: rect.width / term.cols,
+        cellH: rect.height / term.rows,
+        top: rect.top - outer.getBoundingClientRect().top,
+        left: innerRef.current?.offsetLeft ?? 0,
+      };
+      setTimeColumn((prev) => (sameTimeColumn(prev, next) ? prev : next));
+    };
+    const queue = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    queue();
+    const subs = [term.onRender(queue), term.onScroll(queue), term.onResize(queue)];
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      subs.forEach((s) => s.dispose());
+    };
+  }, [showTimes, terminalRef]);
+
   const closeSearch = useCallback(() => {
     setSearchOpen(false);
     setSearchQuery('');
@@ -439,6 +542,12 @@ export function Terminal({
     if (searchQuery) searchAddonRef.current?.findPrevious(searchQuery);
   }, [searchQuery]);
 
+  // The time column: the time, a space, the divider, a space, then the text
+  const hour12 = timestampFormat === '12h';
+  const timeChars = lineTimeWidth(hour12);
+  const timeShift = (timeChars + 2) * timeColumn.cellW;
+  const timeStripWidth = timeColumn.left + (timeChars + 1) * timeColumn.cellW;
+
   // Click terminal → focus command input (but not if selecting text)
   const handleClick = () => {
     const sel = window.getSelection();
@@ -452,7 +561,47 @@ export function Terminal({
       onClick={handleClick}
       className="relative flex-1 bg-black px-4 py-3 overflow-hidden cursor-default"
     >
-      <div ref={innerRef} className="w-full h-full overflow-hidden" />
+      {/* The text slides right to make room for the line times. A transform,
+          not a narrower screen, so long lines don't re-wrap while you look */}
+      <div
+        ref={innerRef}
+        className="w-full h-full overflow-hidden"
+        style={{
+          transform: showTimes && timeShift > 0 ? `translateX(${timeShift}px)` : undefined,
+          transition: TIME_SLIDE,
+        }}
+      />
+
+      {/* Line times, one per row in view */}
+      <div
+        aria-hidden
+        className="absolute left-0 top-0 bottom-0 z-[5] overflow-hidden pointer-events-none"
+        style={{
+          width: timeStripWidth,
+          transform: showTimes && timeShift > 0 ? 'translateX(0)' : 'translateX(-100%)',
+          transition: TIME_SLIDE,
+          background: '#121212',
+          borderRight: '1px solid rgba(255, 255, 255, 0.12)',
+        }}
+      >
+        <div
+          className="whitespace-pre"
+          style={{
+            marginTop: timeColumn.top,
+            paddingLeft: timeColumn.left,
+            fontFamily: `'${display.fontFamily}', monospace`,
+            fontSize: display.fontSize,
+            lineHeight: `${timeColumn.cellH}px`,
+            color: '#ffffff',
+          }}
+        >
+          {timeColumn.times.map((t, i) => (
+            <div key={i} style={{ height: timeColumn.cellH }}>
+              {t === null ? ' ' : formatLineTime(t, hour12)}
+            </div>
+          ))}
+        </div>
+      </div>
 
       {/* Search bar */}
       {searchOpen && (
@@ -579,6 +728,11 @@ export function Terminal({
           onSearch={() => {
             setCtxMenu(null);
             setSearchOpen(true);
+          }}
+          timesPinned={timesPinned}
+          onToggleTimes={() => {
+            setTimesPinned((v) => !v);
+            setCtxMenu(null);
           }}
           fontSize={display.fontSize}
           onFontSize={(delta) => {

@@ -342,7 +342,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Terminal Context Menu',
         description:
-          'Right-click the terminal for quick actions: copy, gag a line, add a line to triggers, save selected text to notes, search, and font size controls.',
+          'Right-click the terminal for quick actions: copy, gag a line, add a line to triggers, save selected text to notes, search, show line times, and font size controls.',
         interaction: 'right-click',
       },
       {
@@ -398,6 +398,12 @@ export const HELP_CATEGORIES: HelpCategory[] = [
           'With the beta tab turned on, Ctrl+Tab flips between the Live and Beta game screens and puts the cursor in the command line for that tab.',
         kbd: ['Ctrl', 'Tab'],
         helpId: 'screen-tabs',
+      },
+      {
+        title: 'Show Line Times',
+        description:
+          'Hold Alt+W and the time each line on the game screen arrived slides in from the left; let go and it slides away. It follows the 12-hour or 24-hour choice in the Chat panel. To keep the times showing, right-click the game screen and pick Show Line Times.',
+        kbd: ['Alt', 'W'],
       },
       {
         title: 'Close the Open Panel',

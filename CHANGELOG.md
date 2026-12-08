@@ -10,6 +10,20 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Added
+
+- Line times on the game screen. Hold Alt+W and a column slides in from the left showing the time each line arrived, all the same width, with the text moving over to make room; let go and it slides away. It follows the 12-hour or 24-hour choice in the Chat panel. Right-click the game screen and pick Show Line Times to keep the column out until you hide it again. Works on the beta tab too. Times are kept for lines that arrive while DartForge is open, and they stay with the right lines when you scroll back, resize the window or the scrollback fills up
+
+### Changed
+
+- Scrollback (Settings > Buffers) can now go up to 500,000 lines instead of 100,000. The setting now notes the memory cost: about 200 MB per 100,000 lines on a wide screen, doubled when the beta tab is on since it keeps its own
+
+### Fixed
+
+- Once the scrollback was full, scrolling up to read or copy something didn't hold the screen still: every new line of game output pushed the text you were looking at up by one. The view now stays put while you're scrolled up, so a selection or the line you're reading doesn't drift away. It only moves if you're looking at the very oldest lines, since those are the ones being dropped
+
 ## [1.26.0] - 2026-12-07
 
 ### Added
