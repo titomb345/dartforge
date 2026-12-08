@@ -1,5 +1,6 @@
 import type { Terminal } from '@xterm/xterm';
 import { getWrapColumn, newWrapState, textWidth, wrapChunk, type WrapState } from './wordWrap';
+import { writeWithTime } from './lineTimes';
 
 /** Each game screen's place in its current line, for word wrap */
 const wrapStates = new WeakMap<Terminal, WrapState>();
@@ -27,26 +28,19 @@ export function screenTextWidth(term: Terminal): number {
  * fit `screenTextWidth`), keeping the wrap's column count current.
  */
 export function rawWrite(term: Terminal, data: string) {
-  term.write(wrapFor(term, data, false));
+  writeWithTime(term, wrapFor(term, data, false));
 }
 
 /**
- * Write data to terminal with smart auto-scroll, word-wrapped at the wrap
- * column when one is set.
- * If user has scrolled up to read history, new output won't yank them back.
- * If user is at the bottom, it scrolls normally.
+ * Write game output to the screen, word-wrapped at the wrap column when one
+ * is set.
+ *
+ * Scrolling is left to xterm: at the bottom the screen follows new output,
+ * and once the player scrolls up the view holds still, even when the
+ * scrollback is full and every new line drops the oldest one. Don't restore
+ * the view by line number after a write: with a full scrollback the numbers
+ * shift by one per new line, so the restore itself would drag the text.
  */
 export function smartWrite(term: Terminal, data: string) {
-  const text = wrapFor(term, data, true);
-  const buffer = term.buffer.active;
-  const scrolledUp = buffer.baseY - buffer.viewportY;
-
-  if (scrolledUp <= 0) {
-    term.write(text);
-  } else {
-    const savedViewport = buffer.viewportY;
-    term.write(text, () => {
-      term.scrollToLine(savedViewport);
-    });
-  }
+  writeWithTime(term, wrapFor(term, data, true));
 }
