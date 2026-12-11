@@ -290,9 +290,9 @@ function AliasEditor({
   };
 
   return (
-    <div className="border border-[#a78bfa]/30 rounded-lg mx-2 my-2 bg-bg-secondary overflow-hidden">
+    <div className="border border-[#a78bfa]/30 rounded-lg mx-2 my-2 bg-bg-secondary overflow-hidden flex flex-col min-h-0">
       {/* Editor header */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle">
+      <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle shrink-0">
         <span className="text-[11px] font-semibold text-text-heading">
           {alias ? 'Edit Alias' : 'New Alias'}
         </span>
@@ -326,178 +326,180 @@ function AliasEditor({
         </div>
       </div>
 
-      <div className="p-3 flex flex-col gap-2.5">
-        {/* Name */}
-        <div>
-          <label className="text-[10px] text-text-dim mb-0.5 block">Name (optional)</label>
-          <MudInput
-            accent="purple"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={handleFieldKeyDown}
-            placeholder="e.g., e (auto-door)"
-            className="w-full"
-          />
-        </div>
-
-        {/* Pattern + Match mode */}
-        <div className="flex gap-2">
-          <div className="flex-1">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Pattern</label>
+      <div className="overflow-y-auto min-h-0">
+        <div className="p-3 flex flex-col gap-2.5">
+          {/* Name */}
+          <div>
+            <label className="text-[10px] text-text-dim mb-0.5 block">Name (optional)</label>
             <MudInput
-              ref={patternRef}
               accent="purple"
-              value={pattern}
-              onChange={(e) => setPattern(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               onKeyDown={handleFieldKeyDown}
-              placeholder="e.g., aa"
+              placeholder="e.g., e (auto-door)"
               className="w-full"
             />
           </div>
-          <div className="w-[90px]">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Match</label>
-            <select
-              value={matchMode}
-              onChange={(e) => setMatchMode(e.target.value as AliasMatchMode)}
-              className="w-full text-[11px] px-1.5 py-1 rounded border border-border-dim bg-bg-input text-text-primary focus:outline-none focus:border-[#a78bfa]/40 transition-colors duration-150 cursor-pointer"
-            >
-              {(['exact', 'prefix', 'regex'] as const).map((m) => (
-                <option key={m} value={m}>
-                  {MATCH_MODE_LABELS[m]}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
 
-        {/* Body */}
-        <div>
-          <div className="flex items-center gap-1 mb-0.5">
-            <label className="text-[10px] text-text-dim">Body</label>
-            <div className="flex gap-0.5 ml-1">
-              <button
-                type="button"
-                onClick={() => setBodyMode('text')}
-                className={`text-[9px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
-                  bodyMode === 'text'
-                    ? 'text-[#a78bfa] border-[#a78bfa]/40 bg-[#a78bfa]/10'
-                    : 'text-text-dim border-border-dim bg-transparent hover:text-text-secondary'
-                }`}
-              >
-                Text
-              </button>
-              <button
-                type="button"
-                onClick={() => setBodyMode('script')}
-                className={`text-[9px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
-                  bodyMode === 'script'
-                    ? 'text-[#8be9fd] border-[#8be9fd]/40 bg-[#8be9fd]/10'
-                    : 'text-text-dim border-border-dim bg-transparent hover:text-text-secondary'
-                }`}
-              >
-                Script
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowHelp((v) => !v)}
-              className="flex items-center gap-0.5 text-[9px] text-[#a78bfa]/70 hover:text-[#a78bfa] cursor-pointer transition-colors duration-150 ml-auto"
-            >
-              {showHelp ? 'hide help' : 'syntax help'}
-              {showHelp ? <ChevronUpIcon size={7} /> : <ChevronDownIcon size={7} />}
-            </button>
-          </div>
-          {showHelp && (bodyMode === 'script' ? <ScriptSyntaxHelp /> : <BodySyntaxHelp />)}
-          {bodyMode === 'script' ? (
-            <div style={{ height: 150 }}>
-              <ScriptEditor
-                value={body}
-                onChange={setBody}
-                placeholder={`// JavaScript — use await for async calls\nif ($1 === 'start') {\n  await send('cast shield');\n} else {\n  echo('Usage: ${pattern} start|stop');\n}`}
+          {/* Pattern + Match mode */}
+          <div className="flex gap-2">
+            <div className="flex-1">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Pattern</label>
+              <MudInput
+                ref={patternRef}
+                accent="purple"
+                value={pattern}
+                onChange={(e) => setPattern(e.target.value)}
+                onKeyDown={handleFieldKeyDown}
+                placeholder="e.g., aa"
+                className="w-full"
               />
             </div>
-          ) : (
-            <MudTextarea
-              accent="purple"
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              placeholder="attack $1;kill $1"
-              rows={5}
-              className="w-full"
-            />
-          )}
-        </div>
-
-        {/* Group + Scope row */}
-        <div className="flex gap-2">
-          <div className="flex-1">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Group</label>
-            <MudInput
-              accent="purple"
-              value={group}
-              onChange={(e) => setGroup(e.target.value)}
-              onKeyDown={handleFieldKeyDown}
-              placeholder="General"
-              className="w-full"
-            />
-          </div>
-          <div className="w-[110px]">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Scope</label>
-            <div className="flex gap-0.5">
-              <button
-                onClick={() => setScope('global')}
-                className={`flex-1 text-[10px] py-1 rounded-l border cursor-pointer transition-colors duration-150 ${
-                  scope === 'global'
-                    ? 'border-[#a78bfa]/40 text-[#a78bfa] bg-[#a78bfa]/10'
-                    : 'border-border-dim text-text-dim hover:text-text-label'
-                }`}
+            <div className="w-[90px]">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Match</label>
+              <select
+                value={matchMode}
+                onChange={(e) => setMatchMode(e.target.value as AliasMatchMode)}
+                className="w-full text-[11px] px-1.5 py-1 rounded border border-border-dim bg-bg-input text-text-primary focus:outline-none focus:border-[#a78bfa]/40 transition-colors duration-150 cursor-pointer"
               >
-                Global
-              </button>
-              <button
-                onClick={() => setScope('character')}
-                disabled={!activeCharacter}
-                title={activeCharacter ? undefined : 'Log in to a character first'}
-                className={`flex-1 text-[10px] py-1 rounded-r border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 ${
-                  scope === 'character'
-                    ? 'border-[#a78bfa]/40 text-[#a78bfa] bg-[#a78bfa]/10'
-                    : 'border-border-dim text-text-dim hover:text-text-label'
-                }`}
-              >
-                Char
-              </button>
+                {(['exact', 'prefix', 'regex'] as const).map((m) => (
+                  <option key={m} value={m}>
+                    {MATCH_MODE_LABELS[m]}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
-        </div>
 
-        <TemporaryCheckbox checked={temporary} onChange={setTemporary} accent={ALIAS_ACCENT} />
-
-        {/* Live preview (text mode only — can't safely preview scripts) */}
-        {bodyMode !== 'script' && (
-          <div className="border-t border-[#444] pt-2">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Test expansion</label>
-            <MudInput
-              accent="purple"
-              value={testInput}
-              onChange={(e) => setTestInput(e.target.value)}
-              placeholder={
-                pattern
-                  ? matchMode === 'exact'
-                    ? pattern
-                    : `${pattern} goblin`
-                  : 'type a test command...'
-              }
-              className="w-full"
-            />
-            {preview && (
-              <div className="mt-1 px-2 py-1 rounded bg-bg-primary border border-border-dim">
-                <pre className="text-[10px] font-mono text-green whitespace-pre-wrap">
-                  {preview}
-                </pre>
+          {/* Body */}
+          <div>
+            <div className="flex items-center gap-1 mb-0.5">
+              <label className="text-[10px] text-text-dim">Body</label>
+              <div className="flex gap-0.5 ml-1">
+                <button
+                  type="button"
+                  onClick={() => setBodyMode('text')}
+                  className={`text-[9px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
+                    bodyMode === 'text'
+                      ? 'text-[#a78bfa] border-[#a78bfa]/40 bg-[#a78bfa]/10'
+                      : 'text-text-dim border-border-dim bg-transparent hover:text-text-secondary'
+                  }`}
+                >
+                  Text
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBodyMode('script')}
+                  className={`text-[9px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
+                    bodyMode === 'script'
+                      ? 'text-[#8be9fd] border-[#8be9fd]/40 bg-[#8be9fd]/10'
+                      : 'text-text-dim border-border-dim bg-transparent hover:text-text-secondary'
+                  }`}
+                >
+                  Script
+                </button>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowHelp((v) => !v)}
+                className="flex items-center gap-0.5 text-[9px] text-[#a78bfa]/70 hover:text-[#a78bfa] cursor-pointer transition-colors duration-150 ml-auto"
+              >
+                {showHelp ? 'hide help' : 'syntax help'}
+                {showHelp ? <ChevronUpIcon size={7} /> : <ChevronDownIcon size={7} />}
+              </button>
+            </div>
+            {showHelp && (bodyMode === 'script' ? <ScriptSyntaxHelp /> : <BodySyntaxHelp />)}
+            {bodyMode === 'script' ? (
+              <div style={{ height: 150 }}>
+                <ScriptEditor
+                  value={body}
+                  onChange={setBody}
+                  placeholder={`// JavaScript — use await for async calls\nif ($1 === 'start') {\n  await send('cast shield');\n} else {\n  echo('Usage: ${pattern} start|stop');\n}`}
+                />
+              </div>
+            ) : (
+              <MudTextarea
+                accent="purple"
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                placeholder="attack $1;kill $1"
+                rows={5}
+                className="w-full"
+              />
             )}
           </div>
-        )}
+
+          {/* Group + Scope row */}
+          <div className="flex gap-2">
+            <div className="flex-1">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Group</label>
+              <MudInput
+                accent="purple"
+                value={group}
+                onChange={(e) => setGroup(e.target.value)}
+                onKeyDown={handleFieldKeyDown}
+                placeholder="General"
+                className="w-full"
+              />
+            </div>
+            <div className="w-[110px]">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Scope</label>
+              <div className="flex gap-0.5">
+                <button
+                  onClick={() => setScope('global')}
+                  className={`flex-1 text-[10px] py-1 rounded-l border cursor-pointer transition-colors duration-150 ${
+                    scope === 'global'
+                      ? 'border-[#a78bfa]/40 text-[#a78bfa] bg-[#a78bfa]/10'
+                      : 'border-border-dim text-text-dim hover:text-text-label'
+                  }`}
+                >
+                  Global
+                </button>
+                <button
+                  onClick={() => setScope('character')}
+                  disabled={!activeCharacter}
+                  title={activeCharacter ? undefined : 'Log in to a character first'}
+                  className={`flex-1 text-[10px] py-1 rounded-r border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 ${
+                    scope === 'character'
+                      ? 'border-[#a78bfa]/40 text-[#a78bfa] bg-[#a78bfa]/10'
+                      : 'border-border-dim text-text-dim hover:text-text-label'
+                  }`}
+                >
+                  Char
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <TemporaryCheckbox checked={temporary} onChange={setTemporary} accent={ALIAS_ACCENT} />
+
+          {/* Live preview (text mode only — can't safely preview scripts) */}
+          {bodyMode !== 'script' && (
+            <div className="border-t border-[#444] pt-2">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Test expansion</label>
+              <MudInput
+                accent="purple"
+                value={testInput}
+                onChange={(e) => setTestInput(e.target.value)}
+                placeholder={
+                  pattern
+                    ? matchMode === 'exact'
+                      ? pattern
+                      : `${pattern} goblin`
+                    : 'type a test command...'
+                }
+                className="w-full"
+              />
+              {preview && (
+                <div className="mt-1 px-2 py-1 rounded bg-bg-primary border border-border-dim">
+                  <pre className="text-[10px] font-mono text-green whitespace-pre-wrap">
+                    {preview}
+                  </pre>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

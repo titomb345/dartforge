@@ -418,9 +418,9 @@ function TriggerEditor({
   };
 
   return (
-    <div className="border border-[#ff79c6]/30 rounded-lg mx-2 my-2 bg-bg-secondary overflow-hidden">
+    <div className="border border-[#ff79c6]/30 rounded-lg mx-2 my-2 bg-bg-secondary overflow-hidden flex flex-col min-h-0">
       {/* Editor header */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle">
+      <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle shrink-0">
         <span className="text-[11px] font-semibold text-text-heading">
           {trigger ? 'Edit Trigger' : 'New Trigger'}
         </span>
@@ -460,460 +460,466 @@ function TriggerEditor({
         </div>
       </div>
 
-      <div className="p-3 flex flex-col gap-2.5">
-        {/* Name (optional) */}
-        <div>
-          <label className="text-[10px] text-text-dim mb-0.5 block">Name</label>
-          <MudInput
-            accent="pink"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={handleFieldKeyDown}
-            placeholder="Optional label"
-            className="w-full"
-          />
-        </div>
-
-        {/* Pattern + Match mode */}
-        <div className="flex gap-2">
-          <div className="flex-1">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Pattern</label>
+      <div className="overflow-y-auto min-h-0">
+        <div className="p-3 flex flex-col gap-2.5">
+          {/* Name (optional) */}
+          <div>
+            <label className="text-[10px] text-text-dim mb-0.5 block">Name</label>
             <MudInput
-              ref={patternRef}
               accent="pink"
-              value={pattern}
-              onChange={(e) => setPattern(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               onKeyDown={handleFieldKeyDown}
-              placeholder="e.g., You are hungry"
+              placeholder="Optional label"
               className="w-full"
             />
           </div>
-          <div className="w-[100px]">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Match</label>
-            <select
-              value={matchMode}
-              onChange={(e) => setMatchMode(e.target.value as TriggerMatchMode)}
-              className="w-full text-[11px] px-1.5 py-1 rounded border border-border-dim bg-bg-input text-text-primary focus:outline-none focus:border-[#ff79c6]/40 transition-colors duration-150 cursor-pointer"
-            >
-              {(['substring', 'exact', 'regex'] as const).map((m) => (
-                <option key={m} value={m}>
-                  {MATCH_MODE_LABELS[m]}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
 
-        {/* Multi-line toggle + end pattern */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setMultiLine(!multiLine)}
-            title={
-              multiLine
-                ? 'Multi-line ON — buffers lines between start and end patterns'
-                : 'Multi-line OFF — matches single lines only'
-            }
-            className={`text-[9px] font-mono px-2 py-1 rounded border cursor-pointer transition-colors duration-150 ${
-              multiLine
-                ? 'text-[#bd93f9] border-[#bd93f9]/40 bg-[#bd93f9]/10'
-                : 'text-text-dim border-border-dim bg-transparent hover:text-text-label'
-            }`}
-          >
-            Multi-line
-          </button>
-          {multiLine && (
+          {/* Pattern + Match mode */}
+          <div className="flex gap-2">
             <div className="flex-1">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Pattern</label>
               <MudInput
+                ref={patternRef}
                 accent="pink"
-                value={endPattern}
-                onChange={(e) => setEndPattern(e.target.value)}
+                value={pattern}
+                onChange={(e) => setPattern(e.target.value)}
                 onKeyDown={handleFieldKeyDown}
-                placeholder="End pattern regex, e.g. '$"
+                placeholder="e.g., You are hungry"
                 className="w-full"
               />
             </div>
-          )}
-        </div>
-
-        {multiLine && (
-          <div className="text-[9px] text-text-dim bg-bg-primary rounded border border-border-dim px-2 py-1.5 leading-relaxed">
-            <span className="text-[#bd93f9]">Multi-line mode:</span> Pattern above is the{' '}
-            <strong>start</strong> pattern. Lines are buffered until the{' '}
-            <strong>end pattern</strong> (regex) matches. The joined text is then matched against
-            the start pattern for captures ($0, $1, etc.). With gag on, every line from start to end
-            is hidden. Max 20 lines.
-          </div>
-        )}
-
-        {/* Body */}
-        <div>
-          <div className="flex items-center gap-1 mb-0.5">
-            <label className="text-[10px] text-text-dim">Response body</label>
-            <div className="flex gap-0.5 ml-1">
-              <button
-                type="button"
-                onClick={() => setBodyMode('text')}
-                className={`text-[9px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
-                  bodyMode === 'text'
-                    ? 'text-[#ff79c6] border-[#ff79c6]/40 bg-[#ff79c6]/10'
-                    : 'text-text-dim border-border-dim bg-transparent hover:text-text-secondary'
-                }`}
+            <div className="w-[100px]">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Match</label>
+              <select
+                value={matchMode}
+                onChange={(e) => setMatchMode(e.target.value as TriggerMatchMode)}
+                className="w-full text-[11px] px-1.5 py-1 rounded border border-border-dim bg-bg-input text-text-primary focus:outline-none focus:border-[#ff79c6]/40 transition-colors duration-150 cursor-pointer"
               >
-                Text
-              </button>
-              <button
-                type="button"
-                onClick={() => setBodyMode('script')}
-                className={`text-[9px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
-                  bodyMode === 'script'
-                    ? 'text-[#8be9fd] border-[#8be9fd]/40 bg-[#8be9fd]/10'
-                    : 'text-text-dim border-border-dim bg-transparent hover:text-text-secondary'
-                }`}
-              >
-                Script
-              </button>
+                {(['substring', 'exact', 'regex'] as const).map((m) => (
+                  <option key={m} value={m}>
+                    {MATCH_MODE_LABELS[m]}
+                  </option>
+                ))}
+              </select>
             </div>
+          </div>
+
+          {/* Multi-line toggle + end pattern */}
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowHelp((v) => !v)}
-              className="flex items-center gap-0.5 text-[9px] text-[#ff79c6]/70 hover:text-[#ff79c6] cursor-pointer transition-colors duration-150 ml-auto"
-            >
-              {showHelp ? 'hide help' : 'syntax help'}
-              {showHelp ? <ChevronUpIcon size={7} /> : <ChevronDownIcon size={7} />}
-            </button>
-          </div>
-          {showHelp && (bodyMode === 'script' ? <ScriptSyntaxHelp /> : <BodySyntaxHelp />)}
-          {bodyMode === 'script' ? (
-            <div style={{ height: 150 }}>
-              <ScriptEditor
-                value={body}
-                onChange={setBody}
-                placeholder="// JavaScript — use await for async calls\nawait send('cast heal');\necho('Healing triggered by: ' + $0);"
-              />
-            </div>
-          ) : (
-            <MudTextarea
-              accent="pink"
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              placeholder="/echo [ALERT] $line"
-              rows={5}
-              className="w-full"
-            />
-          )}
-        </div>
-
-        {/* Group + Scope row */}
-        <div className="flex gap-2">
-          <div className="flex-1">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Group</label>
-            <MudInput
-              accent="pink"
-              value={group}
-              onChange={(e) => setGroup(e.target.value)}
-              onKeyDown={handleFieldKeyDown}
-              placeholder="General"
-              className="w-full"
-            />
-          </div>
-          <div className="w-[110px]">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Scope</label>
-            <div className="flex gap-0.5">
-              <button
-                onClick={() => setScope('global')}
-                className={`flex-1 text-[10px] py-1 rounded-l border cursor-pointer transition-colors duration-150 ${
-                  scope === 'global'
-                    ? 'border-[#ff79c6]/40 text-[#ff79c6] bg-[#ff79c6]/10'
-                    : 'border-border-dim text-text-dim hover:text-text-label'
-                }`}
-              >
-                Global
-              </button>
-              <button
-                onClick={() => setScope('character')}
-                disabled={!activeCharacter}
-                title={activeCharacter ? undefined : 'Log in to a character first'}
-                className={`flex-1 text-[10px] py-1 rounded-r border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 ${
-                  scope === 'character'
-                    ? 'border-[#ff79c6]/40 text-[#ff79c6] bg-[#ff79c6]/10'
-                    : 'border-border-dim text-text-dim hover:text-text-label'
-                }`}
-              >
-                Char
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Options row: cooldown, gag, highlight, sound */}
-        <div className="flex gap-2 flex-wrap">
-          <div className="w-[80px]">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Cooldown</label>
-            <div className="flex items-center gap-1">
-              <MudNumberInput
-                accent="pink"
-                min={0}
-                step={100}
-                value={cooldownMs}
-                onChange={setCooldownMs}
-                onKeyDown={handleFieldKeyDown}
-                className="w-full"
-              />
-              <span className="text-[9px] text-text-dim shrink-0">ms</span>
-            </div>
-          </div>
-          <div className="flex items-end gap-2 flex-1">
-            <button
-              onClick={() => setGag(!gag)}
-              title={gag ? 'Gag ON — line will be suppressed' : 'Gag OFF — line shown normally'}
+              onClick={() => setMultiLine(!multiLine)}
+              title={
+                multiLine
+                  ? 'Multi-line ON — buffers lines between start and end patterns'
+                  : 'Multi-line OFF — matches single lines only'
+              }
               className={`text-[9px] font-mono px-2 py-1 rounded border cursor-pointer transition-colors duration-150 ${
-                gag
-                  ? 'text-[#f59e0b] border-[#f59e0b]/40 bg-[#f59e0b]/10'
+                multiLine
+                  ? 'text-[#bd93f9] border-[#bd93f9]/40 bg-[#bd93f9]/10'
                   : 'text-text-dim border-border-dim bg-transparent hover:text-text-label'
               }`}
             >
-              Gag
+              Multi-line
             </button>
-            <div>
-              <label className="text-[10px] text-text-dim mb-0.5 block">Sound</label>
-              <div className="flex items-stretch gap-1">
-                <select
-                  value={soundName ?? ''}
-                  onChange={(e) => setSoundName(e.target.value || null)}
-                  title="Sound to play when trigger fires"
-                  className={`text-[9px] font-mono px-2 py-1 rounded border cursor-pointer transition-colors duration-150 bg-transparent ${
-                    soundName
-                      ? 'text-[#8be9fd] border-[#8be9fd]/40 bg-[#8be9fd]/10'
-                      : 'text-text-dim border-border-dim'
+            {multiLine && (
+              <div className="flex-1">
+                <MudInput
+                  accent="pink"
+                  value={endPattern}
+                  onChange={(e) => setEndPattern(e.target.value)}
+                  onKeyDown={handleFieldKeyDown}
+                  placeholder="End pattern regex, e.g. '$"
+                  className="w-full"
+                />
+              </div>
+            )}
+          </div>
+
+          {multiLine && (
+            <div className="text-[9px] text-text-dim bg-bg-primary rounded border border-border-dim px-2 py-1.5 leading-relaxed">
+              <span className="text-[#bd93f9]">Multi-line mode:</span> Pattern above is the{' '}
+              <strong>start</strong> pattern. Lines are buffered until the{' '}
+              <strong>end pattern</strong> (regex) matches. The joined text is then matched against
+              the start pattern for captures ($0, $1, etc.). With gag on, every line from start to
+              end is hidden. Max 20 lines.
+            </div>
+          )}
+
+          {/* Body */}
+          <div>
+            <div className="flex items-center gap-1 mb-0.5">
+              <label className="text-[10px] text-text-dim">Response body</label>
+              <div className="flex gap-0.5 ml-1">
+                <button
+                  type="button"
+                  onClick={() => setBodyMode('text')}
+                  className={`text-[9px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
+                    bodyMode === 'text'
+                      ? 'text-[#ff79c6] border-[#ff79c6]/40 bg-[#ff79c6]/10'
+                      : 'text-text-dim border-border-dim bg-transparent hover:text-text-secondary'
                   }`}
                 >
-                  <option value="">None</option>
-                  {soundNames.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-                <MudButton
+                  Text
+                </button>
+                <button
                   type="button"
-                  accent="cyan"
-                  size="sm"
-                  onClick={() => soundName && onTestSound(soundName)}
-                  disabled={!soundName}
-                  title={soundName ? `Play ${soundName}` : 'Pick a sound to test it'}
-                  className="flex items-center gap-1"
+                  onClick={() => setBodyMode('script')}
+                  className={`text-[9px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
+                    bodyMode === 'script'
+                      ? 'text-[#8be9fd] border-[#8be9fd]/40 bg-[#8be9fd]/10'
+                      : 'text-text-dim border-border-dim bg-transparent hover:text-text-secondary'
+                  }`}
                 >
-                  <PlayIcon size={8} />
-                  Test
-                </MudButton>
+                  Script
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHelp((v) => !v)}
+                className="flex items-center gap-0.5 text-[9px] text-[#ff79c6]/70 hover:text-[#ff79c6] cursor-pointer transition-colors duration-150 ml-auto"
+              >
+                {showHelp ? 'hide help' : 'syntax help'}
+                {showHelp ? <ChevronUpIcon size={7} /> : <ChevronDownIcon size={7} />}
+              </button>
+            </div>
+            {showHelp && (bodyMode === 'script' ? <ScriptSyntaxHelp /> : <BodySyntaxHelp />)}
+            {bodyMode === 'script' ? (
+              <div style={{ height: 150 }}>
+                <ScriptEditor
+                  value={body}
+                  onChange={setBody}
+                  placeholder="// JavaScript — use await for async calls\nawait send('cast heal');\necho('Healing triggered by: ' + $0);"
+                />
+              </div>
+            ) : (
+              <MudTextarea
+                accent="pink"
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                placeholder="/echo [ALERT] $line"
+                rows={5}
+                className="w-full"
+              />
+            )}
+          </div>
+
+          {/* Group + Scope row */}
+          <div className="flex gap-2">
+            <div className="flex-1">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Group</label>
+              <MudInput
+                accent="pink"
+                value={group}
+                onChange={(e) => setGroup(e.target.value)}
+                onKeyDown={handleFieldKeyDown}
+                placeholder="General"
+                className="w-full"
+              />
+            </div>
+            <div className="w-[110px]">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Scope</label>
+              <div className="flex gap-0.5">
+                <button
+                  onClick={() => setScope('global')}
+                  className={`flex-1 text-[10px] py-1 rounded-l border cursor-pointer transition-colors duration-150 ${
+                    scope === 'global'
+                      ? 'border-[#ff79c6]/40 text-[#ff79c6] bg-[#ff79c6]/10'
+                      : 'border-border-dim text-text-dim hover:text-text-label'
+                  }`}
+                >
+                  Global
+                </button>
+                <button
+                  onClick={() => setScope('character')}
+                  disabled={!activeCharacter}
+                  title={activeCharacter ? undefined : 'Log in to a character first'}
+                  className={`flex-1 text-[10px] py-1 rounded-r border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 ${
+                    scope === 'character'
+                      ? 'border-[#ff79c6]/40 text-[#ff79c6] bg-[#ff79c6]/10'
+                      : 'border-border-dim text-text-dim hover:text-text-label'
+                  }`}
+                >
+                  Char
+                </button>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Highlight color */}
-        <div>
-          <label className="text-[10px] text-text-dim mb-0.5 block">Highlight</label>
-          <div className="flex items-center gap-1 flex-wrap">
-            <button
-              onClick={() => {
-                setHighlight(null);
-                setCustomMode(false);
-              }}
-              className={`text-[9px] font-mono px-2 py-0.5 rounded border cursor-pointer transition-colors duration-150 ${
-                highlight === null
-                  ? 'text-text-label border-[#ff79c6]/40 bg-[#ff79c6]/10'
-                  : 'text-text-dim border-border-dim bg-transparent hover:text-text-label'
-              }`}
-            >
-              None
-            </button>
-            {HIGHLIGHT_PRESETS.map((preset) => (
+          {/* Options row: cooldown, gag, highlight, sound */}
+          <div className="flex gap-2 flex-wrap">
+            <div className="w-[80px]">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Cooldown</label>
+              <div className="flex items-center gap-1">
+                <MudNumberInput
+                  accent="pink"
+                  min={0}
+                  step={100}
+                  value={cooldownMs}
+                  onChange={setCooldownMs}
+                  onKeyDown={handleFieldKeyDown}
+                  className="w-full"
+                />
+                <span className="text-[9px] text-text-dim shrink-0">ms</span>
+              </div>
+            </div>
+            <div className="flex items-end gap-2 flex-1">
               <button
-                key={preset.code}
+                onClick={() => setGag(!gag)}
+                title={gag ? 'Gag ON — line will be suppressed' : 'Gag OFF — line shown normally'}
+                className={`text-[9px] font-mono px-2 py-1 rounded border cursor-pointer transition-colors duration-150 ${
+                  gag
+                    ? 'text-[#f59e0b] border-[#f59e0b]/40 bg-[#f59e0b]/10'
+                    : 'text-text-dim border-border-dim bg-transparent hover:text-text-label'
+                }`}
+              >
+                Gag
+              </button>
+              <div>
+                <label className="text-[10px] text-text-dim mb-0.5 block">Sound</label>
+                <div className="flex items-stretch gap-1">
+                  <select
+                    value={soundName ?? ''}
+                    onChange={(e) => setSoundName(e.target.value || null)}
+                    title="Sound to play when trigger fires"
+                    className={`text-[9px] font-mono px-2 py-1 rounded border cursor-pointer transition-colors duration-150 bg-transparent ${
+                      soundName
+                        ? 'text-[#8be9fd] border-[#8be9fd]/40 bg-[#8be9fd]/10'
+                        : 'text-text-dim border-border-dim'
+                    }`}
+                  >
+                    <option value="">None</option>
+                    {soundNames.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <MudButton
+                    type="button"
+                    accent="cyan"
+                    size="sm"
+                    onClick={() => soundName && onTestSound(soundName)}
+                    disabled={!soundName}
+                    title={soundName ? `Play ${soundName}` : 'Pick a sound to test it'}
+                    className="flex items-center gap-1"
+                  >
+                    <PlayIcon size={8} />
+                    Test
+                  </MudButton>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Highlight color */}
+          <div>
+            <label className="text-[10px] text-text-dim mb-0.5 block">Highlight</label>
+            <div className="flex items-center gap-1 flex-wrap">
+              <button
                 onClick={() => {
-                  setHighlight(preset.code);
+                  setHighlight(null);
                   setCustomMode(false);
                 }}
                 className={`text-[9px] font-mono px-2 py-0.5 rounded border cursor-pointer transition-colors duration-150 ${
-                  !customMode && highlight === preset.code
-                    ? 'border-[#ff79c6]/40 bg-[#ff79c6]/10'
-                    : 'border-border-dim bg-transparent hover:text-text-label'
+                  highlight === null
+                    ? 'text-text-label border-[#ff79c6]/40 bg-[#ff79c6]/10'
+                    : 'text-text-dim border-border-dim bg-transparent hover:text-text-label'
                 }`}
-                style={{ color: preset.hex }}
               >
-                {preset.label}
+                None
               </button>
-            ))}
-            <button
-              onClick={() => {
-                setCustomMode(true);
-                // Pre-fill from current preset if active
-                if (highlight && PRESET_CODES.has(highlight)) {
-                  const preset = HIGHLIGHT_PRESETS.find((p) => p.code === highlight);
-                  if (preset) {
-                    setCustomFg(preset.hex);
-                    setCustomFgEnabled(true);
+              {HIGHLIGHT_PRESETS.map((preset) => (
+                <button
+                  key={preset.code}
+                  onClick={() => {
+                    setHighlight(preset.code);
+                    setCustomMode(false);
+                  }}
+                  className={`text-[9px] font-mono px-2 py-0.5 rounded border cursor-pointer transition-colors duration-150 ${
+                    !customMode && highlight === preset.code
+                      ? 'border-[#ff79c6]/40 bg-[#ff79c6]/10'
+                      : 'border-border-dim bg-transparent hover:text-text-label'
+                  }`}
+                  style={{ color: preset.hex }}
+                >
+                  {preset.label}
+                </button>
+              ))}
+              <button
+                onClick={() => {
+                  setCustomMode(true);
+                  // Pre-fill from current preset if active
+                  if (highlight && PRESET_CODES.has(highlight)) {
+                    const preset = HIGHLIGHT_PRESETS.find((p) => p.code === highlight);
+                    if (preset) {
+                      setCustomFg(preset.hex);
+                      setCustomFgEnabled(true);
+                    }
                   }
-                }
-                // Apply current custom state
-                const code = hexToAnsi(
-                  customFgEnabled ? customFg : null,
-                  customBgEnabled ? customBg : null
-                );
-                setHighlight(code);
-              }}
-              className={`text-[9px] font-mono px-2 py-0.5 rounded border cursor-pointer transition-colors duration-150 ${
-                customMode
-                  ? 'text-[#ff79c6] border-[#ff79c6]/40 bg-[#ff79c6]/10'
-                  : 'text-text-dim border-border-dim bg-transparent hover:text-text-label'
-              }`}
-            >
-              Custom
-            </button>
+                  // Apply current custom state
+                  const code = hexToAnsi(
+                    customFgEnabled ? customFg : null,
+                    customBgEnabled ? customBg : null
+                  );
+                  setHighlight(code);
+                }}
+                className={`text-[9px] font-mono px-2 py-0.5 rounded border cursor-pointer transition-colors duration-150 ${
+                  customMode
+                    ? 'text-[#ff79c6] border-[#ff79c6]/40 bg-[#ff79c6]/10'
+                    : 'text-text-dim border-border-dim bg-transparent hover:text-text-label'
+                }`}
+              >
+                Custom
+              </button>
+            </div>
+
+            {/* Custom fg/bg color pickers */}
+            {customMode && (
+              <div className="mt-2 flex flex-col gap-2">
+                <div className="flex gap-3">
+                  {/* Foreground */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => {
+                        const next = !customFgEnabled;
+                        setCustomFgEnabled(next);
+                        setHighlight(
+                          hexToAnsi(next ? customFg : null, customBgEnabled ? customBg : null)
+                        );
+                      }}
+                      className={`text-[8px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
+                        customFgEnabled
+                          ? 'text-[#ff79c6] border-[#ff79c6]/40 bg-[#ff79c6]/10'
+                          : 'text-text-dim border-border-dim'
+                      }`}
+                    >
+                      FG
+                    </button>
+                    <input
+                      type="color"
+                      value={customFg}
+                      onChange={(e) => {
+                        setCustomFg(e.target.value);
+                        if (customFgEnabled)
+                          setHighlight(
+                            hexToAnsi(e.target.value, customBgEnabled ? customBg : null)
+                          );
+                      }}
+                      className="w-5 h-5 rounded border border-border-dim cursor-pointer bg-transparent p-0"
+                      style={{ opacity: customFgEnabled ? 1 : 0.3 }}
+                    />
+                    <span
+                      className="text-[9px] font-mono text-text-dim"
+                      style={{ opacity: customFgEnabled ? 1 : 0.4 }}
+                    >
+                      {customFg}
+                    </span>
+                  </div>
+                  {/* Background */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => {
+                        const next = !customBgEnabled;
+                        setCustomBgEnabled(next);
+                        setHighlight(
+                          hexToAnsi(customFgEnabled ? customFg : null, next ? customBg : null)
+                        );
+                      }}
+                      className={`text-[8px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
+                        customBgEnabled
+                          ? 'text-[#ff79c6] border-[#ff79c6]/40 bg-[#ff79c6]/10'
+                          : 'text-text-dim border-border-dim'
+                      }`}
+                    >
+                      BG
+                    </button>
+                    <input
+                      type="color"
+                      value={customBg}
+                      onChange={(e) => {
+                        setCustomBg(e.target.value);
+                        if (customBgEnabled)
+                          setHighlight(
+                            hexToAnsi(customFgEnabled ? customFg : null, e.target.value)
+                          );
+                      }}
+                      className="w-5 h-5 rounded border border-border-dim cursor-pointer bg-transparent p-0"
+                      style={{ opacity: customBgEnabled ? 1 : 0.3 }}
+                    />
+                    <span
+                      className="text-[9px] font-mono text-text-dim"
+                      style={{ opacity: customBgEnabled ? 1 : 0.4 }}
+                    >
+                      {customBg}
+                    </span>
+                  </div>
+                </div>
+                {/* Preview */}
+                {(customFgEnabled || customBgEnabled) && (
+                  <div
+                    className="px-2 py-1 rounded border border-border-dim text-[10px] font-mono"
+                    style={{
+                      color: customFgEnabled ? customFg : undefined,
+                      backgroundColor: customBgEnabled ? customBg : undefined,
+                    }}
+                  >
+                    The quick brown fox jumps over the lazy dog
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Custom fg/bg color pickers */}
-          {customMode && (
-            <div className="mt-2 flex flex-col gap-2">
-              <div className="flex gap-3">
-                {/* Foreground */}
-                <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={() => {
-                      const next = !customFgEnabled;
-                      setCustomFgEnabled(next);
-                      setHighlight(
-                        hexToAnsi(next ? customFg : null, customBgEnabled ? customBg : null)
-                      );
-                    }}
-                    className={`text-[8px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
-                      customFgEnabled
-                        ? 'text-[#ff79c6] border-[#ff79c6]/40 bg-[#ff79c6]/10'
-                        : 'text-text-dim border-border-dim'
-                    }`}
+          {/* Rewrite (substitute the displayed line) */}
+          <div>
+            <label className="text-[10px] text-text-dim mb-0.5 block">
+              Rewrite line <span className="text-text-dim/60">(optional)</span>
+            </label>
+            <MudInput
+              accent="pink"
+              value={replacement}
+              onChange={(e) => setReplacement(e.target.value)}
+              onKeyDown={handleFieldKeyDown}
+              placeholder="leave blank to show line as-is"
+              className="w-full"
+            />
+            <div className="text-[9px] text-text-dim mt-0.5 leading-snug">
+              Replaces the matched line in the terminal. Supports $0, $1–$9, $line, $me. Combines
+              with Highlight; ignored if Gag is on.
+            </div>
+          </div>
+
+          <TemporaryCheckbox checked={temporary} onChange={setTemporary} accent={TRIGGER_ACCENT} />
+
+          {/* Live preview (text mode only — can't safely preview scripts) */}
+          {bodyMode !== 'script' && (
+            <div className="border-t border-[#444] pt-2">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Test line</label>
+              <MudInput
+                accent="pink"
+                value={testInput}
+                onChange={(e) => setTestInput(e.target.value)}
+                placeholder={
+                  pattern
+                    ? `e.g., ${pattern.includes('(') ? 'A sample MUD output line' : pattern}`
+                    : 'paste a MUD output line...'
+                }
+                className="w-full"
+              />
+              {preview && (
+                <div className="mt-1 px-2 py-1 rounded bg-bg-primary border border-border-dim">
+                  <pre
+                    className={`text-[10px] font-mono whitespace-pre-wrap ${preview.matched ? 'text-green' : 'text-text-dim'}`}
                   >
-                    FG
-                  </button>
-                  <input
-                    type="color"
-                    value={customFg}
-                    onChange={(e) => {
-                      setCustomFg(e.target.value);
-                      if (customFgEnabled)
-                        setHighlight(hexToAnsi(e.target.value, customBgEnabled ? customBg : null));
-                    }}
-                    className="w-5 h-5 rounded border border-border-dim cursor-pointer bg-transparent p-0"
-                    style={{ opacity: customFgEnabled ? 1 : 0.3 }}
-                  />
-                  <span
-                    className="text-[9px] font-mono text-text-dim"
-                    style={{ opacity: customFgEnabled ? 1 : 0.4 }}
-                  >
-                    {customFg}
-                  </span>
-                </div>
-                {/* Background */}
-                <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={() => {
-                      const next = !customBgEnabled;
-                      setCustomBgEnabled(next);
-                      setHighlight(
-                        hexToAnsi(customFgEnabled ? customFg : null, next ? customBg : null)
-                      );
-                    }}
-                    className={`text-[8px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
-                      customBgEnabled
-                        ? 'text-[#ff79c6] border-[#ff79c6]/40 bg-[#ff79c6]/10'
-                        : 'text-text-dim border-border-dim'
-                    }`}
-                  >
-                    BG
-                  </button>
-                  <input
-                    type="color"
-                    value={customBg}
-                    onChange={(e) => {
-                      setCustomBg(e.target.value);
-                      if (customBgEnabled)
-                        setHighlight(hexToAnsi(customFgEnabled ? customFg : null, e.target.value));
-                    }}
-                    className="w-5 h-5 rounded border border-border-dim cursor-pointer bg-transparent p-0"
-                    style={{ opacity: customBgEnabled ? 1 : 0.3 }}
-                  />
-                  <span
-                    className="text-[9px] font-mono text-text-dim"
-                    style={{ opacity: customBgEnabled ? 1 : 0.4 }}
-                  >
-                    {customBg}
-                  </span>
-                </div>
-              </div>
-              {/* Preview */}
-              {(customFgEnabled || customBgEnabled) && (
-                <div
-                  className="px-2 py-1 rounded border border-border-dim text-[10px] font-mono"
-                  style={{
-                    color: customFgEnabled ? customFg : undefined,
-                    backgroundColor: customBgEnabled ? customBg : undefined,
-                  }}
-                >
-                  The quick brown fox jumps over the lazy dog
+                    {preview.text}
+                  </pre>
                 </div>
               )}
             </div>
           )}
         </div>
-
-        {/* Rewrite (substitute the displayed line) */}
-        <div>
-          <label className="text-[10px] text-text-dim mb-0.5 block">
-            Rewrite line <span className="text-text-dim/60">(optional)</span>
-          </label>
-          <MudInput
-            accent="pink"
-            value={replacement}
-            onChange={(e) => setReplacement(e.target.value)}
-            onKeyDown={handleFieldKeyDown}
-            placeholder="leave blank to show line as-is"
-            className="w-full"
-          />
-          <div className="text-[9px] text-text-dim mt-0.5 leading-snug">
-            Replaces the matched line in the terminal. Supports $0, $1–$9, $line, $me. Combines with
-            Highlight; ignored if Gag is on.
-          </div>
-        </div>
-
-        <TemporaryCheckbox checked={temporary} onChange={setTemporary} accent={TRIGGER_ACCENT} />
-
-        {/* Live preview (text mode only — can't safely preview scripts) */}
-        {bodyMode !== 'script' && (
-          <div className="border-t border-[#444] pt-2">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Test line</label>
-            <MudInput
-              accent="pink"
-              value={testInput}
-              onChange={(e) => setTestInput(e.target.value)}
-              placeholder={
-                pattern
-                  ? `e.g., ${pattern.includes('(') ? 'A sample MUD output line' : pattern}`
-                  : 'paste a MUD output line...'
-              }
-              className="w-full"
-            />
-            {preview && (
-              <div className="mt-1 px-2 py-1 rounded bg-bg-primary border border-border-dim">
-                <pre
-                  className={`text-[10px] font-mono whitespace-pre-wrap ${preview.matched ? 'text-green' : 'text-text-dim'}`}
-                >
-                  {preview.text}
-                </pre>
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );

@@ -10,6 +10,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-patch]
+
+### Fixed
+
+- The edit box for a trigger, alias, timer or variable couldn't scroll, so when it was taller than the window the bottom of it was cut off and out of reach. Now the fields scroll inside the box, and the Cancel and Save buttons stay at the top where you can always reach them
+
 ## [1.27.0] - 2026-12-08
 
 ### Added

@@ -99,9 +99,9 @@ function VariableEditor({
     (scope !== 'character' || !!activeCharacter);
 
   return (
-    <div className="border border-[#4ade80]/30 rounded-lg mx-2 my-2 bg-bg-secondary overflow-hidden">
+    <div className="border border-[#4ade80]/30 rounded-lg mx-2 my-2 bg-bg-secondary overflow-hidden flex flex-col min-h-0">
       {/* Editor header */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle">
+      <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle shrink-0">
         <span className="text-[11px] font-semibold text-text-heading">
           {variable ? 'Edit Variable' : 'New Variable'}
         </span>
@@ -122,79 +122,81 @@ function VariableEditor({
         </div>
       </div>
 
-      <div className="p-3 flex flex-col gap-2.5">
-        {/* Name + Scope */}
-        <div className="flex gap-2">
-          <div className="flex-1">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Name</label>
-            <div className="relative">
-              <span
-                className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[11px] font-mono"
-                style={{ color: VAR_ACCENT, opacity: 0.6 }}
-              >
-                $
-              </span>
-              <MudInput
-                ref={nameRef}
-                accent="green"
-                value={name}
-                onChange={(e) => setName(e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
-                placeholder="weapon"
-                className="w-full pl-5"
-              />
+      <div className="overflow-y-auto min-h-0">
+        <div className="p-3 flex flex-col gap-2.5">
+          {/* Name + Scope */}
+          <div className="flex gap-2">
+            <div className="flex-1">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Name</label>
+              <div className="relative">
+                <span
+                  className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[11px] font-mono"
+                  style={{ color: VAR_ACCENT, opacity: 0.6 }}
+                >
+                  $
+                </span>
+                <MudInput
+                  ref={nameRef}
+                  accent="green"
+                  value={name}
+                  onChange={(e) => setName(e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
+                  placeholder="weapon"
+                  className="w-full pl-5"
+                />
+              </div>
+            </div>
+            <div className="w-[110px]">
+              <label className="text-[10px] text-text-dim mb-0.5 block">Scope</label>
+              <div className="flex gap-0.5">
+                <button
+                  onClick={() => setScope('character')}
+                  disabled={!activeCharacter}
+                  title={activeCharacter ? undefined : 'Log in to a character first'}
+                  className={`flex-1 text-[10px] py-1 rounded-l border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 ${
+                    scope === 'character'
+                      ? 'border-[#4ade80]/40 text-[#4ade80] bg-[#4ade80]/10'
+                      : 'border-border-dim text-text-dim hover:text-text-label'
+                  }`}
+                >
+                  Char
+                </button>
+                <button
+                  onClick={() => setScope('global')}
+                  className={`flex-1 text-[10px] py-1 rounded-r border cursor-pointer transition-colors duration-150 ${
+                    scope === 'global'
+                      ? 'border-[#4ade80]/40 text-[#4ade80] bg-[#4ade80]/10'
+                      : 'border-border-dim text-text-dim hover:text-text-label'
+                  }`}
+                >
+                  Global
+                </button>
+              </div>
             </div>
           </div>
-          <div className="w-[110px]">
-            <label className="text-[10px] text-text-dim mb-0.5 block">Scope</label>
-            <div className="flex gap-0.5">
-              <button
-                onClick={() => setScope('character')}
-                disabled={!activeCharacter}
-                title={activeCharacter ? undefined : 'Log in to a character first'}
-                className={`flex-1 text-[10px] py-1 rounded-l border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 ${
-                  scope === 'character'
-                    ? 'border-[#4ade80]/40 text-[#4ade80] bg-[#4ade80]/10'
-                    : 'border-border-dim text-text-dim hover:text-text-label'
-                }`}
-              >
-                Char
-              </button>
-              <button
-                onClick={() => setScope('global')}
-                className={`flex-1 text-[10px] py-1 rounded-r border cursor-pointer transition-colors duration-150 ${
-                  scope === 'global'
-                    ? 'border-[#4ade80]/40 text-[#4ade80] bg-[#4ade80]/10'
-                    : 'border-border-dim text-text-dim hover:text-text-label'
-                }`}
-              >
-                Global
-              </button>
-            </div>
+
+          {/* Value */}
+          <div>
+            <label className="text-[10px] text-text-dim mb-0.5 block">Value</label>
+            <MudInput
+              accent="green"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              placeholder="longsword"
+              className="w-full"
+            />
           </div>
-        </div>
 
-        {/* Value */}
-        <div>
-          <label className="text-[10px] text-text-dim mb-0.5 block">Value</label>
-          <MudInput
-            accent="green"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder="longsword"
-            className="w-full"
-          />
-        </div>
-
-        {/* Usage hint */}
-        <div className="text-[9px] text-text-dim border-t border-[#444] pt-2">
-          Use{' '}
-          <span className="font-mono" style={{ color: VAR_ACCENT }}>
-            ${name || 'name'}
-          </span>{' '}
-          in commands, aliases, or triggers. Set via terminal:{' '}
-          <span className="font-mono" style={{ color: VAR_ACCENT }}>
-            /var {name || 'name'} {value || 'value'}
-          </span>
+          {/* Usage hint */}
+          <div className="text-[9px] text-text-dim border-t border-[#444] pt-2">
+            Use{' '}
+            <span className="font-mono" style={{ color: VAR_ACCENT }}>
+              ${name || 'name'}
+            </span>{' '}
+            in commands, aliases, or triggers. Set via terminal:{' '}
+            <span className="font-mono" style={{ color: VAR_ACCENT }}>
+              /var {name || 'name'} {value || 'value'}
+            </span>
+          </div>
         </div>
       </div>
     </div>
