@@ -184,10 +184,10 @@ if (getPlatform() === 'tauri') {
   ]).then(() => {});
 }
 
-/** Login commands that only read vitals. On beta, the GMCP Char.Vitals
- *  message beta sends at login gives every one of these readings. */
+/** Login commands that only read vitals. The GMCP Char.Vitals message the
+ *  game sends at login gives every one of these readings. */
 const LOGIN_VITALS_COMMANDS = new Set(['hp', 'score']);
-/** How long to wait for beta's login vitals before asking with hp and score
+/** How long to wait for the GMCP login vitals before asking with hp and score
  *  after all (ms) */
 const GMCP_LOGIN_VITALS_WAIT_MS = 5000;
 /** A Char.Vitals this recent when the wait starts is the login one (ms) */
@@ -1234,7 +1234,7 @@ function AppMain() {
   const logSentRef = useRef<((cmd: string) => void) | null>(null);
   const logGmcpRef = useRef<((p: GmcpPayload) => void) | null>(null);
 
-  // Beta's login vitals (GMCP) in place of hp and score: the status bar
+  // The GMCP login vitals in place of hp and score: the status bar
   // takes the first Char.Vitals after login. If none comes, hp and score go
   // out after all.
   const gmcpVitalsWaitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1346,7 +1346,6 @@ function AppMain() {
   );
 
   const autoLoginActiveSlotRef = useLatestRef(autoLoginActiveSlot);
-  const activeServerRef = useLatestRef(activeServer);
   const transport = useTransport();
   const onLogin = useCallback(
     (restored: boolean) => {
@@ -1361,9 +1360,9 @@ function AppMain() {
         }
         if (gmcpVitals) awaitGmcpLoginVitals();
       };
-      // On beta with GMCP on, the vitals come by themselves at login. (A
-      // reload that picked the session back up gets no login vitals.)
-      if (activeServerRef.current === 'beta' && !restored && transport.gmcpStatus) {
+      // With GMCP on, the vitals come by themselves at login. (A reload
+      // that picked the session back up gets no login vitals.)
+      if (!restored && transport.gmcpStatus) {
         transport
           .gmcpStatus()
           .catch(() => false)
@@ -1379,14 +1378,7 @@ function AppMain() {
       appSettings.updateLastLoginTimestamp(Date.now());
       appSettings.updateLastLoginSlot(autoLoginActiveSlotRef.current);
     },
-    [
-      appSettings,
-      autoLoginActiveSlotRef,
-      mapNoteLoginRef,
-      activeServerRef,
-      transport,
-      awaitGmcpLoginVitals,
-    ]
+    [appSettings, autoLoginActiveSlotRef, mapNoteLoginRef, transport, awaitGmcpLoginVitals]
   );
 
   // Broadcast post-gag output to companion WebSocket clients

@@ -9,8 +9,7 @@ const SE: u8 = 0xF0;
 const GA: u8 = 0xF9;
 /// GMCP (Generic MUD Communication Protocol): structured game data sent
 /// beside the text, as "Package.Name <json>" inside IAC SB GMCP ... IAC SE.
-/// Beta offers it only when the client asks first (IAC DO GMCP); live
-/// refuses it.
+/// DartMUD offers it only when the client asks first (IAC DO GMCP).
 const GMCP: u8 = 201;
 
 /// Result of processing raw MUD output.

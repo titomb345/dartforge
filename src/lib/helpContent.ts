@@ -598,7 +598,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: '/gmcp',
         description:
-          'See the hidden game data the beta server sends next to the text (called GMCP). DartForge asks beta for it on every connection and writes every message to the session log. "/gmcp on" shows each message on screen as it arrives, "/gmcp off" stops that. "/gmcp" on its own lists everything received so far, and "/gmcp <name>" shows the newest message of one kind, for example "/gmcp room". It also says whether the connection has GMCP switched on. "/gmcp send <message>" sends the game a GMCP message of your own, for example "/gmcp send Core.Ping", to see what it answers. Live does not send this data. Works on the Beta tab too.',
+          'See the hidden game data DartMUD sends next to the text (called GMCP). DartForge asks for it on every connection and writes every message to the session log. "/gmcp on" shows each message on screen as it arrives, "/gmcp off" stops that. "/gmcp" on its own lists everything received so far, and "/gmcp <name>" shows the newest message of one kind, for example "/gmcp room". It also says whether the connection has GMCP switched on. "/gmcp send <message>" sends the game a GMCP message of your own, for example "/gmcp send Core.Ping", to see what it answers. Works on the Beta tab too.',
       },
       {
         title: '/alloc',

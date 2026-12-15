@@ -93,7 +93,7 @@ export function loggedCommand(text: string): { command: string; sent: boolean } 
  * nothing: the pager's prompt (PAGER_PROMPT) ends a read with no newline
  * and goes to the screen only (src/lib/partialLine.ts), but the loggers
  * wrote it as a line of its own and a MUSHclient log glues the next page's
- * first line onto it. A GMCP message (beta logs) came beside the text and
+ * first line onto it. A GMCP message came beside the text and
  * reached no parser.
  */
 export function parserText(text: string): string | null {

@@ -236,7 +236,7 @@ export function useMudConnection(
             ) {
               loginFiredRef.current = true;
               writeSessionLoggedIn(transportRef.current, true);
-              // GMCP (beta): greet again now the character is in, in case
+              // GMCP: greet again now the character is in, in case
               // the game kept what the login screen was told apart
               transportRef.current.gmcpHello?.().catch(() => {});
               // Activate the character name only after login succeeds

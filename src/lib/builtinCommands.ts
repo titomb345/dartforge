@@ -1171,8 +1171,7 @@ const handleDoor: Handler = async (trimmed, ctx) => {
 };
 
 /**
- * /gmcp: what the game has sent on its GMCP side channel (beta only; see
- * lib/gmcp.ts). Every message is in the session log either way.
+ * /gmcp: what the game has sent on its GMCP side channel (see lib/gmcp.ts). Every message is in the session log either way.
  *   /gmcp            on or off, and every package received this run
  *   /gmcp on|off     show messages on screen as they arrive
  *   /gmcp <package>  the newest message of a package (name or its start)
@@ -1230,11 +1229,11 @@ const handleGmcp: Handler = async (trimmed, ctx) => {
     ctx,
     agreed
       ? '[GMCP] This connection: on (the server agreed to GMCP)'
-      : '[GMCP] This connection: off (only beta speaks GMCP, and only once connected)'
+      : '[GMCP] This connection: off (not connected, or the server said no)'
   );
   echo(ctx, `[GMCP] Showing on screen: ${isGmcpShown() ? 'on' : 'off'} (/gmcp on|off)`);
   if (seen.length === 0) {
-    echo(ctx, '[GMCP] Nothing received yet. Only the beta server sends GMCP.');
+    echo(ctx, '[GMCP] Nothing received yet.');
     return true;
   }
   echo(ctx, `[GMCP] Received this run (/gmcp <name> shows the newest):`);

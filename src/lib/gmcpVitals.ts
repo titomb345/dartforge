@@ -1,5 +1,5 @@
 /**
- * Beta's GMCP Char.Vitals message read into the status bar's readings.
+ * The game's GMCP Char.Vitals message read into the status bar's readings.
  *
  * Every Char.Vitals carries all seven readings, worded as the game words
  * them elsewhere:

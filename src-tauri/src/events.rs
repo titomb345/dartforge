@@ -5,7 +5,7 @@ pub const CONNECTION_STATUS_EVENT: &str = "mud:connection-status";
 /// The beta tab's own connection, next to the main one
 pub const BETA_MUD_OUTPUT_EVENT: &str = "mud:beta-output";
 pub const BETA_CONNECTION_STATUS_EVENT: &str = "mud:beta-connection-status";
-/// GMCP messages (beta only), per session
+/// GMCP messages, per session
 pub const GMCP_EVENT: &str = "mud:gmcp";
 pub const BETA_GMCP_EVENT: &str = "mud:beta-gmcp";
 
