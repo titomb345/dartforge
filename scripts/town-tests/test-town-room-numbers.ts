@@ -40,6 +40,10 @@
  * 22. a renumbering one session saw holds in later ones (it is saved with
  *     the map): a number from before it, not sent since, takes the room's
  *     new one at once, even once a saved number came back
+ * 23. a room without a number that the messages moved the position off to
+ *     the same numbered look-alike on two visits is a copy of it: folded,
+ *     unless the two lead into each other, the number was contradicted
+ *     this session, the fold is refused, or the moves went to two rooms
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -1454,6 +1458,86 @@ function walker(loc: TownLocalizer, start = 5000) {
     folded === 1 && h[1].num === 'h' && h[1].numEra === 2,
     'renumbered: a fold carries the age with the number'
   );
+}
+
+// 23. A copy the messages keep moving the position off is folded
+{
+  type Opts = { linked?: boolean; doubted?: boolean; differ?: boolean; other?: boolean };
+  /** A Hall and a copy of it the engine made: the gate's east and the
+   *  court's west lead into the copy, so the engine keeps walking into it */
+  const setup = (opts: Opts) => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = build(
+      store,
+      town,
+      [
+        ['Gate', 0, 0, 0, ['e']],
+        ['Hall', 1, 0, 0, opts.linked ? ['n', 'e', 'w'] : ['e', 'w']],
+        ['Court', 2, 0, 0, ['w']],
+        ['Hall', 1, -1, 0, ['e', 'w']],
+        ['Yard', 2, -1, 0, ['w']],
+        ['Hall', 2, 1, 0, ['e', 'w']],
+      ],
+      [
+        [0, 'e', 1],
+        [1, 'e', 2],
+      ]
+    );
+    const [gate, hall, court, copy, yard, hall2] = r;
+    gate.num = 'g';
+    hall.num = 'h';
+    hall2.num = 'h2';
+    gate.numFirm = hall.numFirm = hall2.numFirm = true;
+    hall.visits = 5;
+    copy.links = { w: gate.id, e: (opts.differ ? yard : court).id };
+    gate.links.e = copy.id;
+    court.links.w = copy.id;
+    yard.links.w = copy.id;
+    hall2.links.e = court.id; // another look-alike two links from the copy
+    if (opts.linked) hall.links.n = copy.id; // twins that lead into each other
+    const loc = standIn(store, town, gate);
+    loc.onRoomInfo(info('Gate', ['e'], 'g')); // the saved numbers hold
+    const go = walker(loc);
+    go('e', block('Hall', ['e', 'w']));
+    const first = loc.onRoomInfo(info('Hall', ['e', 'w'], 'h'));
+    if (opts.doubted) loc.onRoomInfo(info('Hall', ['e', 'w'], 'x'));
+    const stayed = town.rooms.has(copy.id);
+    go('e', block('Court', ['w']));
+    go('w', block('Hall', ['e', 'w']));
+    const second = loc.onRoomInfo(info('Hall', ['e', 'w'], opts.other ? 'h2' : 'h'));
+    return { store, town, hall, gate, court, copy, first, stayed, second };
+  };
+  {
+    const { store, town, hall, gate, court, copy, first, stayed, second } = setup({});
+    check(first.kind === 'moved' && stayed, `copy: one visit moves the position (${first.kind})`);
+    check(second.kind === 'fused', `copy: the second visit folds it (${second.kind})`);
+    check(
+      !town.rooms.has(copy.id) && town.rooms.has(hall.id) && hall.num === 'h',
+      'copy: the copy is gone, the Hall keeps its number'
+    );
+    check(
+      store.pos?.roomId === hall.id && gate.links.e === hall.id && court.links.w === hall.id,
+      'copy: the position and both ways in lead to the Hall'
+    );
+  }
+  const kept = (opts: Opts, what: string) => {
+    const { town, copy, second } = setup(opts);
+    check(
+      second.kind === 'moved' && town.rooms.has(copy.id),
+      `copy: ${what}: moved, nothing folded (${second.kind})`
+    );
+  };
+  kept({ linked: true }, 'twins that lead into each other');
+  kept({ doubted: true }, 'a number the game contradicted this session');
+  kept({ differ: true }, 'a copy whose neighbors differ');
+  {
+    // A fold that would be refused is not tried: the move is the usual one,
+    // and the way in now leads to the Hall
+    const { hall, court } = setup({ differ: true });
+    check(court.links.w === hall.id, 'copy: ... and the way in is re-pointed as for any move');
+  }
+  kept({ other: true }, 'moved off to two rooms, once each');
 }
 
 if (failed > 0) {

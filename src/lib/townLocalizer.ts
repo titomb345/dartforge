@@ -40,6 +40,7 @@ import {
 } from './townMap';
 import { roomInfoNames, townExitsOf, type GmcpRoomInfo } from './gmcpRoom';
 import { classifyRoomIcon } from './mapMarkers';
+import { linkedDirectly } from './townMapEdit';
 
 // ---------------------------------------------------------------------------
 // Tuning
@@ -425,6 +426,12 @@ export class TownLocalizer {
    * the visits that contradicted it (see doubtNumber)
    */
   private verdicts = new WeakMap<TownRoom, { confirmed: Set<number>; contradicted: Set<number> }>();
+  /**
+   * Rooms without a number that a message moved the position off, this
+   * session: the numbered room it moved to, and the visits it did so on
+   * (see isCopyOf)
+   */
+  private movedOff = new WeakMap<TownRoom, { to: TownRoom; visits: Set<number> }>();
 
   constructor(private map: TownMapStore) {}
 
@@ -1159,7 +1166,9 @@ export class TownLocalizer {
    *    the rooms differ (refused).
    *  - The number on a twin of the room the engine has moves the position
    *    only when it is firm; else either room may be the one, and nothing
-   *    changes (ambiguous).
+   *    changes (ambiguous). A room without a number that the position was
+   *    moved off to the same twin on two visits is a copy of it, and is
+   *    folded into it (isCopyOf).
    *  - A room whose number is still the game's but differs means the
    *    engine is in the wrong room: moved if the number is known, else
    *    left alone (mismatch). A firm number the game contradicts like that
@@ -1261,6 +1270,7 @@ export class TownLocalizer {
       if (this.map.mayBeOneRoom(here, known.room) && !known.room.numFirm) {
         return { kind: 'ambiguous', pos };
       }
+      if (this.isCopyOf(hereRef, known)) return this.fold(hereRef, [known], num);
       this.moveTo(posOf(known), here);
       this.spendWalkedMove(hereRef, posOf(known));
       this.settledIn = this.mark(posOf(known));
@@ -1371,6 +1381,41 @@ export class TownLocalizer {
   /** Does `m` name room `p` on the current visit? */
   private thisVisit(m: VisitMark | null, p: TownPos): boolean {
     return m !== null && m.visit === this.visit && m.townId === p.townId && m.roomId === p.roomId;
+  }
+
+  /**
+   * Is `here`, a room without a number, a copy of `known`, a look-alike a
+   * few links away whose firm number the message names? Copies the engine
+   * made near their original survive sameRoom (rooms that close are
+   * usually twins) and dropInvented (it only removes a room on the visit
+   * that made it), and the engine keeps walking into them. A real twin
+   * gets its own number the first time the engine stands in it rightly; a
+   * copy never does, because every message there names the original. So a
+   * room the messages have moved the position off to the same room on two
+   * visits is folded into it, unless:
+   *  - the two lead into each other (look-alikes side by side on one
+   *    street are two rooms: linkedDirectly);
+   *  - the game has contradicted the original's number this session (it
+   *    may sit on the wrong room: see doubtNumber);
+   *  - the fold would be refused (the same exit of the two leads to rooms
+   *    that differ: fusePlan's strict mode).
+   * Otherwise the position moves to the numbered room, as for any twin.
+   */
+  private isCopyOf(here: Holder, known: Holder): boolean {
+    if (here.room.num || here.town !== known.town) return false;
+    let off = this.movedOff.get(here.room);
+    if (!off || off.to !== known.room) {
+      this.movedOff.set(here.room, (off = { to: known.room, visits: new Set() }));
+    }
+    off.visits.add(this.visit);
+    if (off.visits.size < 2 || linkedDirectly(here.room, known.room)) return false;
+    if ((this.verdicts.get(known.room)?.contradicted.size ?? 0) > 0) return false;
+    // The fold fold() would make: it keeps the busier of the two rooms
+    const [dup, keep] =
+      known.room.visits > here.room.visits ? [here.room, known.room] : [known.room, here.room];
+    if (!this.map.fusePlan(here.town, dup.id, keep.id, STRICT_FUSE)) return false;
+    this.movedOff.delete(here.room);
+    return true;
   }
 
   /** The best of several rooms carrying one number: the most visited */
