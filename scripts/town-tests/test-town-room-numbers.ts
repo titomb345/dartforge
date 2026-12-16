@@ -35,6 +35,15 @@
  * 20. a message while a sent move is unanswered (a room's text missed, the
  *     next taken for its arrival) re-points nothing, and the move it shows
  *     walked is answered
+ * 21. a firm number the game contradicts on more visits than it confirms
+ *     it is no longer firm, and the next message replaces it
+ * 22. a renumbering one session saw holds in later ones (it is saved with
+ *     the map): a number from before it, not sent since, takes the room's
+ *     new one at once, even once a saved number came back
+ * 23. a room without a number that the messages moved the position off to
+ *     the same numbered look-alike on two visits is a copy of it: folded,
+ *     unless the two lead into each other, the number was contradicted
+ *     this session, the fold is refused, or the moves went to two rooms
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -1232,6 +1241,303 @@ function walker(loc: TownLocalizer, start = 5000) {
     store.pos?.roomId === r[2].id,
     `unanswered: the walked move is answered, the next step lands right (${store.room(store.pos)?.id})`
   );
+}
+
+// 21. A firm number the game contradicts on more visits than it confirms
+// is no longer firm (a stamp made in the wrong room, confirmed when the
+// same mistake repeated), and the next message replaces it
+{
+  const setup = () => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = build(
+      store,
+      town,
+      [
+        ['Gate', 0, 0, 0, ['e']],
+        ['Square', 1, 0, 0, ['e', 'w']],
+        ['Quay', 2, 0, 0, ['w']],
+      ],
+      [
+        [0, 'e', 1],
+        [1, 'e', 2],
+      ]
+    );
+    r[0].num = 'g';
+    r[1].num = 'q'; // the Quay's number, put on the Square
+    r[0].numFirm = r[1].numFirm = true;
+    const loc = standIn(store, town, r[0]);
+    loc.onRoomInfo(info('Gate', ['e'], 'g')); // the saved numbers hold
+    const go = walker(loc);
+    /** Step onto the Square, its messages (one per number given) */
+    const square = (...nums: string[]) => {
+      go('e', block('Square', ['e', 'w']));
+      return nums.map((n) => loc.onRoomInfo(info('Square', ['e', 'w'], n)));
+    };
+    const gate = () => {
+      go('w', block('Gate', ['e']));
+      loc.onRoomInfo(info('Gate', ['e'], 'g'));
+    };
+    return { r, loc, square, gate };
+  };
+  {
+    const { r, loc, square, gate } = setup();
+    const [first] = square('s');
+    check(
+      first.kind === 'mismatch' && r[1].numFirm === true,
+      `doubt: one contradiction keeps the number firm (${first.kind})`
+    );
+    gate();
+    square('s');
+    check(!r[1].numFirm, 'doubt: a second visit contradicting it unfirms it');
+    check(r[1].num === 'q', 'doubt: ... the number stays until a message replaces it');
+    const next = loc.onRoomInfo(info('Square', ['e', 'w'], 's'));
+    check(
+      next.kind === 'stamped' && r[1].num === 's',
+      `doubt: the next message gives the room the game's number (${next.kind})`
+    );
+  }
+  {
+    // Confirmed as often as contradicted: still firm
+    const { r, square, gate } = setup();
+    for (const n of ['q', 'q', 's', 's']) {
+      square(n);
+      gate();
+    }
+    check(r[1].numFirm === true, 'doubt: as many confirmations as contradictions keep it firm');
+    square('s');
+    check(!r[1].numFirm && r[1].num === 'q', 'doubt: ... one more contradiction does not');
+  }
+  {
+    // Two messages on one visit are one contradiction
+    const { r, square } = setup();
+    square('s', 's');
+    check(r[1].numFirm === true, 'doubt: one visit is one contradiction');
+  }
+}
+
+// 22. A renumbering one session saw holds in later ones: a saved number
+// coming back does not make a number from before it current again
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Gate');
+  // A square with the gate west, the quay east, a pier north, a dock south
+  const SQ: TownDir[] = ['n', 's', 'e', 'w'];
+  const r = build(
+    store,
+    town,
+    [
+      ['Gate', 0, 0, 0, ['e']],
+      ['Square', 1, 0, 0, SQ],
+      ['Quay', 2, 0, 0, ['w']],
+      ['Pier', 1, -1, 0, ['s']],
+      ['Dock', 1, 1, 0, ['n']],
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'e', 2],
+      [1, 'n', 3],
+      [1, 's', 4],
+    ]
+  );
+  const [gate, square, quay, pier, dock] = r;
+  gate.num = 'g-old';
+  square.num = 's-old';
+  quay.num = 'q-old';
+  pier.num = 'p-old';
+  dock.num = 'd-old';
+  for (const room of [square, quay, pier, dock]) room.numFirm = true;
+  // The session after a reboot: every room but the Pier renumbered
+  {
+    const loc = standIn(store, town, gate);
+    const go = walker(loc);
+    loc.onRoomInfo(info('Gate', ['e'], 'g-new')); // never confirmed: replaced
+    go('e', block('Square', SQ));
+    loc.onRoomInfo(info('Square', SQ, 's-new'));
+    go('e', block('Quay', ['w']));
+    loc.onRoomInfo(info('Quay', ['w'], 'q-new')); // the second: a new era
+    go('w', block('Square', SQ));
+    loc.onRoomInfo(info('Square', SQ, 's-new'));
+    go('n', block('Pier', ['s']));
+    loc.onRoomInfo(info('Pier', ['s'], 'p-old')); // not renumbered
+  }
+  check(store.renumbered === 1, `renumbered: the map counts the renumbering (${store.renumbered})`);
+  check(
+    gate.num === 'g-new' && square.num === 's-new' && quay.num === 'q-new' && dock.num === 'd-old',
+    'renumbered: (setup) new numbers where the player went, the Dock keeps its old one'
+  );
+
+  // Saved, and the next session: the Square's number comes back, so the
+  // numbers hold, but the Dock's is from before the renumbering
+  const data = JSON.parse(JSON.stringify(store.serialize()));
+  const s2 = TownMapStore.deserialize(data);
+  const t2 = s2.get(town.id)!;
+  check(s2.renumbered === 1, 'renumbered: the count survives a save');
+  const [gate2, square2, quay2, pier2, dock2] = r.map((x) => t2.rooms.get(x.id)!);
+  for (const room of [gate2, quay2, pier2]) room.numFirm = true;
+  const loc = standIn(s2, t2, square2);
+  const go = walker(loc);
+  const back = loc.onRoomInfo(info('Square', SQ, 's-new'));
+  check(back.kind === 'confirmed', `renumbered: a number sent since comes back (${back.kind})`);
+  /** A message naming none of the map's numbers, where a firm one sent
+   *  since the renumbering holds */
+  const holds = (room: TownRoom, dirs: TownDir[], what: string) => {
+    const was = room.num;
+    const res = loc.onRoomInfo(info(room.name, dirs, `not-${room.name}`));
+    check(
+      res.kind === 'mismatch' && room.num === was,
+      `renumbered: a firm number ${what} still holds (${res.kind})`
+    );
+  };
+  go('w', block('Gate', ['e']));
+  holds(gate2, ['e'], 'given before the renumbering was seen, that session');
+  go('e', block('Square', SQ));
+  loc.onRoomInfo(info('Square', SQ, 's-new'));
+  go('e', block('Quay', ['w']));
+  holds(quay2, ['w'], 'stamped after it');
+  go('w', block('Square', SQ));
+  loc.onRoomInfo(info('Square', SQ, 's-new'));
+  go('n', block('Pier', ['s']));
+  holds(pier2, ['s'], 'sent again after it');
+  go('s', block('Square', SQ));
+  loc.onRoomInfo(info('Square', SQ, 's-new'));
+  go('s', block('Dock', ['n']));
+  const fresh = loc.onRoomInfo(info('Dock', ['n'], 'd-new'));
+  check(
+    fresh.kind === 'stamped' && dock2.num === 'd-new',
+    `renumbered: a number from before it takes the new one at once (${fresh.kind})`
+  );
+
+  // Saves from before: no renumbering counted, every number as recent
+  const raw = JSON.parse(JSON.stringify(data)) as {
+    renumbered?: unknown;
+    towns: { rooms: { numEra?: unknown }[] }[];
+  };
+  delete raw.renumbered;
+  const s3 = TownMapStore.deserialize(raw);
+  check(
+    s3.renumbered === 0 && [...s3.get(town.id)!.rooms.values()].every((x) => !x.numEra),
+    'renumbered: a save from before counts none'
+  );
+  raw.renumbered = 1;
+  raw.towns[0].rooms[0].numEra = 'x';
+  raw.towns[0].rooms[1].numEra = 7;
+  const s4 = TownMapStore.deserialize(raw).get(town.id)!;
+  check(
+    s4.rooms.get(gate.id)!.numEra === undefined && s4.rooms.get(square.id)!.numEra === 1,
+    'renumbered: a malformed age is dropped, one beyond the count is cut to it'
+  );
+
+  // A fold carries the number's age with it
+  const s5 = new TownMapStore();
+  s5.renumbered = 2;
+  const t5 = s5.createTown('Gate');
+  const h = build(
+    s5,
+    t5,
+    [
+      ['Gate', 0, 0, 0, ['e']],
+      ['Hall', 1, 0, 0, ['e', 'w']],
+      ['Court', 2, 0, 0, ['e', 'w']],
+      ['Yard', 3, 0, 0, ['e', 'w']],
+      ['Path', 4, 0, 0, ['e', 'w']],
+      ['Hall', 5, 0, 0, ['w']],
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'e', 2],
+      [2, 'e', 3],
+      [3, 'e', 4],
+      [4, 'e', 5],
+    ]
+  );
+  h[5].num = 'h';
+  h[5].numEra = 2;
+  const folded = s5.fuseRooms(t5, h[5].id, h[1].id);
+  check(
+    folded === 1 && h[1].num === 'h' && h[1].numEra === 2,
+    'renumbered: a fold carries the age with the number'
+  );
+}
+
+// 23. A copy the messages keep moving the position off is folded
+{
+  type Opts = { linked?: boolean; doubted?: boolean; differ?: boolean; other?: boolean };
+  /** A Hall and a copy of it the engine made: the gate's east and the
+   *  court's west lead into the copy, so the engine keeps walking into it */
+  const setup = (opts: Opts) => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = build(
+      store,
+      town,
+      [
+        ['Gate', 0, 0, 0, ['e']],
+        ['Hall', 1, 0, 0, opts.linked ? ['n', 'e', 'w'] : ['e', 'w']],
+        ['Court', 2, 0, 0, ['w']],
+        ['Hall', 1, -1, 0, ['e', 'w']],
+        ['Yard', 2, -1, 0, ['w']],
+        ['Hall', 2, 1, 0, ['e', 'w']],
+      ],
+      [
+        [0, 'e', 1],
+        [1, 'e', 2],
+      ]
+    );
+    const [gate, hall, court, copy, yard, hall2] = r;
+    gate.num = 'g';
+    hall.num = 'h';
+    hall2.num = 'h2';
+    gate.numFirm = hall.numFirm = hall2.numFirm = true;
+    hall.visits = 5;
+    copy.links = { w: gate.id, e: (opts.differ ? yard : court).id };
+    gate.links.e = copy.id;
+    court.links.w = copy.id;
+    yard.links.w = copy.id;
+    hall2.links.e = court.id; // another look-alike two links from the copy
+    if (opts.linked) hall.links.n = copy.id; // twins that lead into each other
+    const loc = standIn(store, town, gate);
+    loc.onRoomInfo(info('Gate', ['e'], 'g')); // the saved numbers hold
+    const go = walker(loc);
+    go('e', block('Hall', ['e', 'w']));
+    const first = loc.onRoomInfo(info('Hall', ['e', 'w'], 'h'));
+    if (opts.doubted) loc.onRoomInfo(info('Hall', ['e', 'w'], 'x'));
+    const stayed = town.rooms.has(copy.id);
+    go('e', block('Court', ['w']));
+    go('w', block('Hall', ['e', 'w']));
+    const second = loc.onRoomInfo(info('Hall', ['e', 'w'], opts.other ? 'h2' : 'h'));
+    return { store, town, hall, gate, court, copy, first, stayed, second };
+  };
+  {
+    const { store, town, hall, gate, court, copy, first, stayed, second } = setup({});
+    check(first.kind === 'moved' && stayed, `copy: one visit moves the position (${first.kind})`);
+    check(second.kind === 'fused', `copy: the second visit folds it (${second.kind})`);
+    check(
+      !town.rooms.has(copy.id) && town.rooms.has(hall.id) && hall.num === 'h',
+      'copy: the copy is gone, the Hall keeps its number'
+    );
+    check(
+      store.pos?.roomId === hall.id && gate.links.e === hall.id && court.links.w === hall.id,
+      'copy: the position and both ways in lead to the Hall'
+    );
+  }
+  const kept = (opts: Opts, what: string) => {
+    const { town, copy, second } = setup(opts);
+    check(
+      second.kind === 'moved' && town.rooms.has(copy.id),
+      `copy: ${what}: moved, nothing folded (${second.kind})`
+    );
+  };
+  kept({ linked: true }, 'twins that lead into each other');
+  kept({ doubted: true }, 'a number the game contradicted this session');
+  kept({ differ: true }, 'a copy whose neighbors differ');
+  {
+    // A fold that would be refused is not tried: the move is the usual one,
+    // and the way in now leads to the Hall
+    const { hall, court } = setup({ differ: true });
+    check(court.links.w === hall.id, 'copy: ... and the way in is re-pointed as for any move');
+  }
+  kept({ other: true }, 'moved off to two rooms, once each');
 }
 
 if (failed > 0) {
