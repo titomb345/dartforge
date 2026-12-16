@@ -388,6 +388,8 @@ export function useMapTracker(
               art: event.art,
               description: event.description,
               now: now(),
+              // Out of a town: the hexes leaving that room led to before
+              exitHexes: townLocalizerRef.current.exitHexes(),
             });
             // Learn "leaving room R puts you on hex H" for instant re-entry.
             // A survey waiting for its Room.Info learns it when placed; one

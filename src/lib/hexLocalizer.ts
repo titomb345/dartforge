@@ -42,7 +42,7 @@
  */
 
 import type { Direction, HexCoord } from './hexUtils';
-import { applyDirection, getDirectionOffset, parseDirection } from './hexUtils';
+import { applyDirection, getDirectionOffset, oppositeDirection, parseDirection } from './hexUtils';
 import type { HexTerrainType } from './hexTerrainPatterns';
 import type { ParsedHexArt } from './hexArtParser';
 import { HexMapStore, type HexPos } from './hexMap';
@@ -76,6 +76,8 @@ const ROOM_INFO_LAPSE_MS = 9_000;
 export interface PendingMove {
   dir: Direction;
   at: number;
+  /** "back": the opposite of the move before it (re-aimed by rebaseBacks) */
+  back?: true;
 }
 
 export interface SurveyInput {
@@ -83,6 +85,12 @@ export interface SurveyInput {
   art: ParsedHexArt | null;
   description: string;
   now: number;
+  /**
+   * The survey is the first one out of a town, and leaving the room the
+   * player left from has put them on these hexes before (its town anchors,
+   * on any island). See placeAtExit.
+   */
+  exitHexes?: readonly HexPos[];
 }
 
 export type ResolutionKind =
@@ -92,6 +100,7 @@ export type ResolutionKind =
   | 'corrected' // view correlation overrode the prediction
   | 'frontier' // no painted evidence nearby — trusted the movement chain
   | 'ambiguous' // several positions fit — trusted the movement chain
+  | 'exited' // first survey out of a town: on a hex leaving that room led to before
   | 'relocalized' // was lost; found a unique global match
   | 'new-island' // was lost; started a fresh island
   | 'blind' // no art — advanced along the movement chain
@@ -195,6 +204,12 @@ interface HeldSurvey {
 
 export class HexLocalizer {
   private queue: PendingMove[] = [];
+  /**
+   * The last hex move the player made (a survey placed it, or a blind one
+   * advanced along it), or null when unknown: after a terrain search, a
+   * building, a login. "back" retraces it.
+   */
+  private lastMove: Direction | null = null;
   lost = false;
   /**
    * Room.Info has come for a hex since the last login (onRoomInfo), so the
@@ -250,11 +265,47 @@ export class HexLocalizer {
       }
       dirWord = trimmed.slice(spaceIdx + 1).trim();
     }
+    if (dirWord === 'back') return this.trackBack(now);
     const dir = parseDirection(dirWord);
     if (!dir) return false;
     if (this.indoors) return false; // room movement, not hex movement
     this.pushMove(dir, now);
     return true;
+  }
+
+  /**
+   * "back" (the numpad's + by default) returns the player to the hex they
+   * came from: the opposite of the last move, queued or made. Untracked it
+   * left the map one hex behind the player, and in a one-hex view every
+   * step after painted the wrong hex (Dec 2026, by the Soriktos gate).
+   * With no last move known (after a terrain search, or a town, which
+   * "back" walks into) it is not tracked: the survey places it.
+   */
+  private trackBack(now: number): boolean {
+    if (this.indoors) return false;
+    const prev = this.queue.length > 0 ? this.queue[this.queue.length - 1].dir : this.lastMove;
+    if (!prev) return false;
+    this.queue.push({ dir: oppositeDirection(prev), at: now, back: true });
+    if (this.queue.length > QUEUE_MAX_LEN) this.queue.shift();
+    return true;
+  }
+
+  /**
+   * Re-aim each queued "back" from the move before it: a move ahead of it
+   * failed or went another way than queued. One with no move before it
+   * known is dropped (the survey places it).
+   */
+  private rebaseBacks(): void {
+    if (!this.queue.some((m) => m.back)) return;
+    let prev = this.lastMove;
+    this.queue = this.queue.filter((m) => {
+      if (m.back) {
+        if (!prev) return false;
+        m.dir = oppositeDirection(prev);
+      }
+      prev = m.dir;
+      return true;
+    });
   }
 
   /** A forced movement happened (led/dragged by another player). */
@@ -277,6 +328,7 @@ export class HexLocalizer {
     if (hard && failed && this.map.pos && !this.lost && !this.indoors) {
       this.map.markBlocked(this.map.pos, failed.dir);
     }
+    this.rebaseBacks();
     return failed?.dir ?? null;
   }
 
@@ -299,6 +351,7 @@ export class HexLocalizer {
       }
     }
     this.queue = [];
+    this.lastMove = null; // "back" from the first hex out walks into the town
     this.indoors = true;
   }
 
@@ -311,6 +364,7 @@ export class HexLocalizer {
    */
   onBoardBoat(): void {
     this.queue = [];
+    this.lastMove = null;
     this.indoors = false;
   }
 
@@ -326,6 +380,7 @@ export class HexLocalizer {
   /** Reset transient state (new connection/character). Map data is untouched. */
   reset(): void {
     this.queue = [];
+    this.lastMove = null;
     this.lost = false;
     this.indoors = false;
     this.roomInfoFlowing = false;
@@ -345,6 +400,7 @@ export class HexLocalizer {
     this.dropHeld();
     this.waitingSince = null;
     this.roomInfoFlowing = false;
+    this.lastMove = null;
   }
 
   /** True while a survey waits for Room.Info to place it */
@@ -367,8 +423,10 @@ export class HexLocalizer {
    */
   onSurvey(input: SurveyInput): SurveyResolution {
     const { art, description, now } = input;
+    const wasIndoors = this.indoors;
     this.indoors = false; // surveys only happen in the wilderness
     this.expireQueue(now);
+    this.rebaseBacks();
     // The player moved on before Room.Info placed the last survey: this one
     // waits in its place (relocalizeOrHold)
     this.dropHeld();
@@ -379,8 +437,10 @@ export class HexLocalizer {
       if (move && this.map.pos && !this.lost) {
         const n = applyDirection(this.map.pos, move.dir);
         this.map.pos = { island: this.map.pos.island, q: n.q, r: n.r };
+        this.lastMove = move.dir;
         return { kind: 'blind', pos: this.map.pos, moved: move.dir, conflicts: 0 };
       }
+      if (this.lost || move) this.lastMove = null;
       return { kind: this.lost ? 'lost' : 'blind', pos: this.map.pos, moved: null, conflicts: 0 };
     }
 
@@ -390,8 +450,15 @@ export class HexLocalizer {
     if (this.map.size === 0) {
       this.map.pos = { island: 0, q: 0, r: 0 };
       this.queue.shift();
+      this.lastMove = null;
       const conflicts = this.paint(patch, art, description, now);
       return { kind: 'first', pos: this.map.pos, moved: null, conflicts };
+    }
+
+    // --- First survey out of a town: where leaving that room led before ---
+    if (wasIndoors && input.exitHexes?.length) {
+      const exited = this.placeAtExit(input.exitHexes, patch, art, description, now);
+      if (exited) return exited;
     }
 
     // --- No position (fresh session on an existing map) or lost: relocalize ---
@@ -497,6 +564,7 @@ export class HexLocalizer {
     }
 
     this.map.pos = { island: pos.island, q: accepted.coord.q, r: accepted.coord.r };
+    if (accepted.dir !== null) this.lastMove = accepted.dir;
     // Landmarks scatter when placed from low-confidence positions; terrain
     // painting self-heals, landmark placement doesn't — so gate it.
     const confident = kind !== 'ambiguous' && kind !== 'frontier';
@@ -633,6 +701,7 @@ export class HexLocalizer {
     }
     this.waitingSince ??= now;
     this.queue = [];
+    this.lastMove = null;
     this.lost = true;
     this.heldSurvey = { patch, art, description, now };
     return { kind: 'lost', pos: null, moved: null, conflicts: 0 };
@@ -650,6 +719,8 @@ export class HexLocalizer {
     now: number,
     fresh = true
   ): SurveyResolution {
+    // Wherever this puts the player, the hex they came from is unknown
+    this.lastMove = null;
     if (this.isDistinctive(patch)) {
       const anchor = this.findUniqueAnchor(patch);
       if (anchor) {
@@ -678,6 +749,55 @@ export class HexLocalizer {
     // Patch too weak to identify anything — stay lost, don't paint
     this.lost = true;
     return { kind: 'lost', pos: null, moved: null, conflicts: 0 };
+  }
+
+  /**
+   * The first survey out of a town. The position is still the hex the town
+   * was entered from, which is the wrong one whenever the player leaves by
+   * another gate; the town map knows where leaving this room put them
+   * before (`hexes`: its anchors). The one the view fits is taken, before
+   * any search of the whole map. The fit is lenient where the view is wide
+   * (a quarter of the known hexes may differ: a few hexes painted wrong by
+   * steps tracked wrong in a one-hex view once made every search fail by
+   * the Soriktos gate and start a stray island each time), exact where it
+   * is not, and the view must know something there: a key on an island
+   * merged away since knows nothing. Two equally good fits decide nothing.
+   * Unless the view fits in full, the position is unconfirmed, like a
+   * terrain search's: what Room.Info teaches there is provisional until an
+   * address confirms it.
+   */
+  private placeAtExit(
+    hexes: readonly HexPos[],
+    patch: Map<string, HexTerrainType>,
+    art: ParsedHexArt,
+    description: string,
+    now: number
+  ): SurveyResolution | null {
+    let best: { pos: HexPos; known: number; differ: number } | null = null;
+    let tie = false;
+    for (const pos of hexes) {
+      const { known, match } = this.score(pos.island, pos, patch);
+      const differ = known - match;
+      if (known === 0 || differ > (known >= 4 ? Math.floor(known / 4) : 0)) continue;
+      if (best && samePos(best.pos, pos)) continue;
+      if (!best || differ < best.differ || (differ === best.differ && known > best.known)) {
+        best = { pos, known, differ };
+        tie = false;
+      } else if (differ === best.differ && known === best.known) {
+        tie = true;
+      }
+    }
+    if (!best || tie) return null;
+    this.map.pos = { ...best.pos };
+    this.lost = false;
+    // As sure as a search's match only when the view fits in full
+    this.unconfirmed = best.differ > 0 || best.known < RELOC_MIN_OVERLAP;
+    this.provisional.clear();
+    this.queue = [];
+    this.lastMove = null;
+    this.waitingSince = null;
+    const conflicts = this.paint(patch, art, description, now, best.differ === 0);
+    return { kind: 'exited', pos: this.map.pos, moved: null, conflicts };
   }
 
   /**
@@ -748,6 +868,7 @@ export class HexLocalizer {
       const at = vote.majority ? vote.best : null;
       if (at && this.terrainFits(at, info)) {
         this.map.pos = at;
+        this.lastMove = null;
         this.lost = false;
         this.unconfirmed = false;
         this.provisional.clear();
@@ -772,6 +893,7 @@ export class HexLocalizer {
         return { kind: 'unplaced', pos: null, learned: 0 };
       }
       this.map.pos = at;
+      this.lastMove = null;
       this.lost = false;
       this.unconfirmed = false;
       this.provisional.clear();
@@ -810,7 +932,11 @@ export class HexLocalizer {
         // A move the surveys never showed (a dark step) took the player
         // one hex on: it is spent
         const head = this.queue[0];
-        if (head && samePos(applyDirectionPos(pos, head.dir), best)) this.queue.shift();
+        if (head && samePos(applyDirectionPos(pos, head.dir), best)) {
+          this.queue.shift();
+          this.lastMove = head.dir;
+          this.rebaseBacks();
+        }
         // A terrain search's wrong match: what was learned since moves with it
         if (this.unconfirmed) this.shiftProvisional(pos, best, now);
         this.map.pos = best;

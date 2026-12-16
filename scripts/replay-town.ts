@@ -63,6 +63,7 @@
  *       [--since YYYY-MM-DD] [--trace "<Room Name>"] [--trace-newtowns]
  *       [--tag-origins] [--samples N] [--verbose] [--legacy-expand]
  *       [--no-restart] [--snapshot-before <file pattern> --snapshot-out <path>]
+ *       [--hex-out hex.json]
  *   Corpus dirs fall back to DF_SESSIONS / MUSH_LOGS / DF_ALIASES, then
  *   Bill's live Dropbox (which drifts — measurements pin a frozen copy).
  *   --out writes one store per character (towns-<char>.json, like the live
@@ -127,6 +128,7 @@ const tagOrigins = has('--tag-origins');
 const sampleCap = argValue('--samples') ? parseInt(argValue('--samples')!, 10) : 15;
 const snapshotBefore = argValue('--snapshot-before');
 const snapshotOut = argValue('--snapshot-out');
+const hexOut = argValue('--hex-out');
 const oracleFile = argValue('--oracle');
 const dumpWrong = argValue('--dump-wrong');
 const dfDir = resolveDfDir(argValue('--df-dir'));
@@ -671,6 +673,29 @@ function measureStore(
 }
 
 const stores = engine.stores();
+/** The world maps at the end: survey outcomes, terrain conflicts, and the
+ *  pieces (islands) besides each character's largest */
+function hexReport() {
+  let cells = 0;
+  let addrs = 0;
+  let strayPieces = 0;
+  let strayCells = 0;
+  for (const s of stores.values()) {
+    const sizes = [...s.hex.islandSizes().values()].sort((a, b) => b - a);
+    cells += sizes.reduce((a, b) => a + b, 0);
+    addrs += s.hex.addrCount;
+    strayPieces += Math.max(0, sizes.length - 1);
+    strayCells += sizes.slice(1).reduce((a, b) => a + b, 0);
+  }
+  return {
+    kinds: engine.hexKinds,
+    conflicts: st.hexConflicts,
+    cells,
+    addrs,
+    strayPieces,
+    strayCells,
+  };
+}
 const quality = emptyQuality();
 const byChar: Record<
   string,
@@ -826,6 +851,12 @@ for (const [kind, list] of Object.entries(samples).sort()) {
   for (const s of list) console.log(`  ${s.file}:${s.line} ${s.text}`);
 }
 
+if (hexOut) {
+  // Every character's world map at the end: { char: HexMapStore.serialize() }
+  const maps: Record<string, unknown> = {};
+  for (const [char, s] of stores) maps[char] = s.hex.serialize();
+  fs.writeFileSync(hexOut, JSON.stringify(maps));
+}
 if (outFile) {
   const written: string[] = [];
   if (perChar) {
@@ -862,6 +893,7 @@ if (jsonFile) {
         },
         stats: st,
         kinds,
+        hex: hexReport(),
         totals,
         metrics,
         quality,

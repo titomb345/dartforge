@@ -318,6 +318,12 @@ export function hexAnchorKey(island: number, q: number, r: number): string {
   return `${island}:${q},${r}`;
 }
 
+/** The hex a town anchor key names (hexAnchorKey), or null for a malformed key */
+export function parseHexAnchor(key: string): { island: number; q: number; r: number } | null {
+  const m = /^(\d+):(-?\d+),(-?\d+)$/.exec(key);
+  return m ? { island: Number(m[1]), q: Number(m[2]), r: Number(m[3]) } : null;
+}
+
 /**
  * A command that steps into a portal ("enter portal", "enter n portal" —
  * Bill's `port` alias). Never a named exit: a working portal prints its

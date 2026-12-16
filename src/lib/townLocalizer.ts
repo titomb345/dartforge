@@ -32,6 +32,7 @@ import {
   descUsable,
   isPortalCommand,
   linkContradicted,
+  parseHexAnchor,
   type Town,
   type TownMergeResult,
   type TownRoom,
@@ -906,6 +907,24 @@ export class TownLocalizer {
   }
 
   private pendingExit: TownPos | null = null;
+
+  /**
+   * The hexes leaving the room the player just left has put them on before
+   * (its anchors), for the hex localizer to place the first survey out
+   * (SurveyInput.exitHexes). Empty when no town exit is pending.
+   */
+  exitHexes(): { island: number; q: number; r: number }[] {
+    const exit = this.pendingExit;
+    const town = exit ? this.map.get(exit.townId) : undefined;
+    if (!exit || !town) return [];
+    const out: { island: number; q: number; r: number }[] = [];
+    for (const [key, roomId] of Object.entries(town.anchors)) {
+      if (roomId !== exit.roomId) continue;
+      const hex = parseHexAnchor(key);
+      if (hex) out.push(hex);
+    }
+    return out;
+  }
 
   /** Reset transient state (reconnect). Map data untouched. */
   /**

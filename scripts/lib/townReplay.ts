@@ -78,7 +78,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { RoomParser } from '../../src/lib/roomParser';
-import { HexLocalizer, type RoomInfoResolution } from '../../src/lib/hexLocalizer';
+import {
+  HexLocalizer,
+  type RoomInfoResolution,
+  type SurveyResolution,
+} from '../../src/lib/hexLocalizer';
 import { HexMapStore } from '../../src/lib/hexMap';
 import { dispatchTownLine } from '../../src/lib/townLineEvents';
 import { TownParser, type TownRoomBlock } from '../../src/lib/townParser';
@@ -338,7 +342,13 @@ export class TownReplay {
     roomInfos: 0,
     /** Rooms the town engine folded into their originals by room number */
     roomsFolded: 0,
+    /** Painted hexes a survey found with other terrain (the map was wrong,
+     *  or the survey was placed on the wrong hex) */
+    hexConflicts: 0,
   };
+  /** World-map survey outcomes (SurveyResolution.kind), Room.Info's placed
+   *  surveys included */
+  readonly hexKinds: Record<string, number> = {};
   readonly kinds: Record<string, number> = {};
   /** Room.Info outcomes: `hex:<kind>` and `town:<kind>` */
   readonly roomInfoKinds: Record<string, number> = {};
@@ -448,6 +458,11 @@ export class TownReplay {
   // -------------------------------------------------------------------------
   // Store lifecycle
   // -------------------------------------------------------------------------
+
+  private countHex(res: SurveyResolution): void {
+    this.hexKinds[res.kind] = (this.hexKinds[res.kind] ?? 0) + 1;
+    this.stats.hexConflicts += res.conflicts;
+  }
 
   private liveCounters(): Counters {
     return {
@@ -637,11 +652,14 @@ export class TownReplay {
             () => {
               this.townLocalizer.onWilderness();
               const wasWaiting = this.hexLocalizer.waitingForRoomInfo;
-              this.hexLocalizer.onSurvey({
-                art: event.art,
-                description: event.description,
-                now: this.clock,
-              });
+              this.countHex(
+                this.hexLocalizer.onSurvey({
+                  art: event.art,
+                  description: event.description,
+                  now: this.clock,
+                  exitHexes: this.townLocalizer.exitHexes(),
+                })
+              );
               // (useMapTracker's survey handler)
               if (wasWaiting) this.townLocalizer.noteOutdoorPosition(null);
               else if (!this.hexLocalizer.waitingForRoomInfo) {
@@ -661,7 +679,7 @@ export class TownReplay {
           this.hexLocalizer.trackForcedMove(event.dir, this.clock);
           break;
         case 'unseen-move':
-          this.hexLocalizer.onUnseenMove(this.clock);
+          this.countHex(this.hexLocalizer.onUnseenMove(this.clock));
           break;
         case 'town-room':
           if (this.townLocalizer.aboard) heldTownRoom = this.clock;
@@ -829,6 +847,7 @@ export class TownReplay {
     this.stats.roomInfos++;
     this.roomInfoPlaced[placed] = (this.roomInfoPlaced[placed] ?? 0) + 1;
     const hex = this.hexLocalizer.onRoomInfo(info, this.clock);
+    if (hex.survey) this.countHex(hex.survey);
     if (hex.survey) this.townLocalizer.noteOutdoorPosition(this.currentAnchor());
     const town = this.townLocalizer.onRoomInfo(info);
     this.roomInfoKinds[`hex:${hex.kind}`] = (this.roomInfoKinds[`hex:${hex.kind}`] ?? 0) + 1;
