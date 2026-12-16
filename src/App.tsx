@@ -164,6 +164,7 @@ import { MacroPanel } from './components/MacroPanel';
 import type { QuickButton, Macro } from './types';
 import { hotkeyToString, hotkeyFromEvent, isNumpadKey } from './types';
 import { mudColorToCss } from './lib/ansiColorExtract';
+import { registerCommandFocus } from './lib/commandFocus';
 
 /* ── Lazy Tauri imports for companion integration ────────────── */
 let tauriInvoke: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
@@ -241,6 +242,10 @@ function App() {
 function AppMain() {
   const terminalRef = useRef<XTerm | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    registerCommandFocus(() => inputRef.current?.focus({ preventScroll: true }));
+    return () => registerCommandFocus(null);
+  }, []);
   const recentLinesRef = useRef<string[]>([]);
   const debugModeRef = useRef(false);
   const [debugMode, setDebugMode] = useState(false);

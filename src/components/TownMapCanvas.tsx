@@ -45,6 +45,7 @@ import {
   takeUndo,
   type LayoutUndoStacks,
 } from '../lib/townMapEdit';
+import { focusCommandInput } from '../lib/commandFocus';
 import type { TownRoom } from '../lib/townMap';
 import { TOWN_REVERSE, type TownDir } from '../lib/townParser';
 import {
@@ -176,6 +177,15 @@ interface TownMapCanvasProps {
   editing?: boolean;
   /** The editor's Done button / Esc with nothing selected */
   onEditDone?: () => void;
+}
+
+/** Where the player may be typing (keys are never taken from it) */
+function isTextBox(el: Element | null): boolean {
+  return (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLElement && el.isContentEditable)
+  );
 }
 
 export function TownMapCanvas({
@@ -321,12 +331,7 @@ export function TownMapCanvas({
    *  town switch can be their character walking): never out of a text box,
    *  where they may be typing commands */
   const claimKeys = useCallback(() => {
-    const el = document.activeElement;
-    const typing =
-      el instanceof HTMLInputElement ||
-      el instanceof HTMLTextAreaElement ||
-      (el instanceof HTMLElement && el.isContentEditable);
-    if (!typing) focusCanvas();
+    if (!isTextBox(document.activeElement)) focusCanvas();
   }, [focusCanvas]);
 
   // Another town or floor, or leaving edit mode, starts the selection over
@@ -337,11 +342,17 @@ export function TownMapCanvas({
     editDragRef.current = null;
   }, [townId, floor, editing]);
   // Editing takes the keys (also after a floor or town switch from the
-  // panel's buttons). Done editing: they go back to the page (the command
-  // input's focus-on-typing), not to a canvas that no longer takes them.
+  // panel's buttons). Done editing (Esc, Done, the toggle): they go back to
+  // the command box, not to a canvas or a button that no longer takes them,
+  // where typed commands went nowhere. Never out of another text box.
+  const wasEditingRef = useRef(false);
   useEffect(() => {
     if (editing) claimKeys();
-    else if (document.activeElement === canvasRef.current) canvasRef.current?.blur();
+    else if (wasEditingRef.current) {
+      if (document.activeElement === canvasRef.current) canvasRef.current?.blur();
+      if (!isTextBox(document.activeElement)) focusCommandInput();
+    }
+    wasEditingRef.current = editing;
   }, [editing, townId, floor, claimKeys]);
 
   // A menu or merge question whose room went (the mapper merged or deleted
