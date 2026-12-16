@@ -144,7 +144,7 @@ export function useMudConnection(
   onCharacterName?: (name: string) => void,
   outputFilterRef?: React.RefObject<OutputFilter | null>,
   /** Fired when a login is detected, or (restored = true) when a reload finds a session already logged in. */
-  onLogin?: (restored: boolean) => void,
+  onLogin?: (restored: boolean, resumed?: boolean) => void,
   autoLoginRef?: React.RefObject<AutoLoginConfig | null>,
   onFilteredOutput?: (data: string) => void,
   /** A GMCP message arrived (after /gmcp's list and screen have it): the session log */
@@ -241,7 +241,8 @@ export function useMudConnection(
                 onCharacterNameRef.current?.(pendingNameRef.current);
                 pendingNameRef.current = null;
               }
-              onLoginRef.current?.(false);
+              // "reconnecting to old object": the character never left
+              onLoginRef.current?.(false, /reconnecting to old object/i.test(data));
             }
           };
 

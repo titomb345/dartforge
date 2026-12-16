@@ -86,6 +86,7 @@ import { AutoInscriber } from './lib/autoInscriber';
 import { AutoCaster } from './lib/autoCaster';
 import { useAutoCasterConfig } from './hooks/useAutoCasterConfig';
 import { panelForKeyEvent } from './lib/panelShortcuts';
+import { isMapEditorKey } from './lib/townMapEdit';
 import type { CounterAutoToggle } from './hooks/useImproveCounters';
 import { AutoConc } from './lib/autoConc';
 import { AutoRefresh, sanitizeRefreshConfig } from './lib/autoRefresh';
@@ -163,6 +164,7 @@ import { MacroPanel } from './components/MacroPanel';
 import type { QuickButton, Macro } from './types';
 import { hotkeyToString, hotkeyFromEvent, isNumpadKey } from './types';
 import { mudColorToCss } from './lib/ansiColorExtract';
+import { registerCommandFocus } from './lib/commandFocus';
 
 /* ── Lazy Tauri imports for companion integration ────────────── */
 let tauriInvoke: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
@@ -240,6 +242,10 @@ function App() {
 function AppMain() {
   const terminalRef = useRef<XTerm | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    registerCommandFocus(() => inputRef.current?.focus({ preventScroll: true }));
+    return () => registerCommandFocus(null);
+  }, []);
   const recentLinesRef = useRef<string[]>([]);
   const debugModeRef = useRef(false);
   const [debugMode, setDebugMode] = useState(false);
@@ -1160,6 +1166,7 @@ function AppMain() {
   const mapTrackCommandRef = useLatestRef(mapTracker.trackCommand);
   const mapBeginCharacterRef = useLatestRef(mapTracker.beginCharacter);
   const mapNoteLoginRef = useLatestRef(mapTracker.noteLogin);
+  const mapFeedGmcpRef = useLatestRef(mapTracker.feedGmcp);
 
   // Loadout tracker — hands/worn state from output + outgoing commands.
   // refreshEquipRef is filled in after useTimerEngines mounts; the tracker
@@ -1260,11 +1267,13 @@ function AppMain() {
   const onGmcp = useCallback(
     (p: GmcpPayload) => {
       logGmcpRef.current?.(p);
+      // Room.Info: both mappers (it follows its room's text in the stream)
+      mapFeedGmcpRef.current(p);
       if (p.package !== 'Char.Vitals') return;
       lastGmcpVitalsRef.current = { data: p.data, at: Date.now() };
       if (gmcpVitalsWaitRef.current && applyGmcpVitals(p.data)) stopGmcpVitalsWait();
     },
-    [applyGmcpVitals, stopGmcpVitalsWait]
+    [applyGmcpVitals, stopGmcpVitalsWait, mapFeedGmcpRef]
   );
   /**
    * Where a command goes out to the MUD past the action blocker: the direct
@@ -1322,10 +1331,10 @@ function AppMain() {
   const autoLoginActiveSlotRef = useLatestRef(autoLoginActiveSlot);
   const transport = useTransport();
   const onLogin = useCallback(
-    (restored: boolean) => {
+    (restored: boolean, resumed?: boolean) => {
       // A new server session: the town map's localizer starts over (a webview
       // reload that picked the live session back up is no new session)
-      if (!restored) mapNoteLoginRef.current();
+      if (!restored) mapNoteLoginRef.current(resumed ?? false);
       const sendLoginCommands = (gmcpVitals: boolean) => {
         outputFilterRef.current?.startSync({ vitals: !gmcpVitals });
         for (const cmd of LOGIN_COMMANDS) {
@@ -2100,6 +2109,9 @@ function AppMain() {
     const handler = (e: KeyboardEvent) => {
       // Don't intercept if a modal/editor input is focused (except the command textarea)
       const target = e.target as HTMLElement | null;
+      // The town map editor's own keys (Esc, arrow nudges, Ctrl+Z) are its
+      // own: a macro on an arrow would walk the character instead
+      if (target?.closest?.('[data-map-editor]') && isMapEditorKey(e)) return;
       if (
         target &&
         target.tagName !== 'BODY' &&

@@ -9,7 +9,8 @@
  * of the time). Everything here works on COPIES and is consumed only by the
  * canvas — drawing, hit-testing, centering, search focus and the walk
  * overlay all read one display layout, so what you click is always what
- * you see.
+ * you see. A town the player arranged in the map editor (Town.layout) is
+ * drawn from that arrangement instead (applyManualLayout).
  */
 
 import { TOWN_REVERSE, type TownDir } from './townParser';
@@ -26,6 +27,9 @@ export interface DisplayCell {
   readonly x: number;
   readonly y: number;
 }
+
+/** Hand-placed display cells by room id (Town.layout) */
+export type ManualLayout = ReadonlyMap<number, DisplayCell>;
 
 export interface TownDisplayLayout {
   /** Display cell of a room; its floor is unchanged (still room.z) */
@@ -98,7 +102,17 @@ const cellKey = (x: number, y: number, z: number) => `${x},${y},${z}`;
  * (Also carrying along near-side rooms that hang only off the pulled
  * structure was tried: no better overall, and worse on the live save.)
  */
-export function computeTownDisplayLayout(rooms: readonly LayoutRoom[]): TownDisplayLayout {
+export function computeTownDisplayLayout(
+  rooms: readonly LayoutRoom[],
+  manual?: ManualLayout | null
+): TownDisplayLayout {
+  if (manual && manual.size > 0) {
+    return applyManualLayout(rooms, manual, () => computeAutoLayout(rooms));
+  }
+  return computeAutoLayout(rooms);
+}
+
+function computeAutoLayout(rooms: readonly LayoutRoom[]): TownDisplayLayout {
   const sorted = [...rooms].sort((a, b) => a.id - b.id);
   const index = new Map<number, number>();
   sorted.forEach((r, i) => index.set(r.id, i));
@@ -217,6 +231,114 @@ export function computeTownDisplayLayout(rooms: readonly LayoutRoom[]): TownDisp
   };
 }
 
+/** Link directions in the order a new room looks for a placed neighbor:
+ *  streets first, then diagonals (hints only, see townMap.ts), then stairs */
+const BESIDE_ORDER: readonly TownDir[] = ['n', 'e', 's', 'w', 'ne', 'se', 'sw', 'nw', 'u', 'd'];
+
+/**
+ * The display layout of a town the player arranged by hand. A room with a
+ * hand-placed cell is drawn there (one room per cell: of two claiming one,
+ * the lower id keeps it). The others, rooms mapped since the last edit,
+ * go beside a placed neighbor: one cell along their link's own direction
+ * (a staircase: the same cell, a floor up or down), or the nearest free
+ * cell when that one is taken. Rooms that reach no placed room at all (a
+ * new floater) start from their automatic cell (`auto`, computed only
+ * then). Placing goes in id order, wave by wave, so a room mapped later
+ * never moves an earlier one, and an unplaced room follows its neighbor
+ * wherever the player drags it.
+ */
+export function applyManualLayout(
+  rooms: readonly LayoutRoom[],
+  manual: ManualLayout,
+  auto: () => TownDisplayLayout
+): TownDisplayLayout {
+  const sorted = [...rooms].sort((a, b) => a.id - b.id);
+  const byId = new Map(sorted.map((r) => [r.id, r]));
+  const pos = new Map<number, DisplayCell>();
+  const taken = new Map<string, number>();
+  const free = (x: number, y: number, z: number) => !taken.has(cellKey(x, y, z));
+  const put = (r: LayoutRoom, c: DisplayCell) => {
+    pos.set(r.id, { x: c.x, y: c.y });
+    taken.set(cellKey(c.x, c.y, r.z), r.id);
+  };
+  /** The free cell nearest (x,y) on floor z: ring by ring, closest first */
+  const nearestFree = (x: number, y: number, z: number): DisplayCell => {
+    if (free(x, y, z)) return { x, y };
+    for (let ring = 1; ; ring++) {
+      let best: DisplayCell | null = null;
+      let bestD = Infinity;
+      for (let dx = -ring; dx <= ring; dx++) {
+        for (let dy = -ring; dy <= ring; dy++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring || !free(x + dx, y + dy, z)) continue;
+          const d = dx * dx + dy * dy;
+          if (d < bestD) {
+            bestD = d;
+            best = { x: x + dx, y: y + dy };
+          }
+        }
+      }
+      if (best) return best;
+    }
+  };
+
+  for (const r of sorted) {
+    const c = manual.get(r.id);
+    if (c && free(c.x, c.y, r.z)) put(r, c);
+  }
+
+  /** Links into each room: [from, dir] */
+  const inbound = new Map<number, [number, TownDir][]>();
+  for (const r of sorted) {
+    for (const dir of BESIDE_ORDER) {
+      const id = r.links[dir];
+      if (id === undefined || id === r.id || !byId.has(id)) continue;
+      let list = inbound.get(id);
+      if (!list) inbound.set(id, (list = []));
+      list.push([r.id, dir]);
+    }
+  }
+  /** Where `r` goes beside a placed neighbor, or null when none is placed */
+  const beside = (r: LayoutRoom): DisplayCell | null => {
+    for (const dir of BESIDE_ORDER) {
+      const [vx, vy] = DIR_VEC[dir];
+      const out = r.links[dir];
+      const to = out !== undefined && out !== r.id ? pos.get(out) : undefined;
+      if (to) return { x: to.x - vx, y: to.y - vy };
+      for (const [from, d] of inbound.get(r.id) ?? []) {
+        if (d !== dir) continue;
+        const at = pos.get(from);
+        if (at) return { x: at.x + vx, y: at.y + vy };
+      }
+    }
+    return null;
+  };
+
+  let waiting = sorted.filter((r) => !pos.has(r.id));
+  let automatic: TownDisplayLayout | null = null;
+  while (waiting.length > 0) {
+    const next: LayoutRoom[] = [];
+    for (const r of waiting) {
+      const c = beside(r);
+      if (c) put(r, nearestFree(c.x, c.y, r.z));
+      else next.push(r);
+    }
+    if (next.length === waiting.length) {
+      // Nothing placed links to any of them: seed the lowest id
+      const r = next.shift()!;
+      automatic ??= auto();
+      const c = automatic.pos(r.id) ?? r;
+      put(r, nearestFree(c.x, c.y, r.z));
+    }
+    waiting = next;
+  }
+
+  return {
+    pos: (roomId) => pos.get(roomId),
+    roomAt: (x, y, z) => taken.get(cellKey(x, y, z)),
+    pulls: 0,
+  };
+}
+
 /**
  * Cheap fingerprint of everything computeTownDisplayLayout reads (ids,
  * coordinates, directional links). Visits, descriptions, exits, icons and
@@ -225,7 +347,10 @@ export function computeTownDisplayLayout(rooms: readonly LayoutRoom[]): TownDisp
  * added or deleted, a stretch/merge/relayout moves rooms, or a link
  * changes. Order-independent: per-room hashes are summed.
  */
-export function townLayoutSignature(rooms: readonly LayoutRoom[]): string {
+export function townLayoutSignature(
+  rooms: readonly LayoutRoom[],
+  manual?: ManualLayout | null
+): string {
   // Two independent 32-bit mixes (FNV-1a and a murmur-style step) per room
   const fnv = (h: number, v: number) => Math.imul(h ^ (v | 0), 0x01000193);
   const mur = (h: number, v: number) => Math.imul(h ^ (v | 0), 0x5bd1e995) ^ (h >>> 13);
@@ -243,12 +368,20 @@ export function townLayoutSignature(rooms: readonly LayoutRoom[]): string {
     sumA = (sumA + a) | 0;
     sumB = (sumB + b) | 0;
   }
-  return `${rooms.length}:${sumA >>> 0}:${sumB >>> 0}`;
+  if (!manual || manual.size === 0) return `${rooms.length}:${sumA >>> 0}:${sumB >>> 0}`;
+  let manA = 0;
+  let manB = 0;
+  for (const [id, c] of manual) {
+    manA = (manA + fnv(fnv(fnv(0x811c9dc5, id), c.x), c.y)) | 0;
+    manB = (manB + mur(mur(mur(0x9747b28c, id), c.x), c.y)) | 0;
+  }
+  return `${rooms.length}:${sumA >>> 0}:${sumB >>> 0}|${manual.size}:${manA >>> 0}:${manB >>> 0}`;
 }
 
 export type TownDisplayLayoutCache = (
   townId: number,
-  rooms: readonly LayoutRoom[]
+  rooms: readonly LayoutRoom[],
+  manual?: ManualLayout | null
 ) => TownDisplayLayout;
 
 /**
@@ -257,10 +390,10 @@ export type TownDisplayLayoutCache = (
  */
 export function createTownDisplayLayoutCache(): TownDisplayLayoutCache {
   let last: { townId: number; signature: string; layout: TownDisplayLayout } | null = null;
-  return (townId, rooms) => {
-    const signature = townLayoutSignature(rooms);
+  return (townId, rooms, manual) => {
+    const signature = townLayoutSignature(rooms, manual);
     if (last && last.townId === townId && last.signature === signature) return last.layout;
-    const layout = computeTownDisplayLayout(rooms);
+    const layout = computeTownDisplayLayout(rooms, manual);
     last = { townId, signature, layout };
     return layout;
   };
