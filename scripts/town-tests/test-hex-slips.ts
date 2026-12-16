@@ -20,6 +20,7 @@
  * 10. a join by terrain needs agreeing hexes that say more than chance
  * 11. a one-hex view with no move queued that the hex underfoot
  *     contradicts is not walked on
+ * 12. a terrain search must match more than chance would
  */
 import { HexLocalizer, type SurveyInput } from '../../src/lib/hexLocalizer';
 import { HexMapStore, type HexPos } from '../../src/lib/hexMap';
@@ -633,6 +634,47 @@ const AROUND: Direction[] = [
   check(
     step2.kind === 'frontier' && isAt(p.map.pos, 0, p.at.q, p.at.r),
     `unasked: (control) a queued move onto a hex painted otherwise is taken (${step2.kind})`
+  );
+}
+
+// 12. A terrain search must match more than chance would: two terrains in
+//     even shares over 331 hexes, a view that fits one spot alone
+{
+  const even = (q: number, r: number): HexTerrainType =>
+    (Math.imul((q * 73856093) ^ (r * 19349663), 2654435761) >>> 16) & 1 ? 'plains' : 'desert';
+  const near = (q: number, r: number, n: number) =>
+    Math.abs(q) <= n && Math.abs(r) <= n && Math.abs(q + r) <= n;
+  const search = (shown: number) => {
+    const map = new HexMapStore();
+    for (let q = -10; q <= 10; q++) {
+      for (let r = -10; r <= 10; r++) if (near(q, r, 10)) map.paint(0, q, r, even(q, r), 1);
+    }
+    const hexes = new Map<string, HexTerrainType>();
+    for (let dq = -2; dq <= 2; dq++) {
+      for (let dr = -2; dr <= 2; dr++) {
+        if (near(dq, dr, 2) && hexes.size < shown) hexes.set(`${dq},${dr}`, even(3 + dq, -2 + dr));
+      }
+    }
+    const art: ParsedHexArt = {
+      hexes,
+      rivers: [],
+      riverEdges: [],
+      cliffEdges: [],
+      bridgeEdges: [],
+      rings: 2,
+      landmarks: [],
+      rawLines: [],
+      source: 'template',
+    };
+    const res = new HexLocalizer(map).onSurvey({ art, description: '', now: 5000 });
+    return `${res.kind} ${posStr(map.pos)}`;
+  };
+  const all = search(19);
+  check(all === 'relocalized 0:3,-2', `search bits: (control) nineteen hexes place it (${all})`);
+  const twelve = search(12);
+  check(
+    twelve.startsWith('new-island'),
+    `search bits: twelve hexes of two even terrains place nothing (${twelve})`
   );
 }
 
