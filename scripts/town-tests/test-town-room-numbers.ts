@@ -54,6 +54,8 @@
  *     once messages have moved the position off it on three visits; the
  *     numbered room is kept, however busy the copy
  * 27. a room that takes a new number starts the game's record of it afresh
+ * 28. a renumbering is taken back when more saved numbers come back than
+ *     went missing
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -1802,6 +1804,86 @@ function walker(loc: TownLocalizer, start = 5000) {
   check(
     !onyx.numFirm,
     "afresh: contradicted on two visits, confirmed on one: 'b' is no longer firm ('a''s confirmation does not count)"
+  );
+}
+
+// 28. A renumbering counted on two misses is taken back when more saved
+//     numbers then come back than went missing: the misses were the engine
+//     in look-alikes the map lacks, and later sessions must not take every
+//     number not sent since for a stale one
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Gate');
+  const SQ: TownDir[] = ['n', 's', 'e', 'w'];
+  const r = build(
+    store,
+    town,
+    [
+      ['Gate', 0, 0, 0, ['e']],
+      ['Square', 1, 0, 0, SQ],
+      ['Quay', 2, 0, 0, ['w']],
+      ['Pier', 1, -1, 0, ['s']],
+      ['Dock', 1, 1, 0, ['n']],
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'e', 2],
+      [1, 'n', 3],
+      [1, 's', 4],
+    ]
+  );
+  const [gate, square, quay, pier, dock] = r;
+  for (const [room, num] of [
+    [gate, 'g'],
+    [square, 's'],
+    [quay, 'q'],
+    [pier, 'p'],
+    [dock, 'd'],
+  ] as const) {
+    room.num = num;
+    room.numFirm = true;
+  }
+  const loc = standIn(store, town, gate);
+  const go = walker(loc);
+  // The player is in look-alikes the map lacks for the first two messages
+  loc.onRoomInfo(info('Gate', ['e'], 'other-1'));
+  go('e', block('Square', SQ));
+  loc.onRoomInfo(info('Square', SQ, 'other-2'));
+  check(
+    store.renumbered === 1,
+    `taken back: (setup) two misses count a renumbering (${store.renumbered})`
+  );
+  // then the saved numbers come back, room after room
+  go('e', block('Quay', ['w']));
+  loc.onRoomInfo(info('Quay', ['w'], 'q'));
+  go('w', block('Square', SQ));
+  go('n', block('Pier', ['s']));
+  loc.onRoomInfo(info('Pier', ['s'], 'p'));
+  check(store.renumbered === 1, 'taken back: as many back as missing: it still counts');
+  go('s', block('Square', SQ));
+  go('s', block('Dock', ['n']));
+  loc.onRoomInfo(info('Dock', ['n'], 'd'));
+  check(
+    store.renumbered === 0,
+    `taken back: a third saved number back takes it back (${store.renumbered})`
+  );
+  check(
+    [...town.rooms.values()].every((x) => x.numEra === undefined),
+    'taken back: no room keeps an age from the renumbering that never was'
+  );
+  // The next session: a firm number not sent since still holds
+  const s2 = TownMapStore.deserialize(JSON.parse(JSON.stringify(store.serialize())));
+  const t2 = s2.get(town.id)!;
+  const gate2 = t2.rooms.get(gate.id)!;
+  check(
+    gate2.num === 'g' && !!gate2.numFirm,
+    "taken back: (setup) the Gate's number was never sent again"
+  );
+  const loc2 = standIn(s2, t2, gate2);
+  const res = loc2.onRoomInfo(info('Gate', ['e'], 'other-3'));
+  check(
+    res.kind === 'mismatch' && gate2.num === 'g',
+    `taken back: the next session keeps a firm number against a stranger's (${res.kind})`
   );
 }
 

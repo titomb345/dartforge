@@ -408,8 +408,12 @@ export class TownLocalizer {
   private numsSeen = new Set<string>();
   private numberEra: NumberEra = 'unknown';
   /** Rooms that fit their message but came back with another number,
-   *  since the last login, while the era was unknown */
+   *  since the last login */
   private staleMisses = 0;
+  /** Saved numbers the game sent again, since the last login */
+  private numsBack = 0;
+  /** This session counted a renumbering on the map (renumbering()) */
+  private renumberedNow = false;
   /**
    * Visits, for Room.Info (see TownRoom.numFirm): a room block that puts
    * the engine in another room than the last one starts a new visit. A
@@ -1092,6 +1096,8 @@ export class TownLocalizer {
     this.numsSeen.clear();
     this.numberEra = 'unknown';
     this.staleMisses = 0;
+    this.numsBack = 0;
+    this.renumberedNow = false;
     // DartMUD logs you in where you logged out: a block that resumes the
     // saved position continues its visit, so a number stamped there just
     // before the logout is not confirmed by the login burst's message
@@ -1220,7 +1226,11 @@ export class TownLocalizer {
     for (const h of holders) if (!roomInfoNames(info, h.room.name)) clearNum(h.room);
     const named = holders.filter((h) => roomInfoNames(info, h.room.name));
     // A saved number the game sent again: the map's numbers are current
-    if (named.length > 0 && !this.numsSeen.has(num)) this.numberEra = 'same';
+    if (named.length > 0 && !this.numsSeen.has(num)) {
+      this.numberEra = 'same';
+      this.numsBack++;
+      this.doubtRenumbering();
+    }
     this.numsSeen.add(num);
     // (and the rooms carrying it carry one of the game's numbers today)
     for (const h of named) this.numSent(h.room);
@@ -1310,9 +1320,9 @@ export class TownLocalizer {
 
     if (here.num) {
       // A confirmed number from before this session, and the message's is new
-      if (this.numberEra === 'unknown') {
-        this.staleMisses++;
-        if (this.staleMisses >= NEW_ERA_MISSES) this.renumbering();
+      this.staleMisses++;
+      if (this.numberEra === 'unknown' && this.staleMisses >= NEW_ERA_MISSES) {
+        this.renumbering();
       }
       if (this.numberEra !== 'new') return { kind: 'mismatch', pos };
     }
@@ -1372,10 +1382,33 @@ export class TownLocalizer {
    */
   private renumbering(): void {
     this.numberEra = 'new';
+    this.renumberedNow = true;
     this.map.renumbered++;
     for (const town of this.map.towns.values()) {
       for (const room of town.rooms.values()) {
         if (room.num && this.numsSeen.has(room.num)) this.numSent(room);
+      }
+    }
+  }
+
+  /**
+   * More saved numbers came back this session than missed: the misses that
+   * counted a renumbering were the engine in the wrong look-alike, not the
+   * game renumbering. Taken back, so later sessions do not take every number
+   * not sent since for one from before a renumbering that never was. (A
+   * partial reboot, a few rooms renumbered, still counts while more go
+   * missing than come back: see test 22.)
+   */
+  private doubtRenumbering(): void {
+    if (!this.renumberedNow || this.numsBack <= this.staleMisses) return;
+    this.renumberedNow = false;
+    this.map.renumbered--;
+    const era = this.map.renumbered;
+    for (const town of this.map.towns.values()) {
+      for (const room of town.rooms.values()) {
+        if ((room.numEra ?? 0) <= era) continue;
+        if (era > 0) room.numEra = era;
+        else delete room.numEra;
       }
     }
   }
