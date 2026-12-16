@@ -71,7 +71,7 @@ export interface ConnectionStatusPayload {
 }
 
 /**
- * One GMCP message from the game (beta only): structured data sent beside
+ * One GMCP message from the game: structured data sent beside
  * the text. "Char.Vitals {...}" arrives as package "Char.Vitals" and data
  * "{...}", the JSON as sent (empty when the message has none).
  */

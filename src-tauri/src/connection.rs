@@ -33,7 +33,7 @@ async fn set_status(last_status: &LastStatus, connected: bool, message: &str) {
 pub struct SessionEvents {
     pub output: &'static str,
     pub status: &'static str,
-    /// GMCP messages, on a server that speaks it (beta)
+    /// GMCP messages
     pub gmcp: &'static str,
     pub companion: Option<tokio::sync::broadcast::Sender<CompanionMessage>>,
     /// Read back by get_connection_status after a webview reload
@@ -69,8 +69,10 @@ const LIVE_HOST: &str = "dartmud.com";
 const BETA_HOST: &str = "beta.dartmud.com";
 /// Plain telnet, on both servers
 const MUD_PORT: u16 = 2525;
-/// Telnet over TLS (beta only; live has no encrypted port)
+/// Telnet over TLS, on both servers (live since its Dec 2026 upgrade)
 const TLS_PORT: u16 = 2526;
+/// The name live's certificate is made out to
+const LIVE_CERT_NAMES: &[&str] = &["dartmud.com"];
 /// The names beta's certificate may be made out to. Its own name first; as of
 /// Dec 2026 the certificate is for ops.dartmud.com (the same machine) instead.
 /// Only DartMUD's operators can get a certificate for either name, so
@@ -110,19 +112,12 @@ impl Server {
         }
     }
 
-    /// The certificate names to accept on the encrypted port, if the server
-    /// has one
-    fn tls_names(self) -> Option<&'static [&'static str]> {
+    /// The certificate names to accept on the encrypted port
+    fn tls_names(self) -> &'static [&'static str] {
         match self {
-            Server::Live => None,
-            Server::Beta => Some(BETA_CERT_NAMES),
+            Server::Live => LIVE_CERT_NAMES,
+            Server::Beta => BETA_CERT_NAMES,
         }
-    }
-
-    /// Whether to ask for GMCP. Beta agrees when asked (it never offers it
-    /// unasked); live refuses it (checked Dec 2026).
-    fn speaks_gmcp(self) -> bool {
-        self == Server::Beta
     }
 }
 
@@ -159,7 +154,7 @@ type MudWriter = Box<dyn AsyncWrite + Unpin + Send>;
 /// Checks the server's certificate with the operating system, as a browser
 /// would, but accepts it for any of `names` rather than only the name
 /// dialed. The OS verifier also fetches a missing intermediate certificate,
-/// which beta leaves out (it sends only its own), where rustls's built-in
+/// which both servers leave out (they send only their own), where rustls's built-in
 /// verifier would reject the chain.
 #[derive(Debug)]
 struct NamedCertVerifier {
@@ -319,30 +314,27 @@ pub async fn connect(
 
     info!("Resolved {addr} to {addrs:?}");
 
-    // Encrypted first where the server offers it. If that fails, plain telnet
-    // still gets the player in, and the status says it isn't encrypted.
+    // Encrypted first. If that fails, plain telnet still gets the player in,
+    // and the status says it isn't encrypted.
     let mut halves: Option<(MudReader, MudWriter)> = None;
-    let mut connected_msg = format!("Connected to {addr}");
-    if let Some(names) = server.tls_names() {
-        match connect_tls(&addrs, names).await {
-            Ok(h) => {
-                info!("Connected to {host}:{TLS_PORT} (encrypted)");
-                connected_msg = format!("Connected to {host}:{TLS_PORT}, encrypted");
-                halves = Some(h);
-            }
-            Err(e) => {
-                warn!("Encrypted connection to {host}:{TLS_PORT} failed: {e}");
-                connected_msg = format!("Connected to {addr}, not encrypted ({e})");
-                report_status(
-                    &app,
-                    &events,
-                    false,
-                    format!("Encrypted connection failed ({e}), connecting without it..."),
-                )
-                .await;
-            }
+    let connected_msg = match connect_tls(&addrs, server.tls_names()).await {
+        Ok(h) => {
+            info!("Connected to {host}:{TLS_PORT} (encrypted)");
+            halves = Some(h);
+            format!("Connected to {host}:{TLS_PORT}, encrypted")
         }
-    }
+        Err(e) => {
+            warn!("Encrypted connection to {host}:{TLS_PORT} failed: {e}");
+            report_status(
+                &app,
+                &events,
+                false,
+                format!("Encrypted connection failed ({e}), connecting without it..."),
+            )
+            .await;
+            format!("Connected to {addr}, not encrypted ({e})")
+        }
+    };
 
     if halves.is_none() {
         let mut stream: Option<TcpStream> = None;
@@ -451,12 +443,10 @@ pub async fn connect(
         }
     });
 
-    // GMCP: ask first. The server's IAC WILL GMCP is its yes; then say who
-    // we are and what we'd like (once per connection).
-    let use_gmcp = server.speaks_gmcp();
-    if use_gmcp {
-        let _ = write_tx.send(ansi::gmcp_request()).await;
-    }
+    // GMCP: ask first (the game never offers it unasked). Its IAC WILL GMCP
+    // is the yes; then say who we are and what we'd like (once per
+    // connection).
+    let _ = write_tx.send(ansi::gmcp_request()).await;
 
     // Read loop — remainder holds partial IAC sequences between reads
     let mut buf = vec![0u8; READ_BUF_SIZE];
@@ -492,7 +482,7 @@ pub async fn connect(
                     combined
                 };
 
-                let processed = ansi::process_output(&input, use_gmcp);
+                let processed = ansi::process_output(&input, true); // GMCP was asked for above
                 remainder = processed.remainder;
 
                 // Send telnet responses back to server
@@ -537,23 +527,22 @@ pub async fn connect(
     report_status(&app, &events, false, "Disconnected".to_string()).await;
 }
 
-/// Live checks against beta's encrypted port. They need the network, so they
-/// are skipped by default: `cargo test beta_tls -- --ignored`
+/// Checks against the real encrypted ports. They need the network, so they
+/// are skipped by default: `cargo test tls -- --ignored`
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn beta_addrs() -> Vec<SocketAddr> {
-        format!("{BETA_HOST}:{MUD_PORT}")
+    fn addrs(host: &str) -> Vec<SocketAddr> {
+        format!("{host}:{MUD_PORT}")
             .to_socket_addrs()
-            .expect("beta resolves")
+            .expect("host resolves")
             .collect()
     }
 
-    #[tokio::test]
-    #[ignore]
-    async fn beta_tls_accepts_its_certificate_and_greets() {
-        let (mut reader, _writer) = connect_tls(&beta_addrs(), BETA_CERT_NAMES)
+    /// Connects encrypted and reads until the login screen's welcome
+    async fn assert_tls_greets(host: &str, names: &'static [&'static str]) {
+        let (mut reader, _writer) = connect_tls(&addrs(host), names)
             .await
             .expect("encrypted connection");
         let mut text = Vec::new();
@@ -570,8 +559,20 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn beta_tls_rejects_a_certificate_for_another_name() {
-        let result = connect_tls(&beta_addrs(), &["example.com"]).await;
+    async fn live_tls_accepts_its_certificate_and_greets() {
+        assert_tls_greets(LIVE_HOST, LIVE_CERT_NAMES).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn beta_tls_accepts_its_certificate_and_greets() {
+        assert_tls_greets(BETA_HOST, BETA_CERT_NAMES).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn tls_rejects_a_certificate_for_another_name() {
+        let result = connect_tls(&addrs(LIVE_HOST), &["example.com"]).await;
         assert!(
             result.is_err(),
             "a certificate for another name was accepted"

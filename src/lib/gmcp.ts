@@ -2,14 +2,13 @@
  * GMCP viewer: what the game has sent on its GMCP side channel this app run.
  *
  * GMCP is structured data a MUD can send beside the text ("Char.Vitals
- * {...}", "Room.Info {...}"). Beta speaks it when asked, and the backend asks
- * on every beta connection (connection.rs); live refuses it. DartForge
- * doesn't act on any of it yet. Every message goes in the session log, and
- * /gmcp shows them on screen as they arrive and lists what has come in, so
- * we can see what beta offers before building on it.
+ * {...}", "Room.Info {...}"). DartMUD speaks it when asked, and the backend
+ * asks on every connection (connection.rs). Apart from the login vitals
+ * (lib/gmcpVitals.ts), DartForge doesn't act on it yet. Every message goes
+ * in the session log, and /gmcp shows them on screen as they arrive and lists
+ * what has come in.
  *
- * The state is per app run and shared by both tabs (only one of them is
- * ever on beta at a time in practice, and either can be).
+ * The state is per app run and shared by both tabs.
  */
 
 import type { GmcpPayload } from '../types';

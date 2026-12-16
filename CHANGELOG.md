@@ -10,6 +10,13 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Changed
+
+- GMCP now works on the live game, not just beta. DartMUD's live server moved to the new version of the game and now sends GMCP (data sent next to the text, such as your health readings, the room you're in and chat), so DartForge asks for it on every connection. At login, the status bar fills from the game's health readings instead of sending `hp` and `score`; if they don't arrive within 5 seconds, `hp` and `score` go out as before. `/gmcp` shows what has come in
+- Connections to the live game are now encrypted, so your password is no longer sent in the clear. Hover the power button to see the connection. If the encrypted connection fails, DartForge falls back to the plain one
+
 ## [1.27.1] - 2026-12-11
 
 ### Fixed
