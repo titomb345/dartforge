@@ -17,6 +17,7 @@
  *  8. a wide view after one-hex views in country of one terrain keeps the
  *     move when nothing there contradicts it
  *  9. a terrain search takes only a match that tells places apart
+ * 10. a join by terrain needs agreeing hexes that say more than chance
  */
 import { HexLocalizer, type SurveyInput } from '../../src/lib/hexLocalizer';
 import { HexMapStore, type HexPos } from '../../src/lib/hexMap';
@@ -541,6 +542,54 @@ const AROUND: Direction[] = [
   );
   const few = search(two, ['-2,1', '-2,2']);
   check(few.startsWith('new-island'), `search: ten hexes of two terrains place nothing (${few})`);
+}
+
+// 10. A join by terrain needs agreeing hexes that say more than chance:
+//     plains with a few hills, island 1 a piece around world (0,0) in a
+//     frame 10 hexes off, the player on it at (0,0) with a view that fits
+//     island 0 at (0,0) alone (two hills in view, one under the player)
+{
+  const HILLS = ['0,0', '1,0', '3,-2', '-4,2', '5,1', '-2,-4'];
+  const sparse = (q: number, r: number): HexTerrainType =>
+    HILLS.includes(`${q},${r}`) ? 'hills' : 'plains';
+  const near = (q: number, r: number, n: number) =>
+    Math.abs(q) <= n && Math.abs(r) <= n && Math.abs(q + r) <= n;
+  const probe = (pieceRadius: number) => {
+    const map = new HexMapStore();
+    for (let q = -7; q <= 7; q++) {
+      for (let r = -7; r <= 7; r++) {
+        if (near(q, r, 7)) map.paint(0, q, r, sparse(q, r), 1);
+        if (near(q, r, pieceRadius)) map.paint(1, q - 10, r - 10, sparse(q, r), 1);
+      }
+    }
+    map.pos = { island: 1, q: -10, r: -10 };
+    const hexes = new Map<string, HexTerrainType>();
+    for (let dq = -2; dq <= 2; dq++) {
+      for (let dr = -2; dr <= 2; dr++)
+        if (near(dq, dr, 2)) hexes.set(`${dq},${dr}`, sparse(dq, dr));
+    }
+    const art: ParsedHexArt = {
+      hexes,
+      rivers: [],
+      riverEdges: [],
+      cliffEdges: [],
+      bridgeEdges: [],
+      rings: 2,
+      landmarks: [],
+      rawLines: [],
+      source: 'template',
+    };
+    const res = new HexLocalizer(map).onSurvey({ art, description: '', now: 5000 });
+    return `${res.merged ? 'joined' : 'apart'} ${posStr(map.pos)}`;
+  };
+  check(
+    probe(4) === 'joined 0:0,0',
+    `join bits: (control) a piece wider than the view joins (${probe(4)})`
+  );
+  check(
+    probe(2).startsWith('apart'),
+    `join bits: a piece no wider than the view, mostly plains, stays apart (${probe(2)})`
+  );
 }
 
 if (failed > 0) {

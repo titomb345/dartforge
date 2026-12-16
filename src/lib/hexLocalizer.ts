@@ -91,6 +91,17 @@ const MATCH_MIN_TERRAINS = 3;
  */
 const MERGE_AGREE_PER_DIFFER = 4;
 /**
+ * And the hexes they agree on must be more than chance: each counts as
+ * many bits as its terrain is rare on the map (-log2 of its share: a hex
+ * of the plains that cover most of it says little, a rare one a lot), and
+ * together they beat log2 of the larger island's size, the places a match
+ * could fall by chance, by MERGE_SPARE_BITS (one chance join in 64). Where
+ * the pieces overlap only under the view, a dozen hexes of two terrains
+ * matched by chance: in the fuzz most joins in country of two terrains
+ * were wrong, and every one in the old-log corpus has 9 bits to spare.
+ */
+const MERGE_SPARE_BITS = 6;
+/**
  * Room.Info comes on a 4-second beat while the player moves. A wait for one
  * this long with none coming means the game stopped sending them (a
  * reconnect does): surveys are placed by terrain again (ms).
@@ -978,8 +989,8 @@ export class HexLocalizer {
    * from the main map into a side region's territory.
    */
   /** May the islands of `pos` and `target` be joined with `pos` on
-   *  `target`, where the view `patch` matched (see MATCH_MIN_OVERLAP and
-   *  MERGE_AGREE_PER_DIFFER)? */
+   *  `target`, where the view `patch` matched (see MATCH_MIN_OVERLAP,
+   *  MERGE_AGREE_PER_DIFFER and MERGE_SPARE_BITS)? */
   private mergeSupported(pos: HexPos, target: HexPos, patch: Map<string, HexTerrainType>): boolean {
     if (!this.matchTells(target, patch)) return false;
     // Walk the smaller island's cells, looking each up on the other
@@ -990,13 +1001,23 @@ export class HexLocalizer {
     const dr = onto.r - from.r;
     let agree = 0;
     let differ = 0;
+    let bits = 0;
+    const bitsOf = new Map<HexTerrainType, number>();
     for (const cell of this.map.cellsOfIsland(from.island)) {
       if (cell.terrain === 'unknown') continue;
       const other = this.map.get(onto.island, cell.q + dq, cell.r + dr)?.terrain;
       if (!other || other === 'unknown') continue;
-      if (other === cell.terrain) agree++;
-      else differ++;
+      if (other !== cell.terrain) {
+        differ++;
+        continue;
+      }
+      agree++;
+      let b = bitsOf.get(other);
+      if (b === undefined) bitsOf.set(other, (b = -Math.log2(this.map.terrainShare(other))));
+      bits += b;
     }
+    const places = Math.max(sizes.get(pos.island) ?? 1, sizes.get(target.island) ?? 1);
+    if (bits < Math.log2(places) + MERGE_SPARE_BITS) return false;
     return differ <= Math.max(1, Math.floor(agree / MERGE_AGREE_PER_DIFFER));
   }
 
