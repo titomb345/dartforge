@@ -27,7 +27,9 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - Leaving a town by a gate other than the one you came in by no longer starts a stray piece of world map. The world map now puts you on the hex where leaving that room put you before, when the view fits there. At the Soriktos west gate, every exit used to start a new piece of map about 30 hexes big
 - "back" now counts as a step on the world map. It used to be ignored, so with a one-hex view every step after it was drawn one hex off. It still works after a reconnect to a character that never left the game, and after restarting the app in between
 - A town with two ways in from the same world map hex no longer gets its rooms mixed up. Kokyo's north and south roads are both "Dirt Road" and both open onto the city's hex; entering by one put you in the other, overwrote it, and grew a second copy of the city room by room
-- The world map no longer joins two pieces of map on a weak terrain match. In country of one or two terrains a small match was often a hex off, and a join cannot be undone. Now the match must be large or show three terrains, and the rest of the two pieces must agree with it
+- The world map no longer joins two pieces of map, or places you after it lost you, on a weak terrain match. In country of one or two terrains a small match was often a hex off, and a join cannot be undone. Now the match must be large or show three terrains, never just one, and must be too good to be chance (a dozen hexes of common plains are not); for a join, the rest of the two pieces must also agree with it
+- With a one-hex view, the first wide view afterwards (a look from a hill, a spell) could leave the world map a hex behind for good: too little was mapped ahead to see the step, so it was taken for a failed move
+- With a one-hex view, arriving somewhere without walking (a portal, a boat, leaving a building another way) no longer paints the new place over the hex you left. When the hex underfoot says you are not there, the map waits for the game's hex ids or a wider view to find you
 
 ## [1.29.1] - 2026-12-16
 
