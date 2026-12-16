@@ -161,6 +161,10 @@ export interface MapTrackerActions {
   // --- Town map editor ---
   /** The town's hand-arranged room cells (null: drawn automatically) */
   getTownLayout: (townId: number) => ManualLayout | null;
+  /** The town itself, as a key for what must stay with it and not with
+   *  its id (the editor's Ctrl+Z history: another character's map reuses
+   *  the ids); null when there is no such town */
+  getTownKey: (townId: number) => object | null;
   /** Save a hand-arranged layout (null: back to automatic) */
   setTownLayout: (townId: number, cells: ManualLayout | null) => void;
   /** Rooms nothing leads into that copy a room the map does reach */
@@ -881,6 +885,11 @@ export function useMapTracker(
     return layout && layout.size > 0 ? layout : null;
   }, []);
 
+  const getTownKey = useCallback(
+    (townId: number): object | null => townMapRef.current.get(townId) ?? null,
+    []
+  );
+
   const setTownLayout = useCallback(
     (townId: number, cells: ManualLayout | null) => {
       townMapRef.current.setLayout(townId, cells);
@@ -973,6 +982,7 @@ export function useMapTracker(
       deleteTown,
       setRoomIcon,
       getTownLayout,
+      getTownKey,
       setTownLayout,
       getUnreachableCopies,
       planRoomMerge,
@@ -1006,6 +1016,7 @@ export function useMapTracker(
       deleteTown,
       setRoomIcon,
       getTownLayout,
+      getTownKey,
       setTownLayout,
       getUnreachableCopies,
       planRoomMerge,

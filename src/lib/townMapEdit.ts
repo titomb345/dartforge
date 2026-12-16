@@ -156,49 +156,38 @@ export interface LayoutUndo {
   what: string;
   /** The floor it happened on (null: the whole town) */
   floor: number | null;
-  /** A room of the town when it happened, the object itself: a map loaded
-   *  since (another character's, whose town ids start over) holds a
-   *  different object under that id, and its history is not this one's */
-  witness: Pick<LayoutRoom, 'id'> | null;
 }
 
-/** Undo history by town id, kept for the session */
-export type LayoutUndoStacks = Map<number, LayoutUndo[]>;
+/**
+ * Undo history by town, kept for the session. The key is the town object
+ * itself, never its id: a map loaded since (another character's, whose
+ * town ids start over) holds other objects, so it never reaches this
+ * history, and a town merged away or deleted takes its history with it.
+ * (Keyed by id, with one room as a witness, a step was applied to another
+ * character's town whenever that town had no room of the witness's id.)
+ */
+export type LayoutUndoStacks = WeakMap<object, LayoutUndo[]>;
 
 /** Remember a change; the oldest steps go past `max`. Returns the depth. */
 export function pushUndo(
   stacks: LayoutUndoStacks,
-  townId: number,
+  town: object,
   step: LayoutUndo,
   max: number
 ): number {
-  let stack = stacks.get(townId);
-  if (!stack) stacks.set(townId, (stack = []));
+  let stack = stacks.get(town);
+  if (!stack) stacks.set(town, (stack = []));
   stack.push(step);
   if (stack.length > max) stack.splice(0, stack.length - max);
   return stack.length;
 }
 
-/**
- * The newest step back for a town, taken off its history; null when there
- * is none. A history written against another map (its witness room's id
- * now holds a different room object) is dropped whole.
- */
-export function takeUndo(
-  stacks: LayoutUndoStacks,
-  townId: number,
-  roomById: (id: number) => object | undefined
-): LayoutUndo | null {
-  const stack = stacks.get(townId);
-  const step = stack?.pop();
-  if (!stack || !step) return null;
-  const w = step.witness;
-  const now = w ? roomById(w.id) : undefined;
-  if (w && now !== undefined && now !== w) {
-    stacks.delete(townId);
-    return null;
-  }
-  if (stack.length === 0) stacks.delete(townId);
+/** The newest step back for a town, taken off its history; null when
+ *  there is none */
+export function takeUndo(stacks: LayoutUndoStacks, town: object): LayoutUndo | null {
+  const stack = stacks.get(town);
+  const step = stack?.pop() ?? null;
+  if (stack?.length === 0) stacks.delete(town);
   return step;
 }
 
@@ -222,8 +211,8 @@ export function restoredLayout(
 }
 
 /** The step Ctrl+Z would take next (for the Undo button), or null */
-export function peekUndo(stacks: LayoutUndoStacks, townId: number): LayoutUndo | null {
-  const stack = stacks.get(townId);
+export function peekUndo(stacks: LayoutUndoStacks, town: object | null): LayoutUndo | null {
+  const stack = town ? stacks.get(town) : undefined;
   return stack?.[stack.length - 1] ?? null;
 }
 

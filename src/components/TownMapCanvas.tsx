@@ -104,12 +104,13 @@ const CLICK_SLOP = 4;
 /** Layout moves kept for Ctrl+Z (per town, this session) */
 const UNDO_MAX = 50;
 /**
- * Ctrl+Z history by town id, for the whole session: browsing another town,
+ * Ctrl+Z history by town, for the whole session: browsing another town,
  * full screen and closing the panel all remount or re-key the canvas, and
- * none of them is a reason to forget a move. (A map loaded since, another
- * character's, is told apart by takeUndo.)
+ * none of them is a reason to forget a move. Keyed by the town object
+ * (getTownKey), so another character's town with the same id never
+ * shares it.
  */
-const undoStacks: LayoutUndoStacks = new Map();
+const undoStacks: LayoutUndoStacks = new WeakMap();
 const EDIT_HINT =
   'Drag rooms to move them. Drop a copy onto the room it copies to merge them. Ctrl+drag to select an area. Right-click for more. Arrow keys nudge, Ctrl+Z undoes a move, Esc ends.';
 const CANT_UNDO = "That can't be undone.";
@@ -209,6 +210,7 @@ export function TownMapCanvas({
     getTownRooms,
     setRoomIcon,
     getTownLayout,
+    getTownKey,
     setTownLayout,
     getUnreachableCopies,
     planRoomMerge,
@@ -384,21 +386,19 @@ export function TownMapCanvas({
    *  and `z` name the change in the notice after an undo) */
   const commitLayout = useCallback(
     (next: ManualLayout | null, what: string, z: number | null) => {
-      const witness = viewRef.current.rooms[0] ?? null;
-      pushUndo(
-        undoStacks,
-        townId,
-        { layout: getTownLayout(townId), what, floor: z, witness },
-        UNDO_MAX
-      );
+      const key = getTownKey(townId);
+      if (key) {
+        pushUndo(undoStacks, key, { layout: getTownLayout(townId), what, floor: z }, UNDO_MAX);
+      }
       setUndoVersion((v) => v + 1);
       setTownLayout(townId, next);
     },
-    [townId, getTownLayout, setTownLayout]
+    [townId, getTownKey, getTownLayout, setTownLayout]
   );
 
   const undo = useCallback(() => {
-    const step = takeUndo(undoStacks, townId, (id) => viewRef.current.byId.get(id));
+    const key = getTownKey(townId);
+    const step = key ? takeUndo(undoStacks, key) : null;
     setUndoVersion((v) => v + 1);
     if (!step) {
       flash('Nothing to undo here. Ctrl+Z undoes moves, not merges or deletes.');
@@ -408,7 +408,7 @@ export function TownMapCanvas({
     setTownLayout(townId, restoredLayout(step.layout, getTownLayout(townId)));
     const elsewhere = step.floor !== null && step.floor !== floor;
     flash(`Undid ${step.what}${elsewhere ? ` on F${step.floor} (another floor)` : ''}.`);
-  }, [townId, floor, getTownLayout, setTownLayout, flash]);
+  }, [townId, floor, getTownKey, getTownLayout, setTownLayout, flash]);
 
   /**
    * What dropping room `grabbed` (dragged with `ids`) by (dx, dy) onto a
@@ -1182,7 +1182,7 @@ export function TownMapCanvas({
   const menuIds = menuRoom ? menuTargets(menuRoom.id) : [];
   /** Never the player's room: the map would have nowhere to put them */
   const deletable = menuIds.filter((id) => !(isPlayerTown && id === pRoom));
-  const nextUndo = editing ? peekUndo(undoStacks, townId) : null;
+  const nextUndo = editing ? peekUndo(undoStacks, getTownKey(townId)) : null;
   const menuItem =
     'text-left px-2 py-1 text-text-label hover:bg-bg-primary cursor-pointer transition-colors';
 

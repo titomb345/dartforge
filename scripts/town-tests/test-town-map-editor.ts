@@ -743,39 +743,57 @@ function build(
 
 // 10. Undo history
 {
-  const stacks: LayoutUndoStacks = new Map();
-  const roomA = { id: 1 };
-  const roomB = { id: 1 }; // the same id in a map loaded since
-  const step = (what: string, witness: { id: number } | null = roomA): LayoutUndo => ({
+  const stacks: LayoutUndoStacks = new WeakMap();
+  const [townA, townB, townC] = [{}, {}, {}];
+  const step = (what: string): LayoutUndo => ({
     layout: new Map([[1, { x: 0, y: 0 }]]),
     what,
     floor: 0,
-    witness,
   });
-  const live = (id: number) => (id === 1 ? roomA : undefined);
-  pushUndo(stacks, 1, step('moving A'), 3);
-  pushUndo(stacks, 2, step('moving B'), 3);
-  pushUndo(stacks, 1, step('moving C'), 3);
-  check(peekUndo(stacks, 1)?.what === 'moving C', 'undo: the newest step is next');
-  check(takeUndo(stacks, 1, live)?.what === 'moving C', 'undo: takes the newest step');
-  check(peekUndo(stacks, 2)?.what === 'moving B', 'undo: another town keeps its own history');
-  check(takeUndo(stacks, 1, live)?.what === 'moving A', 'undo: then the one before');
-  check(takeUndo(stacks, 1, live) === null, 'undo: then nothing');
-  for (const w of ['1', '2', '3', '4', '5']) pushUndo(stacks, 3, step(w), 3);
+  pushUndo(stacks, townA, step('moving A'), 3);
+  pushUndo(stacks, townB, step('moving B'), 3);
+  pushUndo(stacks, townA, step('moving C'), 3);
+  check(peekUndo(stacks, townA)?.what === 'moving C', 'undo: the newest step is next');
+  check(takeUndo(stacks, townA)?.what === 'moving C', 'undo: takes the newest step');
+  check(peekUndo(stacks, townB)?.what === 'moving B', 'undo: another town keeps its own history');
+  check(takeUndo(stacks, townA)?.what === 'moving A', 'undo: then the one before');
+  check(takeUndo(stacks, townA) === null, 'undo: then nothing');
+  for (const w of ['1', '2', '3', '4', '5']) pushUndo(stacks, townC, step(w), 3);
   check(
-    stacks.get(3)?.length === 3 && stacks.get(3)?.[0].what === '3',
+    stacks.get(townC)?.length === 3 && stacks.get(townC)?.[0].what === '3',
     'undo: only the newest steps are kept'
   );
+  check(peekUndo(stacks, null) === null, 'undo: no town, no step');
+}
+
+// 10b. Another character's map numbers its towns from 0 too: a town there
+//      with the same id never reaches this one's history, even when it has
+//      no room of the ids the first town's rooms have (an id-keyed history
+//      checked one room, and applied the step to the other character's town)
+{
+  const stacks: LayoutUndoStacks = new WeakMap();
+  const storeA = new TownMapStore();
+  const townA = storeA.createTown('Gate');
+  build(storeA, townA, [['Gate', 0, 0, 0, []]], []);
+  const storeB = new TownMapStore();
+  const townB = storeB.createTown('Gate');
+  check(townA.id === townB.id, 'undo across maps: setup, the two towns share an id');
+  pushUndo(stacks, townA, { layout: null, what: 'moving Gate', floor: 0 }, 9);
   check(
-    takeUndo(stacks, 3, () => undefined)?.what === '5',
-    'undo: a deleted witness is no reason to refuse'
+    peekUndo(stacks, townB) === null && takeUndo(stacks, townB) === null,
+    "undo across maps: the other character's town has none of this history"
   );
   check(
-    takeUndo(stacks, 2, (id) => (id === 1 ? roomB : undefined)) === null && !stacks.has(2),
-    "undo: another map's history is dropped, not undone into"
+    takeUndo(stacks, townA)?.what === 'moving Gate',
+    'undo across maps: the first town keeps it'
   );
-  pushUndo(stacks, 4, step('Auto layout', null), 3);
-  check(takeUndo(stacks, 4, live)?.what === 'Auto layout', 'undo: a step without a witness works');
+  // A map loaded again (deserialize) makes new towns: an old history is not theirs
+  pushUndo(stacks, townA, { layout: null, what: 'moving Gate', floor: 0 }, 9);
+  const reloaded = TownMapStore.deserialize(JSON.parse(JSON.stringify(storeA.serialize())));
+  check(
+    takeUndo(stacks, reloaded.get(townA.id)!) === null,
+    'undo across maps: a reloaded map starts without history'
+  );
 }
 
 // 11. A hand merge never folds two rooms of the map together beside the
@@ -893,16 +911,11 @@ function build(
   );
   const rooms = () => [...town.rooms.values()];
   // Two moves: the Pier one square down, then the Gate one square up
-  const stacks: LayoutUndoStacks = new Map();
+  const stacks: LayoutUndoStacks = new WeakMap();
   const commit = (ids: number[], dx: number, dy: number) => {
     const lay = computeTownDisplayLayout(rooms(), town.layout);
     const plan = planMove(rooms(), lay, new Set(ids), dx, dy);
-    pushUndo(
-      stacks,
-      town.id,
-      { layout: town.layout ?? null, what: 'move', floor: 0, witness: null },
-      9
-    );
+    pushUndo(stacks, town, { layout: town.layout ?? null, what: 'move', floor: 0 }, 9);
     store.setLayout(town.id, plan.layout);
   };
   commit([main[3].id], 0, 1);
@@ -914,7 +927,7 @@ function build(
     !town.layout?.has(floater[1].id),
     'undo: the merge dropped the square of the room it moved'
   );
-  const step = takeUndo(stacks, town.id, () => undefined)!;
+  const step = takeUndo(stacks, town)!;
   store.setLayout(town.id, restoredLayout(step.layout, town.layout ?? null));
   const lay = computeTownDisplayLayout(rooms(), town.layout);
   check(
