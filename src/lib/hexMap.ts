@@ -79,6 +79,8 @@ export interface SerializedHexMap {
   version: 2;
   cells: Record<string, HexCell>;
   pos: HexPos | null;
+  /** HexMapStore.lastStep (absent: unknown) */
+  lastStep?: Direction;
   nextIsland: number;
 }
 
@@ -133,6 +135,13 @@ export class HexMapStore {
   /** GMCP address → cell key (see HexCell.addr): one cell per address */
   private addrIndex = new Map<string, string>();
   pos: HexPos | null = null;
+  /**
+   * The step that brought the player to `pos` (what "back" retraces), null
+   * when unknown. HexLocalizer keeps it; it is saved with the position so
+   * an app restart and a reconnect to the character still in the game
+   * keep it too (a fresh login forgets it: HexLocalizer.onLogin).
+   */
+  lastStep: Direction | null = null;
   nextIsland = 1;
   /**
    * Told when an island is joined into another (mergeIslands): its hexes
@@ -487,6 +496,7 @@ export class HexMapStore {
     this.terrainIndex.clear();
     this.addrIndex.clear();
     this.pos = null;
+    this.lastStep = null;
     this.nextIsland = 1;
   }
 
@@ -690,7 +700,13 @@ export class HexMapStore {
     for (const [key, cell] of this.cells) {
       cells[key] = cell;
     }
-    return { version: 2, cells, pos: this.pos, nextIsland: this.nextIsland };
+    return {
+      version: 2,
+      cells,
+      pos: this.pos,
+      ...(this.lastStep ? { lastStep: this.lastStep } : {}),
+      nextIsland: this.nextIsland,
+    };
   }
 
   static deserialize(data: unknown): HexMapStore {
@@ -741,6 +757,10 @@ export class HexMapStore {
       store.indexTerrain(key, c.terrain);
     }
     store.pos = d.pos ?? null;
+    store.lastStep =
+      store.pos && (COMPASS_DIRECTIONS as readonly string[]).includes(d.lastStep ?? '')
+        ? (d.lastStep as Direction)
+        : null;
     store.nextIsland = d.nextIsland ?? 1;
     return store;
   }

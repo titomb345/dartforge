@@ -920,7 +920,7 @@ export class TownReplay {
     const late = this.switchAtLogin(login);
     this.townLocalizer.onLogin();
     // (useMapTracker.applyLogin: whether Room.Info flows is seen afresh)
-    this.hexLocalizer.onLogin();
+    this.hexLocalizer.onLogin(login.resumed);
     return late;
   }
 

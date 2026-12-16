@@ -120,7 +120,8 @@ export interface MapTrackerActions {
   beginCharacter: (name: string) => void;
   /** A login line arrived (a new server session) — call it right after
    *  beginCharacter, before the login chunk is filtered */
-  noteLogin: () => void;
+  /** A login line; `resumed`: "reconnecting to old object" */
+  noteLogin: (resumed: boolean) => void;
   /** Cells of the island currently being displayed (the player's island) */
   getCells: () => HexCell[];
   /** Cell lookup on the current island */
@@ -560,14 +561,17 @@ export function useMapTracker(
   );
 
   /** A new server session: the town localizer that resolves its burst resets */
-  const applyLogin = useCallback(() => {
-    hexWalk().cancel();
-    townWalk().cancel();
-    townLocalizerRef.current.onLogin();
-    // Whether this session sends Room.Info is seen afresh
-    localizerRef.current.onLogin();
-    syncState();
-  }, [hexWalk, townWalk, syncState]);
+  const applyLogin = useCallback(
+    (resumed: boolean) => {
+      hexWalk().cancel();
+      townWalk().cancel();
+      townLocalizerRef.current.onLogin();
+      // Whether this session sends Room.Info is seen afresh
+      localizerRef.current.onLogin(resumed);
+      syncState();
+    },
+    [hexWalk, townWalk, syncState]
+  );
 
   if (!sessionRef.current) {
     sessionRef.current = new MapStoreSession<LoadedStores>({
@@ -609,7 +613,7 @@ export function useMapTracker(
           if (input.kind === 'line') processLine(input.line, input.raw);
           else if (input.kind === 'command') processCommand(input.command);
           else if (input.kind === 'room-info') processRoomInfo(input.data);
-          else applyLogin();
+          else applyLogin(input.resumed ?? false);
         } finally {
           clockRef.current = null;
         }
@@ -681,10 +685,13 @@ export function useMapTracker(
 
   const beginCharacter = useCallback((name: string) => void session().begin(name), [session]);
 
-  const noteLogin = useCallback(() => {
-    if (session().hold({ kind: 'login', at: Date.now() })) return;
-    applyLogin();
-  }, [session, applyLogin]);
+  const noteLogin = useCallback(
+    (resumed: boolean) => {
+      if (session().hold({ kind: 'login', at: Date.now(), resumed })) return;
+      applyLogin(resumed);
+    },
+    [session, applyLogin]
+  );
 
   const getCells = useCallback((): HexCell[] => {
     const map = mapRef.current;

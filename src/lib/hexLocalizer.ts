@@ -207,9 +207,15 @@ export class HexLocalizer {
   /**
    * The last hex move the player made (a survey placed it, or a blind one
    * advanced along it), or null when unknown: after a terrain search, a
-   * building, a login. "back" retraces it.
+   * building, a fresh login. "back" retraces it. Kept on the map
+   * (HexMapStore.lastStep), so it is saved with the position.
    */
-  private lastMove: Direction | null = null;
+  private get lastMove(): Direction | null {
+    return this.map.lastStep;
+  }
+  private set lastMove(dir: Direction | null) {
+    this.map.lastStep = dir;
+  }
   lost = false;
   /**
    * Room.Info has come for a hex since the last login (onRoomInfo), so the
@@ -382,10 +388,11 @@ export class HexLocalizer {
     return this.onSurvey({ art: null, description: '', now });
   }
 
-  /** Reset transient state (new connection/character). Map data is untouched. */
+  /** Reset transient state (as a new localizer on an app restart). Map data
+   *  is untouched, the last step included (it is saved with the position;
+   *  a fresh login forgets it, onLogin). */
   reset(): void {
     this.queue = [];
-    this.lastMove = null;
     this.lost = false;
     this.indoors = false;
     this.roomInfoFlowing = false;
@@ -399,13 +406,17 @@ export class HexLocalizer {
    * A login line arrived: a new server session. Whether it sends Room.Info
    * has to be seen again (a reconnect to a character still in the game
    * gets none). A survey still waiting for one is dropped: the position
-   * stays unknown, and the session's first survey finds it.
+   * stays unknown, and the session's first survey finds it. `resumed`
+   * ("reconnecting to old object"): the character never left the game, and
+   * its "back" still retraces the last step taken before the link dropped
+   * (seen Dec 15 2026: "back" eleven minutes after a reconnect walked north
+   * after the last "s" before it); a fresh login forgets it.
    */
-  onLogin(): void {
+  onLogin(resumed = false): void {
     this.dropHeld();
     this.waitingSince = null;
     this.roomInfoFlowing = false;
-    this.lastMove = null;
+    if (!resumed) this.lastMove = null;
   }
 
   /** True while a survey waits for Room.Info to place it */

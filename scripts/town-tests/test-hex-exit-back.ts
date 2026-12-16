@@ -3,7 +3,9 @@
  * (HexLocalizer), and the town anchors they read and keep (TownLocalizer,
  * TownMapStore).
  *  1. "back" retraces the last move: queued, made, re-aimed when a move
- *     before it fails, untracked when no move is known (a town, a login)
+ *     before it fails, untracked when no move is known (a town, a fresh
+ *     login), kept over a reconnect to the character still in the game
+ *     and saved with the position (an app restart before the reconnect)
  *  2. leaving a town: the first survey goes to the hex the room's anchors
  *     name when the view fits there (a few wrong hexes allowed in a wide
  *     view), not to the hex the town was entered from; a misfit, a tie or
@@ -240,6 +242,37 @@ const AROUND: Direction[] = [
   check(!b.loc.trackCommand('back', b.tick(100)), 'back: untracked after a login');
   b.move('s');
   check(b.loc.trackCommand('lead back', b.tick(100)), 'back: "lead back" is tracked too');
+
+  // A reconnect to the character still in the game: back still knows
+  const r = mapped(AROUND);
+  r.move('s');
+  r.loc.onLogin(true);
+  check(r.loc.trackCommand('back', r.tick(100)), 'back: tracked after a reconnect');
+  check(r.loc.pendingMoves[0]?.dir === 'n', 'back: the step before the reconnect, retraced');
+
+  // An app restart in between: the step is saved with the position
+  const a = mapped(AROUND);
+  a.move('se');
+  const saved = HexMapStore.deserialize(JSON.parse(JSON.stringify(a.map.serialize())));
+  const fresh = new HexLocalizer(saved);
+  fresh.reset();
+  fresh.onLogin(true);
+  check(
+    fresh.trackCommand('back', a.tick(100)),
+    'back: tracked after an app restart and a reconnect'
+  );
+  check(fresh.pendingMoves[0]?.dir === 'nw', 'back: the saved step, retraced');
+  const again = new HexLocalizer(
+    HexMapStore.deserialize(JSON.parse(JSON.stringify(a.map.serialize())))
+  );
+  again.onLogin(false);
+  check(!again.trackCommand('back', a.tick(100)), 'back: a fresh login after a restart forgets it');
+  const bad = a.map.serialize() as unknown as Record<string, unknown>;
+  check(
+    HexMapStore.deserialize({ ...bad, lastStep: 'up' }).lastStep === null &&
+      HexMapStore.deserialize({ ...bad, pos: null }).lastStep === null,
+    'back: a saved step that is no hex direction, or has no position, is dropped'
+  );
 }
 
 // 2. Leaving a town by another gate

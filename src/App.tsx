@@ -1326,10 +1326,10 @@ function AppMain() {
   const autoLoginActiveSlotRef = useLatestRef(autoLoginActiveSlot);
   const transport = useTransport();
   const onLogin = useCallback(
-    (restored: boolean) => {
+    (restored: boolean, resumed?: boolean) => {
       // A new server session: the town map's localizer starts over (a webview
       // reload that picked the live session back up is no new session)
-      if (!restored) mapNoteLoginRef.current();
+      if (!restored) mapNoteLoginRef.current(resumed ?? false);
       const sendLoginCommands = (gmcpVitals: boolean) => {
         outputFilterRef.current?.startSync({ vitals: !gmcpVitals });
         for (const cmd of LOGIN_COMMANDS) {
