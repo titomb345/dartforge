@@ -1301,7 +1301,7 @@ export class TownLocalizer {
         return { kind: 'ambiguous', pos };
       }
       const copyFold = this.isCopyOf(hereRef, known);
-      if (copyFold) return this.fold(hereRef, [known], num, copyFold);
+      if (copyFold) return this.fold(hereRef, [known], num, copyFold, true);
       this.moveTo(posOf(known), here);
       this.spendWalkedMove(hereRef, posOf(known));
       this.settle(posOf(known));
@@ -1402,8 +1402,10 @@ export class TownLocalizer {
     this.settleDoubted = false;
   }
 
-  /** The room takes a number fresh: not firm, and stamped this visit */
+  /** The room takes a number fresh: not firm, and stamped this visit. What
+   *  messages said of its old number (verdicts) is not said of this one */
   private stamp(room: TownRoom, at: TownPos, num: string): void {
+    if (room.num !== num) this.verdicts.delete(room);
     room.num = num;
     delete room.numFirm;
     this.numSent(room);
@@ -1454,9 +1456,9 @@ export class TownLocalizer {
     off.visits.add(this.visit);
     if (off.visits.size < 2 || linkedDirectly(here.room, known.room)) return null;
     if ((this.verdicts.get(known.room)?.contradicted.size ?? 0) > 0) return null;
-    // The fold fold() would make: it keeps the busier of the two rooms
-    const [dup, keep] =
-      known.room.visits > here.room.visits ? [here.room, known.room] : [known.room, here.room];
+    // The fold fold() makes: the numbered room is kept, whatever the visits
+    // (each walk into the copy counted one there; the original none)
+    const [dup, keep] = [here.room, known.room];
     let how: FuseOptions | null = null;
     if (this.map.fusePlan(here.town, dup.id, keep.id, STRICT_FUSE)) how = STRICT_FUSE;
     else if (
@@ -1517,12 +1519,18 @@ export class TownLocalizer {
    * is in, unless it had no number and the copy's is firm. Then the player
    * is in the copy, and the position moves there (no link re-pointed: the
    * two parts of the map disagree). The other room loses the number.
+   *
+   * `keepCopies`: the copies are the originals and `here` the copy
+   * (isCopyOf), so a fold in one component keeps them, never `here`: with
+   * ALONE_FUSE the room kept keeps its own exits, and the copy's are the
+   * wrong ones.
    */
   private fold(
     here: Holder,
     copies: Holder[],
     num: string,
-    how: FuseOptions = STRICT_FUSE
+    how: FuseOptions = STRICT_FUSE,
+    keepCopies = false
   ): TownRoomInfoResolution {
     const hereConfirmed = here.room.num === num;
     let keeper = here;
@@ -1537,7 +1545,8 @@ export class TownLocalizer {
         this.map.componentOf(copy.town, copy.room.id).has(keeper.room.id);
       if (sameComponent) {
         // The busier room stays (a copy is the engine's later invention)
-        const [dup, keep] = copy.room.visits > keeper.room.visits ? [keeper, copy] : [copy, keeper];
+        const [dup, keep] =
+          keepCopies || copy.room.visits > keeper.room.visits ? [keeper, copy] : [copy, keeper];
         const plan = this.map.fusePlan(keep.town, dup.room.id, keep.room.id, how);
         if (!plan) {
           refused.push(copy);

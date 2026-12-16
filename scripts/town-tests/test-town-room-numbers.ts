@@ -51,7 +51,9 @@
  *     that (the player may have stepped unseen into a look-alike), until a
  *     message settles the room again
  * 26. a copy whose neighbors differ from the original's is folded alone
- *     once messages have moved the position off it on three visits
+ *     once messages have moved the position off it on three visits; the
+ *     numbered room is kept, however busy the copy
+ * 27. a room that takes a new number starts the game's record of it afresh
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -1703,7 +1705,9 @@ function walker(loc: TownLocalizer, start = 5000) {
   const [gate, hall, court, copy, yard, square, garden, garden2] = r;
   hall.num = 'h';
   hall.numFirm = true;
-  hall.visits = 5;
+  // (Fewer visits than the copy ends with: each walk into it counts one
+  // there, none here. The numbered room is kept all the same)
+  hall.visits = 1;
   // Three wrong ways into the copy, and its east exit a wrong turn too
   copy.links = { w: gate.id, e: yard.id, n: garden2.id };
   hall.links.n = garden.id;
@@ -1727,6 +1731,7 @@ function walker(loc: TownLocalizer, start = 5000) {
   go('n', block('Square', ['s']));
   go('s', block('Hall', ['n', 'e', 'w']));
   check(store.pos?.roomId === copy.id, 'alone: (setup) the third walk ends in the copy');
+  check(copy.visits > hall.visits, `alone: (setup) the copy is the busier (${copy.visits})`);
   const third = hallInfo();
   check(
     first.kind === 'moved' && second.kind === 'moved' && afterTwo,
@@ -1753,6 +1758,51 @@ function walker(loc: TownLocalizer, start = 5000) {
     "alone: the Hall keeps its own exits and number (not the copy's wrong turn)"
   );
   check(store.pos?.roomId === hall.id, 'alone: the position is the Hall');
+}
+
+// 27. A room that takes a new number starts the game's record of it afresh:
+//     confirmations of the old number do not shield the new one
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Gate');
+  const r = build(
+    store,
+    town,
+    [
+      ['Gate', 0, 0, 0, ['e']],
+      ['Onyx Street', 1, 0, 0, ['w']],
+    ],
+    [[0, 'e', 1]]
+  );
+  const onyx = r[1];
+  const loc = standIn(store, town, r[0]);
+  const go = walker(loc);
+  const tell = (num: string) => loc.onRoomInfo(info('Onyx Street', ['w'], num));
+  /** A visit to the Onyx Street room, with the messages it gets */
+  const visit = (...nums: string[]) => {
+    go('e', block('Onyx Street', ['w']));
+    const out = nums.map(tell);
+    go('w', block('Gate', ['e']));
+    return out;
+  };
+  const first = visit('a', 'a'); // stamped, then repeated the same visit
+  check(
+    first[0].kind === 'stamped' && first[1].kind === 'confirmed' && !onyx.numFirm,
+    `afresh: (setup) 'a' stamped, not firm (${first.map((x) => x.kind)})`
+  );
+  const second = visit('b');
+  check(
+    second[0].kind === 'stamped' && onyx.num === 'b',
+    `afresh: (setup) a later visit's 'b' replaces it (${second[0].kind})`
+  );
+  visit('b');
+  check(onyx.numFirm === true, "afresh: (setup) 'b' confirmed on a later visit is firm");
+  visit('c');
+  visit('c');
+  check(
+    !onyx.numFirm,
+    "afresh: contradicted on two visits, confirmed on one: 'b' is no longer firm ('a''s confirmation does not count)"
+  );
 }
 
 if (failed > 0) {
