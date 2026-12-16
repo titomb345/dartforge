@@ -149,6 +149,14 @@ export class HexMapStore {
    * hex (town anchors) along. Not saved.
    */
   onIslandsMerged: ((from: number, into: number, dq: number, dr: number) => void) | null = null;
+  /**
+   * islandSizes() as a scan of the cells would give it (null: not computed
+   * since the last join or clear). Every survey and every redraw asks for
+   * it, so it is kept: a new cell counts in here (paint), while a join of
+   * islands, which moves cells, drops it for the next scan. A new island
+   * comes last in a scan too (its one cell is the newest).
+   */
+  private islandCounts: Map<number, number> | null = null;
 
   get size(): number {
     return this.cells.size;
@@ -174,20 +182,29 @@ export class HexMapStore {
     return out;
   }
 
-  /** Distinct island ids present in the map, with cell counts */
+  /** Distinct island ids present in the map, with cell counts (in the
+   *  order the cells first show each island) */
   islandSizes(): Map<number, number> {
-    const sizes = new Map<number, number>();
-    for (const c of this.cells.values()) {
-      sizes.set(c.island, (sizes.get(c.island) ?? 0) + 1);
+    return new Map(this.islandCountsNow());
+  }
+
+  /** islandSizes without the copy (callers only read it) */
+  private islandCountsNow(): ReadonlyMap<number, number> {
+    if (!this.islandCounts) {
+      const sizes = new Map<number, number>();
+      for (const c of this.cells.values()) {
+        sizes.set(c.island, (sizes.get(c.island) ?? 0) + 1);
+      }
+      this.islandCounts = sizes;
     }
-    return sizes;
+    return this.islandCounts;
   }
 
   /** The island with the most cells (the "main" map). Defaults to 0. */
   primaryIsland(): number {
     let best = 0;
     let bestCount = -1;
-    for (const [island, count] of this.islandSizes()) {
+    for (const [island, count] of this.islandCountsNow()) {
       if (count > bestCount) {
         best = island;
         bestCount = count;
@@ -284,6 +301,8 @@ export class HexMapStore {
       };
       this.cells.set(key, cell);
       this.indexTerrain(key, terrain);
+      const counts = this.islandCounts;
+      if (counts) counts.set(island, (counts.get(island) ?? 0) + 1);
       return false;
     }
 
@@ -493,6 +512,7 @@ export class HexMapStore {
 
   clear(): void {
     this.cells.clear();
+    this.islandCounts = null;
     this.terrainIndex.clear();
     this.addrIndex.clear();
     this.pos = null;
@@ -532,6 +552,8 @@ export class HexMapStore {
     if (from === into) return;
     const dq = intoAnchor.q - fromAnchor.q;
     const dr = intoAnchor.r - fromAnchor.r;
+    // (Moved cells go to the end of the cells' order: counted afresh)
+    this.islandCounts = null;
 
     const moving = this.cellsOfIsland(from);
     for (const cell of moving) {
