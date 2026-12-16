@@ -2,7 +2,12 @@ import type { ActionBlocker } from './actionBlocker';
 import { buildDoorSequence } from './doorSequence';
 import { applyMovementMode, type MovementMode } from './movementMode';
 import type { AutoInscriber } from './autoInscriber';
-import { describeBatchRule, isValidBatchRule, type AutoCaster } from './autoCaster';
+import {
+  AUTOCAST_BLOCK_LABEL,
+  describeBatchRule,
+  isValidBatchRule,
+  type AutoCaster,
+} from './autoCaster';
 import type { AutoConc } from './autoConc';
 import { MAX_REFRESH_TARGETS, type AutoRefresh } from './autoRefresh';
 import { auraPhrase, formatModifier, type AutoPowercast, type Vitals } from './autoPowercast';
@@ -445,7 +450,14 @@ const handleAutocast: Handler = async (trimmed, ctx) => {
         ctx.actionBlocker.block({ key, label, pattern: /(?!)/ });
       }
     },
-    async (cmd) => await sendViaRef(cmd)
+    async (cmd) => await sendViaRef(cmd),
+    // Something other than autocast's own cast holding the blocker (a spell
+    // a trigger cast): the next cast waits for it
+    () => {
+      const b = ctx.actionBlocker;
+      if (!ctx.actionBlockingEnabled() || !b.blocked) return null;
+      return b.blockLabel === AUTOCAST_BLOCK_LABEL ? null : (b.blockLabel ?? 'another action');
+    }
   );
   return true;
 };

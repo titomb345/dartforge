@@ -5,7 +5,13 @@
  *
  * Usage: npx tsx scripts/test-autocast.ts
  */
-import { AutoCaster, DEFAULT_CASTER_CONFIG, isValidBatchRule } from '../src/lib/autoCaster';
+import {
+  AutoCaster,
+  AUTOCAST_BLOCK_LABEL,
+  DEFAULT_CASTER_CONFIG,
+  isValidBatchRule,
+} from '../src/lib/autoCaster';
+import { ActionBlocker } from '../src/lib/actionBlocker';
 
 // The caster waits 300ms after "You finish practicing" before calling a
 // fail. Run those timers by hand so the test is instant.
@@ -134,6 +140,80 @@ check('harder above batch size is rejected', !isValidBatchRule(4, 5, 1));
 check('easier overlapping harder is rejected', !isValidBatchRule(4, 2, 2));
 check('zero batch size is rejected', !isValidBatchRule(0, 0, 0));
 check('missing numbers are rejected', !isValidBatchRule(4, NaN, NaN));
+
+// --- Another spell in progress (a trigger casting quest's vigor) ---
+// Wired the way App.tsx wires it: each line goes to the blocker first
+// (release + send what it held), then to the caster.
+{
+  const blocker = new ActionBlocker();
+  /** A command sent by anything but autocast (a trigger): held while blocked */
+  const sendOther = (cmd: string) => {
+    if (blocker.blocked) return blocker.enqueue(cmd);
+    const cat = blocker.shouldBlock(cmd);
+    if (cat) blocker.block(cat);
+    sent.push(cmd);
+  };
+  const line = (l: string) => {
+    if (blocker.blocked && blocker.processServerLine(l)) sent.push(...blocker.flush().toSend);
+    caster.processServerLine(l);
+  };
+  const casting = () => sent.filter((c) => c.startsWith('cast ! '));
+  const QV_FAILS = 'The spell critically fails!  You feel less healthy.';
+
+  sent.length = 0;
+  echoed.length = 0;
+  caster.start(
+    'ga',
+    100,
+    null,
+    async (cmd) => void sent.push(cmd),
+    (msg) => void echoed.push(msg),
+    (key, label) => blocker.block({ key, label, pattern: /(?!)/ }),
+    async (cmd) => sendOther(cmd),
+    () =>
+      blocker.blocked && blocker.blockLabel !== AUTOCAST_BLOCK_LABEL ? blocker.blockLabel : null
+  );
+
+  // Between casts, a trigger casts qv; then concentration reads ready
+  sendOther('cast qv @50');
+  line(BEBT);
+  check('autocast holds its cast while qv is casting', casting().length === 0);
+  check(
+    'and says why',
+    echoed.some((m) => m.includes('waiting, casting in progress'))
+  );
+  line(BEBT);
+  check('a second ready line still holds it', casting().length === 0);
+
+  // qv ends: autocast checks concentration again, then casts when ready
+  sent.length = 0;
+  line(QV_FAILS);
+  check('qv ending makes autocast check concentration', sent.includes('conc'));
+  line(BEBT);
+  check('then the ga cast goes out', casting().length === 1);
+
+  // During the ga cast the trigger fires again: qv waits behind ga
+  sent.length = 0;
+  sendOther('cast qv @50');
+  check('qv during the ga cast is held', !sent.includes('cast qv @50'));
+  line('You finish practicing.');
+  flush();
+  check('qv goes out when ga finishes', sent.includes('cast qv @50'));
+  sent.length = 0;
+  line(BEBT);
+  check('the next ga waits for that qv', casting().length === 0);
+  line(QV_FAILS);
+  line(BEBT);
+  check('and goes out once qv is done', casting().length === 1);
+
+  // Its own cast never holds it up
+  line('You finish practicing.');
+  flush();
+  sent.length = 0;
+  line(BEBT);
+  check('autocast is not held by its own finished cast', casting().length === 1);
+  caster.stop(() => {});
+}
 
 caster.configure({ ...DEFAULT_CASTER_CONFIG, batchSize: 4, harderAt: 9, easierAt: 1 });
 check('a bad saved rule falls back to the default', caster.getState().harderAt === 3);
