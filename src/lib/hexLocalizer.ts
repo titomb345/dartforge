@@ -597,12 +597,21 @@ export class HexLocalizer {
       kind = 'corrected';
     } else if (good.length === 0) {
       const maxKnown = Math.max(...candidates.map((c) => c.known));
-      if (maxKnown < MIN_EVIDENCE) {
+      // No move queued, and what is painted where the player stands says
+      // the view is not here: they were moved without a command (a portal,
+      // a boat, another way out of a building), and a view this small
+      // cannot see where to. Kept, the position started a trail from the
+      // wrong hex, painted over what was there (farmland by a port city
+      // became mountains in a Sep 2026 log), and Room.Info, finding the
+      // trail's own paint around it, learned six addresses on it
+      const movedUnasked = this.queue.length === 0 && expectedCand.known > expectedCand.match;
+      if (maxKnown < MIN_EVIDENCE && !movedUnasked) {
         // Frontier — nothing painted around here yet; trust the chain
         accepted = expectedCand;
         kind = 'frontier';
       } else {
-        // Solid evidence contradicts every nearby position — we teleported
+        // Solid evidence contradicts every nearby position (or the hex
+        // underfoot does, above) — we teleported
         return this.relocalizeOrHold(patch, art, description, now, true);
       }
     } else {

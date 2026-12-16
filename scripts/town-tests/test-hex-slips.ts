@@ -18,6 +18,8 @@
  *     move when nothing there contradicts it
  *  9. a terrain search takes only a match that tells places apart
  * 10. a join by terrain needs agreeing hexes that say more than chance
+ * 11. a one-hex view with no move queued that the hex underfoot
+ *     contradicts is not walked on
  */
 import { HexLocalizer, type SurveyInput } from '../../src/lib/hexLocalizer';
 import { HexMapStore, type HexPos } from '../../src/lib/hexMap';
@@ -589,6 +591,48 @@ const AROUND: Direction[] = [
   check(
     probe(2).startsWith('apart'),
     `join bits: a piece no wider than the view, mostly plains, stays apart (${probe(2)})`
+  );
+}
+
+// 11. A one-hex view, no move queued, that the hex underfoot contradicts:
+//     moved without a command (a portal), and one hex cannot say where to
+{
+  const route: Direction[] = ['n', 'n', 'ne', 'ne'];
+  const landing = (from: { q: number; r: number }, same: boolean) => {
+    for (let q = 20; ; q++) if ((terrainAt(q, 5) === terrainAt(from.q, from.r)) === same) return q;
+  };
+  const w = mapped(route, 0);
+  const here = { ...w.at };
+  w.teleport(landing(here, false), 5);
+  const res = w.look(undefined, 0);
+  check(
+    res.kind === 'lost' && w.loc.lost,
+    `unasked: a portal seen in one hex is not walked on (${res.kind} ${posStr(w.map.pos)})`
+  );
+  check(
+    w.map.get(0, here.q, here.r)?.terrain === terrainAt(here.q, here.r),
+    'unasked: the hex left behind keeps its terrain'
+  );
+  // Controls: landing on the same terrain says nothing; a queued move is
+  // still taken, onto a hex not painted or one painted otherwise (a move
+  // that died unseen is not this rule's to judge)
+  const c = mapped(route, 0);
+  c.teleport(landing(c.at, true), 5);
+  const same = c.look(undefined, 0);
+  check(same.kind === 'frontier', `unasked: (control) same terrain, kept (${same.kind})`);
+  const m = mapped(route, 0);
+  const step1 = m.move('ne', 0);
+  check(
+    step1.kind === 'frontier' && isAt(m.map.pos, 0, m.at.q, m.at.r),
+    `unasked: (control) a queued move is taken (${step1.kind})`
+  );
+  const p = mapped(route, 0);
+  const ahead = step(p.at, 'ne');
+  p.map.paint(0, ahead.q, ahead.r, terrainAt(ahead.q, ahead.r) === 'hills' ? 'woods' : 'hills', 1);
+  const step2 = p.move('ne', 0);
+  check(
+    step2.kind === 'frontier' && isAt(p.map.pos, 0, p.at.q, p.at.r),
+    `unasked: (control) a queued move onto a hex painted otherwise is taken (${step2.kind})`
   );
 }
 
