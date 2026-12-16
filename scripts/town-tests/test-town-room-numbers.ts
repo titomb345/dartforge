@@ -50,6 +50,8 @@
  * 25. a room's text again with no move to explain it undoes the settle for
  *     that (the player may have stepped unseen into a look-alike), until a
  *     message settles the room again
+ * 26. a copy whose neighbors differ from the original's is folded alone
+ *     once messages have moved the position off it on three visits
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -1672,6 +1674,85 @@ function walker(loc: TownLocalizer, start = 5000) {
     const { r } = setup({ reprint: false });
     check(r[0].links.n === r[2].id, 'reprint: (control) no re-print: re-pointed');
   }
+}
+
+// 26. A copy whose neighbors differ from the original's (so the fold with
+//     neighbors is refused) is folded alone once messages have moved the
+//     position off it to the original on three visits
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Gate');
+  const r = build(
+    store,
+    town,
+    [
+      ['Gate', 0, 0, 0, ['e']],
+      ['Hall', 1, 0, 0, ['n', 'e', 'w']],
+      ['Court', 2, 0, 0, ['w', 'n']],
+      ['Hall', 1, -2, 0, ['n', 'e', 'w']],
+      ['Yard', 2, -2, 0, ['w']],
+      ['Square', 2, 1, 0, ['s']],
+      ['Garden', 1, -1, 0, ['s']],
+      ['Garden', 1, -3, 0, ['s']],
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'e', 2],
+    ]
+  );
+  const [gate, hall, court, copy, yard, square, garden, garden2] = r;
+  hall.num = 'h';
+  hall.numFirm = true;
+  hall.visits = 5;
+  // Three wrong ways into the copy, and its east exit a wrong turn too
+  copy.links = { w: gate.id, e: yard.id, n: garden2.id };
+  hall.links.n = garden.id;
+  garden.links.s = hall.id;
+  garden2.links.s = copy.id;
+  gate.links.e = copy.id;
+  court.links.w = copy.id;
+  court.links.n = square.id;
+  square.links.s = copy.id;
+  yard.links.w = copy.id;
+  const loc = standIn(store, town, gate);
+  const go = walker(loc);
+  const hallInfo = () => loc.onRoomInfo(info('Hall', ['n', 'e', 'w'], 'h'));
+  go('e', block('Hall', ['n', 'e', 'w']));
+  const first = hallInfo();
+  go('e', block('Court', ['w', 'n']));
+  go('w', block('Hall', ['n', 'e', 'w']));
+  const second = hallInfo();
+  const afterTwo = town.rooms.has(copy.id);
+  go('e', block('Court', ['w', 'n']));
+  go('n', block('Square', ['s']));
+  go('s', block('Hall', ['n', 'e', 'w']));
+  check(store.pos?.roomId === copy.id, 'alone: (setup) the third walk ends in the copy');
+  const third = hallInfo();
+  check(
+    first.kind === 'moved' && second.kind === 'moved' && afterTwo,
+    `alone: two visits move the position, nothing folded (${first.kind}, ${second.kind})`
+  );
+  check(third.kind === 'fused', `alone: the third folds it (${third.kind})`);
+  check(
+    !town.rooms.has(copy.id) && town.rooms.has(yard.id),
+    'alone: the copy goes, the Yard stays'
+  );
+  check(
+    town.rooms.has(garden2.id) && garden2.links.s === hall.id,
+    "alone: the copy's neighbor stays a room of its own (only the pair folds)"
+  );
+  check(
+    gate.links.e === hall.id &&
+      court.links.w === hall.id &&
+      square.links.s === hall.id &&
+      yard.links.w === hall.id,
+    'alone: every way into the copy leads to the Hall'
+  );
+  check(
+    hall.links.e === court.id && hall.links.w === gate.id && hall.num === 'h',
+    "alone: the Hall keeps its own exits and number (not the copy's wrong turn)"
+  );
+  check(store.pos?.roomId === hall.id, 'alone: the position is the Hall');
 }
 
 if (failed > 0) {

@@ -33,6 +33,7 @@ import {
   isPortalCommand,
   linkContradicted,
   parseHexAnchor,
+  type FuseOptions,
   type Town,
   type TownMergeResult,
   type TownRoom,
@@ -164,6 +165,10 @@ const TWIN_STEPS = 3;
 /** Stale numbers that must miss, with none found again, before the session
  *  counts as a new era of numbers (a reboot renumbers every room) */
 const NEW_ERA_MISSES = 2;
+/** Visits on which messages moved the position off a room without a number
+ *  to the same numbered room before it is folded into that room alone, when
+ *  a fold with its neighbors is refused (see isCopyOf) */
+const COPY_ALONE_VISITS = 3;
 
 export interface TownRoomInfoResolution {
   kind: TownRoomInfoKind;
@@ -189,7 +194,9 @@ interface Arrival {
 type VisitMark = TownPos & { visit: number };
 
 /** The localizer's own folds refuse on a contradiction (TownMapStore.fusePlan) */
-const STRICT_FUSE = { strict: true } as const;
+const STRICT_FUSE: FuseOptions = { strict: true };
+/** A copy the room numbers proved, folded without its neighbors (isCopyOf) */
+const ALONE_FUSE: FuseOptions = { alone: true };
 
 /** A room the game's number was found on */
 type Holder = { town: Town; room: TownRoom };
@@ -1293,7 +1300,8 @@ export class TownLocalizer {
       if (this.map.mayBeOneRoom(here, known.room) && !known.room.numFirm) {
         return { kind: 'ambiguous', pos };
       }
-      if (this.isCopyOf(hereRef, known)) return this.fold(hereRef, [known], num);
+      const copyFold = this.isCopyOf(hereRef, known);
+      if (copyFold) return this.fold(hereRef, [known], num, copyFold);
       this.moveTo(posOf(known), here);
       this.spendWalkedMove(hereRef, posOf(known));
       this.settle(posOf(known));
@@ -1428,24 +1436,37 @@ export class TownLocalizer {
    *  - the game has contradicted the original's number since the map was
    *    loaded (it may sit on the wrong room: see doubtNumber);
    *  - the fold would be refused (the same exit of the two leads to rooms
-   *    that differ: fusePlan's strict mode).
+   *    that differ: fusePlan's strict mode). On a third such visit the
+   *    room is folded alone (ALONE_FUSE): a copy's neighbors are often
+   *    copies or wrong turns themselves, which is why they differ, and the
+   *    numbers have now named the original three times over. Folding the
+   *    neighbors too then cost wrong steps (town-sim); the pair alone cut
+   *    duplicates with fewer.
    * Otherwise the position moves to the numbered room, as for any twin.
+   * Returns how to fold, or null for no fold.
    */
-  private isCopyOf(here: Holder, known: Holder): boolean {
-    if (here.room.num || here.town !== known.town) return false;
+  private isCopyOf(here: Holder, known: Holder): FuseOptions | null {
+    if (here.room.num || here.town !== known.town) return null;
     let off = this.movedOff.get(here.room);
     if (!off || off.to !== known.room) {
       this.movedOff.set(here.room, (off = { to: known.room, visits: new Set() }));
     }
     off.visits.add(this.visit);
-    if (off.visits.size < 2 || linkedDirectly(here.room, known.room)) return false;
-    if ((this.verdicts.get(known.room)?.contradicted.size ?? 0) > 0) return false;
+    if (off.visits.size < 2 || linkedDirectly(here.room, known.room)) return null;
+    if ((this.verdicts.get(known.room)?.contradicted.size ?? 0) > 0) return null;
     // The fold fold() would make: it keeps the busier of the two rooms
     const [dup, keep] =
       known.room.visits > here.room.visits ? [here.room, known.room] : [known.room, here.room];
-    if (!this.map.fusePlan(here.town, dup.id, keep.id, STRICT_FUSE)) return false;
-    this.movedOff.delete(here.room);
-    return true;
+    let how: FuseOptions | null = null;
+    if (this.map.fusePlan(here.town, dup.id, keep.id, STRICT_FUSE)) how = STRICT_FUSE;
+    else if (
+      off.visits.size >= COPY_ALONE_VISITS &&
+      this.map.fusePlan(here.town, dup.id, keep.id, ALONE_FUSE)
+    ) {
+      how = ALONE_FUSE;
+    }
+    if (how) this.movedOff.delete(here.room);
+    return how;
   }
 
   /** The best of several rooms carrying one number: the most visited */
@@ -1497,7 +1518,12 @@ export class TownLocalizer {
    * is in the copy, and the position moves there (no link re-pointed: the
    * two parts of the map disagree). The other room loses the number.
    */
-  private fold(here: Holder, copies: Holder[], num: string): TownRoomInfoResolution {
+  private fold(
+    here: Holder,
+    copies: Holder[],
+    num: string,
+    how: FuseOptions = STRICT_FUSE
+  ): TownRoomInfoResolution {
     const hereConfirmed = here.room.num === num;
     let keeper = here;
     let folded = 0;
@@ -1512,12 +1538,12 @@ export class TownLocalizer {
       if (sameComponent) {
         // The busier room stays (a copy is the engine's later invention)
         const [dup, keep] = copy.room.visits > keeper.room.visits ? [keeper, copy] : [copy, keeper];
-        const plan = this.map.fusePlan(keep.town, dup.room.id, keep.room.id, STRICT_FUSE);
+        const plan = this.map.fusePlan(keep.town, dup.room.id, keep.room.id, how);
         if (!plan) {
           refused.push(copy);
           continue;
         }
-        folded += this.map.fuseRooms(keep.town, dup.room.id, keep.room.id, STRICT_FUSE);
+        folded += this.map.fuseRooms(keep.town, dup.room.id, keep.room.id, how);
         this.onRoomsRemoved(keep.town.id, plan);
         keeper = keep;
         continue;

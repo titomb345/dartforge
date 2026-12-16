@@ -163,6 +163,8 @@ export interface TownMergeResult {
 /** How TownMapStore.fusePlan / fuseRooms treat a contradiction (see fusePlan) */
 export interface FuseOptions {
   strict?: boolean;
+  /** Fold the pair alone, none of their neighbors (see fusePlan) */
+  alone?: boolean;
 }
 
 const gridKey = (x: number, y: number, z: number) => `${x},${y},${z}`;
@@ -1254,6 +1256,9 @@ export class TownMapStore {
    * names, headlines or numbers, as mergeTowns does: one room's exits all
    * lead to one place, so the two are not one room (a 9-room street of
    * identical "Onyx Street" rooms folded into 7 on a number 4 rooms off).
+   * `opts.alone` folds the pair only: their neighbors stay as they are,
+   * and the keeper takes the copy's links where it has none (a copy the
+   * room numbers proved, whose neighbors disagree with the original's).
    */
   fusePlan(
     town: Town,
@@ -1265,6 +1270,7 @@ export class TownMapStore {
     const keep = town.rooms.get(keepId);
     if (!dup || !keep || dup === keep || !this.mayBeOneRoom(dup, keep)) return null;
     const fused = new Map<number, number>([[dupId, keepId]]); // copy → keeper
+    if (opts.alone) return fused;
     const keepers = new Set<number>([keepId]);
     const linked = (a: TownRoom, b: TownRoom) =>
       Object.values(a.links).includes(b.id) || Object.values(b.links).includes(a.id);
