@@ -19,6 +19,19 @@
  *  9. numbers persist, and refuse merges between differently numbered rooms
  * 10. fuseRooms carries anchors, the entry room, the position, the
  *     teleport return and portal memory to the room it keeps
+ * 11. a stamp is firm only once a later visit's message repeats it; firm
+ *     persists, old saves load as not firm, a login burst confirms nothing
+ * 12. a wrongly stamped twin: no self-loop, nothing re-pointed or moved on
+ *     a number never confirmed
+ * 13. a number never confirmed gives way to a new one no room has (one
+ *     room renumbered, or stamped on the wrong look-alike)
+ * 14. a long street of look-alikes is not folded on a number 4 rooms off
+ * 15. twins behind named exits (doors off one hall) are twins
+ * 16. a message for a room whose text was missed re-points nothing; nor
+ *     does one after a step the engine did not see
+ * 17. a refused fold leaves one room with the number
+ * 18. a room the arrival invented is dropped when the number moves on
+ * 19. folds and merges keep both rooms' notes
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -204,21 +217,21 @@ const at = (store: TownMapStore) => store.room(store.pos);
     [
       ['Gate', 0, 0, 0, ['e']], // 0
       ['Road', 1, 0, 0, ['e', 'w']], // 1
-      ['Lane', 2, 0, 0, ['e', 'w']], // 2
-      ['Market', 3, 0, 0, ['e', 'w', 'n']], // 3 original
-      ['Stall', 3, -1, 0, ['s']], // 4 original's neighbor
-      ['Alley', 4, 0, 0, ['e', 'w']], // 5
-      ['Path', 5, 0, 0, ['e', 'w']], // 6
-      ['Track', 6, 0, 0, ['e', 'w']], // 7
-      ['Market', 7, 0, 0, ['w', 'n']], // 8 copy
-      ['Stall', 7, -1, 0, ['s']], // 9 copy's neighbor
+      ['Lane', 2, 0, 0, ['e', 'w', 'n']], // 2
+      ['Market', 2, -1, 0, ['n', 's', 'w']], // 3 original (its west never walked)
+      ['Stall', 2, -2, 0, ['s']], // 4 original's neighbor
+      ['Alley', 3, 0, 0, ['e', 'w']], // 5
+      ['Path', 4, 0, 0, ['e', 'w']], // 6
+      ['Track', 5, 0, 0, ['e', 'w']], // 7
+      ['Market', 6, 0, 0, ['w', 'n']], // 8 copy
+      ['Stall', 6, -1, 0, ['s']], // 9 copy's neighbor
     ],
     [
       [0, 'e', 1],
       [1, 'e', 2],
-      [2, 'e', 3],
+      [2, 'n', 3],
       [3, 'n', 4],
-      [3, 'e', 5],
+      [2, 'e', 5],
       [5, 'e', 6],
       [6, 'e', 7],
       [7, 'e', 8],
@@ -238,7 +251,9 @@ const at = (store: TownMapStore) => store.room(store.pos);
   check(town.grid.size === town.rooms.size, 'lockstep: the grid matches the rooms');
 }
 
-// 4. Look-alike neighbors are never folded
+// 3b. A fold the map contradicts is refused (the localizer's strict fold):
+// the same exit of the two leads to rooms of different names, so they are
+// two rooms; the map editor's merge (permissive) still offers it
 {
   const store = new TownMapStore();
   const town = store.createTown('Gate');
@@ -246,24 +261,85 @@ const at = (store: TownMapStore) => store.room(store.pos);
     store,
     town,
     [
-      ['Gate', 0, 0, 0, ['e']],
-      ['Onyx Street', 1, 0, 0, ['e', 'w']],
-      ['Onyx Street', 2, 0, 0, ['e', 'w']],
-      ['Onyx Street', 3, 0, 0, ['w']],
+      ['Gate', 0, 0, 0, ['e']], // 0
+      ['Road', 1, 0, 0, ['e', 'w']], // 1
+      ['Lane', 2, 0, 0, ['e', 'w']], // 2
+      ['Market', 3, 0, 0, ['e', 'w', 'n']], // 3 original, west of it a Lane
+      ['Stall', 3, -1, 0, ['s']], // 4
+      ['Alley', 4, 0, 0, ['e', 'w']], // 5
+      ['Path', 5, 0, 0, ['e', 'w']], // 6
+      ['Track', 6, 0, 0, ['e', 'w']], // 7
+      ['Market', 7, 0, 0, ['w', 'n']], // 8 west of it a Track
+      ['Stall', 7, -1, 0, ['s']], // 9
     ],
     [
       [0, 'e', 1],
       [1, 'e', 2],
       [2, 'e', 3],
+      [3, 'n', 4],
+      [3, 'e', 5],
+      [5, 'e', 6],
+      [6, 'e', 7],
+      [7, 'e', 8],
+      [8, 'n', 9],
     ]
   );
-  r[2].num = 'o2';
-  const loc = standIn(store, town, r[1]);
-  const res = loc.onRoomInfo(info('Onyx Street', ['e', 'w'], 'o2'));
-  check(res.kind === 'moved', `twins: the position moves (${res.kind})`);
-  check(town.rooms.size === 4, 'twins: no room folded');
-  check(store.pos?.roomId === r[2].id, 'twins: the player is in the numbered one');
-  check(r[1].num === undefined, 'twins: the other keeps no number');
+  check(
+    store.fusePlan(town, r[8].id, r[3].id, { strict: true }) === null,
+    'strict: a contradicting neighbor pair refuses the whole fold'
+  );
+  check(
+    store.fuseRooms(town, r[8].id, r[3].id, { strict: true }) === 0 && town.rooms.size === 10,
+    'strict: fuseRooms changes nothing'
+  );
+  check(
+    store.fusePlan(town, r[8].id, r[3].id)?.size === 2,
+    "strict: the editor's merge leaves the pair out and folds the rest"
+  );
+}
+
+// 4. Look-alike neighbors are never folded; a confirmed number on one
+// moves the position, one never confirmed changes nothing (the engine may
+// have stood in the wrong twin when it was stamped)
+{
+  const twins = (firm: boolean) => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = build(
+      store,
+      town,
+      [
+        ['Gate', 0, 0, 0, ['e']],
+        ['Onyx Street', 1, 0, 0, ['e', 'w']],
+        ['Onyx Street', 2, 0, 0, ['e', 'w']],
+        ['Onyx Street', 3, 0, 0, ['w']],
+      ],
+      [
+        [0, 'e', 1],
+        [1, 'e', 2],
+        [2, 'e', 3],
+      ]
+    );
+    r[2].num = 'o2';
+    if (firm) r[2].numFirm = true;
+    const loc = standIn(store, town, r[1]);
+    const before = JSON.stringify(store.serialize());
+    const res = loc.onRoomInfo(info('Onyx Street', ['e', 'w'], 'o2'));
+    return { store, town, r, res, before };
+  };
+  {
+    const { store, town, r, res } = twins(true);
+    check(res.kind === 'moved', `twins: a confirmed number moves the position (${res.kind})`);
+    check(town.rooms.size === 4, 'twins: no room folded');
+    check(store.pos?.roomId === r[2].id, 'twins: the player is in the numbered one');
+    check(r[1].num === undefined, 'twins: the other keeps no number');
+  }
+  {
+    const { store, r, res, before } = twins(false);
+    check(res.kind === 'ambiguous', `twins: a number never confirmed is ambiguous (${res.kind})`);
+    check(store.pos?.roomId === r[1].id, 'twins: ambiguous: the position stays');
+    check(JSON.stringify(store.serialize()) === before, 'twins: ambiguous: the map is untouched');
+  }
 }
 
 // 4b. The link the wrong guess followed is re-pointed
@@ -289,6 +365,7 @@ const at = (store: TownMapStore) => store.room(store.pos);
   r[0].links.n = r[1].id;
   r[0].links.e = r[3].id;
   r[2].num = 'o2';
+  r[2].numFirm = true;
   const loc = standIn(store, town, r[0]);
   loc.trackCommand('n', 2000);
   const arrived = loc.onRoomBlock(block('Onyx Street', ['e', 'w']), null, 3000);
@@ -343,6 +420,8 @@ const at = (store: TownMapStore) => store.room(store.pos);
   r[0].num = 'g-old';
   r[1].num = 's-old';
   r[2].num = 'q-old';
+  // Confirmed numbers (one never confirmed gives way at once: see 13)
+  for (const room of r) room.numFirm = true;
   const saved = JSON.parse(JSON.stringify(store.serialize()));
   // A session after the game renumbered everything
   {
@@ -546,6 +625,559 @@ const at = (store: TownMapStore) => store.room(store.pos);
   check(r[1].notes === 'the copy had a note' && r[1].portal, 'bookkeeping: notes and portal kept');
   check(r[4].links.e === r[1].id, 'bookkeeping: the link into the copy leads to the original');
   check(town.grid.get(`5,0,0`) === undefined, "bookkeeping: the copy's cell is free");
+}
+
+/** Gate, then a street of `n` "Onyx Street" rooms running east */
+function street(store: TownMapStore, town: Town, n: number): TownRoom[] {
+  const specs: Spec[] = [['Gate', 0, 0, 0, ['e']]];
+  for (let i = 1; i <= n; i++) specs.push(['Onyx Street', i, 0, 0, i === n ? ['w'] : ['e', 'w']]);
+  const links: [number, TownDir, number][] = [];
+  for (let i = 0; i < n; i++) links.push([i, 'e', i + 1]);
+  return build(store, town, specs, links);
+}
+
+/** Walk: a tracked move and the block it prints */
+function walker(loc: TownLocalizer, start = 5000) {
+  let t = start;
+  return (cmd: string | null, b: TownRoomBlock) => {
+    if (cmd) loc.trackCommand(cmd, (t += 100));
+    return loc.onRoomBlock(b, null, (t += 1000));
+  };
+}
+
+// 11. A stamp is firm once a later visit's message repeats it
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Gate');
+  const r = build(
+    store,
+    town,
+    [
+      ['Gate', 0, 0, 0, ['e']],
+      ['Square', 1, 0, 0, ['e', 'w']],
+      ['Quay', 2, 0, 0, ['w']],
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'e', 2],
+    ]
+  );
+  const loc = standIn(store, town, r[0]);
+  const go = walker(loc);
+  loc.onRoomInfo(info('Gate', ['e'], 'g'));
+  check(r[0].num === 'g' && !r[0].numFirm, 'firm: a fresh stamp is not firm');
+  // The answer to the client's greeting: a second message, same visit
+  const again = loc.onRoomInfo(info('Gate', ['e'], 'g'));
+  check(
+    again.kind === 'confirmed' && !r[0].numFirm,
+    'firm: a second message on the same visit confirms nothing'
+  );
+  go('e', block('Square', ['e', 'w']));
+  loc.onRoomInfo(info('Square', ['e', 'w'], 's'));
+  go('w', block('Gate', ['e']));
+  const back = loc.onRoomInfo(info('Gate', ['e'], 'g'));
+  check(back.kind === 'confirmed' && r[0].numFirm === true, 'firm: a later visit confirms it');
+  check(r[1].num === 's' && !r[1].numFirm, 'firm: the room stamped on the way is not');
+
+  const data = JSON.parse(JSON.stringify(store.serialize())) as {
+    towns: { rooms: { id: number; numFirm?: unknown }[] }[];
+  };
+  const bt = TownMapStore.deserialize(data).get(town.id)!;
+  check(
+    bt.rooms.get(r[0].id)!.numFirm === true && !bt.rooms.get(r[1].id)!.numFirm,
+    'firm: survives a save'
+  );
+  const raw = JSON.parse(JSON.stringify(data)) as typeof data;
+  raw.towns[0].rooms[0].numFirm = 'yes';
+  raw.towns[0].rooms[2].numFirm = true; // the Quay has no number
+  const odd = TownMapStore.deserialize(raw).get(town.id)!;
+  check(
+    odd.rooms.get(r[0].id)!.numFirm === undefined && odd.rooms.get(r[2].id)!.numFirm === undefined,
+    'firm: a malformed flag, or one without a number, is dropped'
+  );
+  for (const t of raw.towns) for (const room of t.rooms) delete room.numFirm;
+  const old = TownMapStore.deserialize(raw).get(town.id)!;
+  check(
+    [...old.rooms.values()].every((x) => x.numFirm === undefined),
+    'firm: a save from before loads as not firm'
+  );
+
+  // A login resumes the saved position: its number, stamped just before
+  // the logout, is not confirmed by the login burst
+  const s2 = TownMapStore.deserialize(JSON.parse(JSON.stringify(data)));
+  const t2 = s2.get(town.id)!;
+  const sq = t2.rooms.get(r[1].id)!;
+  const l2 = standIn(s2, t2, sq);
+  const login = l2.onRoomInfo(info('Square', ['e', 'w'], 's'));
+  check(
+    login.kind === 'confirmed' && !sq.numFirm,
+    `firm: the login burst confirms nothing (${login.kind})`
+  );
+  const go2 = walker(l2);
+  go2('e', block('Quay', ['w']));
+  l2.onRoomInfo(info('Quay', ['w'], 'q'));
+  go2('w', block('Square', ['e', 'w']));
+  l2.onRoomInfo(info('Square', ['e', 'w'], 's'));
+  check(sq.numFirm === true, 'firm: ... a visit after it does');
+}
+
+// 12. A number stamped on the wrong twin (the engine stood one room off)
+{
+  const setup = (firm: boolean) => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = street(store, town, 3);
+    r[1].num = 'o2'; // O2's number, on O1
+    if (firm) r[1].numFirm = true;
+    // Engine and player in O1, then both step east into O2
+    const loc = standIn(store, town, r[1]);
+    walker(loc)('e', block('Onyx Street', ['e', 'w']));
+    const before = JSON.stringify(store.serialize());
+    const res = loc.onRoomInfo(info('Onyx Street', ['e', 'w'], 'o2'));
+    return { store, r, res, before };
+  };
+  {
+    const { store, r, res, before } = setup(false);
+    check(res.kind === 'ambiguous', `wrong twin: never confirmed: ambiguous (${res.kind})`);
+    check(store.pos?.roomId === r[2].id, 'wrong twin: the position stays');
+    check(JSON.stringify(store.serialize()) === before, 'wrong twin: nothing re-pointed');
+  }
+  {
+    // A wrong stamp that got confirmed: the position follows it, but the
+    // exit the player took is no loop back into the room they left
+    const { r, res } = setup(true);
+    check(res.kind === 'moved', `wrong twin: confirmed: moved (${res.kind})`);
+    check(r[1].links.e === r[2].id, `wrong twin: no self-loop (O1.e = ${r[1].links.e})`);
+  }
+}
+
+// 13. A number never confirmed gives way to one no room has
+{
+  const setup = (firm: boolean) => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = build(
+      store,
+      town,
+      [
+        ['Gate', 0, 0, 0, ['e']],
+        ['Hall', 1, 0, 0, ['e', 'w']],
+        ['Bedchamber', 2, 0, 0, ['w']],
+      ],
+      [
+        [0, 'e', 1],
+        [1, 'e', 2],
+      ]
+    );
+    r[0].num = 'g';
+    r[1].num = 'h';
+    r[2].num = 'b-old';
+    r[0].numFirm = r[1].numFirm = true;
+    if (firm) r[2].numFirm = true;
+    const loc = standIn(store, town, r[0]);
+    const go = walker(loc);
+    loc.onRoomInfo(info('Gate', ['e'], 'g')); // the saved numbers hold
+    go('e', block('Hall', ['e', 'w']));
+    loc.onRoomInfo(info('Hall', ['e', 'w'], 'h'));
+    go('e', block('Bedchamber', ['w']));
+    const res = loc.onRoomInfo(info('Bedchamber', ['w'], 'b-new'));
+    return { r, loc, res };
+  };
+  {
+    const { r, loc, res } = setup(false);
+    check(
+      res.kind === 'stamped' && r[2].num === 'b-new' && !r[2].numFirm,
+      `renumbered: a number never confirmed is replaced (${res.kind})`
+    );
+    // Another number on the same visit: the player walked on unseen
+    const next = loc.onRoomInfo(info('Bedchamber', ['w'], 'zzz'));
+    check(
+      next.kind === 'mismatch' && r[2].num === 'b-new',
+      `renumbered: not twice on one visit (${next.kind})`
+    );
+  }
+  {
+    const { r, res } = setup(true);
+    check(
+      res.kind === 'mismatch' && r[2].num === 'b-old',
+      `renumbered: a confirmed number holds (${res.kind})`
+    );
+  }
+  {
+    // The wrong twin's number from an earlier session gives way to the
+    // room's own as soon as the engine stands there
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = street(store, town, 3);
+    r[1].num = 'o2';
+    const loc = standIn(store, town, r[1]);
+    const res = loc.onRoomInfo(info('Onyx Street', ['e', 'w'], 'o1'));
+    check(
+      res.kind === 'stamped' && r[1].num === 'o1',
+      `wrong twin: re-stamped with its own (${res.kind})`
+    );
+    walker(loc)('e', block('Onyx Street', ['e', 'w']));
+    const next = loc.onRoomInfo(info('Onyx Street', ['e', 'w'], 'o2'));
+    check(
+      next.kind === 'stamped' && r[2].num === 'o2',
+      `wrong twin: the next room takes its number (${next.kind})`
+    );
+  }
+}
+
+// 14. A long street of look-alikes: a number 4 rooms off folds nothing
+{
+  const setup = (firm: boolean) => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = street(store, town, 9);
+    r[2].num = 'o2';
+    r[2].visits = 3;
+    if (firm) r[2].numFirm = true;
+    const loc = standIn(store, town, r[6]);
+    const res = loc.onRoomInfo(info('Onyx Street', ['e', 'w'], 'o2'));
+    return { store, town, r, res };
+  };
+  {
+    const { store, town, r, res } = setup(false);
+    check(res.kind === 'refused', `long street: the fold is refused (${res.kind})`);
+    check(town.rooms.size === 10, `long street: no room folded (${town.rooms.size})`);
+    check(
+      store.findRoomsByNum('o2').length === 1 && r[6].num === 'o2',
+      'long street: one room keeps the number, the one the engine is in'
+    );
+    check(store.pos?.roomId === r[6].id, 'long street: the position stays');
+  }
+  {
+    const { store, town, r, res } = setup(true);
+    check(
+      res.kind === 'moved' && store.pos?.roomId === r[2].id,
+      `long street: a confirmed number elsewhere moves the position (${res.kind})`
+    );
+    check(town.rooms.size === 10 && r[6].num === undefined, 'long street: nothing else changes');
+  }
+}
+
+// 15. Twins behind named exits: two Bedchambers through doors off one hall
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Keep');
+  const halls = build(
+    store,
+    town,
+    [
+      ['West Hall', 0, 0, 0, ['e']],
+      ['East Hall', 1, 0, 0, ['w']],
+    ],
+    [[0, 'e', 1]]
+  );
+  const desc = 'This is a bedchamber of the keep, plain and square, with a narrow bed.';
+  const bed: TownRoomBlock = {
+    name: 'Bedchamber',
+    descFirst: desc.slice(0, 80),
+    desc,
+    exits: parseTownExits('There is one obvious exit: out.'),
+  };
+  const b1 = store.addRoom(town, bed, 0, 1, 0, 0);
+  const b2 = store.addRoom(town, bed, 1, 1, 0, 0);
+  halls[0].namedLinks['door'] = b1.id;
+  b1.namedLinks['out'] = halls[0].id;
+  halls[1].namedLinks['door'] = b2.id;
+  b2.namedLinks['out'] = halls[1].id;
+  b2.num = 'bed2';
+  check(store.linkSteps(town, b1.id, b2.id, 3) === 3, 'named twins: named exits count as steps');
+  const loc = new TownLocalizer(store);
+  store.pos = { townId: town.id, roomId: b1.id };
+  loc.onLogin();
+  loc.onRoomBlock(bed, null, 1000);
+  const ri = parseRoomInfo(
+    JSON.stringify({
+      exits: { out: '' },
+      area: 'nonhex',
+      name: 'Bedchamber: x \n< out >',
+      num: 'bed2',
+    })
+  )!;
+  const res = loc.onRoomInfo(ri);
+  check(res.kind === 'ambiguous', `named twins: not folded (${res.kind})`);
+  check(
+    town.rooms.size === 4 &&
+      halls[0].namedLinks['door'] === b1.id &&
+      halls[1].namedLinks['door'] === b2.id,
+    'named twins: both rooms and doors stay'
+  );
+}
+
+// 16. Messages that do not prove the way in wrong
+{
+  // The Shop's text was missed: its message comes while the engine is
+  // still on the Square, which it reached by a correct link
+  const store = new TownMapStore();
+  const town = store.createTown('Gate');
+  const r = build(
+    store,
+    town,
+    [
+      ['Gate', 0, 0, 0, ['e']],
+      ['Square', 1, 0, 0, ['n', 'w']],
+      ['Shop', 1, -1, 0, ['s']],
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'n', 2],
+    ]
+  );
+  r[2].num = 'sh';
+  const loc = standIn(store, town, r[0]);
+  walker(loc)('e', block('Square', ['n', 'w']));
+  const res = loc.onRoomInfo(info('Shop', ['s'], 'sh'));
+  check(
+    res.kind === 'moved' && store.pos?.roomId === r[2].id,
+    `missed text: placed by number (${res.kind})`
+  );
+  check(r[0].links.e === r[1].id, 'missed text: the correct link stays');
+}
+{
+  // A step the engine did not see, into a look-alike: its block reads as a
+  // re-print, and the link that led into the room before must stay
+  const store = new TownMapStore();
+  const town = store.createTown('Gate');
+  const r = street(store, town, 3);
+  r[2].num = 'o2';
+  r[2].numFirm = true;
+  const loc = standIn(store, town, r[0]);
+  const go = walker(loc);
+  go('e', block('Onyx Street', ['e', 'w']));
+  const step = go(null, block('Onyx Street', ['e', 'w']));
+  check(step.kind === 'stationary', `unseen step: read as a re-print (${step.kind})`);
+  const res = loc.onRoomInfo(info('Onyx Street', ['e', 'w'], 'o2'));
+  check(
+    res.kind === 'moved' && store.pos?.roomId === r[2].id,
+    `unseen step: placed by number (${res.kind})`
+  );
+  check(r[0].links.e === r[1].id, 'unseen step: the earlier link stays');
+}
+
+// 17. A refused fold leaves the number on one room
+{
+  const setup = (firm: boolean) => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    // The engine's part: a Hall between the Gate and a Court
+    const a = build(
+      store,
+      town,
+      [
+        ['Gate', 0, 0, 0, ['e']],
+        ['Hall', 1, 0, 0, ['e', 'w']],
+        ['Court', 2, 0, 0, ['w']],
+      ],
+      [
+        [0, 'e', 1],
+        [1, 'e', 2],
+      ]
+    );
+    // Another part: a numbered Hall whose east leads to a Garden
+    const b = build(
+      store,
+      town,
+      [
+        ['Hall', 10, 0, 0, ['e', 'w']],
+        ['Garden', 11, 0, 0, ['w']],
+      ],
+      [[0, 'e', 1]]
+    );
+    b[0].num = 'h';
+    if (firm) b[0].numFirm = true;
+    const loc = standIn(store, town, a[1]);
+    const res = loc.onRoomInfo(info('Hall', ['e', 'w'], 'h'));
+    return { store, town, a, b, loc, res };
+  };
+  {
+    const { store, town, a, loc, res } = setup(false);
+    check(res.kind === 'refused', `refused: reported as such (${res.kind})`);
+    const holders = store.findRoomsByNum('h');
+    check(
+      holders.length === 1 && holders[0].room === a[1],
+      'refused: only the room the engine is in has the number'
+    );
+    check(store.pos?.roomId === a[1].id && town.rooms.size === 5, 'refused: nothing folded');
+    const again = loc.onRoomInfo(info('Hall', ['e', 'w'], 'h'));
+    check(again.kind === 'confirmed', `refused: the next message confirms (${again.kind})`);
+  }
+  {
+    const { store, a, b, res } = setup(true);
+    check(
+      res.kind === 'moved' && store.pos?.roomId === b[0].id,
+      `refused: a confirmed number elsewhere places the player there (${res.kind})`
+    );
+    check(
+      store.findRoomsByNum('h').length === 1 && a[1].num === undefined,
+      'refused: ... and stays the only one'
+    );
+  }
+  {
+    // The engine's room already has the number; a copy in another town
+    // that cannot be merged loses it
+    const store = new TownMapStore();
+    const A = store.createTown('A');
+    const a = build(
+      store,
+      A,
+      [
+        ['Gate', 0, 0, 0, ['e']],
+        ['Hall', 1, 0, 0, ['e', 'w']],
+        ['Court', 2, 0, 0, ['w']],
+      ],
+      [
+        [0, 'e', 1],
+        [1, 'e', 2],
+      ]
+    );
+    const B = store.createTown('B');
+    const b = build(
+      store,
+      B,
+      [
+        ['Hall', 0, 0, 0, ['e', 'w']],
+        ['Garden', 1, 0, 0, ['w']],
+      ],
+      [[0, 'e', 1]]
+    );
+    a[1].num = 'h';
+    b[0].num = 'h';
+    const loc = standIn(store, A, a[1]);
+    const res = loc.onRoomInfo(info('Hall', ['e', 'w'], 'h'));
+    check(res.kind === 'refused', `refused: other town (${res.kind})`);
+    check(
+      store.findRoomsByNum('h').length === 1 && a[1].num === 'h' && b[0].num === undefined,
+      'refused: other town: the copy loses the number'
+    );
+  }
+}
+
+// 18. A room the arrival invented goes when the number moves on
+{
+  const setup = (opts: { firm: boolean; note?: string }) => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = build(
+      store,
+      town,
+      [
+        ['Gate', 0, 0, 0, ['e', 'n']],
+        ['Onyx Street', 1, 0, 0, ['e', 'w']],
+        ['Onyx Street', 2, 0, 0, ['w']],
+      ],
+      [
+        [0, 'e', 1],
+        [1, 'e', 2],
+      ]
+    );
+    r[1].num = 'o1';
+    if (opts.firm) r[1].numFirm = true;
+    const loc = standIn(store, town, r[0]);
+    const arrived = walker(loc)('n', block('Onyx Street', ['e', 'w']));
+    const invented = store.room(store.pos)!;
+    if (opts.note) invented.notes = opts.note;
+    const res = loc.onRoomInfo(info('Onyx Street', ['e', 'w'], 'o1'));
+    return { store, town, r, arrived, invented, res };
+  };
+  {
+    const { store, town, r, arrived, invented, res } = setup({ firm: true });
+    check(arrived.kind === 'new-room', `invented: a new room first (${arrived.kind})`);
+    check(res.kind === 'moved' && store.pos?.roomId === r[1].id, `invented: moved (${res.kind})`);
+    check(!town.rooms.has(invented.id) && town.rooms.size === 3, 'invented: the new room is gone');
+    check(r[0].links.n === r[1].id, 'invented: the way in leads to the numbered room');
+    check(store.unreachableCopies(town).size === 0, 'invented: no copy left for the editor');
+  }
+  {
+    const { town, invented, res } = setup({ firm: true, note: 'mine' });
+    check(
+      res.kind === 'moved' && town.rooms.has(invented.id),
+      'invented: a room with a note stays'
+    );
+  }
+  {
+    const { town, invented, res } = setup({ firm: false });
+    check(
+      res.kind === 'ambiguous' && town.rooms.has(invented.id),
+      `invented: an ambiguous number deletes nothing (${res.kind})`
+    );
+  }
+}
+
+// 19. Folds and merges keep both rooms' notes
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Gate');
+  const r = build(
+    store,
+    town,
+    [
+      ['Gate', 0, 0, 0, ['e']],
+      ['Hall', 1, 0, 0, ['e', 'w']],
+      ['Court', 2, 0, 0, ['e', 'w']],
+      ['Yard', 3, 0, 0, ['e', 'w']],
+      ['Path', 4, 0, 0, ['e', 'w']],
+      ['Hall', 5, 0, 0, ['w']],
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'e', 2],
+      [2, 'e', 3],
+      [3, 'e', 4],
+      [4, 'e', 5],
+    ]
+  );
+  r[1].notes = 'bank upstairs';
+  r[5].notes = 'guard at night';
+  store.fuseRooms(town, r[5].id, r[1].id);
+  check(
+    r[1].notes === 'bank upstairs\nguard at night',
+    `notes: a fold keeps both (${JSON.stringify(r[1].notes)})`
+  );
+
+  const s2 = new TownMapStore();
+  const t2 = s2.createTown('Gate');
+  const twin = build(
+    s2,
+    t2,
+    [
+      ['Gate', 0, 0, 0, ['e']],
+      ['Square', 1, 0, 0, ['e', 'w']],
+      ['Quay', 2, 0, 0, ['w']],
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'e', 2],
+    ]
+  );
+  const t3 = s2.createTown('Copy');
+  const copy = build(
+    s2,
+    t3,
+    [
+      ['Gate', 0, 0, 0, ['e']],
+      ['Square', 1, 0, 0, ['e', 'w']],
+      ['Quay', 2, 0, 0, ['w']],
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'e', 2],
+    ]
+  );
+  twin[1].notes = 'fountain';
+  copy[1].notes = 'fountain';
+  twin[2].notes = 'boats';
+  copy[2].notes = 'fish';
+  const merged = s2.mergeTowns(t3, copy[1].id, t2, twin[1].id);
+  check(merged !== null, 'notes: the merge happens');
+  check(twin[1].notes === 'fountain', 'notes: the same note is kept once');
+  check(
+    twin[2].notes === 'boats\nfish',
+    `notes: a merge keeps both (${JSON.stringify(twin[2].notes)})`
+  );
 }
 
 if (failed > 0) {
