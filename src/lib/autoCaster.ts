@@ -17,7 +17,10 @@
  * to adjust difficulty instead of changing power.
  *
  * Activates the ActionBlocker during the casting phase to prevent accidental
- * user input from breaking concentration.
+ * user input from breaking concentration. The other way round too: while the
+ * blocker holds for something else (a spell a trigger cast, a study...), the
+ * caster doesn't start its next cast; it waits for that to finish, then
+ * checks concentration again.
  *
  * Ported from DartMudlet's scripts_casting.lua.
  *
@@ -117,6 +120,9 @@ const PRACTICE_SUCCESS = 'You think you would have succeeded';
 const UNCONSCIOUS = 'You fall unconscious!';
 const CONCENTRATION_BROKEN = 'Your concentration is broken';
 
+/** The blocker label autocast's own casts hold it under */
+export const AUTOCAST_BLOCK_LABEL = 'Autocasting';
+
 /** Minimum power floor. */
 const MIN_POWER = 50;
 /**
@@ -149,6 +155,10 @@ export class AutoCaster {
   private _blockFn: ((key: string, label: string) => void) | null = null;
   /** Blocker-aware send — queues behind active blocking actions. */
   private _queueSendFn: ((cmd: string) => Promise<void>) | null = null;
+  /** What else is in progress (the blocker's label), or null when nothing is */
+  private _busyFn: (() => string | null) | null = null;
+  /** A cast was held back because something else was in progress */
+  private _heldForOther = false;
 
   /**
    * Timer for the outcome decision window. When "You finish practicing"
@@ -257,7 +267,8 @@ export class AutoCaster {
     send: (cmd: string) => Promise<void>,
     echo: (msg: string) => void,
     block: (key: string, label: string) => void,
-    queueSend: (cmd: string) => Promise<void>
+    queueSend: (cmd: string) => Promise<void>,
+    busy?: () => string | null
   ): void {
     // Stop any existing loop first
     if (this._active) this._cleanup();
@@ -275,6 +286,8 @@ export class AutoCaster {
     this._echoFn = echo;
     this._blockFn = block;
     this._queueSendFn = queueSend;
+    this._busyFn = busy ?? null;
+    this._heldForOther = false;
     this._phase = 'checking-conc';
     this._onChange();
 
@@ -393,6 +406,17 @@ export class AutoCaster {
   processServerLine(stripped: string): void {
     if (!this._active) return;
 
+    // A cast held back for something else: once that has finished (the
+    // blocker let go on this line), check concentration again, since the
+    // other action used some
+    if (this._heldForOther && !this._busyFn?.()) {
+      this._heldForOther = false;
+      this._phase = 'checking-conc';
+      this._onChange();
+      this._echoFn?.('[Autocast: other action finished, checking concentration]');
+      this._sendFn?.('conc');
+    }
+
     // Auto-stop on unconscious
     if (stripped.includes(UNCONSCIOUS)) {
       const fn = this._echoFn;
@@ -457,11 +481,23 @@ export class AutoCaster {
       if (!match) return;
 
       if (match.level.key === 'bebt') {
+        // Something else is in progress (a spell a trigger cast, say):
+        // casting now would break it. Wait for it to finish.
+        const other = this._busyFn?.();
+        if (other) {
+          if (!this._heldForOther) {
+            this._heldForOther = true;
+            this._echoFn?.(`[Autocast: waiting, ${other.toLowerCase()} in progress]`);
+          }
+          this._phase = 'waiting-bebt';
+          this._onChange();
+          return;
+        }
         // Concentration is ready — cast
         this._phase = 'casting';
         this._isCasting = true;
         this._onChange();
-        this._blockFn?.('cast', 'Autocasting');
+        this._blockFn?.('cast', AUTOCAST_BLOCK_LABEL);
         const argsStr = this._args ? ` ${this._args}` : '';
         const cmd = `cast ! ${this._spell} @${this._power}${argsStr}`;
         this._echoFn?.(`[Autocast: ${cmd}]`);
@@ -635,6 +671,7 @@ export class AutoCaster {
     this._failCount = 0;
     this._resetBatch();
     this._isCasting = false;
+    this._heldForOther = false;
     // Only run state resets. The per-character config (power steps, weight
     // item/container/steps, batch rule) is deliberately left alone so a fresh /autocast
     // picks up where the last one left off.
