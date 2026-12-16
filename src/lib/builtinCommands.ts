@@ -2,7 +2,12 @@ import type { ActionBlocker } from './actionBlocker';
 import { buildDoorSequence } from './doorSequence';
 import { applyMovementMode, type MovementMode } from './movementMode';
 import type { AutoInscriber } from './autoInscriber';
-import { describeBatchRule, isValidBatchRule, type AutoCaster } from './autoCaster';
+import {
+  AUTOCAST_BLOCK_LABEL,
+  describeBatchRule,
+  isValidBatchRule,
+  type AutoCaster,
+} from './autoCaster';
 import type { AutoConc } from './autoConc';
 import { MAX_REFRESH_TARGETS, type AutoRefresh } from './autoRefresh';
 import { auraPhrase, formatModifier, type AutoPowercast, type Vitals } from './autoPowercast';
@@ -10,6 +15,7 @@ import { AURA_LEVELS, findAuraLevel } from './auraPatterns';
 import { parseConvertCommand, formatMultiConversion } from './currency';
 import { getSpellByAbbr, findSpellFuzzy } from './spellData';
 import { getSkillByAbbr, findSkillFuzzy } from './skillData';
+import { fuzzyMatchKey } from './nameUtils';
 import { SKILL_TIERS, getTierForCount, getImprovesToNextTier } from './skillTiers';
 import type { Variable } from '../types/variable';
 import type { AnnounceMode } from '../types';
@@ -445,7 +451,14 @@ const handleAutocast: Handler = async (trimmed, ctx) => {
         ctx.actionBlocker.block({ key, label, pattern: /(?!)/ });
       }
     },
-    async (cmd) => await sendViaRef(cmd)
+    async (cmd) => await sendViaRef(cmd),
+    // Something other than autocast's own cast holding the blocker (a spell
+    // a trigger cast): the next cast waits for it
+    () => {
+      const b = ctx.actionBlocker;
+      if (!ctx.actionBlockingEnabled() || !b.blocked) return null;
+      return b.blockLabel === AUTOCAST_BLOCK_LABEL ? null : (b.blockLabel ?? 'another action');
+    }
   );
   return true;
 };
@@ -854,12 +867,18 @@ const handleApt: Handler = async (trimmed, ctx) => {
     return true;
   }
   const spell = getSpellByAbbr(arg) ?? findSpellFuzzy(arg);
-  const skill = !spell ? (getSkillByAbbr(arg) ?? findSkillFuzzy(arg)) : null;
+  const skill = !spell ? findSkill(arg, ctx) : null;
   const resolved = spell ? spell.name : (skill ?? arg);
   echo(ctx, `[Aptitude: ${resolved}]`);
   await ctx.sendCommand(`show aptitude:${resolved}`);
   return true;
 };
+
+/** A skill by abbreviation or name: the known list first, then any skill the
+ *  character has counts for (languages, instruments, anything the list lacks) */
+function findSkill(arg: string, ctx: BuiltinContext): string | null {
+  return getSkillByAbbr(arg) ?? findSkillFuzzy(arg) ?? fuzzyMatchKey(arg, ctx.skillData().skills);
+}
 
 const handleSkill: Handler = async (trimmed, ctx) => {
   if (!/^\/skill\b/i.test(trimmed)) return false;
@@ -868,7 +887,7 @@ const handleSkill: Handler = async (trimmed, ctx) => {
     error(ctx, '[Skill] Usage: /skill <abbreviation or name>');
     return true;
   }
-  const skill = getSkillByAbbr(arg) ?? findSkillFuzzy(arg);
+  const skill = findSkill(arg, ctx);
   const spell = !skill ? (getSpellByAbbr(arg) ?? findSpellFuzzy(arg)) : null;
   const resolved = skill ?? (spell ? spell.name : arg);
   const known = !!(skill || spell);

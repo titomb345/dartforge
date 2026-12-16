@@ -10,6 +10,13 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-patch]
+
+### Fixed
+
+- `/autocast` no longer breaks a spell that's already being cast. If a trigger cast something between practice casts (for example quest's vigor), autocast would start its next cast in the middle of it and break your concentration, which also stopped autocast. Now it waits for the other spell to finish, checks your concentration again, then carries on. A trigger's cast during an autocast cast already waited its turn, and still does. Needs Action Blocking on (Settings), which is the default
+- `/skill` and `/apt` said "[Skill: unknown]" for teaching, juggling, animal training, languages and instruments, because they only knew a fixed list of skills. They now also know every skill you have counts for, so `/skill teaching` shows your count, level and improves to the next level
+
 ## [1.29.0] - 2026-12-16
 
 ### Removed
