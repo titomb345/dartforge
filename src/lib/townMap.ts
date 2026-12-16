@@ -1103,16 +1103,28 @@ export class TownMapStore {
   /**
    * The fewest walked links (followed either way) between two rooms of
    * `town`, or null when more than `max` apart or not linked. Named exits
-   * count: two look-alike Bedchambers each behind a door off one hall are
-   * neighbors as much as two rooms of one street are.
+   * count when the two rooms lead into each other (walked in and out): two
+   * look-alike Bedchambers each behind a door off one hall are neighbors as
+   * much as two rooms of one street are. A named exit walked one way only
+   * does not: a copy made after a climb, whose "out" leads to the field the
+   * original's grave opens from, is that original, not its twin.
    */
   linkSteps(town: Town, fromId: number, toId: number, max: number): number | null {
     if (fromId === toId) return 0;
+    const walked = (r: TownRoom): number[] => {
+      const ids: number[] = [];
+      for (const id of Object.values(r.links)) if (id !== undefined) ids.push(id);
+      for (const id of Object.values(r.namedLinks)) {
+        const to = town.rooms.get(id);
+        if (to && linkedIds(to).includes(r.id)) ids.push(id);
+      }
+      return ids;
+    };
     // Links are one-way records: a room knows its exits, so the way back is
     // found through the other rooms' links to it
     const back = new Map<number, number[]>();
     for (const r of town.rooms.values()) {
-      for (const id of linkedIds(r)) {
+      for (const id of walked(r)) {
         const list = back.get(id);
         if (list) list.push(r.id);
         else back.set(id, [r.id]);
@@ -1124,7 +1136,7 @@ export class TownMapStore {
       const next: number[] = [];
       for (const id of frontier) {
         const room = town.rooms.get(id);
-        const out = room ? linkedIds(room) : [];
+        const out = room ? walked(room) : [];
         for (const n of [...out, ...(back.get(id) ?? [])]) {
           if (seen.has(n)) continue;
           if (n === toId) return step;

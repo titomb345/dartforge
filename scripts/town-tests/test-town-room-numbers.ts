@@ -906,6 +906,31 @@ function walker(loc: TownLocalizer, start = 5000) {
       halls[1].namedLinks['door'] === b2.id,
     'named twins: both rooms and doors stay'
   );
+
+  // A named exit walked one way only is no step: a copy made after a climb,
+  // whose "out" leads to the field the original's grave opens from, is the
+  // original (the Sepulcher Entrance of Dec 15 2026), not its twin
+  const yard = store.createTown('Yard');
+  const [field] = build(store, yard, [['Field', 0, 0, 0, ['n']]], []);
+  const crypt: TownRoomBlock = {
+    name: 'Sepulcher Entrance',
+    descFirst: desc.slice(0, 80),
+    desc: 'A low stone entrance to the sepulcher, damp and dark, smelling of old earth.',
+    exits: parseTownExits('There is one obvious exit: out.'),
+  };
+  const original = store.addRoom(yard, crypt, 0, 1, 0, 0);
+  const copy = store.addRoom(yard, crypt, 5, 5, 0, 0);
+  field.namedLinks['enter grave'] = original.id;
+  original.namedLinks['out'] = field.id;
+  copy.namedLinks['out'] = field.id; // walked out of the copy only
+  check(
+    store.linkSteps(yard, copy.id, original.id, 3) === null,
+    'named twins: a named exit walked one way is no step'
+  );
+  check(
+    store.linkSteps(yard, field.id, original.id, 3) === 1,
+    'named twins: one walked both ways is'
+  );
 }
 
 // 16. Messages that do not prove the way in wrong

@@ -548,7 +548,10 @@ export function useMapTracker(
         if (town.kind === 'fused' || town.kind === 'moved' || town.kind === 'relocalized') {
           townWalk().onMapCorrected();
           changed = true;
-        } else if (town.kind === 'stamped') {
+        } else if (town.kind !== 'ignored') {
+          // Saved state may have changed whatever the outcome: a number
+          // stamped, made firm ('confirmed'), or taken off a room that held
+          // it under another name or lost a refused fold
           changed = true;
         }
       }
