@@ -416,6 +416,12 @@ export class TownLocalizer {
   /** The room a message's number put or kept the position in, this visit:
    *  another number on the same visit means the player has moved on */
   private settledIn: VisitMark | null = null;
+  /**
+   * What the game's messages said of each room's number this session,
+   * while the engine stood in the room: the visits that confirmed it and
+   * the visits that contradicted it (see doubtNumber)
+   */
+  private verdicts = new WeakMap<TownRoom, { confirmed: Set<number>; contradicted: Set<number> }>();
 
   constructor(private map: TownMapStore) {}
 
@@ -1151,7 +1157,8 @@ export class TownLocalizer {
    *    changes (ambiguous).
    *  - A room whose number is still the game's but differs means the
    *    engine is in the wrong room: moved if the number is known, else
-   *    left alone (mismatch).
+   *    left alone (mismatch). A firm number the game contradicts like that
+   *    on more visits than it confirms it is no longer firm (doubtNumber).
    *  - A lost engine is placed by the number (relocalized).
    */
   onRoomInfo(info: GmcpRoomInfo): TownRoomInfoResolution {
@@ -1203,6 +1210,7 @@ export class TownLocalizer {
       if (!this.thisVisit(this.stampedIn, herePos) && !this.thisVisit(this.settledIn, herePos)) {
         here.numFirm = true;
       }
+      this.verdictsOf(here).confirmed.add(this.visit);
       this.settledIn = this.mark(herePos);
       // Any other room with the number was stamped in the wrong place or
       // is a copy of this one
@@ -1227,7 +1235,10 @@ export class TownLocalizer {
     // The room's own number, when still the game's, says it is not this one
     const current = (n: string) => this.numsSeen.has(n) || this.numberEra === 'same';
     if (here.num && current(here.num)) {
-      if (!known) return { kind: 'mismatch', pos };
+      if (!known) {
+        if (here.numFirm) this.doubtNumber(here);
+        return { kind: 'mismatch', pos };
+      }
       this.moveTo(posOf(known), here);
       this.spendWalkedMove(hereRef, posOf(known));
       this.settledIn = this.mark(posOf(known));
@@ -1271,6 +1282,34 @@ export class TownLocalizer {
     if (!head || head.kind === 'look' || from.town.id !== to.townId) return;
     const dest = head.kind === 'dir' ? from.room.links[head.dir] : from.room.namedLinks[head.cmd];
     if (dest === to.roomId) this.shiftMove();
+  }
+
+  /**
+   * The engine stands in `room`, whose firm number is still the game's, and
+   * a message named a number no map room has: the engine is in the wrong
+   * room, or the number is. A stamp made while the engine stood in the
+   * wrong room is confirmed when the same mistake repeats (a wrong link, a
+   * look-alike, is taken on every pass), and from then on it pulls a
+   * rightly placed engine onto the wrong room. A right number is confirmed
+   * on most visits and contradicted on few (the engine arriving here when
+   * the player is elsewhere); a wrong one is contradicted every time the
+   * engine is right. So once the game has contradicted the number on more
+   * visits this session than it confirmed it, and on two at least, the
+   * number is no longer firm, and the next message can replace it.
+   */
+  private doubtNumber(room: TownRoom): void {
+    const v = this.verdictsOf(room);
+    v.contradicted.add(this.visit);
+    if (v.contradicted.size >= 2 && v.contradicted.size > v.confirmed.size) {
+      delete room.numFirm;
+      this.verdicts.delete(room);
+    }
+  }
+
+  private verdictsOf(room: TownRoom): { confirmed: Set<number>; contradicted: Set<number> } {
+    let v = this.verdicts.get(room);
+    if (!v) this.verdicts.set(room, (v = { confirmed: new Set(), contradicted: new Set() }));
+    return v;
   }
 
   /** The room takes a number fresh: not firm, and stamped this visit */

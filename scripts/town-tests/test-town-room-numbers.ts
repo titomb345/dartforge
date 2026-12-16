@@ -35,6 +35,8 @@
  * 20. a message while a sent move is unanswered (a room's text missed, the
  *     next taken for its arrival) re-points nothing, and the move it shows
  *     walked is answered
+ * 21. a firm number the game contradicts on more visits than it confirms
+ *     it is no longer firm, and the next message replaces it
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -1232,6 +1234,79 @@ function walker(loc: TownLocalizer, start = 5000) {
     store.pos?.roomId === r[2].id,
     `unanswered: the walked move is answered, the next step lands right (${store.room(store.pos)?.id})`
   );
+}
+
+// 21. A firm number the game contradicts on more visits than it confirms
+// is no longer firm (a stamp made in the wrong room, confirmed when the
+// same mistake repeated), and the next message replaces it
+{
+  const setup = () => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = build(
+      store,
+      town,
+      [
+        ['Gate', 0, 0, 0, ['e']],
+        ['Square', 1, 0, 0, ['e', 'w']],
+        ['Quay', 2, 0, 0, ['w']],
+      ],
+      [
+        [0, 'e', 1],
+        [1, 'e', 2],
+      ]
+    );
+    r[0].num = 'g';
+    r[1].num = 'q'; // the Quay's number, put on the Square
+    r[0].numFirm = r[1].numFirm = true;
+    const loc = standIn(store, town, r[0]);
+    loc.onRoomInfo(info('Gate', ['e'], 'g')); // the saved numbers hold
+    const go = walker(loc);
+    /** Step onto the Square, its messages (one per number given) */
+    const square = (...nums: string[]) => {
+      go('e', block('Square', ['e', 'w']));
+      return nums.map((n) => loc.onRoomInfo(info('Square', ['e', 'w'], n)));
+    };
+    const gate = () => {
+      go('w', block('Gate', ['e']));
+      loc.onRoomInfo(info('Gate', ['e'], 'g'));
+    };
+    return { r, loc, square, gate };
+  };
+  {
+    const { r, loc, square, gate } = setup();
+    const [first] = square('s');
+    check(
+      first.kind === 'mismatch' && r[1].numFirm === true,
+      `doubt: one contradiction keeps the number firm (${first.kind})`
+    );
+    gate();
+    square('s');
+    check(!r[1].numFirm, 'doubt: a second visit contradicting it unfirms it');
+    check(r[1].num === 'q', 'doubt: ... the number stays until a message replaces it');
+    const next = loc.onRoomInfo(info('Square', ['e', 'w'], 's'));
+    check(
+      next.kind === 'stamped' && r[1].num === 's',
+      `doubt: the next message gives the room the game's number (${next.kind})`
+    );
+  }
+  {
+    // Confirmed as often as contradicted: still firm
+    const { r, square, gate } = setup();
+    for (const n of ['q', 'q', 's', 's']) {
+      square(n);
+      gate();
+    }
+    check(r[1].numFirm === true, 'doubt: as many confirmations as contradictions keep it firm');
+    square('s');
+    check(!r[1].numFirm && r[1].num === 'q', 'doubt: ... one more contradiction does not');
+  }
+  {
+    // Two messages on one visit are one contradiction
+    const { r, square } = setup();
+    square('s', 's');
+    check(r[1].numFirm === true, 'doubt: one visit is one contradiction');
+  }
 }
 
 if (failed > 0) {
