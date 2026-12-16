@@ -22,6 +22,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 - Leaving a town by a gate other than the one you came in by no longer starts a stray piece of world map. The world map now puts you on the hex where leaving that room put you before, when the view fits there. At the Soriktos west gate, every exit used to start a new piece of map about 30 hexes big
 - "back" now counts as a step on the world map. It used to be ignored, so with a one-hex view every step after it was drawn one hex off. It still works after a reconnect to a character that never left the game, and after restarting the app in between
+- A town with two ways in from the same world map hex no longer gets its rooms mixed up. Kokyo's north and south roads are both "Dirt Road" and both open onto the city's hex; entering by one put you in the other, overwrote it, and grew a second copy of the city room by room
 
 ## [1.29.1] - 2026-12-16
 
