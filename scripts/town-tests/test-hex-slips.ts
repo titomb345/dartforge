@@ -14,6 +14,13 @@
  *  6. a terrain search's placement that enough surveys fit is kept: a
  *     teleport after it no longer throws its addresses away
  *  7. a login drops the moves still queued
+ *  8. a wide view after one-hex views in country of one terrain keeps the
+ *     move when nothing there contradicts it
+ *  9. a terrain search takes only a match that tells places apart
+ * 10. a join by terrain needs agreeing hexes that say more than chance
+ * 11. a one-hex view with no move queued that the hex underfoot
+ *     contradicts is not walked on
+ * 12. a terrain search must match more than chance would
  */
 import { HexLocalizer, type SurveyInput } from '../../src/lib/hexLocalizer';
 import { HexMapStore, type HexPos } from '../../src/lib/hexMap';
@@ -436,6 +443,245 @@ const AROUND: Direction[] = [
   w.loc.trackCommand('n', w.tick(100));
   w.loc.onLogin(true);
   check(w.loc.pendingMoves.length === 0, 'login: the queue is empty');
+}
+
+// 8. Plains after one-hex views: the chain's hex wins when nothing there
+//    contradicts the view, however little is painted there
+{
+  const plainsView = (rings: number, now: number): SurveyInput => {
+    const hexes = new Map<string, HexTerrainType>();
+    for (let dq = -rings; dq <= rings; dq++) {
+      for (let dr = -rings; dr <= rings; dr++)
+        if (Math.abs(dq + dr) <= rings) hexes.set(`${dq},${dr}`, 'plains');
+    }
+    const art: ParsedHexArt = {
+      hexes,
+      rivers: [],
+      riverEdges: [],
+      cliffEdges: [],
+      bridgeEdges: [],
+      rings,
+      landmarks: [],
+      rawLines: [],
+      source: 'template',
+    };
+    return { art, description: '', now };
+  };
+  /** Four steps north in one-hex views, then a fifth with a wide view */
+  const walk = (prepare?: (map: HexMapStore) => void) => {
+    const map = new HexMapStore();
+    const loc = new HexLocalizer(map);
+    let t = 1000;
+    loc.onSurvey(plainsView(2, t));
+    for (let i = 0; i < 4; i++) {
+      loc.trackCommand('n', (t += 100));
+      loc.onSurvey(plainsView(0, (t += 900)));
+    }
+    prepare?.(map);
+    loc.trackCommand('n', (t += 100));
+    return { map, loc, res: loc.onSurvey(plainsView(2, (t += 900))) };
+  };
+  const w = walk();
+  check(
+    w.res.kind === 'ambiguous' && isAt(w.map.pos, 0, 0, -5) && w.loc.pendingMoves.length === 0,
+    `chain: the wide view takes the move (${w.res.kind} ${posStr(w.map.pos)})`
+  );
+  // Control: a hex painted two ahead (only the chain's view reaches it)
+  // that the view contradicts
+  const c = walk((map) => map.paint(0, 0, -7, 'hills', 1));
+  check(
+    isAt(c.map.pos, 0, 0, -4),
+    `chain: (control) contradicted ahead, it stays (${posStr(c.map.pos)})`
+  );
+}
+
+// 9. A terrain search takes only a match that tells places apart: the
+//    view's west half lies on painted ground at (0,0), its east half (hills)
+//    on ground never painted, and woods around make (0,0) the one fit
+{
+  const inView = (dq: number, dr: number) =>
+    Math.abs(dq) <= 2 && Math.abs(dr) <= 2 && Math.abs(dq + dr) <= 2;
+  const search = (west: (dq: number, dr: number) => HexTerrainType, unpainted: string[] = []) => {
+    const map = new HexMapStore();
+    for (let dq = -4; dq <= 0; dq++) {
+      for (let dr = -4; dr <= 4; dr++) {
+        if (Math.abs(dq + dr) > 4 || unpainted.includes(`${dq},${dr}`)) continue;
+        map.paint(0, dq, dr, inView(dq, dr) ? west(dq, dr) : 'woods', 1);
+      }
+    }
+    const hexes = new Map<string, HexTerrainType>();
+    for (let dq = -2; dq <= 2; dq++) {
+      for (let dr = -2; dr <= 2; dr++)
+        if (inView(dq, dr)) hexes.set(`${dq},${dr}`, dq <= 0 ? west(dq, dr) : 'hills');
+    }
+    const art: ParsedHexArt = {
+      hexes,
+      rivers: [],
+      riverEdges: [],
+      cliffEdges: [],
+      bridgeEdges: [],
+      rings: 2,
+      landmarks: [],
+      rawLines: [],
+      source: 'template',
+    };
+    const res = new HexLocalizer(map).onSurvey({ art, description: '', now: 5000 });
+    return `${res.kind} ${posStr(map.pos)}`;
+  };
+  const three = (dq: number, dr: number): HexTerrainType =>
+    dr < 0 ? 'desert' : dq === 0 ? 'swamp' : 'plains';
+  const two = (_dq: number, dr: number): HexTerrainType => (dr < 0 ? 'desert' : 'plains');
+  check(
+    search(three) === 'relocalized 0:0,0',
+    `search: (control) three terrains under the view place it (${search(three)})`
+  );
+  check(
+    search(() => 'plains').startsWith('new-island'),
+    `search: twelve hexes of one terrain place nothing (${search(() => 'plains')})`
+  );
+  check(
+    search(two) === 'relocalized 0:0,0',
+    `search: (control) twelve hexes of two terrains place it (${search(two)})`
+  );
+  const few = search(two, ['-2,1', '-2,2']);
+  check(few.startsWith('new-island'), `search: ten hexes of two terrains place nothing (${few})`);
+}
+
+// 10. A join by terrain needs agreeing hexes that say more than chance:
+//     plains with a few hills, island 1 a piece around world (0,0) in a
+//     frame 10 hexes off, the player on it at (0,0) with a view that fits
+//     island 0 at (0,0) alone (two hills in view, one under the player)
+{
+  const HILLS = ['0,0', '1,0', '3,-2', '-4,2', '5,1', '-2,-4'];
+  const sparse = (q: number, r: number): HexTerrainType =>
+    HILLS.includes(`${q},${r}`) ? 'hills' : 'plains';
+  const near = (q: number, r: number, n: number) =>
+    Math.abs(q) <= n && Math.abs(r) <= n && Math.abs(q + r) <= n;
+  const probe = (pieceRadius: number) => {
+    const map = new HexMapStore();
+    for (let q = -7; q <= 7; q++) {
+      for (let r = -7; r <= 7; r++) {
+        if (near(q, r, 7)) map.paint(0, q, r, sparse(q, r), 1);
+        if (near(q, r, pieceRadius)) map.paint(1, q - 10, r - 10, sparse(q, r), 1);
+      }
+    }
+    map.pos = { island: 1, q: -10, r: -10 };
+    const hexes = new Map<string, HexTerrainType>();
+    for (let dq = -2; dq <= 2; dq++) {
+      for (let dr = -2; dr <= 2; dr++)
+        if (near(dq, dr, 2)) hexes.set(`${dq},${dr}`, sparse(dq, dr));
+    }
+    const art: ParsedHexArt = {
+      hexes,
+      rivers: [],
+      riverEdges: [],
+      cliffEdges: [],
+      bridgeEdges: [],
+      rings: 2,
+      landmarks: [],
+      rawLines: [],
+      source: 'template',
+    };
+    const res = new HexLocalizer(map).onSurvey({ art, description: '', now: 5000 });
+    return `${res.merged ? 'joined' : 'apart'} ${posStr(map.pos)}`;
+  };
+  check(
+    probe(4) === 'joined 0:0,0',
+    `join bits: (control) a piece wider than the view joins (${probe(4)})`
+  );
+  check(
+    probe(2).startsWith('apart'),
+    `join bits: a piece no wider than the view, mostly plains, stays apart (${probe(2)})`
+  );
+}
+
+// 11. A one-hex view, no move queued, that the hex underfoot contradicts:
+//     moved without a command (a portal), and one hex cannot say where to
+{
+  const route: Direction[] = ['n', 'n', 'ne', 'ne'];
+  const landing = (from: { q: number; r: number }, same: boolean) => {
+    for (let q = 20; ; q++) if ((terrainAt(q, 5) === terrainAt(from.q, from.r)) === same) return q;
+  };
+  const w = mapped(route, 0);
+  const here = { ...w.at };
+  w.teleport(landing(here, false), 5);
+  const res = w.look(undefined, 0);
+  check(
+    res.kind === 'lost' && w.loc.lost,
+    `unasked: a portal seen in one hex is not walked on (${res.kind} ${posStr(w.map.pos)})`
+  );
+  check(
+    w.map.get(0, here.q, here.r)?.terrain === terrainAt(here.q, here.r),
+    'unasked: the hex left behind keeps its terrain'
+  );
+  // Controls: landing on the same terrain says nothing; a queued move is
+  // still taken, onto a hex not painted or one painted otherwise (a move
+  // that died unseen is not this rule's to judge)
+  const c = mapped(route, 0);
+  c.teleport(landing(c.at, true), 5);
+  const same = c.look(undefined, 0);
+  check(same.kind === 'frontier', `unasked: (control) same terrain, kept (${same.kind})`);
+  const m = mapped(route, 0);
+  const step1 = m.move('ne', 0);
+  check(
+    step1.kind === 'frontier' && isAt(m.map.pos, 0, m.at.q, m.at.r),
+    `unasked: (control) a queued move is taken (${step1.kind})`
+  );
+  const p = mapped(route, 0);
+  const ahead = step(p.at, 'ne');
+  p.map.paint(0, ahead.q, ahead.r, terrainAt(ahead.q, ahead.r) === 'hills' ? 'woods' : 'hills', 1);
+  const step2 = p.move('ne', 0);
+  check(
+    step2.kind === 'frontier' && isAt(p.map.pos, 0, p.at.q, p.at.r),
+    `unasked: (control) a queued move onto a hex painted otherwise is taken (${step2.kind})`
+  );
+}
+
+// 12. A terrain search must match more than chance would: two terrains in
+//     even shares over 331 hexes, a view that fits one spot alone
+{
+  const even = (q: number, r: number): HexTerrainType =>
+    (Math.imul((q * 73856093) ^ (r * 19349663), 2654435761) >>> 16) & 1 ? 'plains' : 'desert';
+  const near = (q: number, r: number, n: number) =>
+    Math.abs(q) <= n && Math.abs(r) <= n && Math.abs(q + r) <= n;
+  const search = (shown: number) => {
+    const map = new HexMapStore();
+    for (let q = -10; q <= 10; q++) {
+      for (let r = -10; r <= 10; r++) if (near(q, r, 10)) map.paint(0, q, r, even(q, r), 1);
+    }
+    const hexes = new Map<string, HexTerrainType>();
+    for (let dq = -2; dq <= 2; dq++) {
+      for (let dr = -2; dr <= 2; dr++) {
+        if (near(dq, dr, 2) && hexes.size < shown) hexes.set(`${dq},${dr}`, even(3 + dq, -2 + dr));
+      }
+    }
+    const art: ParsedHexArt = {
+      hexes,
+      rivers: [],
+      riverEdges: [],
+      cliffEdges: [],
+      bridgeEdges: [],
+      rings: 2,
+      landmarks: [],
+      rawLines: [],
+      source: 'template',
+    };
+    const res = new HexLocalizer(map).onSurvey({ art, description: '', now: 5000 });
+    return `${res.kind} ${posStr(map.pos)}`;
+  };
+  const all = search(19);
+  check(all === 'relocalized 0:3,-2', `search bits: (control) nineteen hexes place it (${all})`);
+  const twelve = search(12);
+  check(
+    twelve.startsWith('new-island'),
+    `search bits: twelve hexes of two even terrains place nothing (${twelve})`
+  );
+  // 16 bits: log2(331) + 6 would take it, a coin toss in the fuzz
+  const sixteen = search(16);
+  check(
+    sixteen.startsWith('new-island'),
+    `search bits: sixteen hexes, under 8 bits to spare, place nothing (${sixteen})`
+  );
 }
 
 if (failed > 0) {

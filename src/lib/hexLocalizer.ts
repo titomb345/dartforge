@@ -69,20 +69,45 @@ const STALE_MOVE_AGE = 5_000;
  */
 const GUESS_CONFIRM_FITS = 4;
 /**
- * A join by terrain (tryMergeProbe) cannot be undone, so it needs two
- * things. The view's match on the other island covers MERGE_MIN_OVERLAP
- * known hexes, or shows MERGE_MIN_TERRAINS terrains: in country of one or
- * two terrains a smaller match is often a hex off. And the two islands,
- * laid over each other there, differ on no more than one hex per
- * MERGE_AGREE_PER_DIFFER that agree (at least one: a misread hex, a piece's
- * own slip): a view can match exactly where the rest of the two pieces
- * says it is wrong (in the replayed logs, 3 or 4 of a dozen hexes). Any
- * stricter, and big pieces built with a few slips of their own stay apart
- * for good.
+ * A match by terrain (a search of the whole map, or a join by terrain) is
+ * only as good as what is painted under the view there. It must cover
+ * MATCH_MIN_OVERLAP known hexes, or show MATCH_MIN_TERRAINS terrains, and
+ * never only one: in country of one or two terrains a smaller match is
+ * often a hex off, and a view whose other terrains fall on unpainted
+ * ground fits any stretch of the one terrain at the map's edge (in the
+ * fuzz, every search that matched hexes of one terrain was wrong, and most
+ * that matched under a dozen of two).
  */
-const MERGE_MIN_OVERLAP = 12;
-const MERGE_MIN_TERRAINS = 3;
+const MATCH_MIN_OVERLAP = 12;
+const MATCH_MIN_TERRAINS = 3;
+/**
+ * A join by terrain (tryMergeProbe) cannot be undone, so on top of that the
+ * two islands, laid over each other there, differ on no more than one hex
+ * per MERGE_AGREE_PER_DIFFER that agree (at least one: a misread hex, a
+ * piece's own slip): a view can match exactly where the rest of the two
+ * pieces says it is wrong (in the replayed logs, 3 or 4 of a dozen hexes).
+ * Any stricter, and big pieces built with a few slips of their own stay
+ * apart for good.
+ */
 const MERGE_AGREE_PER_DIFFER = 4;
+/**
+ * And the hexes a match by terrain agrees on must be more than chance:
+ * each counts as many bits as its terrain is rare on the map (-log2 of its
+ * share: a hex of the plains that cover most of it says little, a rare one
+ * a lot), and together they beat log2 of the places the match could fall
+ * by chance by MATCH_SPARE_BITS (one chance match in 256). For a join, the
+ * hexes the two islands agree on, against the larger island's size: where
+ * the pieces overlap only under the view, a dozen hexes of two terrains
+ * matched by chance, and in the fuzz most joins in country of two terrains
+ * were wrong. For a search, the hexes under the view, against the whole
+ * map: there 12 to 18 hexes of two terrains matched with 3 bits or less to
+ * spare, and in the fuzz 24 of 26 placements short of the bar were wrong.
+ * Joins with 6 to 8 bits to spare were still a coin toss in the fuzz (7
+ * right, 6 wrong), and a wrong join cannot be undone, while a piece kept
+ * apart waits for Room.Info's addresses to join it. In the old-log corpus
+ * every join has 9.4 bits to spare and every search 10.
+ */
+const MATCH_SPARE_BITS = 8;
 /**
  * Room.Info comes on a 4-second beat while the player moves. A wait for one
  * this long with none coming means the game stopped sending them (a
@@ -560,6 +585,13 @@ export class HexLocalizer {
       (c) => c.coord.q === expected.q && c.coord.r === expected.r
     )!;
     const good = candidates.filter(isGood);
+    // Nothing painted at the chain's hex contradicts the view, though too
+    // little may be painted there to judge it (after one-hex views, a wide
+    // view finds a hex or two ahead and the whole trail behind). When other
+    // hexes fit too, the terrain decides nothing and the chain still wins:
+    // taken as a failed move, the map fell a hex behind and painted every
+    // view after it one off.
+    const fitsExpected = expectedCand.known - expectedCand.match <= tolerance(expectedCand.known);
 
     let accepted: Candidate;
     let kind: ResolutionKind;
@@ -572,21 +604,27 @@ export class HexLocalizer {
       kind = 'corrected';
     } else if (good.length === 0) {
       const maxKnown = Math.max(...candidates.map((c) => c.known));
-      if (maxKnown < MIN_EVIDENCE) {
+      // No move queued, and what is painted where the player stands says
+      // the view is not here: they were moved without a command (a portal,
+      // a boat, another way out of a building), and a view this small
+      // cannot see where to. Kept, the position started a trail from the
+      // wrong hex, painted over what was there (farmland by a port city
+      // became mountains in a Sep 2026 log), and Room.Info, finding the
+      // trail's own paint around it, learned six addresses on it
+      const movedUnasked = this.queue.length === 0 && expectedCand.known > expectedCand.match;
+      if (maxKnown < MIN_EVIDENCE && !movedUnasked) {
         // Frontier — nothing painted around here yet; trust the chain
         accepted = expectedCand;
         kind = 'frontier';
       } else {
-        // Solid evidence contradicts every nearby position — we teleported
+        // Solid evidence contradicts every nearby position (or the hex
+        // underfoot does, above) — we teleported
         return this.relocalizeOrHold(patch, art, description, now, true);
       }
     } else {
       // Multiple positions fit (uniform terrain) — prefer the chain
       const identity = good.find((c) => c.dir === null);
-      accepted =
-        good.find((c) => c.coord.q === expected.q && c.coord.r === expected.r) ??
-        identity ??
-        good[0];
+      accepted = (fitsExpected ? expectedCand : null) ?? identity ?? good[0];
       kind = 'ambiguous';
     }
 
@@ -753,16 +791,22 @@ export class HexLocalizer {
    * Find a unique anchor position for the patch. The primary island is
    * consulted first — a unique match there wins even when duplicated
    * fragments exist on smaller islands. Falls back to a globally unique
-   * match across all islands.
+   * match across all islands. The one match must tell places apart
+   * (matchTells): a spot that fits for lack of painted ground is no answer,
+   * and for a search (no island left out), neither is one that fits as
+   * often as chance would (MATCH_SPARE_BITS; a join checks that over the
+   * whole overlap, mergeSupported).
    */
   private findUniqueAnchor(
     patch: Map<string, HexTerrainType>,
     excludeIsland?: number
   ): HexPos | null {
     const primary = this.map.primaryIsland();
+    const told = (at: HexPos) =>
+      this.matchTells(at, patch, excludeIsland === undefined) ? at : null;
     if (excludeIsland === undefined || primary !== excludeIsland) {
       const inPrimary = this.globalMatches(patch, { onlyIsland: primary }, 1);
-      if (inPrimary.length === 1) return inPrimary[0];
+      if (inPrimary.length === 1) return told(inPrimary[0]);
       if (inPrimary.length > 1) return null; // ambiguous even on the mainland
     }
     const anywhere = this.globalMatches(
@@ -770,7 +814,28 @@ export class HexLocalizer {
       excludeIsland === undefined ? {} : { excludeIsland },
       1
     );
-    return anywhere.length === 1 ? anywhere[0] : null;
+    return anywhere.length === 1 ? told(anywhere[0]) : null;
+  }
+
+  /** Does what is painted under the view `patch` at `at` say enough for a
+   *  match by terrain there (see MATCH_MIN_OVERLAP), and for a search
+   *  across the whole map, more than chance (MATCH_SPARE_BITS)? */
+  private matchTells(at: HexPos, patch: Map<string, HexTerrainType>, search: boolean): boolean {
+    let known = 0;
+    let bits = 0;
+    const shown = new Set<HexTerrainType>();
+    for (const [rel, terrain] of patch) {
+      if (terrain === 'unknown') continue;
+      const [dq, dr] = rel.split(',').map(Number);
+      const t = this.map.get(at.island, at.q + dq, at.r + dr)?.terrain;
+      if (!t || t === 'unknown') continue;
+      known++;
+      shown.add(t);
+      bits -= Math.log2(this.map.terrainShare(t));
+    }
+    if (shown.size < 2 || (known < MATCH_MIN_OVERLAP && shown.size < MATCH_MIN_TERRAINS))
+      return false;
+    return !search || bits >= Math.log2(this.map.knownCount) + MATCH_SPARE_BITS;
   }
 
   /**
@@ -949,19 +1014,10 @@ export class HexLocalizer {
    * from the main map into a side region's territory.
    */
   /** May the islands of `pos` and `target` be joined with `pos` on
-   *  `target`, where the view `patch` matched (see MERGE_MIN_OVERLAP)? */
+   *  `target`, where the view `patch` matched (see MATCH_MIN_OVERLAP,
+   *  MERGE_AGREE_PER_DIFFER and MATCH_SPARE_BITS)? */
   private mergeSupported(pos: HexPos, target: HexPos, patch: Map<string, HexTerrainType>): boolean {
-    let known = 0;
-    const shown = new Set<HexTerrainType>();
-    for (const [rel, terrain] of patch) {
-      if (terrain === 'unknown') continue;
-      const [dq, dr] = rel.split(',').map(Number);
-      const t = this.map.get(target.island, target.q + dq, target.r + dr)?.terrain;
-      if (!t || t === 'unknown') continue;
-      known++;
-      shown.add(t);
-    }
-    if (known < MERGE_MIN_OVERLAP && shown.size < MERGE_MIN_TERRAINS) return false;
+    if (!this.matchTells(target, patch, false)) return false;
     // Walk the smaller island's cells, looking each up on the other
     const sizes = this.map.islandSizes();
     const flip = (sizes.get(pos.island) ?? 0) > (sizes.get(target.island) ?? 0);
@@ -970,13 +1026,23 @@ export class HexLocalizer {
     const dr = onto.r - from.r;
     let agree = 0;
     let differ = 0;
+    let bits = 0;
+    const bitsOf = new Map<HexTerrainType, number>();
     for (const cell of this.map.cellsOfIsland(from.island)) {
       if (cell.terrain === 'unknown') continue;
       const other = this.map.get(onto.island, cell.q + dq, cell.r + dr)?.terrain;
       if (!other || other === 'unknown') continue;
-      if (other === cell.terrain) agree++;
-      else differ++;
+      if (other !== cell.terrain) {
+        differ++;
+        continue;
+      }
+      agree++;
+      let b = bitsOf.get(other);
+      if (b === undefined) bitsOf.set(other, (b = -Math.log2(this.map.terrainShare(other))));
+      bits += b;
     }
+    const places = Math.max(sizes.get(pos.island) ?? 1, sizes.get(target.island) ?? 1);
+    if (bits < Math.log2(places) + MATCH_SPARE_BITS) return false;
     return differ <= Math.max(1, Math.floor(agree / MERGE_AGREE_PER_DIFFER));
   }
 

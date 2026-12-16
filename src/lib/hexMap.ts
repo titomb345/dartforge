@@ -218,6 +218,19 @@ export class HexMapStore {
     return this.terrainIndex.get(terrain);
   }
 
+  /** How many cells have a known terrain */
+  get knownCount(): number {
+    let known = 0;
+    for (const set of this.terrainIndex.values()) known += set.size;
+    return known;
+  }
+
+  /** The share of the map's known cells that have this terrain */
+  terrainShare(terrain: HexTerrainType): number {
+    const known = this.knownCount;
+    return known > 0 ? (this.terrainIndex.get(terrain)?.size ?? 0) / known : 0;
+  }
+
   /** The cell the game's address names, if learned */
   cellByAddr(addr: string): HexCell | undefined {
     const key = this.addrIndex.get(addr);
