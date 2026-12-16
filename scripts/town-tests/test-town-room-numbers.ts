@@ -32,6 +32,9 @@
  * 17. a refused fold leaves one room with the number
  * 18. a room the arrival invented is dropped when the number moves on
  * 19. folds and merges keep both rooms' notes
+ * 20. a message while a sent move is unanswered (a room's text missed, the
+ *     next taken for its arrival) re-points nothing, and the move it shows
+ *     walked is answered
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -1202,6 +1205,32 @@ function walker(loc: TownLocalizer, start = 5000) {
   check(
     twin[2].notes === 'boats\nfish',
     `notes: a merge keeps both (${JSON.stringify(twin[2].notes)})`
+  );
+}
+
+// 20. A message while a sent move is unanswered
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Gate');
+  const r = street(store, town, 5);
+  r[3].num = 'o3';
+  r[3].numFirm = true;
+  const loc = standIn(store, town, r[1]);
+  const go = walker(loc);
+  loc.trackCommand('e', 5050); // into r[2]: its text is missed
+  go('e', block('Onyx Street', ['e', 'w'])); // r[3]'s text, taken for the first move
+  check(store.pos?.roomId === r[2].id, 'unanswered: (setup) the engine is a room behind');
+  const res = loc.onRoomInfo(info('Onyx Street', ['e', 'w'], 'o3'));
+  check(
+    res.kind === 'moved' && store.pos?.roomId === r[3].id,
+    `unanswered: placed by number (${res.kind})`
+  );
+  check(r[1].links.e === r[2].id, 'unanswered: the link the first move took stays');
+  check(r[2].links.e === r[3].id, 'unanswered: the link the second move took stays');
+  go('w', block('Onyx Street', ['e', 'w']));
+  check(
+    store.pos?.roomId === r[2].id,
+    `unanswered: the walked move is answered, the next step lands right (${store.room(store.pos)?.id})`
   );
 }
 

@@ -1193,6 +1193,7 @@ export class TownLocalizer {
       if (!known) return { kind: 'mismatch', pos };
       this.moveTo(posOf(known), sameName ? here : null);
       if (!sameName) this.arrival = null;
+      this.spendWalkedMove(hereRef, posOf(known));
       this.settledIn = this.mark(posOf(known));
       return { kind: 'moved', pos: this.map.pos };
     }
@@ -1228,6 +1229,7 @@ export class TownLocalizer {
     if (here.num && current(here.num)) {
       if (!known) return { kind: 'mismatch', pos };
       this.moveTo(posOf(known), here);
+      this.spendWalkedMove(hereRef, posOf(known));
       this.settledIn = this.mark(posOf(known));
       return { kind: 'moved', pos: this.map.pos };
     }
@@ -1241,6 +1243,7 @@ export class TownLocalizer {
         return { kind: 'ambiguous', pos };
       }
       this.moveTo(posOf(known), here);
+      this.spendWalkedMove(hereRef, posOf(known));
       this.settledIn = this.mark(posOf(known));
       return { kind: 'moved', pos: this.map.pos };
     }
@@ -1255,6 +1258,19 @@ export class TownLocalizer {
     }
     this.stamp(here, herePos, num);
     return { kind: 'stamped', pos };
+  }
+
+  /**
+   * A message put the player where the first unanswered move leads from
+   * the room the engine had: that move was walked and its text missed (the
+   * message follows the text it describes). It is answered. Kept, the next
+   * room text was taken for it, and the engine stayed a room behind.
+   */
+  private spendWalkedMove(from: Holder, to: TownPos): void {
+    const head = this.queue[0];
+    if (!head || head.kind === 'look' || from.town.id !== to.townId) return;
+    const dest = head.kind === 'dir' ? from.room.links[head.dir] : from.room.namedLinks[head.cmd];
+    if (dest === to.roomId) this.shiftMove();
   }
 
   /** The room takes a number fresh: not firm, and stamped this visit */
@@ -1410,7 +1426,13 @@ export class TownLocalizer {
     const from =
       walkedIn && arrival.from?.townId === to.townId ? this.map.room(arrival.from) : undefined;
     const stayed = from !== undefined && from.id === to.roomId;
-    if (walkedIn && from && !stayed && repoint) {
+    // A move still unanswered: the room texts and the moves may be out of
+    // step (a room's text missed, the next one taken for its arrival), and
+    // the arrival's move may not be the one that led here. Re-pointed then,
+    // a right link went wrong far more often than a wrong one went right
+    // (scripts/sim)
+    const unanswered = this.queue.some((m) => m.kind !== 'look');
+    if (walkedIn && from && !stayed && repoint && !unanswered) {
       const move = arrival.move;
       if (move?.kind === 'dir' && from.links[move.dir] === wrong.id) {
         from.links[move.dir] = to.roomId;
