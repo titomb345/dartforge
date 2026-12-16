@@ -84,6 +84,11 @@ export const SKILL_DATA: Record<string, SkillInfo> = {
   'lock picking': { abbr: null, category: 'thief' },
   pilfer: { abbr: null, category: 'thief' },
   sneaking: { abbr: null, category: 'thief' },
+
+  // ── Other (shown under "other") ─────────────────────────────
+  'animal training': { abbr: null, category: null },
+  juggling: { abbr: null, category: null },
+  teaching: { abbr: null, category: null },
 };
 
 /** Look up a skill by its abbreviation. Returns the full skill name or null. */
