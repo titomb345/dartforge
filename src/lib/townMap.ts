@@ -313,6 +313,22 @@ const AMBIENT_SENTENCE =
   'The air is quite (?:warm|humid|chilly|dry)\\.|A sheet of silvery-white fire fills the (?:[a-z]+ )?portal(?: and the [a-z]+ portal)*\\.';
 const AMBIENT_SENTENCE_ANYWHERE = new RegExp('\\b(?:' + AMBIENT_SENTENCE + ')', 'g');
 const AMBIENT_SENTENCE_WHOLE = new RegExp('^(?:' + AMBIENT_SENTENCE + ')$');
+const LIGHTING_SENTENCE_ANYWHERE = new RegExp('\\b' + LIGHTING_SENTENCE, 'g');
+
+/**
+ * descKey and splitSentences results by text. A room's description comes
+ * back on every sighting, and one block compared it several times over
+ * (reprint test, description agreement, headlines, volatile prose): each
+ * time several regex passes over the whole text. Both are pure, so a
+ * remembered result is the same result. Bounded: emptied when full.
+ */
+const descKeys = new Map<string, string>();
+const sentenceLists = new Map<string, readonly string[]>();
+const TEXT_MEMO_MAX = 1024;
+function remember<T>(memo: Map<string, T>, text: string, value: T): void {
+  if (memo.size >= TEXT_MEMO_MAX) memo.clear();
+  memo.set(text, value);
+}
 
 /**
  * Canonical description for identity comparison: lighting (time of day) and
@@ -324,12 +340,17 @@ const AMBIENT_SENTENCE_WHOLE = new RegExp('^(?:' + AMBIENT_SENTENCE + ')$');
  * descUsable() first.
  */
 export function descKey(desc: string): string {
-  return desc
-    .replace(new RegExp('\\b' + LIGHTING_SENTENCE, 'g'), '')
-    .replace(/\s+/g, ' ')
-    .replace(AMBIENT_SENTENCE_ANYWHERE, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  let key = descKeys.get(desc);
+  if (key === undefined) {
+    key = desc
+      .replace(LIGHTING_SENTENCE_ANYWHERE, '')
+      .replace(/\s+/g, ' ')
+      .replace(AMBIENT_SENTENCE_ANYWHERE, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    remember(descKeys, desc, key);
+  }
+  return key;
 }
 
 const DESC_KEY_MIN = 20;
@@ -338,14 +359,20 @@ export function descUsable(desc: string): boolean {
   return descKey(desc).length >= DESC_KEY_MIN;
 }
 
-/** Split prose into normalized sentences (whitespace collapsed). */
-function splitSentences(text: string): string[] {
-  return text
-    .replace(/\s+/g, ' ')
-    .trim()
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+/** Split prose into normalized sentences (whitespace collapsed). Shared
+ *  (remembered) lists: read them, never change them. */
+function splitSentences(text: string): readonly string[] {
+  let list = sentenceLists.get(text);
+  if (list === undefined) {
+    list = text
+      .replace(/\s+/g, ' ')
+      .trim()
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    remember(sentenceLists, text, list);
+  }
+  return list;
 }
 
 /** Sentences too short to be meaningful volatile-prose evidence, plus the
