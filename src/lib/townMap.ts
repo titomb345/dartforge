@@ -1481,13 +1481,16 @@ export class TownMapStore {
    * neighborhoods agree: at least `minMatches` shared directions lead to
    * same-named rooms, with zero contradictions. A room name alone is far
    * too generic; a room plus its neighbors is a reliable "patch".
+   * `linksB`: roomB's links as Object.entries gives them (a caller trying
+   * one room against many reads them once).
    */
   private structuralMatch(
     townB: Town,
     roomB: TownRoom,
     townA: Town,
     roomA: TownRoom,
-    minMatches: number
+    minMatches: number,
+    linksB = Object.entries(roomB.links) as [TownDir, number][]
   ): boolean {
     if (roomB.name !== roomA.name) return false;
     // Two different room numbers are two rooms (see TownRoom.num)
@@ -1495,7 +1498,7 @@ export class TownMapStore {
     let matches = 0;
     let lateralMatch = false; // a matched non-u/d direction
     let distinctName = false; // a matched neighbor named differently than us
-    for (const [dir, idB] of Object.entries(roomB.links) as [TownDir, number][]) {
+    for (const [dir, idB] of linksB) {
       const idA = roomA.links[dir];
       if (idA === undefined) continue;
       const nB = townB.rooms.get(idB);
@@ -1577,10 +1580,14 @@ export class TownMapStore {
     if (linkCount < minMatches) return null;
     let found: { town: Town; room: TownRoom } | null = null;
     let ownComponent: Set<number> | null = null;
+    // Every room of every town is tried: the name (structuralMatch's first
+    // test) is checked here, and the room's links are read once
+    const name = room.name;
+    const links = Object.entries(room.links) as [TownDir, number][];
     for (const other of this.towns.values()) {
       for (const cand of other.rooms.values()) {
-        if (cand === room) continue;
-        if (!this.structuralMatch(town, room, other, cand, minMatches)) continue;
+        if (cand === room || cand.name !== name) continue;
+        if (!this.structuralMatch(town, room, other, cand, minMatches, links)) continue;
         if (other === town) {
           ownComponent ??= this.componentOf(town, room.id);
           if (ownComponent.has(cand.id)) continue;
