@@ -14,6 +14,9 @@
  *  6. a terrain search's placement that enough surveys fit is kept: a
  *     teleport after it no longer throws its addresses away
  *  7. a login drops the moves still queued
+ *  8. a wide view after one-hex views in country of one terrain keeps the
+ *     move when nothing there contradicts it
+ *  9. a terrain search takes only a match that tells places apart
  */
 import { HexLocalizer, type SurveyInput } from '../../src/lib/hexLocalizer';
 import { HexMapStore, type HexPos } from '../../src/lib/hexMap';
@@ -486,6 +489,58 @@ const AROUND: Direction[] = [
     isAt(c.map.pos, 0, 0, -4),
     `chain: (control) contradicted ahead, it stays (${posStr(c.map.pos)})`
   );
+}
+
+// 9. A terrain search takes only a match that tells places apart: the
+//    view's west half lies on painted ground at (0,0), its east half (hills)
+//    on ground never painted, and woods around make (0,0) the one fit
+{
+  const inView = (dq: number, dr: number) =>
+    Math.abs(dq) <= 2 && Math.abs(dr) <= 2 && Math.abs(dq + dr) <= 2;
+  const search = (west: (dq: number, dr: number) => HexTerrainType, unpainted: string[] = []) => {
+    const map = new HexMapStore();
+    for (let dq = -4; dq <= 0; dq++) {
+      for (let dr = -4; dr <= 4; dr++) {
+        if (Math.abs(dq + dr) > 4 || unpainted.includes(`${dq},${dr}`)) continue;
+        map.paint(0, dq, dr, inView(dq, dr) ? west(dq, dr) : 'woods', 1);
+      }
+    }
+    const hexes = new Map<string, HexTerrainType>();
+    for (let dq = -2; dq <= 2; dq++) {
+      for (let dr = -2; dr <= 2; dr++)
+        if (inView(dq, dr)) hexes.set(`${dq},${dr}`, dq <= 0 ? west(dq, dr) : 'hills');
+    }
+    const art: ParsedHexArt = {
+      hexes,
+      rivers: [],
+      riverEdges: [],
+      cliffEdges: [],
+      bridgeEdges: [],
+      rings: 2,
+      landmarks: [],
+      rawLines: [],
+      source: 'template',
+    };
+    const res = new HexLocalizer(map).onSurvey({ art, description: '', now: 5000 });
+    return `${res.kind} ${posStr(map.pos)}`;
+  };
+  const three = (dq: number, dr: number): HexTerrainType =>
+    dr < 0 ? 'desert' : dq === 0 ? 'swamp' : 'plains';
+  const two = (_dq: number, dr: number): HexTerrainType => (dr < 0 ? 'desert' : 'plains');
+  check(
+    search(three) === 'relocalized 0:0,0',
+    `search: (control) three terrains under the view place it (${search(three)})`
+  );
+  check(
+    search(() => 'plains').startsWith('new-island'),
+    `search: twelve hexes of one terrain place nothing (${search(() => 'plains')})`
+  );
+  check(
+    search(two) === 'relocalized 0:0,0',
+    `search: (control) twelve hexes of two terrains place it (${search(two)})`
+  );
+  const few = search(two, ['-2,1', '-2,2']);
+  check(few.startsWith('new-island'), `search: ten hexes of two terrains place nothing (${few})`);
 }
 
 if (failed > 0) {

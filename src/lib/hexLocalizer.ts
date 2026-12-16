@@ -69,19 +69,26 @@ const STALE_MOVE_AGE = 5_000;
  */
 const GUESS_CONFIRM_FITS = 4;
 /**
- * A join by terrain (tryMergeProbe) cannot be undone, so it needs two
- * things. The view's match on the other island covers MERGE_MIN_OVERLAP
- * known hexes, or shows MERGE_MIN_TERRAINS terrains: in country of one or
- * two terrains a smaller match is often a hex off. And the two islands,
- * laid over each other there, differ on no more than one hex per
- * MERGE_AGREE_PER_DIFFER that agree (at least one: a misread hex, a piece's
- * own slip): a view can match exactly where the rest of the two pieces
- * says it is wrong (in the replayed logs, 3 or 4 of a dozen hexes). Any
- * stricter, and big pieces built with a few slips of their own stay apart
- * for good.
+ * A match by terrain (a search of the whole map, or a join by terrain) is
+ * only as good as what is painted under the view there. It must cover
+ * MATCH_MIN_OVERLAP known hexes, or show MATCH_MIN_TERRAINS terrains, and
+ * never only one: in country of one or two terrains a smaller match is
+ * often a hex off, and a view whose other terrains fall on unpainted
+ * ground fits any stretch of the one terrain at the map's edge (in the
+ * fuzz, every search that matched hexes of one terrain was wrong, and most
+ * that matched under a dozen of two).
  */
-const MERGE_MIN_OVERLAP = 12;
-const MERGE_MIN_TERRAINS = 3;
+const MATCH_MIN_OVERLAP = 12;
+const MATCH_MIN_TERRAINS = 3;
+/**
+ * A join by terrain (tryMergeProbe) cannot be undone, so on top of that the
+ * two islands, laid over each other there, differ on no more than one hex
+ * per MERGE_AGREE_PER_DIFFER that agree (at least one: a misread hex, a
+ * piece's own slip): a view can match exactly where the rest of the two
+ * pieces says it is wrong (in the replayed logs, 3 or 4 of a dozen hexes).
+ * Any stricter, and big pieces built with a few slips of their own stay
+ * apart for good.
+ */
 const MERGE_AGREE_PER_DIFFER = 4;
 /**
  * Room.Info comes on a 4-second beat while the player moves. A wait for one
@@ -757,16 +764,18 @@ export class HexLocalizer {
    * Find a unique anchor position for the patch. The primary island is
    * consulted first — a unique match there wins even when duplicated
    * fragments exist on smaller islands. Falls back to a globally unique
-   * match across all islands.
+   * match across all islands. The one match must tell places apart
+   * (matchTells): a spot that fits for lack of painted ground is no answer.
    */
   private findUniqueAnchor(
     patch: Map<string, HexTerrainType>,
     excludeIsland?: number
   ): HexPos | null {
     const primary = this.map.primaryIsland();
+    const told = (at: HexPos) => (this.matchTells(at, patch) ? at : null);
     if (excludeIsland === undefined || primary !== excludeIsland) {
       const inPrimary = this.globalMatches(patch, { onlyIsland: primary }, 1);
-      if (inPrimary.length === 1) return inPrimary[0];
+      if (inPrimary.length === 1) return told(inPrimary[0]);
       if (inPrimary.length > 1) return null; // ambiguous even on the mainland
     }
     const anywhere = this.globalMatches(
@@ -774,7 +783,23 @@ export class HexLocalizer {
       excludeIsland === undefined ? {} : { excludeIsland },
       1
     );
-    return anywhere.length === 1 ? anywhere[0] : null;
+    return anywhere.length === 1 ? told(anywhere[0]) : null;
+  }
+
+  /** Does what is painted under the view `patch` at `at` say enough for a
+   *  match by terrain there (see MATCH_MIN_OVERLAP)? */
+  private matchTells(at: HexPos, patch: Map<string, HexTerrainType>): boolean {
+    let known = 0;
+    const shown = new Set<HexTerrainType>();
+    for (const [rel, terrain] of patch) {
+      if (terrain === 'unknown') continue;
+      const [dq, dr] = rel.split(',').map(Number);
+      const t = this.map.get(at.island, at.q + dq, at.r + dr)?.terrain;
+      if (!t || t === 'unknown') continue;
+      known++;
+      shown.add(t);
+    }
+    return shown.size >= 2 && (known >= MATCH_MIN_OVERLAP || shown.size >= MATCH_MIN_TERRAINS);
   }
 
   /**
@@ -953,19 +978,10 @@ export class HexLocalizer {
    * from the main map into a side region's territory.
    */
   /** May the islands of `pos` and `target` be joined with `pos` on
-   *  `target`, where the view `patch` matched (see MERGE_MIN_OVERLAP)? */
+   *  `target`, where the view `patch` matched (see MATCH_MIN_OVERLAP and
+   *  MERGE_AGREE_PER_DIFFER)? */
   private mergeSupported(pos: HexPos, target: HexPos, patch: Map<string, HexTerrainType>): boolean {
-    let known = 0;
-    const shown = new Set<HexTerrainType>();
-    for (const [rel, terrain] of patch) {
-      if (terrain === 'unknown') continue;
-      const [dq, dr] = rel.split(',').map(Number);
-      const t = this.map.get(target.island, target.q + dq, target.r + dr)?.terrain;
-      if (!t || t === 'unknown') continue;
-      known++;
-      shown.add(t);
-    }
-    if (known < MERGE_MIN_OVERLAP && shown.size < MERGE_MIN_TERRAINS) return false;
+    if (!this.matchTells(target, patch)) return false;
     // Walk the smaller island's cells, looking each up on the other
     const sizes = this.map.islandSizes();
     const flip = (sizes.get(pos.island) ?? 0) > (sizes.get(target.island) ?? 0);
