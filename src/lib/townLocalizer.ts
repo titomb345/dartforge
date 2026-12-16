@@ -181,6 +181,8 @@ interface Arrival {
   to: TownPos;
   /** `to` is a room this very arrival created (a new room or a floater) */
   created?: boolean;
+  /** A message settled `from` on the visit the move left it (see moveTo) */
+  fromSettled?: boolean;
 }
 
 /** A room as of one visit (see TownLocalizer.visit) */
@@ -433,6 +435,13 @@ export class TownLocalizer {
    * room it moved to, and the visits it did so on (see isCopyOf)
    */
   private movedOff = new WeakMap<TownRoom, { to: TownRoom; visits: Set<number> }>();
+  /**
+   * Exits that messages showed leading elsewhere than the map has them,
+   * from a room no message had settled on that visit, since the map was
+   * loaded: by room and exit, the room they led to and the visits that
+   * showed it (see mayRepoint)
+   */
+  private relinkVotes = new WeakMap<TownRoom, Map<string, { to: number; visits: Set<number> }>>();
 
   constructor(private map: TownMapStore) {}
 
@@ -1122,7 +1131,9 @@ export class TownLocalizer {
     } else {
       const from = res.merged ? null : prev;
       const created = !res.merged && (res.kind === 'new-room' || res.kind === 'jumped');
-      this.arrival = { from, move: res.moved, to: res.pos, created };
+      // (Asked before `visit` moves on to the room just entered)
+      const fromSettled = !!from && this.thisVisit(this.settledIn, from);
+      this.arrival = { from, move: res.moved, to: res.pos, created, fromSettled };
     }
     // Another room than the last one: a new visit (see `visit`)
     if (res.pos && res.kind !== 'lost' && res.kind !== 'aboard') {
@@ -1541,9 +1552,10 @@ export class TownLocalizer {
    * Put the player in `to`. `wrong`: the room the engine had them in, now
    * known to be another. When the engine had just walked into it by a move
    * from a known room, the link that move made (or followed) is re-pointed
-   * at `to` (unless `repoint` is false): that exit leads there. Never at
-   * the room the move left: the move went nowhere, and the exit is no
-   * loop. A room the arrival itself created is dropped (dropInvented).
+   * at `to` (unless `repoint` is false, or mayRepoint says no): that exit
+   * leads there. Never at the room the move left: the move went nowhere,
+   * and the exit is no loop. A room the arrival itself created is dropped
+   * (dropInvented).
    */
   private moveTo(to: TownPos, wrong: TownRoom | null, repoint = true): void {
     const arrival = this.arrival;
@@ -1561,11 +1573,19 @@ export class TownLocalizer {
     // a right link went wrong far more often than a wrong one went right
     // (scripts/sim)
     const unanswered = this.queue.some((m) => m.kind !== 'look');
-    if (walkedIn && from && !stayed && repoint && !unanswered) {
-      const move = arrival.move;
-      if (move?.kind === 'dir' && from.links[move.dir] === wrong.id) {
+    const move = arrival?.move;
+    if (
+      walkedIn &&
+      from &&
+      move &&
+      !stayed &&
+      repoint &&
+      !unanswered &&
+      this.mayRepoint(arrival, from, move, to)
+    ) {
+      if (move.kind === 'dir' && from.links[move.dir] === wrong.id) {
         from.links[move.dir] = to.roomId;
-      } else if (move?.kind === 'named' && from.namedLinks[move.cmd] === wrong.id) {
+      } else if (move.kind === 'named' && from.namedLinks[move.cmd] === wrong.id) {
         from.namedLinks[move.cmd] = to.roomId;
       }
     }
@@ -1580,6 +1600,30 @@ export class TownLocalizer {
     if (walkedIn && arrival.created && wrong.id !== to.roomId) {
       this.dropInvented(to.townId, wrong, arrival.from);
     }
+  }
+
+  /**
+   * May a message that put the player in `to` re-point the exit `move`
+   * took from `from`? Yes when a message settled `from` on the visit the
+   * move left it: the move surely started there. Otherwise the engine may
+   * have stood in a look-alike already, and the exit is that room's, not
+   * the one the player took: re-pointed at once, as many right links broke
+   * as wrong ones were fixed, and later walks followed the broken ones
+   * (scripts/sim). Then only once messages have shown that exit leading to
+   * `to` on two visits.
+   */
+  private mayRepoint(arrival: Arrival, from: TownRoom, move: TownMove, to: TownPos): boolean {
+    if (arrival.fromSettled) return true;
+    if (move.kind === 'look') return false;
+    const exit = move.kind === 'dir' ? `dir:${move.dir}` : `named:${move.cmd}`;
+    let votes = this.relinkVotes.get(from);
+    if (!votes) this.relinkVotes.set(from, (votes = new Map()));
+    let vote = votes.get(exit);
+    if (!vote || vote.to !== to.roomId) {
+      votes.set(exit, (vote = { to: to.roomId, visits: new Set() }));
+    }
+    vote.visits.add(this.visit);
+    return vote.visits.size >= 2;
   }
 
   /**

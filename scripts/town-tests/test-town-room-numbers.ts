@@ -44,6 +44,9 @@
  *     the same numbered look-alike on two visits is a copy of it: folded,
  *     unless the two lead into each other, the number was contradicted
  *     this session, the fold is refused, or the moves went to two rooms
+ * 24. a message re-points the link that led in at once only when a message
+ *     settled the room the move left; from any other room, once messages
+ *     have shown it leading to the same room on two visits
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -376,9 +379,12 @@ const at = (store: TownMapStore) => store.room(store.pos);
   // the middle of the street
   r[0].links.n = r[1].id;
   r[0].links.e = r[3].id;
+  r[0].num = 'g';
   r[2].num = 'o2';
-  r[2].numFirm = true;
+  r[0].numFirm = r[2].numFirm = true;
   const loc = standIn(store, town, r[0]);
+  // A message settles the Gate: the move surely leaves from there
+  loc.onRoomInfo(info('Gate', ['e', 'n'], 'g'));
   loc.trackCommand('n', 2000);
   const arrived = loc.onRoomBlock(block('Onyx Street', ['e', 'w']), null, 3000);
   check(arrived.pos?.roomId === r[1].id, 're-point: the engine follows the old link');
@@ -1113,7 +1119,10 @@ function walker(loc: TownLocalizer, start = 5000) {
     );
     r[1].num = 'o1';
     if (opts.firm) r[1].numFirm = true;
+    r[0].num = 'g';
+    r[0].numFirm = true;
     const loc = standIn(store, town, r[0]);
+    loc.onRoomInfo(info('Gate', ['e', 'n'], 'g')); // the way in starts from a settled room
     const arrived = walker(loc)('n', block('Onyx Street', ['e', 'w']));
     const invented = store.room(store.pos)!;
     if (opts.note) invented.notes = opts.note;
@@ -1488,7 +1497,8 @@ function walker(loc: TownLocalizer, start = 5000) {
     gate.num = 'g';
     hall.num = 'h';
     hall2.num = 'h2';
-    gate.numFirm = hall.numFirm = hall2.numFirm = true;
+    court.num = 'c';
+    gate.numFirm = hall.numFirm = hall2.numFirm = court.numFirm = true;
     hall.visits = 5;
     copy.links = { w: gate.id, e: (opts.differ ? yard : court).id };
     gate.links.e = copy.id;
@@ -1504,6 +1514,7 @@ function walker(loc: TownLocalizer, start = 5000) {
     if (opts.doubted) loc.onRoomInfo(info('Hall', ['e', 'w'], 'x'));
     const stayed = town.rooms.has(copy.id);
     go('e', block('Court', ['w']));
+    loc.onRoomInfo(info('Court', ['w'], 'c')); // settled: its way out may be re-pointed
     go('w', block('Hall', ['e', 'w']));
     const second = loc.onRoomInfo(info('Hall', ['e', 'w'], opts.other ? 'h2' : 'h'));
     return { store, town, hall, gate, court, copy, first, stayed, second };
@@ -1538,6 +1549,73 @@ function walker(loc: TownLocalizer, start = 5000) {
     check(court.links.w === hall.id, 'copy: ... and the way in is re-pointed as for any move');
   }
   kept({ other: true }, 'moved off to two rooms, once each');
+}
+
+// 24. A link from a room no message settled is re-pointed only once
+//     messages have shown it leading elsewhere on two visits: the engine
+//     may have stood in a look-alike already, and the exit is that room's
+{
+  /** The Gate's north exit, a wrong link into the street's west end; the
+   *  messages on the two walks north name `first`, then `second` */
+  const setup = (first: string, second: string) => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = build(
+      store,
+      town,
+      [
+        ['Gate', 0, 1, 0, ['e', 'n']],
+        ['Onyx Street', 1, 0, 0, ['e', 'w']],
+        ['Onyx Street', 2, 0, 0, ['e', 'w', 's']],
+        ['Onyx Street', 3, 0, 0, ['w', 's']],
+      ],
+      [
+        [1, 'e', 2],
+        [2, 'e', 3],
+      ]
+    );
+    r[0].links.n = r[1].id;
+    r[2].links.s = r[0].id;
+    r[3].links.s = r[0].id;
+    r[2].num = 'o2';
+    r[3].num = 'o3';
+    r[2].numFirm = r[3].numFirm = true;
+    const loc = standIn(store, town, r[0]);
+    const go = walker(loc);
+    const named = (num: string) => (num === 'o2' ? r[2] : r[3]);
+    go('n', block('Onyx Street', ['e', 'w']));
+    const one = loc.onRoomInfo(info('Onyx Street', named(first).exits, first));
+    const afterOne = r[0].links.n;
+    go('s', block('Gate', ['e', 'n']));
+    const back = store.pos?.roomId === r[0].id;
+    go('n', block('Onyx Street', ['e', 'w']));
+    const two = loc.onRoomInfo(info('Onyx Street', named(second).exits, second));
+    return { store, r, one, afterOne, back, two };
+  };
+  {
+    const { store, r, one, afterOne, back, two } = setup('o2', 'o2');
+    check(
+      one.kind === 'moved' && afterOne === r[1].id,
+      `unsettled re-point: one visit moves the position, the link stays (${one.kind})`
+    );
+    check(back, 'unsettled re-point: back at the Gate');
+    check(
+      two.kind === 'moved' && store.pos?.roomId === r[2].id,
+      `unsettled re-point: moved again (${two.kind})`
+    );
+    check(r[0].links.n === r[2].id, 'unsettled re-point: the second visit re-points it');
+  }
+  {
+    const { store, r, two } = setup('o2', 'o3');
+    check(
+      two.kind === 'moved' && store.pos?.roomId === r[3].id,
+      `unsettled re-point: two rooms: moved (${two.kind})`
+    );
+    check(
+      r[0].links.n === r[1].id,
+      'unsettled re-point: shown leading to two rooms, once each: the link stays'
+    );
+  }
 }
 
 if (failed > 0) {
