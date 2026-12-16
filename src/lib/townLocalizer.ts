@@ -421,15 +421,16 @@ export class TownLocalizer {
    *  another number on the same visit means the player has moved on */
   private settledIn: VisitMark | null = null;
   /**
-   * What the game's messages said of each room's number this session,
-   * while the engine stood in the room: the visits that confirmed it and
-   * the visits that contradicted it (see doubtNumber)
+   * What the game's messages said of each room's number while the engine
+   * stood in the room, since the map was loaded: the visits that confirmed
+   * it and the visits that contradicted it (see doubtNumber). Kept over
+   * logins (clearing it at each one measured slightly worse in town-sim)
    */
   private verdicts = new WeakMap<TownRoom, { confirmed: Set<number>; contradicted: Set<number> }>();
   /**
-   * Rooms without a number that a message moved the position off, this
-   * session: the numbered room it moved to, and the visits it did so on
-   * (see isCopyOf)
+   * Rooms without a number that a message moved the position off, since
+   * the map was loaded (kept over logins, like verdicts): the numbered
+   * room it moved to, and the visits it did so on (see isCopyOf)
    */
   private movedOff = new WeakMap<TownRoom, { to: TownRoom; visits: Set<number> }>();
 
@@ -1312,8 +1313,9 @@ export class TownLocalizer {
    * on most visits and contradicted on few (the engine arriving here when
    * the player is elsewhere); a wrong one is contradicted every time the
    * engine is right. So once the game has contradicted the number on more
-   * visits this session than it confirmed it, and on two at least, the
-   * number is no longer firm, and the next message can replace it.
+   * visits than it confirmed it since the map was loaded, and on two at
+   * least, the number is no longer firm, and the next message can replace
+   * it.
    */
   private doubtNumber(room: TownRoom): void {
     const v = this.verdictsOf(room);
@@ -1395,8 +1397,8 @@ export class TownLocalizer {
    * visits is folded into it, unless:
    *  - the two lead into each other (look-alikes side by side on one
    *    street are two rooms: linkedDirectly);
-   *  - the game has contradicted the original's number this session (it
-   *    may sit on the wrong room: see doubtNumber);
+   *  - the game has contradicted the original's number since the map was
+   *    loaded (it may sit on the wrong room: see doubtNumber);
    *  - the fold would be refused (the same exit of the two leads to rooms
    *    that differ: fusePlan's strict mode).
    * Otherwise the position moves to the numbered room, as for any twin.
