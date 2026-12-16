@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import type { MudTransport } from '../lib/transport';
-import { MudOutputPayload, ConnectionStatusPayload, GmcpPayload, MudServer } from '../types';
+import { MudOutputPayload, ConnectionStatusPayload, GmcpPayload } from '../types';
 import { getConnectingSplash, getConnectedSplash, getDisconnectSplash } from '../lib/splash';
 import { rawWrite, screenTextWidth, smartWrite } from '../lib/terminalUtils';
 import { stripAnsi } from '../lib/ansiUtils';
@@ -17,25 +17,22 @@ const ANSI_SGR_RE = /\x1b\[[0-9;]*m/g;
 /**
  * sessionStorage flag: a character is logged in on the connection.
  * sessionStorage outlives a webview reload but not the app, which is exactly
- * the lifetime of the backend's TCP session. The beta tab's connection keeps
- * its own flag.
+ * the lifetime of the backend's TCP session.
  */
-function sessionLoggedInKey(transport: MudTransport): string {
-  return transport.session === 'beta' ? 'dartforge:loggedIn:beta' : 'dartforge:loggedIn';
-}
+const SESSION_LOGGED_IN_KEY = 'dartforge:loggedIn';
 
-function readSessionLoggedIn(transport: MudTransport): boolean {
+function readSessionLoggedIn(): boolean {
   try {
-    return sessionStorage.getItem(sessionLoggedInKey(transport)) === '1';
+    return sessionStorage.getItem(SESSION_LOGGED_IN_KEY) === '1';
   } catch {
     return false;
   }
 }
 
-function writeSessionLoggedIn(transport: MudTransport, loggedIn: boolean): void {
+function writeSessionLoggedIn(loggedIn: boolean): void {
   try {
-    if (loggedIn) sessionStorage.setItem(sessionLoggedInKey(transport), '1');
-    else sessionStorage.removeItem(sessionLoggedInKey(transport));
+    if (loggedIn) sessionStorage.setItem(SESSION_LOGGED_IN_KEY, '1');
+    else sessionStorage.removeItem(SESSION_LOGGED_IN_KEY);
   } catch {
     // Storage unavailable — a reload will just land at the login prompt state
   }
@@ -46,12 +43,12 @@ const BANNER_END_MARKER = 'Ferdarchi';
 /** Max bytes to buffer before giving up on banner detection */
 const BANNER_MAX_BUFFER = 5000;
 /**
- * A login prompt waiting for input ("Name: ", or the beta server's
- * "Character Name or Email: "). The beta server sends no ASCII banner, so a
+ * A login prompt waiting for input ("Character Name or Email: ", or the old
+ * "Name: "). Since the Dec 2026 upgrade the game sends no ASCII banner, so a
  * prompt with no marker before it means there is no banner to hide.
  */
 const LOGIN_PROMPT_RE = /(?:name|email|password)[^\n:]*:\s*$/i;
-/** The name prompt: live's "Name:", beta's "Character Name or Email:" */
+/** The name prompt: "Character Name or Email:", or the old "Name:" */
 const NAME_PROMPT_RE = /name:|name or email:/i;
 
 /**
@@ -235,7 +232,7 @@ export function useMudConnection(
               (/Running under version/i.test(data) || /reconnecting to old object/i.test(data))
             ) {
               loginFiredRef.current = true;
-              writeSessionLoggedIn(transportRef.current, true);
+              writeSessionLoggedIn(true);
               // GMCP: greet again now the character is in, in case
               // the game kept what the login screen was told apart
               transportRef.current.gmcpHello?.().catch(() => {});
@@ -283,8 +280,8 @@ export function useMudConnection(
               bannerBufferRef.current = '';
               if (afterBanner.length > 0) processData(afterBanner);
             } else if (LOGIN_PROMPT_RE.test(stripAnsi(bannerBufferRef.current))) {
-              // The server is asking for a login with no banner before it
-              // (the beta server): show everything
+              // The server is asking for a login with no banner before it:
+              // show everything
               filteringBannerRef.current = false;
               const rawBuffer = bannerBufferRef.current;
               bannerBufferRef.current = '';
@@ -328,7 +325,7 @@ export function useMudConnection(
             smartWrite(term, getDisconnectSplash(screenTextWidth(term)));
           }
 
-          if (!payload.connected) writeSessionLoggedIn(transportRef.current, false);
+          if (!payload.connected) writeSessionLoggedIn(false);
           wasConnectedRef.current = payload.connected;
           setConnected(payload.connected);
           setStatusMessage(payload.message);
@@ -360,7 +357,7 @@ export function useMudConnection(
           wasConnectedRef.current = true;
           setConnected(true);
           setStatusMessage(status.message);
-          if (readSessionLoggedIn(transportRef.current)) {
+          if (readSessionLoggedIn()) {
             loginFiredRef.current = true;
             const term = terminalRef.current;
             if (term) {
@@ -372,7 +369,7 @@ export function useMudConnection(
             onLoginRef.current?.(true);
           }
         } else if (!status.connected) {
-          writeSessionLoggedIn(transportRef.current, false);
+          writeSessionLoggedIn(false);
         }
       } catch (e) {
         console.error('Failed to read connection status:', e);
@@ -393,7 +390,7 @@ export function useMudConnection(
       // Capture character name if we just saw a "name:" prompt (deferred until login succeeds)
       if (captureNameRef.current) {
         captureNameRef.current = false;
-        // An email address (beta's account menu) is not a character name: the
+        // An email address (the account menu) is not a character name: the
         // character picked from that menu stays unknown
         const entered = command.trim();
         pendingNameRef.current = entered.includes('@') ? null : entered;
@@ -412,21 +409,18 @@ export function useMudConnection(
     }
   }, []);
 
-  const reconnect = useCallback(
-    async (server?: MudServer) => {
-      try {
-        const term = terminalRef.current;
-        if (term) {
-          term.clear();
-          rawWrite(term, getConnectingSplash(screenTextWidth(term), server === 'beta'));
-        }
-        await transportRef.current.reconnect(server);
-      } catch (e) {
-        console.error('Failed to reconnect:', e);
+  const reconnect = useCallback(async () => {
+    try {
+      const term = terminalRef.current;
+      if (term) {
+        term.clear();
+        rawWrite(term, getConnectingSplash(screenTextWidth(term)));
       }
-    },
-    [terminalRef]
-  );
+      await transportRef.current.reconnect();
+    } catch (e) {
+      console.error('Failed to reconnect:', e);
+    }
+  }, [terminalRef]);
 
   const disconnect = useCallback(async () => {
     try {

@@ -53,8 +53,7 @@ import { expandInput, matchAlias } from './lib/aliasEngine';
 import { executeCommands, type CommandRunner } from './lib/commandUtils';
 import { OutputFilter, DEFAULT_FILTER_FLAGS, type FilterFlags } from './lib/outputFilter';
 import { matchSkillLine } from './lib/skillPatterns';
-import type { Panel, PanelLayout, PinnablePanel, DockSide, MudServer, GmcpPayload } from './types';
-import { recordsName, readSessionServer, writeSessionServer } from './lib/mudServer';
+import type { Panel, PanelLayout, PinnablePanel, DockSide, GmcpPayload } from './types';
 import { PinnedRegion } from './components/PinnedRegion';
 import { CollapsedPanelStrip } from './components/CollapsedPanelStrip';
 import { SlideOut } from './components/SlideOut';
@@ -76,8 +75,6 @@ import { useSignatureMappings } from './hooks/useSignatureMappings';
 import { matchTriggers, resetTriggerCooldowns } from './lib/triggerEngine';
 import { applyTriggerMatches } from './lib/applyTriggers';
 import { cn } from './lib/cn';
-import { useBetaSession } from './hooks/useBetaSession';
-import { ScreenTabs, type ScreenTab } from './components/ScreenTabs';
 import { executeAliasScript, stampUserInput } from './lib/scriptEngine';
 import { useGlobalScript } from './hooks/useGlobalScript';
 import { ScriptPanel } from './components/ScriptPanel';
@@ -287,13 +284,6 @@ function AppMain() {
   const statusBarRef = useRef<HTMLDivElement | null>(null);
   const [autoCompact, setAutoCompact] = useState(false);
   const appSettings = useAppSettings();
-  // The server picked for the next connection. The web build only reaches
-  // live through its proxy, whatever a synced desktop setting says.
-  const mudServer: MudServer = getPlatform() === 'tauri' ? appSettings.mudServer : 'live';
-  // The server the session is on: set as a connection starts (and kept
-  // across a webview reload). Skill counts, improve counters and session
-  // logs follow it, so beta play stays out of the live records.
-  const [activeServer, setActiveServer] = useState<MudServer>(readSessionServer);
   const {
     antiIdleEnabled,
     antiIdleCommand,
@@ -896,14 +886,7 @@ function AppMain() {
     deleteSkill,
     announceModeRef,
     announcePetModeRef,
-  } = useSkillTracker(
-    sendCommandRef,
-    processorRef,
-    terminalRef,
-    dataStore,
-    writeToTermRef,
-    activeServer
-  );
+  } = useSkillTracker(sendCommandRef, processorRef, terminalRef, dataStore, writeToTermRef);
   const skillDataRef = useLatestRef(skillData);
 
   // Chat messages — scoped to the active character (see refs declared above)
@@ -1008,12 +991,7 @@ function AppMain() {
     },
     [writeToTermRef]
   );
-  // On beta the counters are filed under <name>.beta, apart from live's
-  const improveCounters = useImproveCounters(
-    activeCharacter ? recordsName(activeCharacter, activeServer) : null,
-    loggedIn,
-    onCounterAutoToggle
-  );
+  const improveCounters = useImproveCounters(activeCharacter, loggedIn, onCounterAutoToggle);
   const { handleCounterMatch } = improveCounters;
 
   // In-game clock (also pushed to the Mobile Companion header)
@@ -1302,14 +1280,10 @@ function AppMain() {
    */
   const sendReleasedRef = useRef<(cmd: string) => Promise<void>>(async () => {});
 
-  // Marks the Live tab when text arrives while the beta tab is showing
-  const liveActivityRef = useRef<() => void>(() => {});
-
   // Process output chunks through the skill detection pipeline + buffer for tab completion
   const onOutputChunk = useCallback(
     (data: string) => {
       logOutputRef.current?.(data);
-      liveActivityRef.current();
 
       const matches = processorRef.current?.processChunk(data);
       if (!matches) return;
@@ -1391,7 +1365,7 @@ function AppMain() {
     passwordMode,
     skipHistory,
     sendCommand,
-    reconnect: reconnectTo,
+    reconnect,
     disconnect,
     statusMessage,
   } = useMudConnection(
@@ -1407,24 +1381,12 @@ function AppMain() {
     onGmcp
   );
 
-  // Every connection (Enter, the power button, a character switch, the
-  // companion) goes to the server picked in Settings, and the session's
-  // records follow it from here, before the server's first line arrives
-  const reconnect = useCallback(() => {
-    setActiveServer(mudServer);
-    writeSessionServer(mudServer);
-    return reconnectTo(mudServer);
-  }, [mudServer, reconnectTo]);
-  /** The main connection's server: the one it is on, or goes to next */
-  const mainServerShown: MudServer = connected ? activeServer : mudServer;
-
   // Session logger
   const { logOutput, logCommand, logSent, logGmcp } = useSessionLogger(
     appSettings.sessionLoggingEnabled,
     passwordMode,
     appSettings.timestampFormat,
-    connected,
-    activeServer
+    connected
   );
   logOutputRef.current = logOutput;
   logCommandRef.current = logCommand;
@@ -1715,94 +1677,8 @@ function AppMain() {
   const promptCharRef = useLatestRef(display.promptChar);
   const passwordModeRef = useLatestRef(passwordMode);
 
-  // Beta tab: a second game screen with its own connection to the beta
-  // server, next to the main one. Aliases, triggers and macros only.
-  const betaTabShown = getPlatform() === 'tauri' && appSettings.betaTabEnabled;
-  const [screenTab, setScreenTab] = useState<ScreenTab>('live');
-  const onBetaTab = betaTabShown && screenTab === 'beta';
-  /** The game screen in view is (or connects next to) beta: the beta tab, or
-   *  the main window set to beta. Outlines the game screen so beta and live
-   *  can't be mixed up. */
-  const viewingBeta = onBetaTab || mainServerShown === 'beta';
-  const showBetaOutline = viewingBeta && appSettings.betaOutlineEnabled;
-  const betaOutlineColor = appSettings.betaOutlineColor;
-  const onBetaTabRef = useLatestRef(onBetaTab);
-  const [unreadTabs, setUnreadTabs] = useState({ live: false, beta: false });
-  const betaInputRef = useRef<HTMLTextAreaElement | null>(null);
-  liveActivityRef.current = () => {
-    if (onBetaTabRef.current) setUnreadTabs((u) => (u.live ? u : { ...u, live: true }));
-  };
-  const markBetaUnread = useCallback(() => {
-    if (!onBetaTabRef.current) setUnreadTabs((u) => (u.beta ? u : { ...u, beta: true }));
-  }, [onBetaTabRef]);
-  const playSound = useCallback(
-    (name: number | string) => soundLibraryRef.current.play(name),
-    [soundLibraryRef]
-  );
-  // Built-in command context (filled in below; the beta tab borrows it)
+  // Built-in command context (filled in below)
   const builtinCtxRef = useRef<BuiltinContext>(null!);
-  const beta = useBetaSession({
-    debugModeRef,
-    autoLoginRef,
-    mergedAliasesRef,
-    hasScriptAliasesRef,
-    mergedTriggersRef,
-    activeCharacterRef,
-    enableSpeedwalkRef,
-    commandSeparatorRef,
-    globalScriptRef,
-    liveRunnerRef: triggerRunnerRef,
-    liveBuiltinCtxRef: builtinCtxRef,
-    playSound,
-    commandEchoRef,
-    promptCharRef,
-    sessionLoggingEnabled: appSettings.sessionLoggingEnabled,
-    timestampFormat: appSettings.timestampFormat,
-    stripPrompts: appSettings.stripPromptsEnabled,
-    boardDates: appSettings.boardDatesEnabled,
-    antiSpamEnabled: appSettings.antiSpamEnabled,
-    antiSpamThreshold: appSettings.antiSpamThreshold,
-    onActivity: markBetaUnread,
-  });
-  const betaRunMacroRef = useLatestRef(beta.runMacro);
-
-  const selectScreenTab = useCallback((tab: ScreenTab) => {
-    setScreenTab(tab);
-    setUnreadTabs((u) => (u[tab] ? { ...u, [tab]: false } : u));
-    // The tab's command line is hidden until this render lands
-    requestAnimationFrame(() =>
-      (tab === 'beta' ? betaInputRef : inputRef).current?.focus({ preventScroll: true })
-    );
-  }, []);
-
-  // Turning the beta tab off closes its connection and goes back to Live.
-  // Only on the switch from on to off: at startup the setting reads off until
-  // it loads, and a reload must not hang up a beta session that is still up.
-  const betaDisconnect = beta.disconnect;
-  const prevBetaTabShownRef = useRef(betaTabShown);
-  useEffect(() => {
-    const wasShown = prevBetaTabShownRef.current;
-    prevBetaTabShownRef.current = betaTabShown;
-    if (!wasShown || betaTabShown) return;
-    setScreenTab('live');
-    setUnreadTabs({ live: false, beta: false });
-    betaDisconnect();
-  }, [betaTabShown, betaDisconnect]);
-
-  // Ctrl+Tab (or Ctrl+Shift+Tab) flips between Live and Beta. Capture phase,
-  // so the command line's Tab completion never sees it.
-  const screenTabRef = useLatestRef(screenTab);
-  useEffect(() => {
-    if (!betaTabShown) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.metaKey) return;
-      e.preventDefault();
-      e.stopPropagation();
-      selectScreenTab(screenTabRef.current === 'beta' ? 'live' : 'beta');
-    };
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
-  }, [betaTabShown, selectScreenTab, screenTabRef]);
 
   // Built-in command context — avoids closing over dozens of refs in handleSend
   builtinCtxRef.current = {
@@ -2106,13 +1982,11 @@ function AppMain() {
       if (!activePanelRef.current) return;
       if (document.querySelector('[data-popover-menu]')) return;
       closePanel();
-      requestAnimationFrame(() =>
-        (onBetaTabRef.current ? betaInputRef : inputRef).current?.focus()
-      );
+      requestAnimationFrame(() => inputRef.current?.focus());
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [closePanel, activePanelRef, onBetaTabRef]);
+  }, [closePanel, activePanelRef]);
 
   // How many phones are on the Mobile Companion right now
   const [companionClients, setCompanionClients] = useState(0);
@@ -2248,13 +2122,11 @@ function AppMain() {
 
       e.preventDefault();
       e.stopPropagation();
-      // On the beta tab the macro goes to beta, never to the live game
-      if (onBetaTabRef.current) betaRunMacroRef.current(macro.body, macro.bodyMode);
-      else fireQuickButtonRef.current(macro.body, macro.bodyMode);
+      fireQuickButtonRef.current(macro.body, macro.bodyMode);
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, [macrosRef, fireQuickButtonRef, onBetaTabRef, betaRunMacroRef]);
+  }, [macrosRef, fireQuickButtonRef]);
 
   // Timer engines (anti-idle, alignment tracking, who refresh, babel, custom timers)
   const {
@@ -2880,10 +2752,6 @@ function AppMain() {
     [xtermTheme.background]
   );
   const handleScreenshot = useCallback(() => screenshotOf(terminalRef.current), [screenshotOf]);
-  const handleBetaScreenshot = useCallback(
-    () => screenshotOf(beta.terminalRef.current),
-    [screenshotOf, beta.terminalRef]
-  );
 
   // Turning portrait mode off takes the right column back to three panels:
   // the rest move to the left side while it has room, or are unpinned
@@ -2902,9 +2770,8 @@ function AppMain() {
       updatePortraitMode: setPortraitMode,
       onSwitchCharacter: switchCharacter,
       connected,
-      activeServer,
     }),
-    [appSettings, setPortraitMode, switchCharacter, connected, activeServer]
+    [appSettings, setPortraitMode, switchCharacter, connected]
   );
 
   return (
@@ -2936,7 +2803,6 @@ function AppMain() {
                                         <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-hidden">
                                           <Toolbar
                                             connected={connected}
-                                            beta={mainServerShown === 'beta'}
                                             statusMessage={statusMessage}
                                             companionClients={companionClients}
                                             onReconnect={handleReconnect}
@@ -3005,118 +2871,35 @@ function AppMain() {
                                                 className="flex-1 overflow-hidden flex flex-col"
                                                 style={{ minWidth: MIN_TERMINAL_WIDTH }}
                                               >
-                                                {betaTabShown && (
-                                                  <ScreenTabs
-                                                    active={screenTab}
-                                                    live={{
-                                                      label:
-                                                        mainServerShown === 'beta'
-                                                          ? 'Main'
-                                                          : 'Live',
-                                                      connected,
-                                                      unread: unreadTabs.live,
-                                                      status: statusMessage,
-                                                      color:
-                                                        mainServerShown === 'beta'
-                                                          ? '#f59e0b'
-                                                          : '#56b6c2',
-                                                    }}
-                                                    beta={{
-                                                      label: 'Beta',
-                                                      connected: beta.connected,
-                                                      unread: unreadTabs.beta,
-                                                      status: beta.statusMessage,
-                                                      color: '#f59e0b',
-                                                    }}
-                                                    onSelect={selectScreenTab}
-                                                    onBetaPower={
-                                                      beta.connected
-                                                        ? beta.disconnect
-                                                        : beta.connect
-                                                    }
-                                                  />
-                                                )}
-                                                {/* Both screens stay laid out so each keeps its size; the one
-                                                  in the background is just hidden */}
-                                                <div className="flex-1 overflow-hidden rounded-lg flex flex-col relative">
-                                                  <div
-                                                    className={cn(
-                                                      'absolute inset-0 flex flex-col',
-                                                      onBetaTab && 'invisible pointer-events-none'
-                                                    )}
-                                                  >
-                                                    <Terminal
-                                                      terminalRef={terminalRef}
-                                                      inputRef={inputRef}
-                                                      theme={xtermTheme}
-                                                      display={display}
-                                                      onUpdateDisplay={updateDisplay}
-                                                      onAddToTrigger={handleAddToTrigger}
-                                                      onGagLine={handleGagLine}
-                                                      onOpenInNotes={handleOpenInNotes}
-                                                      onScreenshot={handleScreenshot}
-                                                      active={!onBetaTab}
-                                                    />
-                                                  </div>
-                                                  {betaTabShown && (
-                                                    <div
-                                                      className={cn(
-                                                        'absolute inset-0 flex flex-col',
-                                                        !onBetaTab &&
-                                                          'invisible pointer-events-none'
-                                                      )}
-                                                    >
-                                                      <Terminal
-                                                        terminalRef={beta.terminalRef}
-                                                        inputRef={betaInputRef}
-                                                        theme={xtermTheme}
-                                                        display={display}
-                                                        onUpdateDisplay={updateDisplay}
-                                                        onAddToTrigger={handleAddToTrigger}
-                                                        onGagLine={handleGagLine}
-                                                        onOpenInNotes={handleOpenInNotes}
-                                                        onScreenshot={handleBetaScreenshot}
-                                                        active={onBetaTab}
-                                                      />
-                                                    </div>
-                                                  )}
-                                                  {/* Beta outline: lies over the screen's own edge
-                                                    padding, so it covers no text and never takes
-                                                    a click */}
-                                                  <div
-                                                    aria-hidden="true"
-                                                    className={cn(
-                                                      'absolute inset-0 pointer-events-none z-10 rounded-lg border-2 transition-opacity duration-200',
-                                                      showBetaOutline ? 'opacity-100' : 'opacity-0'
-                                                    )}
-                                                    style={{
-                                                      // #rrggbb plus an alpha pair: a 70% line, an 18% glow
-                                                      borderColor: `${betaOutlineColor}b3`,
-                                                      boxShadow: `inset 0 0 10px ${betaOutlineColor}2e`,
-                                                    }}
+                                                <div className="flex-1 overflow-hidden rounded-lg flex flex-col">
+                                                  <Terminal
+                                                    terminalRef={terminalRef}
+                                                    inputRef={inputRef}
+                                                    theme={xtermTheme}
+                                                    display={display}
+                                                    onUpdateDisplay={updateDisplay}
+                                                    onAddToTrigger={handleAddToTrigger}
+                                                    onGagLine={handleGagLine}
+                                                    onOpenInNotes={handleOpenInNotes}
+                                                    onScreenshot={handleScreenshot}
                                                   />
                                                 </div>
-                                                {/* Quick buttons (Live only: they drive the live game) */}
-                                                <div className={onBetaTab ? 'hidden' : 'contents'}>
-                                                  <QuickButtonBar
-                                                    buttons={quickButtonsCRUD.items}
-                                                    onFire={fireQuickButton}
-                                                    onAdd={quickButtonsCRUD.add}
-                                                    onUpdate={quickButtonsCRUD.update}
-                                                    onDelete={quickButtonsCRUD.remove}
-                                                    onReorder={quickButtonsCRUD.reorder}
-                                                    getVariable={getVariableByName}
-                                                  />
-                                                </div>
+                                                {/* Quick buttons */}
+                                                <QuickButtonBar
+                                                  buttons={quickButtonsCRUD.items}
+                                                  onFire={fireQuickButton}
+                                                  onAdd={quickButtonsCRUD.add}
+                                                  onUpdate={quickButtonsCRUD.update}
+                                                  onDelete={quickButtonsCRUD.remove}
+                                                  onReorder={quickButtonsCRUD.reorder}
+                                                  getVariable={getVariableByName}
+                                                />
                                                 {/* Status bar + command input */}
                                                 <div className="rounded-lg bg-bg-primary overflow-hidden shrink-0">
                                                   <div
                                                     ref={statusBarRef}
                                                     data-help-id="status-bar"
-                                                    className={cn(
-                                                      'flex items-center gap-1 px-1.5 py-0.5',
-                                                      onBetaTab && 'hidden'
-                                                    )}
+                                                    className="flex items-center gap-1 px-1.5 py-0.5"
                                                     style={{
                                                       background:
                                                         'linear-gradient(to bottom, #1e1e1e, #1a1a1a)',
@@ -3146,32 +2929,13 @@ function AppMain() {
                                                       />
                                                     </div>
                                                   </div>
-                                                  <div
-                                                    className={onBetaTab ? 'hidden' : 'contents'}
-                                                  >
-                                                    <CommandInput
-                                                      ref={inputRef}
-                                                      onSend={handleSend}
-                                                      onReconnect={reconnect}
-                                                      promptChar={display.promptChar}
-                                                      promptColor={display.promptColor}
-                                                    />
-                                                  </div>
-                                                  {betaTabShown && (
-                                                    <div
-                                                      className={onBetaTab ? 'contents' : 'hidden'}
-                                                    >
-                                                      <CommandInputProvider value={beta.inputState}>
-                                                        <CommandInput
-                                                          ref={betaInputRef}
-                                                          onSend={beta.send}
-                                                          onReconnect={beta.connect}
-                                                          promptChar={display.promptChar}
-                                                          promptColor={display.promptColor}
-                                                        />
-                                                      </CommandInputProvider>
-                                                    </div>
-                                                  )}
+                                                  <CommandInput
+                                                    ref={inputRef}
+                                                    onSend={handleSend}
+                                                    onReconnect={reconnect}
+                                                    promptChar={display.promptChar}
+                                                    promptColor={display.promptColor}
+                                                  />
                                                 </div>
                                               </div>
 

@@ -10,6 +10,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Removed
+
+- Beta server support. The live game now runs the upgraded version beta was testing, so the Server picker, the Beta tab (and Ctrl+Tab to switch to it), the beta outline and the BETA tag next to the power button are gone. DartForge always connects to dartmud.com. Old beta skill counts and beta session logs stay on disk but are no longer used
+
 ## [1.28.0] - 2026-12-16
 
 ### Changed

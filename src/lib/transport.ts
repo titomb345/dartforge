@@ -1,24 +1,19 @@
-import type { MudOutputPayload, ConnectionStatusPayload, GmcpPayload, MudServer } from '../types';
+import type { MudOutputPayload, ConnectionStatusPayload, GmcpPayload } from '../types';
 
 export interface TransportCallbacks {
   onOutput: (payload: MudOutputPayload) => void;
   onStatus: (payload: ConnectionStatusPayload) => void;
-  /** A GMCP message (desktop only, and only beta sends them) */
+  /** A GMCP message (desktop only) */
   onGmcp?: (payload: GmcpPayload) => void;
 }
 
-/** Which of the app's game connections: the main one, or the beta tab's */
-export type MudSession = 'main' | 'beta';
-
 export interface MudTransport {
-  /** Which connection this is (main when not set) */
-  readonly session?: MudSession;
   /** Start listening for output and status events. Returns cleanup function. */
   connect(callbacks: TransportCallbacks): Promise<() => void>;
   /** Send a command string to the MUD server. */
   sendCommand(command: string): Promise<void>;
-  /** Reconnect to the MUD server (live unless `server` says otherwise). */
-  reconnect(server?: MudServer): Promise<void>;
+  /** Reconnect to the MUD server. */
+  reconnect(): Promise<void>;
   /** Disconnect from the MUD server. */
   disconnect(): Promise<void>;
   /**

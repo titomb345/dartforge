@@ -27,9 +27,7 @@ async fn set_status(last_status: &LastStatus, connected: bool, message: &str) {
     *last_status.lock().await = Some((connected, message.to_string()));
 }
 
-/// Where one game connection's output and status go. The main session and
-/// the beta tab each have their own events; only the main one reaches the
-/// Mobile Companion.
+/// Where the game connection's output and status go
 pub struct SessionEvents {
     pub output: &'static str,
     pub status: &'static str,
@@ -63,21 +61,13 @@ pub async fn report_status(
     set_status(&events.last_status, connected, &message).await;
 }
 
-const LIVE_HOST: &str = "dartmud.com";
-/// The public test copy of the game (the LDMud 3.6 / PostgreSQL upgrade).
-/// Nothing done there touches the live game.
-const BETA_HOST: &str = "beta.dartmud.com";
-/// Plain telnet, on both servers
+const MUD_HOST: &str = "dartmud.com";
+/// Plain telnet
 const MUD_PORT: u16 = 2525;
-/// Telnet over TLS, on both servers (live since its Dec 2026 upgrade)
+/// Telnet over TLS (since the Dec 2026 upgrade)
 const TLS_PORT: u16 = 2526;
-/// The name live's certificate is made out to
-const LIVE_CERT_NAMES: &[&str] = &["dartmud.com"];
-/// The names beta's certificate may be made out to. Its own name first; as of
-/// Dec 2026 the certificate is for ops.dartmud.com (the same machine) instead.
-/// Only DartMUD's operators can get a certificate for either name, so
-/// accepting both keeps the protection a name check gives.
-const BETA_CERT_NAMES: &[&str] = &["beta.dartmud.com", "ops.dartmud.com"];
+/// The name the certificate is made out to
+const CERT_NAMES: &[&str] = &["dartmud.com"];
 const READ_BUF_SIZE: usize = 4096;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -88,38 +78,6 @@ const RETRY_DELAY: Duration = Duration::from_secs(2);
 /// socket is half-open (server gone / TCP backpressure with no drain) and the
 /// connection should be torn down rather than silently swallowing input.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Which DartMUD server a connection goes to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Server {
-    Live,
-    Beta,
-}
-
-impl Server {
-    /// The frontend's name for a server; anything but "beta" is the live game.
-    pub fn from_name(name: Option<&str>) -> Self {
-        match name {
-            Some("beta") => Server::Beta,
-            _ => Server::Live,
-        }
-    }
-
-    fn host(self) -> &'static str {
-        match self {
-            Server::Live => LIVE_HOST,
-            Server::Beta => BETA_HOST,
-        }
-    }
-
-    /// The certificate names to accept on the encrypted port
-    fn tls_names(self) -> &'static [&'static str] {
-        match self {
-            Server::Live => LIVE_CERT_NAMES,
-            Server::Beta => BETA_CERT_NAMES,
-        }
-    }
-}
 
 /// What the frontend sends down a connection
 pub enum Outgoing {
@@ -154,7 +112,7 @@ type MudWriter = Box<dyn AsyncWrite + Unpin + Send>;
 /// Checks the server's certificate with the operating system, as a browser
 /// would, but accepts it for any of `names` rather than only the name
 /// dialed. The OS verifier also fetches a missing intermediate certificate,
-/// which both servers leave out (they send only their own), where rustls's built-in
+/// which DartMUD leaves out (it sends only its own), where rustls's built-in
 /// verifier would reject the chain.
 #[derive(Debug)]
 struct NamedCertVerifier {
@@ -283,11 +241,10 @@ pub async fn connect(
     app: AppHandle,
     mut cmd_rx: mpsc::Receiver<Outgoing>,
     events: SessionEvents,
-    server: Server,
     gmcp_on: Arc<AtomicBool>,
 ) {
     gmcp_on.store(false, Ordering::SeqCst);
-    let host = server.host();
+    let host = MUD_HOST;
     let addr = format!("{host}:{MUD_PORT}");
     info!("Connecting to {host}...");
     report_status(&app, &events, false, format!("Connecting to {host}...")).await;
@@ -317,7 +274,7 @@ pub async fn connect(
     // Encrypted first. If that fails, plain telnet still gets the player in,
     // and the status says it isn't encrypted.
     let mut halves: Option<(MudReader, MudWriter)> = None;
-    let connected_msg = match connect_tls(&addrs, server.tls_names()).await {
+    let connected_msg = match connect_tls(&addrs, CERT_NAMES).await {
         Ok(h) => {
             info!("Connected to {host}:{TLS_PORT} (encrypted)");
             halves = Some(h);
@@ -533,16 +490,17 @@ pub async fn connect(
 mod tests {
     use super::*;
 
-    fn addrs(host: &str) -> Vec<SocketAddr> {
-        format!("{host}:{MUD_PORT}")
+    fn addrs() -> Vec<SocketAddr> {
+        format!("{MUD_HOST}:{MUD_PORT}")
             .to_socket_addrs()
             .expect("host resolves")
             .collect()
     }
 
-    /// Connects encrypted and reads until the login screen's welcome
-    async fn assert_tls_greets(host: &str, names: &'static [&'static str]) {
-        let (mut reader, _writer) = connect_tls(&addrs(host), names)
+    #[tokio::test]
+    #[ignore]
+    async fn tls_accepts_its_certificate_and_greets() {
+        let (mut reader, _writer) = connect_tls(&addrs(), CERT_NAMES)
             .await
             .expect("encrypted connection");
         let mut text = Vec::new();
@@ -559,20 +517,8 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn live_tls_accepts_its_certificate_and_greets() {
-        assert_tls_greets(LIVE_HOST, LIVE_CERT_NAMES).await;
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn beta_tls_accepts_its_certificate_and_greets() {
-        assert_tls_greets(BETA_HOST, BETA_CERT_NAMES).await;
-    }
-
-    #[tokio::test]
-    #[ignore]
     async fn tls_rejects_a_certificate_for_another_name() {
-        let result = connect_tls(&addrs(LIVE_HOST), &["example.com"]).await;
+        let result = connect_tls(&addrs(), &["example.com"]).await;
         assert!(
             result.is_err(),
             "a certificate for another name was accepted"

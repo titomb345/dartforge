@@ -2,7 +2,6 @@ import { createContext, useContext } from 'react';
 import type { ChatFilters } from '../types/chat';
 import type { TimestampFormat, CharacterProfile } from '../hooks/useAppSettings';
 import type { GagGroupSettings } from '../lib/gagPatterns';
-import type { MudServer } from '../types';
 
 export interface AppSettingsState {
   // Anti-idle
@@ -136,17 +135,6 @@ export interface AppSettingsState {
   updateAutoLoginCharacters: (v: [CharacterProfile | null, CharacterProfile | null]) => void;
   updateLastLoginTimestamp: (v: number | null) => void;
   updateLastLoginSlot: (v: 0 | 1 | null) => void;
-  // Server picked for the next connection (live game or beta test copy)
-  mudServer: MudServer;
-  updateMudServer: (v: MudServer) => void;
-  // Beta tab: a second game screen connected to the beta server
-  betaTabEnabled: boolean;
-  updateBetaTabEnabled: (v: boolean) => void;
-  // Outline around the game screen while it shows beta, and its color
-  betaOutlineEnabled: boolean;
-  updateBetaOutlineEnabled: (v: boolean) => void;
-  betaOutlineColor: string;
-  updateBetaOutlineColor: (v: string) => void;
   // Portrait mode: the left side's panels in a row above the game screen, and
   // six panels shared with the right column (at most three on top)
   portraitMode: boolean;
@@ -173,8 +161,6 @@ export interface AppSettingsState {
   // Character switching (provided by App.tsx)
   onSwitchCharacter?: () => void;
   connected?: boolean;
-  /** The server the current (or last) connection went to (provided by App.tsx) */
-  activeServer?: MudServer;
 }
 
 const AppSettingsContext = createContext<AppSettingsState | null>(null);

@@ -1,6 +1,6 @@
 /**
- * Beta's GMCP Char.Vitals read into the status bar's readings
- * (src/lib/gmcpVitals.ts): the messages below are as beta sent them on
+ * The game's GMCP Char.Vitals read into the status bar's readings
+ * (src/lib/gmcpVitals.ts): the messages below are as the beta server sent them on
  * Dec 4 2026, and every reading must land on the level the game's own text
  * for it gives.
  *
@@ -41,5 +41,5 @@ check(
 );
 check('not JSON', parseGmcpVitals('hp 10') === null);
 
-if (failures === 0) console.log("PASS — GMCP vitals (beta's Char.Vitals into status bar levels)");
+if (failures === 0) console.log("PASS — GMCP vitals (Char.Vitals into status bar levels)");
 else process.exit(1);
