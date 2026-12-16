@@ -561,6 +561,7 @@ function build(
   );
   r[0].links.n = r[1].id;
   r[2].num = 'o2';
+  r[2].numFirm = true; // a twin's number moves the position only when confirmed
   const loc = new TownLocalizer(store);
   store.pos = { townId: town.id, roomId: r[0].id };
   loc.onLogin();

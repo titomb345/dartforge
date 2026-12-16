@@ -39,6 +39,7 @@ import {
   type TownPos,
 } from './townMap';
 import { roomInfoNames, townExitsOf, type GmcpRoomInfo } from './gmcpRoom';
+import { classifyRoomIcon } from './mapMarkers';
 
 // ---------------------------------------------------------------------------
 // Tuning
@@ -137,11 +138,13 @@ export type DarkArrival = 'transit' | 'none' | 'look' | 'advanced' | 'unknown';
 /** What a town Room.Info did (see TownLocalizer.onRoomInfo) */
 export type TownRoomInfoKind =
   | 'ignored' // a hex's, aboard, outdoors, or no number
-  | 'stamped' // the room got its number (or the game's new one, after a reboot)
+  | 'stamped' // the room got its number (or the game's new one, after a reboot, or in place of one never confirmed)
   | 'confirmed' // the room already had it
   | 'fused' // the room and another numbered one are one: folded together
   | 'moved' // the player was in another (numbered) room: position moved there
   | 'relocalized' // the position was unknown: placed by number
+  | 'ambiguous' // the number is on a look-alike nearby, never confirmed there: nothing changed
+  | 'refused' // a fold the number asked for was refused: the rooms differ, and the one the engine is not in lost the number
   | 'mismatch'; // it does not fit the room the engine is in, and names no known room
 
 /**
@@ -152,8 +155,8 @@ export type TownRoomInfoKind =
  */
 type NumberEra = 'unknown' | 'same' | 'new';
 
-/** Rooms this many steps apart or fewer in one link component are told
- *  apart, never folded, on a number alone (see onRoomInfo) */
+/** Rooms this many walked links apart or fewer (named exits included) are
+ *  told apart, never folded, on a number alone (see onRoomInfo) */
 const TWIN_STEPS = 3;
 /** Stale numbers that must miss, with none found again, before the session
  *  counts as a new era of numbers (a reboot renumbers every room) */
@@ -173,6 +176,24 @@ interface Arrival {
   from: TownPos | null;
   move: TownMove | null;
   to: TownPos;
+  /** `to` is a room this very arrival created (a new room or a floater) */
+  created?: boolean;
+}
+
+/** A room as of one visit (see TownLocalizer.visit) */
+type VisitMark = TownPos & { visit: number };
+
+/** The localizer's own folds refuse on a contradiction (TownMapStore.fusePlan) */
+const STRICT_FUSE = { strict: true } as const;
+
+/** A room the game's number was found on */
+type Holder = { town: Town; room: TownRoom };
+const posOf = (h: Holder): TownPos => ({ townId: h.town.id, roomId: h.room.id });
+
+/** The room loses its game room number */
+function clearNum(room: TownRoom): void {
+  delete room.num;
+  delete room.numFirm;
 }
 
 /**
@@ -376,6 +397,25 @@ export class TownLocalizer {
   /** Rooms that fit their message but came back with another number,
    *  since the last login, while the era was unknown */
   private staleMisses = 0;
+  /**
+   * Visits, for Room.Info (see TownRoom.numFirm): a room block that puts
+   * the engine in another room than the last one starts a new visit. A
+   * number is confirmed only on a later visit than the one that stamped
+   * it: a second message on the same visit (the login burst, then the
+   * answer to the client's greeting) repeats the engine's one guess.
+   */
+  private visit = 0;
+  /** The room of the current visit */
+  private visitAt: TownPos | null = null;
+  /** The next block is the first after a login: it continues the visit of
+   *  the saved position when it resumes there */
+  private loginVisit = false;
+  /** The room this visit stamped (from a login, the saved position: it may
+   *  have been stamped just before the logout) */
+  private stampedIn: VisitMark | null = null;
+  /** The room a message's number put or kept the position in, this visit:
+   *  another number on the same visit means the player has moved on */
+  private settledIn: VisitMark | null = null;
 
   constructor(private map: TownMapStore) {}
 
@@ -963,6 +1003,13 @@ export class TownLocalizer {
       const to = follow(this.arrival.to);
       this.arrival = to ? { ...this.arrival, from: follow(this.arrival.from), to } : null;
     }
+    const followMark = (m: VisitMark | null): VisitMark | null => {
+      const p = follow(m);
+      return p && m ? { ...p, visit: m.visit } : null;
+    };
+    this.visitAt = follow(this.visitAt);
+    this.stampedIn = followMark(this.stampedIn);
+    this.settledIn = followMark(this.settledIn);
     this.pendingExit = follow(this.pendingExit);
     if (this.pendingPortalFrom) {
       const pos = follow(this.pendingPortalFrom.pos);
@@ -1005,6 +1052,14 @@ export class TownLocalizer {
     this.numsSeen.clear();
     this.numberEra = 'unknown';
     this.staleMisses = 0;
+    // DartMUD logs you in where you logged out: a block that resumes the
+    // saved position continues its visit, so a number stamped there just
+    // before the logout is not confirmed by the login burst's message
+    const saved = this.map.pos;
+    this.visitAt = saved;
+    this.loginVisit = true;
+    this.stampedIn = saved ? this.mark(saved) : null;
+    this.settledIn = null;
   }
 
   /**
@@ -1042,10 +1097,23 @@ export class TownLocalizer {
     // proves it a different room (onRoomInfo re-points the link that led in)
     if (!res.pos || res.kind === 'lost' || res.kind === 'aboard') {
       this.arrival = null;
-    } else if (res.kind !== 'stationary') {
+    } else if (res.kind === 'stationary') {
+      // A re-print no look asked for can be a step the engine did not see
+      // into a look-alike: the way in is no longer known, and the link that
+      // led into the room before must not be re-pointed on its account
+      if (!res.moved) this.arrival = null;
+    } else {
       const from = res.merged ? null : prev;
-      this.arrival = { from, move: res.moved, to: res.pos };
+      const created = !res.merged && (res.kind === 'new-room' || res.kind === 'jumped');
+      this.arrival = { from, move: res.moved, to: res.pos, created };
     }
+    // Another room than the last one: a new visit (see `visit`)
+    if (res.pos && res.kind !== 'lost' && res.kind !== 'aboard') {
+      const was = prev ?? (this.loginVisit ? this.visitAt : null);
+      if (!was || was.townId !== res.pos.townId || was.roomId !== res.pos.roomId) this.visit++;
+      this.visitAt = res.pos;
+    }
+    this.loginVisit = false;
     return res;
   }
 
@@ -1063,16 +1131,24 @@ export class TownLocalizer {
    * Dec 10 and fb9922e73b6e from Dec 13). So a saved number proves an
    * identity when it comes back, and a different one proves nothing until
    * the session shows whether the numbers are still the game's (NumberEra).
+   * And a stamp is only as good as the engine's position when it was made:
+   * on a street of identical "Onyx Street" rooms the engine can stand one
+   * room off, and the number lands on the wrong look-alike. So a stamp is
+   * firm (TownRoom.numFirm) only once a message on a later visit repeated
+   * it, and only a firm one is trusted over the engine's position.
    *  - The room the engine has, with no number (or one from before a
-   *    reboot), takes the message's (stamped).
+   *    reboot, or one never confirmed), takes the message's (stamped).
    *  - The message's number on another room means the player is there:
    *    the position moves to it (moved), and the link the engine just made
    *    to the wrong room is re-pointed. When the two can be one room (same
-   *    name, nothing contradicting) and are not near each other in one
-   *    link component (where twins stand: a street of identical "Onyx
-   *    Street" rooms), they are one room mapped twice, and are folded
+   *    name, nothing contradicting) and are not near each other (where
+   *    twins stand), they are one room mapped twice, and are folded
    *    together with any copies of their neighbors (fused): the larger
-   *    part of the map stays where it is.
+   *    part of the map stays where it is. A fold the map contradicts means
+   *    the rooms differ (refused).
+   *  - The number on a twin of the room the engine has moves the position
+   *    only when it is firm; else either room may be the one, and nothing
+   *    changes (ambiguous).
    *  - A room whose number is still the game's but differs means the
    *    engine is in the wrong room: moved if the number is known, else
    *    left alone (mismatch).
@@ -1085,12 +1161,12 @@ export class TownLocalizer {
     const holders = this.map.findRoomsByNum(num);
     const here = this.where() ? this.map.room(pos) : undefined;
     const herePos = here ? pos! : null;
-    const isHere = (h: { town: Town; room: TownRoom }) =>
+    const isHere = (h: Holder) =>
       herePos !== null && h.room.id === herePos.roomId && h.town.id === herePos.townId;
 
     // A room carrying the number under another name had it put on it
     // wrongly (an earlier message taken for the wrong room): it loses it
-    for (const h of holders) if (!roomInfoNames(info, h.room.name)) delete h.room.num;
+    for (const h of holders) if (!roomInfoNames(info, h.room.name)) clearNum(h.room);
     const named = holders.filter((h) => roomInfoNames(info, h.room.name));
     // A saved number the game sent again: the map's numbers are current
     if (named.length > 0 && !this.numsSeen.has(num)) this.numberEra = 'same';
@@ -1101,63 +1177,107 @@ export class TownLocalizer {
     if (!here || !herePos) {
       // Lost, or stepped into an unmapped dark room: the number places it
       if (!known) return { kind: 'mismatch', pos };
-      this.moveTo({ townId: known.town.id, roomId: known.room.id }, null);
+      this.moveTo(posOf(known), null);
+      this.settledIn = this.mark(posOf(known));
       return { kind: 'relocalized', pos: this.map.pos };
     }
-    const hereTown = this.map.get(herePos.townId)!;
+    const hereRef: Holder = { town: this.map.get(herePos.townId)!, room: here };
 
-    const fits = roomInfoNames(info, here.name) && this.exitsFit(here, info);
-    if (!fits) {
-      // The engine is in another room than the game says
+    const sameName = roomInfoNames(info, here.name);
+    if (!sameName || !this.exitsFit(here, info)) {
+      // The engine is in another room than the game says. A look-alike of
+      // the message's room (its exits differ) means the walk led there
+      // instead; a room of another name means its text was missed (the
+      // player walked on unseen), and the way into the room the engine
+      // has is right
       if (!known) return { kind: 'mismatch', pos };
-      this.moveTo({ townId: known.town.id, roomId: known.room.id }, here);
+      this.moveTo(posOf(known), sameName ? here : null);
+      if (!sameName) this.arrival = null;
+      this.settledIn = this.mark(posOf(known));
       return { kind: 'moved', pos: this.map.pos };
     }
 
     if (here.num === num) {
+      // Seen again on a later visit than the one that stamped it: firm
+      if (!this.thisVisit(this.stampedIn, herePos) && !this.thisVisit(this.settledIn, herePos)) {
+        here.numFirm = true;
+      }
+      this.settledIn = this.mark(herePos);
       // Any other room with the number was stamped in the wrong place or
       // is a copy of this one
       for (const o of others) {
-        if (this.sameRoom({ town: hereTown, room: here }, o)) continue;
-        delete o.room.num;
+        if (this.sameRoom(hereRef, o)) continue;
+        clearNum(o.room);
       }
       const copies = others.filter((o) => o.room.num === num);
-      if (copies.length > 0) return this.fold({ town: hereTown, room: here }, copies, num);
+      if (copies.length > 0) return this.fold(hereRef, copies, num);
       return { kind: 'confirmed', pos };
+    }
+
+    // A number never confirmed, and no room has the message's: it was put
+    // on the wrong look-alike (or the room alone was renumbered), so the
+    // room takes the new one. Not when a message already settled the room
+    // this visit: then the player has walked on unseen
+    if (here.num && !here.numFirm && !known && !this.thisVisit(this.settledIn, herePos)) {
+      this.stamp(here, herePos, num);
+      return { kind: 'stamped', pos };
     }
 
     // The room's own number, when still the game's, says it is not this one
     const current = (n: string) => this.numsSeen.has(n) || this.numberEra === 'same';
     if (here.num && current(here.num)) {
       if (!known) return { kind: 'mismatch', pos };
-      this.moveTo({ townId: known.town.id, roomId: known.room.id }, here);
+      this.moveTo(posOf(known), here);
+      this.settledIn = this.mark(posOf(known));
       return { kind: 'moved', pos: this.map.pos };
     }
 
     if (known) {
-      const hereRef = { town: hereTown, room: here };
       if (this.sameRoom(hereRef, known)) return this.fold(hereRef, [known], num);
-      this.moveTo({ townId: known.town.id, roomId: known.room.id }, here);
+      // A look-alike nearby: the engine stood in one of the two when the
+      // number was stamped, and that guess is no better than this one
+      // unless a later visit confirmed it
+      if (this.map.mayBeOneRoom(here, known.room) && !known.room.numFirm) {
+        return { kind: 'ambiguous', pos };
+      }
+      this.moveTo(posOf(known), here);
+      this.settledIn = this.mark(posOf(known));
       return { kind: 'moved', pos: this.map.pos };
     }
 
     if (here.num) {
-      // A number from before this session, and the message's is new
+      // A confirmed number from before this session, and the message's is new
       if (this.numberEra === 'unknown') {
         this.staleMisses++;
         if (this.staleMisses >= NEW_ERA_MISSES) this.numberEra = 'new';
       }
       if (this.numberEra !== 'new') return { kind: 'mismatch', pos };
     }
-    here.num = num;
+    this.stamp(here, herePos, num);
     return { kind: 'stamped', pos };
   }
 
+  /** The room takes a number fresh: not firm, and stamped this visit */
+  private stamp(room: TownRoom, at: TownPos, num: string): void {
+    room.num = num;
+    delete room.numFirm;
+    this.stampedIn = this.mark(at);
+    this.settledIn = this.mark(at);
+  }
+
+  /** `p` as of the current visit */
+  private mark(p: TownPos): VisitMark {
+    return { townId: p.townId, roomId: p.roomId, visit: this.visit };
+  }
+
+  /** Does `m` name room `p` on the current visit? */
+  private thisVisit(m: VisitMark | null, p: TownPos): boolean {
+    return m !== null && m.visit === this.visit && m.townId === p.townId && m.roomId === p.roomId;
+  }
+
   /** The best of several rooms carrying one number: the most visited */
-  private pickHolder(
-    list: { town: Town; room: TownRoom }[]
-  ): { town: Town; room: TownRoom } | undefined {
-    let best: { town: Town; room: TownRoom } | undefined;
+  private pickHolder(list: Holder[]): Holder | undefined {
+    let best: Holder | undefined;
     for (const h of list) if (!best || h.room.visits > best.room.visits) best = h;
     return best;
   }
@@ -1165,11 +1285,12 @@ export class TownLocalizer {
   /**
    * Are two map rooms that the same number points at one room mapped
    * twice? Only when nothing tells them apart (mayBeOneRoom), and they are
-   * not within TWIN_STEPS of each other in one link component: rooms that
-   * close are look-alike neighbors (a street of "Onyx Street" rooms), and
-   * the engine standing in the wrong one is far likelier than a copy.
+   * not within TWIN_STEPS walked links of each other: rooms that close are
+   * look-alike neighbors (a street of "Onyx Street" rooms, two Bedchambers
+   * behind doors off one hall), and the engine standing in the wrong one
+   * is far likelier than a copy.
    */
-  private sameRoom(a: { town: Town; room: TownRoom }, b: { town: Town; room: TownRoom }): boolean {
+  private sameRoom(a: Holder, b: Holder): boolean {
     if (!this.map.mayBeOneRoom(a.room, b.room)) return false;
     if (a.town !== b.town) return true;
     return this.map.linkSteps(a.town, a.room.id, b.room.id, TWIN_STEPS) === null;
@@ -1194,17 +1315,21 @@ export class TownLocalizer {
    * one link component the rooms are folded (fuseRooms); across components
    * or towns one whole component moves onto the other (mergeTowns), the
    * smaller onto the larger so the bulk of the map stays put. The number
-   * goes to the room kept, and so does the position. A refused merge leaves
-   * both rooms as they were, the position where the number says.
+   * goes to the room kept, and so does the position.
+   *
+   * A fold the map contradicts (the same exit of the two leads to rooms
+   * that differ: fusePlan's strict mode, or mergeTowns, refuses) means the
+   * rooms differ, so only one of them has the number: the room the engine
+   * is in, unless it had no number and the copy's is firm. Then the player
+   * is in the copy, and the position moves there (no link re-pointed: the
+   * two parts of the map disagree). The other room loses the number.
    */
-  private fold(
-    here: { town: Town; room: TownRoom },
-    copies: { town: Town; room: TownRoom }[],
-    num: string
-  ): TownRoomInfoResolution {
+  private fold(here: Holder, copies: Holder[], num: string): TownRoomInfoResolution {
+    const hereConfirmed = here.room.num === num;
     let keeper = here;
     let folded = 0;
     let merged: TownRoomInfoResolution['merged'];
+    const refused: Holder[] = [];
     for (const copy of copies) {
       // Earlier folds may have removed either room already
       if (!copy.town.rooms.has(copy.room.id) || !keeper.town.rooms.has(keeper.room.id)) continue;
@@ -1214,11 +1339,13 @@ export class TownLocalizer {
       if (sameComponent) {
         // The busier room stays (a copy is the engine's later invention)
         const [dup, keep] = copy.room.visits > keeper.room.visits ? [keeper, copy] : [copy, keeper];
-        const plan = this.map.fusePlan(keep.town, dup.room.id, keep.room.id);
-        if (plan) {
-          folded += this.map.fuseRooms(keep.town, dup.room.id, keep.room.id);
-          this.onRoomsRemoved(keep.town.id, plan);
+        const plan = this.map.fusePlan(keep.town, dup.room.id, keep.room.id, STRICT_FUSE);
+        if (!plan) {
+          refused.push(copy);
+          continue;
         }
+        folded += this.map.fuseRooms(keep.town, dup.room.id, keep.room.id, STRICT_FUSE);
+        this.onRoomsRemoved(keep.town.id, plan);
         keeper = keep;
         continue;
       }
@@ -1226,19 +1353,37 @@ export class TownLocalizer {
       const copySize = this.map.componentOf(copy.town, copy.room.id).size;
       const [from, into] = ownSize > copySize ? [copy, keeper] : [keeper, copy];
       const result = this.map.mergeTowns(from.town, from.room.id, into.town, into.room.id);
-      if (result) {
-        folded += result.fused;
-        merged = { from: from.town.id, into: into.town.id, ...result };
-        keeper = into;
-      } else if (into !== keeper) {
-        keeper = into; // not one map, but the player is where the number says
+      if (!result) {
+        refused.push(copy);
+        continue;
       }
+      folded += result.fused;
+      merged = { from: from.town.id, into: into.town.id, ...result };
+      keeper = into;
     }
-    keeper.room.num = num;
-    const at = { townId: keeper.town.id, roomId: keeper.room.id };
+
+    // Refused: the rooms differ, and only one of them has the number
+    const differ = refused.filter((c) => c.town.rooms.has(c.room.id) && c.room.num === num);
+    const firm = hereConfirmed ? undefined : this.pickHolder(differ.filter((c) => c.room.numFirm));
+    for (const c of differ) if (c !== firm) clearNum(c.room);
+    if (firm) {
+      const to = posOf(firm);
+      this.moveTo(to, here.room, false);
+      this.settledIn = this.mark(to);
+      return { kind: 'moved', pos: this.map.pos };
+    }
+
+    const at = posOf(keeper);
+    // (A confirmed number of its own is not given up for a refused one)
+    if (keeper.room.num !== num && !(keeper.room.num && keeper.room.numFirm)) {
+      this.stamp(keeper.room, at, num);
+    }
     const p = this.map.pos;
     if (!p || p.townId !== at.townId || p.roomId !== at.roomId) this.moveTo(at, null);
     if (this.arrival) this.arrival = { ...this.arrival, to: at };
+    this.visitAt = at;
+    this.settledIn = this.mark(at);
+    if (folded === 0) return { kind: 'refused', pos: this.map.pos };
     return {
       kind: 'fused',
       pos: this.map.pos,
@@ -1248,21 +1393,24 @@ export class TownLocalizer {
   }
 
   /**
-   * Put the player in `to`. When the engine had just walked into `wrong`
-   * by a move from a known room, the link that move made (or followed) is
-   * re-pointed at `to`: that exit leads there.
+   * Put the player in `to`. `wrong`: the room the engine had them in, now
+   * known to be another. When the engine had just walked into it by a move
+   * from a known room, the link that move made (or followed) is re-pointed
+   * at `to` (unless `repoint` is false): that exit leads there. Never at
+   * the room the move left: the move went nowhere, and the exit is no
+   * loop. A room the arrival itself created is dropped (dropInvented).
    */
-  private moveTo(to: TownPos, wrong: TownRoom | null): void {
+  private moveTo(to: TownPos, wrong: TownRoom | null, repoint = true): void {
     const arrival = this.arrival;
-    const from = arrival?.from ? this.map.room(arrival.from) : undefined;
-    if (
-      wrong &&
-      arrival &&
-      from &&
-      arrival.from!.townId === to.townId &&
-      arrival.to.roomId === wrong.id &&
-      arrival.to.townId === arrival.from!.townId
-    ) {
+    const walkedIn =
+      wrong !== null &&
+      arrival !== null &&
+      arrival.to.townId === to.townId &&
+      arrival.to.roomId === wrong.id;
+    const from =
+      walkedIn && arrival.from?.townId === to.townId ? this.map.room(arrival.from) : undefined;
+    const stayed = from !== undefined && from.id === to.roomId;
+    if (walkedIn && from && !stayed && repoint) {
       const move = arrival.move;
       if (move?.kind === 'dir' && from.links[move.dir] === wrong.id) {
         from.links[move.dir] = to.roomId;
@@ -1275,7 +1423,36 @@ export class TownLocalizer {
     this.lost = false;
     this.darkUnanchored = false;
     this.darkTransit = false;
-    this.arrival = arrival ? { ...arrival, to } : null;
+    // (Back in the room the move left: there was no arrival)
+    this.arrival = arrival && !stayed ? { ...arrival, to, created: false } : null;
+    this.visitAt = to;
+    if (walkedIn && arrival.created && wrong.id !== to.roomId) {
+      this.dropInvented(to.townId, wrong, arrival.from);
+    }
+  }
+
+  /**
+   * A room the arrival just created, now known to be another room: left,
+   * it is a copy hanging off the departure room (what the map editor flags,
+   * TownMapStore.unreachableCopies). It goes, unless anything besides the
+   * way in touches it: one visit only, no link of its own but the way
+   * back, no link into it from another room, no note, number or portal,
+   * no icon the player chose, no anchor, not the entry room.
+   */
+  private dropInvented(townId: number, room: TownRoom, fromPos: TownPos | null): void {
+    const town = this.map.get(townId);
+    if (!town || town.rooms.get(room.id) !== room || town.rooms.size < 2) return;
+    if (room.visits !== 1 || room.notes || room.num || room.portal) return;
+    if (room.icon !== null && room.icon !== classifyRoomIcon(room.name, room.desc)) return;
+    const fromId = fromPos?.townId === townId ? fromPos.roomId : null;
+    const touches = (r: TownRoom) => [...Object.values(r.links), ...Object.values(r.namedLinks)];
+    if (touches(room).some((id) => id !== fromId)) return;
+    for (const r of town.rooms.values()) {
+      if (r.id !== room.id && r.id !== fromId && touches(r).includes(room.id)) return;
+    }
+    if (town.entryRoomId === room.id || Object.values(town.anchors).includes(room.id)) return;
+    this.map.deleteRooms(town, [room.id]);
+    this.onRoomsRemoved(townId, new Map([[room.id, null]]));
   }
 
   /**

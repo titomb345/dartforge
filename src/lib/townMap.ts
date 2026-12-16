@@ -92,6 +92,15 @@ export interface TownRoom {
    * before GMCP).
    */
   num?: string;
+  /**
+   * The number has been confirmed: the engine stood in this room again,
+   * on a later visit than the one that stamped it, and the game sent the
+   * same number (TownLocalizer.onRoomInfo). A fresh stamp can sit on the
+   * wrong look-alike (the engine believed a twin), so only a firm one may
+   * move the position onto a twin or survive a different number. Absent
+   * (not firm) on fresh stamps and on maps saved before it was recorded.
+   */
+  numFirm?: boolean;
 }
 
 export interface Town {
@@ -144,6 +153,11 @@ export interface TownMergeResult {
   placed: number;
 }
 
+/** How TownMapStore.fusePlan / fuseRooms treat a contradiction (see fusePlan) */
+export interface FuseOptions {
+  strict?: boolean;
+}
+
 const gridKey = (x: number, y: number, z: number) => `${x},${y},${z}`;
 
 /** The ids a room links to, directional and named */
@@ -152,6 +166,31 @@ function linkedIds(r: TownRoom): number[] {
   for (const id of Object.values(r.links)) if (id !== undefined) ids.push(id);
   for (const id of Object.values(r.namedLinks)) ids.push(id);
   return ids;
+}
+
+/** Two rooms' notes as one: both kept, a note the other already holds once */
+function joinNotes(keep: string, add: string): string {
+  const a = keep.trim();
+  const b = add.trim();
+  if (!b || a === b || a.split('\n').includes(b)) return keep;
+  if (!a) return add;
+  return `${keep}\n${add}`;
+}
+
+/**
+ * Room `into` takes `from`'s game room number when it has none, and a
+ * number the two share is firm when either's is (folds and merges: the
+ * rooms were one all along)
+ */
+function takeNum(into: TownRoom, from: TownRoom): void {
+  if (!from.num) return;
+  if (!into.num) {
+    into.num = from.num;
+    if (from.numFirm) into.numFirm = true;
+    else delete into.numFirm;
+  } else if (into.num === from.num && from.numFirm) {
+    into.numFirm = true;
+  }
 }
 
 /**
@@ -1062,8 +1101,10 @@ export class TownMapStore {
   }
 
   /**
-   * The fewest walked directional links (followed either way) between two
-   * rooms of `town`, or null when more than `max` apart or not linked
+   * The fewest walked links (followed either way) between two rooms of
+   * `town`, or null when more than `max` apart or not linked. Named exits
+   * count: two look-alike Bedchambers each behind a door off one hall are
+   * neighbors as much as two rooms of one street are.
    */
   linkSteps(town: Town, fromId: number, toId: number, max: number): number | null {
     if (fromId === toId) return 0;
@@ -1071,7 +1112,7 @@ export class TownMapStore {
     // found through the other rooms' links to it
     const back = new Map<number, number[]>();
     for (const r of town.rooms.values()) {
-      for (const [, id] of directionalLinks(r)) {
+      for (const id of linkedIds(r)) {
         const list = back.get(id);
         if (list) list.push(r.id);
         else back.set(id, [r.id]);
@@ -1083,7 +1124,7 @@ export class TownMapStore {
       const next: number[] = [];
       for (const id of frontier) {
         const room = town.rooms.get(id);
-        const out = room ? directionalLinks(room).map(([, to]) => to) : [];
+        const out = room ? linkedIds(room) : [];
         for (const n of [...out, ...(back.get(id) ?? [])]) {
           if (seen.has(n)) continue;
           if (n === toId) return step;
@@ -1134,9 +1175,10 @@ export class TownMapStore {
    * a copy linked into the same component as its original is refused there.
    * A copy in another component or town goes through mergeTowns, which
    * also re-places the rest of the component beside the original.
+   * `opts.strict`: see fusePlan.
    */
-  fuseRooms(town: Town, dupId: number, keepId: number): number {
-    const fused = this.fusePlan(town, dupId, keepId);
+  fuseRooms(town: Town, dupId: number, keepId: number, opts: FuseOptions = {}): number {
+    const fused = this.fusePlan(town, dupId, keepId, opts);
     if (!fused) return 0;
     this.applyFuse(town, fused);
     return fused.size;
@@ -1146,8 +1188,21 @@ export class TownMapStore {
    * What fuseRooms(town, dupId, keepId) would fold: copy id → keeper id,
    * the pair itself first; null when the two cannot be one room. Changes
    * nothing (the map editor shows the count before the player confirms).
+   *
+   * By default a neighbor pair that cannot be one room is only left out:
+   * the player merging by hand has looked at the map. `opts.strict` (the
+   * localizer's own folds, on a room number alone) refuses the whole fold
+   * instead when the same exit of the two leads to rooms of different
+   * names, headlines or numbers, as mergeTowns does: one room's exits all
+   * lead to one place, so the two are not one room (a 9-room street of
+   * identical "Onyx Street" rooms folded into 7 on a number 4 rooms off).
    */
-  fusePlan(town: Town, dupId: number, keepId: number): Map<number, number> | null {
+  fusePlan(
+    town: Town,
+    dupId: number,
+    keepId: number,
+    opts: FuseOptions = {}
+  ): Map<number, number> | null {
     const dup = town.rooms.get(dupId);
     const keep = town.rooms.get(keepId);
     if (!dup || !keep || dup === keep || !this.mayBeOneRoom(dup, keep)) return null;
@@ -1162,12 +1217,20 @@ export class TownMapStore {
         const aId = a.links[dir];
         const bId = b.links[dir];
         if (aId === undefined || bId === undefined || aId === bId) continue;
-        if (fused.has(aId) || keepers.has(aId) || fused.has(bId) || keepers.has(bId)) continue;
         const a2 = town.rooms.get(aId);
         const b2 = town.rooms.get(bId);
         if (!a2 || !b2) continue;
         // A link its rooms' own exits contradict is a scar, not geometry
         if (linkContradicted(a, dir, a2) || linkContradicted(b, dir, b2)) continue;
+        if (
+          opts.strict &&
+          (a2.name !== b2.name ||
+            this.headlinesConflict(a2, b2) ||
+            (a2.num && b2.num && a2.num !== b2.num))
+        ) {
+          return null;
+        }
+        if (fused.has(aId) || keepers.has(aId) || fused.has(bId) || keepers.has(bId)) continue;
         if (a2.z - a.z !== b2.z - b.z || !this.mayBeOneRoom(a2, b2) || linked(a2, b2)) continue;
         fused.set(aId, bId);
         keepers.add(bId);
@@ -1220,10 +1283,10 @@ export class TownMapStore {
         if (a.doorNouns) b.doorNouns = { ...a.doorNouns };
         b.namedExits = [...a.namedExits];
       }
-      if (!b.notes && a.notes) b.notes = a.notes;
+      b.notes = joinNotes(b.notes, a.notes);
       if (a.portal) b.portal = true;
       if (b.icon === null) b.icon = a.icon;
-      b.num ??= a.num;
+      takeNum(b, a);
     }
 
     // --- Everything that named a copy names its keeper ---
@@ -1813,10 +1876,10 @@ export class TownMapStore {
       if (isFused) {
         t.visits += r.visits;
         if (r.lastSeen > t.lastSeen) t.lastSeen = r.lastSeen;
-        if (!t.notes && r.notes) t.notes = r.notes;
+        t.notes = joinNotes(t.notes, r.notes);
         if (r.portal) t.portal = true;
         if (t.icon === null) t.icon = r.icon;
-        t.num ??= r.num;
+        takeNum(t, r);
         // Exits seen only from the fragment's side are still real exits —
         // without them, the load-time linkContradicted cleanse would sever
         // the very links merged below.
@@ -2221,6 +2284,7 @@ export class TownMapStore {
           notes: r.notes ?? '',
         };
         if (typeof room.num !== 'string' || !room.num) delete room.num;
+        if (room.numFirm !== true || !room.num) delete room.numFirm;
         // Optional field: absent unless a door was seen (see doorNounsOf)
         if (
           typeof room.doorNouns !== 'object' ||
