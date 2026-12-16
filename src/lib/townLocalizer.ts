@@ -1987,23 +1987,38 @@ export class TownLocalizer {
     //    (This is what stops every login from spawning a duplicate town.)
     //    Skipped after a portal transit — the departure and arrival rooms
     //    can be identical twins (Portal Chambers), and we KNOW we moved.
+    //    With a hex to go by, the player walked back in from the wilderness
+    //    (a login has none), maybe through another doorway of the town on
+    //    that hex: a room the block contradicts is not resumed (see
+    //    entryContradicts).
     if (allowResume) {
       const last = this.map.room(this.map.pos);
-      if (last && this.map.pos && this.map.matches(last, block)) {
+      if (
+        last &&
+        this.map.pos &&
+        this.map.matches(last, block) &&
+        !(anchor && this.entryContradicts(last, block))
+      ) {
         this.map.touchRoom(last, block, now);
         return { kind: 'entered', pos: this.map.pos, moved: null };
       }
     }
 
     // 1. Anchor memory: entering from a known hex lands in a known room.
+    //    `doorway`: the hex's town and remembered room, when that room has
+    //    the block's name but the block contradicts it (another doorway)
+    let doorway: { town: Town; room: TownRoom } | null = null;
     if (anchor) {
       const hit = this.map.findTownByAnchor(anchor, block);
       if (hit) {
         const room = hit.town.rooms.get(hit.roomId);
         if (room && this.map.matches(room, block)) {
-          this.map.touchRoom(room, block, now);
-          this.map.pos = { townId: hit.town.id, roomId: room.id };
-          return { kind: 'entered', pos: this.map.pos, moved: null };
+          if (!this.entryContradicts(room, block)) {
+            this.map.touchRoom(room, block, now);
+            this.map.pos = { townId: hit.town.id, roomId: room.id };
+            return { kind: 'entered', pos: this.map.pos, moved: null };
+          }
+          doorway = { town: hit.town, room };
         }
         // Same hex, different doorway (gates vs buildings share a hex):
         // a strict match near the remembered room wins.
@@ -2013,6 +2028,22 @@ export class TownLocalizer {
             this.map.setAnchor(hit.town, anchor, near[0].id);
             this.map.touchRoom(near[0], block, now);
             this.map.pos = { townId: hit.town.id, roomId: near[0].id };
+            return { kind: 'entered', pos: this.map.pos, moved: null };
+          }
+        }
+        // Another doorway of this town: its one room with the block's
+        // name, exits and description is the way in, wherever it lies
+        // (Kokyo's north and south ends share the city's hex, 16 rows
+        // apart on its map; the entry-grade match below can tie on the
+        // town's other look-alikes)
+        if (doorway) {
+          const byDesc = this.map
+            .findMatches(doorway.town, block, 8)
+            .filter((r) => this.map.descAgrees(r, block));
+          if (byDesc.length === 1) {
+            this.map.setAnchor(doorway.town, anchor, byDesc[0].id);
+            this.map.touchRoom(byDesc[0], block, now);
+            this.map.pos = { townId: doorway.town.id, roomId: byDesc[0].id };
             return { kind: 'entered', pos: this.map.pos, moved: null };
           }
         }
@@ -2029,6 +2060,19 @@ export class TownLocalizer {
       return { kind: 'entered', pos: this.map.pos, moved: null };
     }
 
+    // 2b. The hex leads into a known town, through a doorway not mapped
+    //     yet: a new room of that town, beside the room the hex remembered
+    //     (unlinked: how it connects is not known yet). A fresh town here
+    //     would start a second copy of the whole town, grown room by room
+    //     as the player walks on.
+    if (doorway && anchor) {
+      const { town, room: near } = doorway;
+      const room = this.map.addRoom(town, block, near.x, near.y, near.z, now);
+      this.map.setAnchor(town, anchor, room.id);
+      this.map.pos = { townId: town.id, roomId: room.id };
+      return { kind: 'entered', pos: this.map.pos, moved: null };
+    }
+
     // 3. Unknown entrance — start a fresh town. If it is actually part of
     //    an existing town, the structural merge probe will fuse them once
     //    a couple of rooms are walked.
@@ -2038,6 +2082,29 @@ export class TownLocalizer {
     if (anchor) this.map.setAnchor(town, anchor, room.id);
     this.map.pos = { townId: town.id, roomId: room.id };
     return { kind: 'entered', pos: this.map.pos, moved: null };
+  }
+
+  /**
+   * An entry's remembered room (the position the player left, or the room
+   * a hex anchor names) has the block's name, but the block's exits AND its
+   * readable description both say it is another room. A town's hex can
+   * have several doorways, and an anchor learned on the way out names the
+   * room left by, not the one "enter" leads into: walking out of Kokyo's
+   * south end lands on the city's hex, and "enter city" from that hex leads
+   * to the bridge at its north end, another "Dirt Road". Taken by name, the
+   * bridge was filed into the south room, overwrote its exits and prose, and
+   * a second copy of the city grew south of it
+   * (session_2026-12-03T00-20-20-161.log:788). Exits alone change with
+   * doors and descriptions with dynamic prose, so it takes both (as
+   * descAgrees says, a disagreeing description may veto a guess).
+   */
+  private entryContradicts(room: TownRoom, block: TownRoomBlock): boolean {
+    return (
+      !this.map.matchesStrict(room, block) &&
+      descUsable(block.desc) &&
+      descUsable(room.desc) &&
+      !this.map.descAgrees(room, block)
+    );
   }
 
   /** Distinct rooms current links to (directional + named). */
