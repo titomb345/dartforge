@@ -38,8 +38,10 @@ import {
   linkedDirectly,
   linkedOnFloor,
   peekUndo,
+  planHandMerge,
   planMove,
   pushUndo,
+  restoredLayout,
   roomsInBox,
   takeUndo,
   type LayoutUndo,
@@ -746,6 +748,162 @@ function build(
   );
   pushUndo(stacks, 4, step('Auto layout', null), 3);
   check(takeUndo(stacks, 4, live)?.what === 'Auto layout', 'undo: a step without a witness works');
+}
+
+// 11. A hand merge never folds two rooms of the map together beside the
+//     pair the player chose: on a street of identical rooms, a copy dropped
+//     onto the wrong twin used to fold the real rooms beside them too
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Soriktos');
+  const st = build(
+    store,
+    town,
+    [
+      ['Gate', 0, 0, 0, ['e']], // 0 entry
+      ['Onyx Street', 1, 0, 0, ['e', 'w']], // 1
+      ['Onyx Street', 2, 0, 0, ['e', 'w']], // 2
+      ['Onyx Street', 3, 0, 0, ['e', 'w']], // 3
+      ['Onyx Street', 4, 0, 0, ['e', 'w']], // 4
+      ['Onyx Street', 5, 0, 0, ['e', 'w']], // 5
+      ['Onyx Street', 6, 0, 0, ['w']], // 6
+      ['Onyx Street', 2, -3, 0, ['e', 'w']], // 7 copy of 2: walking east from it reached 3
+      ['Onyx Street', 2, 3, 0, ['e', 'w']], // 8 a copy chain: copy of 2 ...
+      ['Onyx Street', 3, 3, 0, ['e', 'w']], // 9 ... and of 3, walking on reached 4
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'e', 2],
+      [2, 'e', 3],
+      [3, 'e', 4],
+      [4, 'e', 5],
+      [5, 'e', 6],
+      [8, 'e', 9],
+    ],
+    [
+      [7, 'e', 3],
+      [9, 'e', 4],
+    ]
+  );
+  town.entryRoomId = st[0].id;
+  const id = (i: number) => st[i].id;
+  check(
+    store.unreachableCopies(town).size === 3,
+    `hand merge: the copies are flagged (${[...store.unreachableCopies(town)]})`
+  );
+  const reached = store.reachableRooms(town);
+  check(
+    reached.has(id(5)) && !reached.has(id(7)) && !reached.has(id(9)),
+    'hand merge: the map reaches the street, not the copies'
+  );
+  const before = JSON.stringify(store.serialize());
+  const right = planHandMerge(store, town, id(7), id(2));
+  check(right.ok && right.plan.size === 1, 'hand merge: a copy onto the room it copies');
+  const wrong = planHandMerge(store, town, id(7), id(4));
+  check(
+    !wrong.ok && wrong.why === 'mapped',
+    `hand merge: onto the wrong twin it would fold real rooms 3 and 5: refused (${JSON.stringify(wrong)})`
+  );
+  const reverse = planHandMerge(store, town, id(4), id(7));
+  check(
+    !reverse.ok && reverse.why === 'mapped',
+    `hand merge: the wrong twin dropped onto the copy: refused too (${JSON.stringify(reverse)})`
+  );
+  const real = planHandMerge(store, town, id(1), id(3));
+  check(
+    !real.ok && real.why === 'mapped',
+    `hand merge: two real rooms two apart would fold the street: refused (${JSON.stringify(real)})`
+  );
+  const chain = planHandMerge(store, town, id(8), id(2));
+  check(
+    chain.ok && chain.plan.size === 2 && chain.plan.get(id(9)) === id(3),
+    'hand merge: a copied street folds along with its copy'
+  );
+  const chainBack = planHandMerge(store, town, id(2), id(8));
+  check(chainBack.ok && chainBack.plan.size === 2, 'hand merge: either way round');
+  check(
+    planHandMerge(store, town, id(2), id(3)).ok === false &&
+      (planHandMerge(store, town, id(2), id(3)) as { why: string }).why === 'neighbors',
+    'hand merge: two rooms that lead into each other never merge'
+  );
+  check(
+    (planHandMerge(store, town, id(7), id(0)) as { why?: string }).why === 'differ',
+    'hand merge: different rooms never merge'
+  );
+  check(JSON.stringify(store.serialize()) === before, 'hand merge: planning changes nothing');
+}
+
+// 12. Ctrl+Z after the mapper re-placed rooms: a same-town merge draws a
+//     fragment beside the street it joined (its squares are dropped); an
+//     undo of an earlier move must not put it back where it floated
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Main');
+  const main = build(
+    store,
+    town,
+    [
+      ['Gate', 0, 0, 0, ['e']],
+      ['Square', 1, 0, 0, ['e', 'w']],
+      ['Quay', 2, 0, 0, ['e', 'w']],
+      ['Pier', 3, 0, 0, ['w']],
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'e', 2],
+      [2, 'e', 3],
+    ]
+  );
+  const floater = build(
+    store,
+    town,
+    [
+      ['Square', 10, 5, 0, ['e', 'w', 'n']],
+      ['Market', 10, 4, 0, ['s']],
+    ],
+    [[0, 'n', 1]]
+  );
+  const rooms = () => [...town.rooms.values()];
+  // Two moves: the Pier one square down, then the Gate one square up
+  const stacks: LayoutUndoStacks = new Map();
+  const commit = (ids: number[], dx: number, dy: number) => {
+    const lay = computeTownDisplayLayout(rooms(), town.layout);
+    const plan = planMove(rooms(), lay, new Set(ids), dx, dy);
+    pushUndo(
+      stacks,
+      town.id,
+      { layout: town.layout ?? null, what: 'move', floor: 0, witness: null },
+      9
+    );
+    store.setLayout(town.id, plan.layout);
+  };
+  commit([main[3].id], 0, 1);
+  commit([main[0].id], 0, -1);
+  check(cellIs(town.layout?.get(floater[1].id), 10, 4), 'undo: the fragment had its own square');
+  // The mapper joins the fragment onto the Square
+  check(!!store.mergeTowns(town, floater[0].id, town, main[1].id), 'undo: the mapper merged');
+  check(
+    !town.layout?.has(floater[1].id),
+    'undo: the merge dropped the square of the room it moved'
+  );
+  const step = takeUndo(stacks, town.id, () => undefined)!;
+  store.setLayout(town.id, restoredLayout(step.layout, town.layout ?? null));
+  const lay = computeTownDisplayLayout(rooms(), town.layout);
+  check(
+    cellIs(lay.pos(main[0].id), 0, 0) && cellIs(lay.pos(main[3].id), 3, 1),
+    'undo: the move is undone'
+  );
+  check(
+    cellIs(lay.pos(floater[1].id), 1, -1),
+    `undo: the market stays beside the Square it joined (${show(lay.pos(floater[1].id))})`
+  );
+  // Undoing "Auto layout" (nothing hand-placed now): everything comes back
+  const back = new Map([[main[0].id, { x: 5, y: 5 }]]);
+  check(
+    restoredLayout(back, null) === back,
+    'undo: from Auto layout the arrangement returns whole'
+  );
+  check(restoredLayout(null, back) === null, 'undo: back to Auto layout');
 }
 
 if (failed > 0) {

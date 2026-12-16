@@ -35,7 +35,7 @@ import { TownWalkExecutor } from '../lib/townWalk';
 import { MapStoreSession, type HeldMapInput } from '../lib/mapSession';
 import { TownMapStore, hexAnchorKey, type TownRoom } from '../lib/townMap';
 import type { ManualLayout } from '../lib/townDisplayLayout';
-import { linkedDirectly } from '../lib/townMapEdit';
+import { planHandMerge } from '../lib/townMapEdit';
 import type { HexMarkerType, RoomIconType } from '../lib/mapMarkers';
 import { type DataStore } from '../contexts/DataStoreContext';
 import { parseRoomInfo } from '../lib/gmcpRoom';
@@ -165,7 +165,8 @@ export interface MapTrackerActions {
   setTownLayout: (townId: number, cells: ManualLayout | null) => void;
   /** Rooms nothing leads into that copy a room the map does reach */
   getUnreachableCopies: (townId: number) => ReadonlySet<number>;
-  /** How many rooms merging `dupId` into `keepId` would fold (0: they can't be one) */
+  /** How many rooms merging `dupId` into `keepId` would fold (0: they can't be one room;
+   *  -1: it would also fold other rooms of the map together, see planHandMerge) */
   planRoomMerge: (townId: number, dupId: number, keepId: number) => number;
   /** Merge a copy into the room it copies; returns the rooms folded */
   mergeRooms: (townId: number, dupId: number, keepId: number) => number;
@@ -896,22 +897,21 @@ export function useMapTracker(
   const planRoomMerge = useCallback((townId: number, dupId: number, keepId: number): number => {
     const map = townMapRef.current;
     const town = map.get(townId);
-    const dup = town?.rooms.get(dupId);
-    const keep = town?.rooms.get(keepId);
-    // Two rooms that lead into each other are two real rooms (linkedDirectly)
-    if (!town || !dup || !keep || linkedDirectly(dup, keep)) return 0;
-    return map.fusePlan(town, dupId, keepId)?.size ?? 0;
+    if (!town) return 0;
+    // Two rooms that lead into each other are two real rooms; a merge that
+    // would fold two rooms of the map together is the wrong twin
+    const merge = planHandMerge(map, town, dupId, keepId);
+    return merge.ok ? merge.plan.size : merge.why === 'mapped' ? -1 : 0;
   }, []);
 
   const mergeRooms = useCallback(
     (townId: number, dupId: number, keepId: number): number => {
       const map = townMapRef.current;
       const town = map.get(townId);
-      const dup = town?.rooms.get(dupId);
-      const keep = town?.rooms.get(keepId);
-      if (!town || !dup || !keep || linkedDirectly(dup, keep)) return 0;
-      const plan = map.fusePlan(town, dupId, keepId);
-      if (!plan) return 0;
+      if (!town) return 0;
+      const merge = planHandMerge(map, town, dupId, keepId);
+      if (!merge.ok) return 0;
+      const plan = merge.plan;
       const folded = map.fuseRooms(town, dupId, keepId);
       townLocalizerRef.current.onRoomsRemoved(townId, plan);
       if (map.pos?.townId === townId) townWalk().onMapCorrected();

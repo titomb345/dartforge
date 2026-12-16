@@ -40,6 +40,7 @@ import {
   peekUndo,
   planMove,
   pushUndo,
+  restoredLayout,
   roomsInBox,
   takeUndo,
   type LayoutUndoStacks,
@@ -280,6 +281,8 @@ export function TownMapCanvas({
 
   const [selected, setSelected] = useState<ReadonlySet<number>>(NO_ROOMS);
   const editDragRef = useRef<EditDrag | null>(null);
+  /** The last press ended as a drag that moved rooms (no double-click) */
+  const droppedRef = useRef(false);
   /** Re-render when this town's Ctrl+Z history changes (undoStacks) */
   const [, setUndoVersion] = useState(0);
   /** Right-click menu on a room (edit mode) */
@@ -293,6 +296,9 @@ export function TownMapCanvas({
     count: number;
     /** Other selected rooms were dragged along; they stay where they were */
     alone: boolean;
+    /** One of the two is outlined as a likely copy (else the player may
+     *  just have dropped a room on a same-named one while arranging) */
+    copy: boolean;
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -387,16 +393,18 @@ export function TownMapCanvas({
       flash('Nothing to undo here. Ctrl+Z undoes moves, not merges or deletes.');
       return;
     }
-    setTownLayout(townId, step.layout);
+    // (Not the rooms the mapper re-placed since: they stay where it put them)
+    setTownLayout(townId, restoredLayout(step.layout, getTownLayout(townId)));
     const elsewhere = step.floor !== null && step.floor !== floor;
     flash(`Undid ${step.what}${elsewhere ? ` on F${step.floor} (another floor)` : ''}.`);
-  }, [townId, floor, setTownLayout, flash]);
+  }, [townId, floor, getTownLayout, setTownLayout, flash]);
 
   /**
    * What dropping room `grabbed` (dragged with `ids`) by (dx, dy) onto a
    * room of its name would do: null when it lands on no such room;
    * `count` 0 when the two can't be one room (`neighbors`: they lead into
-   * each other, so both are real).
+   * each other, so both are real), -1 when merging them would also fold
+   * other rooms of the map together (the wrong twin, see planHandMerge).
    */
   const dropMerge = useCallback(
     (ids: ReadonlySet<number>, grabbed: number, dx: number, dy: number) => {
@@ -444,6 +452,7 @@ export function TownMapCanvas({
             `These two ${offer.dup.name} rooms lead into each other, so they are two real rooms next to each other, not a copy. Nothing to merge.`
           );
         } else if (offer.count > 0) {
+          const likely = getUnreachableCopies(townId);
           setMergeAsk({
             x: drop.x,
             y: drop.y,
@@ -451,7 +460,12 @@ export function TownMapCanvas({
             keepId: offer.keep.id,
             count: offer.count,
             alone: ids.size > 1,
+            copy: likely.has(offer.dup.id) || likely.has(offer.keep.id),
           });
+        } else if (offer.count < 0) {
+          flash(
+            `Merging these would also merge other ${offer.dup.name} rooms of the map into each other, so this is not the room the copy copies. Try another one, or right-click the copy to delete it.`
+          );
         } else {
           flash(
             'These two differ in their exits, description or room number, so they are not one room.'
@@ -462,7 +476,7 @@ export function TownMapCanvas({
       const keep = index.get(plan.blockedBy);
       flash(`${keep?.name ?? 'Another room'} is in the way: two rooms can't share a square.`);
     },
-    [floor, commitLayout, dropMerge, flash]
+    [floor, townId, commitLayout, dropMerge, flash, getUnreachableCopies]
   );
 
   const closeMergeAsk = useCallback(() => {
@@ -811,6 +825,7 @@ export function TownMapCanvas({
   // mouse handlers below, exactly as outside the editor.
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
+      droppedRef.current = false;
       if (!editing || e.button !== 0) return;
       cancelHover(true);
       // Keys reach the editor (arrows, Ctrl+Z, Esc) while it has focus
@@ -906,6 +921,7 @@ export function TownMapCanvas({
           setSelected(next);
         }
       } else {
+        droppedRef.current = true;
         moveRooms(drag.ids, drag.dx, drag.dy, {
           x: e.clientX,
           y: e.clientY,
@@ -1110,7 +1126,9 @@ export function TownMapCanvas({
 
   const handleDoubleClick = useCallback(
     (e: React.MouseEvent) => {
-      if (!onStairJump) return;
+      // A click then a quick drag is a double-click too: a staircase room
+      // just dropped there must not jump floors (and drop the selection)
+      if (!onStairJump || droppedRef.current) return;
       const room = roomAtMouse(e);
       if (!room) return;
       const { rooms: all, byId: rooms, layout: lay } = viewRef.current;
@@ -1303,13 +1321,17 @@ export function TownMapCanvas({
           onClose={closeMergeAsk}
           className="flex flex-col gap-1.5 p-2 bg-bg-secondary border border-border rounded-md shadow-lg max-w-[250px] text-[10px]"
         >
-          <div className="text-text-label">Merge this copy into the room you dropped it on?</div>
+          <div className="text-text-label">
+            {mergeAsk.copy
+              ? 'Merge this copy into the room you dropped it on?'
+              : 'Merge these two rooms into one? Neither is outlined as a copy, so make sure they are the same room.'}
+          </div>
           <div className="text-[9px] leading-snug text-text-dim">
             {mergeAsk.count > 2
               ? `It and ${mergeAsk.count - 1} copied neighbors fold into the rooms they copy.`
               : mergeAsk.count === 2
                 ? 'It and a copied neighbor fold into the rooms they copy.'
-                : 'It folds into the room it copies.'}{' '}
+                : 'It folds into the room you dropped it on.'}{' '}
             {mergeAsk.alone && 'The other selected rooms stay where they were. '}
             Links, visits and notes carry over. A merge can't be undone.
           </div>

@@ -5,7 +5,7 @@
  * arrangement can make the mapping worse.
  */
 
-import type { TownRoom } from './townMap';
+import type { Town, TownMapStore, TownRoom } from './townMap';
 import type { DisplayCell, LayoutRoom, ManualLayout, TownDisplayLayout } from './townDisplayLayout';
 
 export interface MovePlan {
@@ -82,6 +82,54 @@ export function linkedDirectly(
   return leads(a, b) || leads(b, a);
 }
 
+/** What merging one room into another by hand would do (planHandMerge) */
+export type HandMerge =
+  | {
+      ok: true;
+      /** copy id → keeper id, the chosen pair first (TownMapStore.fusePlan) */
+      plan: Map<number, number>;
+    }
+  | {
+      ok: false;
+      /** `neighbors`: they lead into each other (two real rooms);
+       *  `differ`: their names, exits, headlines or numbers say two rooms;
+       *  `mapped`: it would also fold together two other rooms the map
+       *  reaches, so this is not the room the copy copies */
+      why: 'neighbors' | 'differ' | 'mapped';
+    };
+
+/**
+ * Merge room `dupId` into `keepId` by hand (the editor's drop onto a twin)?
+ * A merge folds the copy's copied neighbors along with it (fuseRooms walks
+ * both rooms' links in lockstep). That is right for a copied street, but
+ * on a street of identical rooms a copy dropped onto the wrong twin lines
+ * the two streets up a room or more apart, and the lockstep then folds
+ * real rooms into each other (copy onto Onyx Street 4 instead of 2: real
+ * Onyx Street 3 into 5), which no undo brings back. So beside the chosen
+ * pair, a fold must involve a room the map does not reach (a copy):
+ * two rooms the map reaches are never folded together.
+ */
+export function planHandMerge(
+  store: Pick<TownMapStore, 'fusePlan' | 'reachableRooms'>,
+  town: Town,
+  dupId: number,
+  keepId: number
+): HandMerge {
+  const dup = town.rooms.get(dupId);
+  const keep = town.rooms.get(keepId);
+  if (!dup || !keep) return { ok: false, why: 'differ' };
+  if (linkedDirectly(dup, keep)) return { ok: false, why: 'neighbors' };
+  const plan = store.fusePlan(town, dupId, keepId);
+  if (!plan) return { ok: false, why: 'differ' };
+  if (plan.size > 1) {
+    const reached = store.reachableRooms(town);
+    for (const [a, b] of plan) {
+      if (a !== dupId && reached.has(a) && reached.has(b)) return { ok: false, why: 'mapped' };
+    }
+  }
+  return { ok: true, plan };
+}
+
 /** Keys the editing canvas keeps for itself (never a macro's): Escape, the
  *  arrows (nudge; Shift allowed) and Ctrl+Z / Cmd+Z (undo) */
 export function isMapEditorKey(e: {
@@ -152,6 +200,25 @@ export function takeUndo(
   }
   if (stack.length === 0) stacks.delete(townId);
   return step;
+}
+
+/**
+ * The arrangement an undo puts back: the one before the change, without
+ * the rooms the mapper has re-placed since. Every saved arrangement holds
+ * every room it had (a move freezes them all), so a room in the step but
+ * missing from the current one lost its square after it was saved: the
+ * mapper deleted or merged it, or joined it beside the street it belongs
+ * to (a same-town merge drops the moved rooms' squares). Brought back, it
+ * would float where it was before the mapper put it right. From Auto
+ * layout (`current` null) there is nothing to compare: the step returns
+ * whole.
+ */
+export function restoredLayout(
+  step: ManualLayout | null,
+  current: ManualLayout | null
+): ManualLayout | null {
+  if (!step || !current) return step;
+  return new Map([...step].filter(([id]) => current.has(id)));
 }
 
 /** The step Ctrl+Z would take next (for the Undo button), or null */

@@ -1408,6 +1408,26 @@ export class TownMapStore {
    * description) has a unique name and is not one.
    */
   unreachableCopies(town: Town): Set<number> {
+    const reached = this.reachableRooms(town);
+    const names = new Set<string>();
+    for (const id of reached) names.add(town.rooms.get(id)!.name);
+    const out = new Set<number>();
+    // No root at all (an old fragment): nothing to tell copies from
+    if (reached.size === 0) return out;
+    for (const r of town.rooms.values()) {
+      if (!reached.has(r.id) && names.has(r.name)) out.add(r.id);
+    }
+    return out;
+  }
+
+  /**
+   * The rooms the map reaches by walked links (named exits included) from
+   * a room known to be real: the entry room, every anchor, portal and
+   * teleport arrival, the player's room and every room with a game room
+   * number (see unreachableCopies). A hand merge never folds two of them
+   * together beside the pair the player chose (townMapEdit.planHandMerge).
+   */
+  reachableRooms(town: Town): Set<number> {
     const roots: number[] = [];
     if (town.entryRoomId !== null) roots.push(town.entryRoomId);
     roots.push(...Object.values(town.anchors));
@@ -1431,15 +1451,7 @@ export class TownMapStore {
         queue.push(id);
       }
     }
-    const names = new Set<string>();
-    for (const id of reached) names.add(town.rooms.get(id)!.name);
-    const out = new Set<number>();
-    // No root at all (an old fragment): nothing to tell copies from
-    if (reached.size === 0) return out;
-    for (const r of town.rooms.values()) {
-      if (!reached.has(r.id) && names.has(r.name)) out.add(r.id);
-    }
-    return out;
+    return reached;
   }
 
   // -------------------------------------------------------------------------
