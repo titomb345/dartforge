@@ -174,8 +174,8 @@ export class SessionLogWriter {
     this.filename = null;
   }
 
-  /** The session moved to the other server (live/beta): what waits goes to
-   *  the open file, and the next lines start a new one (a file is only
+  /** Close off the current file: what waits goes to it, and the next
+   *  lines start a new one (a file is only
    *  created when something is written to it) */
   startNewFile(): void {
     if (!this.filename) return;

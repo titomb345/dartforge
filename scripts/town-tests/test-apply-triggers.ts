@@ -1,7 +1,6 @@
 /**
  * Shared trigger effects (lib/applyTriggers): what a matching trigger does to
- * the line, and that its body goes to the runner it was given, so a trigger
- * firing on the beta tab answers beta and never the live game.
+ * the line, and that its body goes to the runner it was given.
  *
  *   npx tsx scripts/town-tests/test-apply-triggers.ts
  */
@@ -92,11 +91,11 @@ async function main() {
       }),
     ];
     const line = 'Bob waves happily.';
-    const matches = matchTriggers(line, line, triggers);
+    const { matches } = matchTriggers(line, line, triggers);
     check('regex trigger matches', matches.length === 1, String(matches.length));
     const effect = applyTriggerMatches(matches, {
       activeCharacter: null,
-      runner: recorder('beta', log),
+      runner: recorder('runner', log),
       globalScript: '',
       separator: ';;',
       playSound: (n) => sounds.push(n),
@@ -107,12 +106,12 @@ async function main() {
     check('sound played once', sounds.length === 1 && sounds[0] === 'chime2', String(sounds));
     check(
       'body went to the given runner, captures filled',
-      log.includes('beta send wave Bob'),
+      log.includes('runner send wave Bob'),
       JSON.stringify(log)
     );
     check(
       'echo went to the given runner',
-      log.includes('beta echo waved back'),
+      log.includes('runner echo waved back'),
       JSON.stringify(log)
     );
   }
@@ -123,7 +122,7 @@ async function main() {
     const triggers = [trigger({ id: 'rw', pattern: 'You feel', replacement: 'FELT' })];
     const line = 'You feel better.';
     const effect = applyTriggerMatches(
-      matchTriggers(line, line, triggers),
+      matchTriggers(line, line, triggers).matches,
       {
         activeCharacter: null,
         runner: recorder('live', []),
@@ -142,7 +141,7 @@ async function main() {
     const triggers = [trigger({ id: 'hl', pattern: 'You feel', highlight: '32' })];
     const line = 'You feel better.';
     const effect = applyTriggerMatches(
-      matchTriggers(line, line, triggers),
+      matchTriggers(line, line, triggers).matches,
       {
         activeCharacter: null,
         runner: recorder('live', []),

@@ -312,8 +312,8 @@ function mountEffects(w: SessionLogWriter, enabled: boolean, connected: boolean)
   );
 }
 {
-  // Live, then the next connection goes to beta: the live log gets what
-  // waits (the cut line too) and beta's lines start a file of their own
+  // A new file mid-session: the old file gets what waits (the cut line
+  // too) and the next lines start a file of their own
   const h = harness();
   mountEffects(h.writer, true, true);
   h.writer.output('Saving Mazorn.\r\nhalf a li');

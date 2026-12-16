@@ -1,35 +1,19 @@
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
-import {
-  MUD_OUTPUT_EVENT,
-  CONNECTION_STATUS_EVENT,
-  BETA_MUD_OUTPUT_EVENT,
-  BETA_CONNECTION_STATUS_EVENT,
-  GMCP_EVENT,
-  BETA_GMCP_EVENT,
-} from './tauriEvents';
-import type { MudTransport, MudSession, TransportCallbacks } from './transport';
-import type { MudOutputPayload, ConnectionStatusPayload, GmcpPayload, MudServer } from '../types';
+import { MUD_OUTPUT_EVENT, CONNECTION_STATUS_EVENT, GMCP_EVENT } from './tauriEvents';
+import type { MudTransport, TransportCallbacks } from './transport';
+import type { MudOutputPayload, ConnectionStatusPayload, GmcpPayload } from '../types';
 
-/**
- * One of the backend's game connections: 'main' (every panel and the Mobile
- * Companion follow it) or 'beta' (the beta tab's own connection, running
- * alongside).
- */
+/** The backend's game connection (every panel and the Mobile Companion follow it) */
 export class TauriTransport implements MudTransport {
-  constructor(readonly session: MudSession = 'main') {}
-
   async connect(callbacks: TransportCallbacks): Promise<() => void> {
-    const beta = this.session === 'beta';
-    const unlistenOutput = await listen<MudOutputPayload>(
-      beta ? BETA_MUD_OUTPUT_EVENT : MUD_OUTPUT_EVENT,
-      (event) => callbacks.onOutput(event.payload)
+    const unlistenOutput = await listen<MudOutputPayload>(MUD_OUTPUT_EVENT, (event) =>
+      callbacks.onOutput(event.payload)
     );
-    const unlistenStatus = await listen<ConnectionStatusPayload>(
-      beta ? BETA_CONNECTION_STATUS_EVENT : CONNECTION_STATUS_EVENT,
-      (event) => callbacks.onStatus(event.payload)
+    const unlistenStatus = await listen<ConnectionStatusPayload>(CONNECTION_STATUS_EVENT, (event) =>
+      callbacks.onStatus(event.payload)
     );
-    const unlistenGmcp = await listen<GmcpPayload>(beta ? BETA_GMCP_EVENT : GMCP_EVENT, (event) =>
+    const unlistenGmcp = await listen<GmcpPayload>(GMCP_EVENT, (event) =>
       callbacks.onGmcp?.(event.payload)
     );
     return () => {
@@ -40,30 +24,30 @@ export class TauriTransport implements MudTransport {
   }
 
   async sendCommand(command: string): Promise<void> {
-    await invoke('send_command', { command, session: this.session });
+    await invoke('send_command', { command });
   }
 
-  async reconnect(server: MudServer = 'live'): Promise<void> {
-    await invoke('reconnect', { session: this.session, server });
+  async reconnect(): Promise<void> {
+    await invoke('reconnect');
   }
 
   async disconnect(): Promise<void> {
-    await invoke('disconnect', { session: this.session });
+    await invoke('disconnect');
   }
 
   async getStatus(): Promise<ConnectionStatusPayload> {
-    return invoke<ConnectionStatusPayload>('get_connection_status', { session: this.session });
+    return invoke<ConnectionStatusPayload>('get_connection_status');
   }
 
   async sendGmcp(message: string): Promise<void> {
-    await invoke('send_gmcp', { message, session: this.session });
+    await invoke('send_gmcp', { message });
   }
 
   async gmcpHello(): Promise<void> {
-    await invoke('gmcp_hello', { session: this.session });
+    await invoke('gmcp_hello');
   }
 
   async gmcpStatus(): Promise<boolean> {
-    return invoke<boolean>('gmcp_status', { session: this.session });
+    return invoke<boolean>('gmcp_status');
   }
 }

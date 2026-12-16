@@ -35,9 +35,6 @@ interface TerminalProps {
   onGagLine?: (selectedText: string) => void;
   onOpenInNotes?: (text: string) => void;
   onScreenshot?: () => void;
-  /** The screen on show: only it answers the window-wide keys (copy, search,
-   *  zoom, screenshot) when the beta tab puts a second screen behind it */
-  active?: boolean;
 }
 
 interface CtxMenuState {
@@ -266,10 +263,7 @@ export function Terminal({
   onGagLine,
   onOpenInNotes,
   onScreenshot,
-  active = true,
 }: TerminalProps) {
-  const activeRef = useRef(active);
-  activeRef.current = active;
   const outerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -345,7 +339,6 @@ export function Terminal({
 
     // Ctrl+C to copy terminal selection
     const handleKeyboard = (e: KeyboardEvent) => {
-      if (!activeRef.current) return;
       // Hold Alt+W to slide in line times (a user macro on Alt+W wins:
       // macros run first and stop the key)
       if (e.altKey && e.code === 'KeyW' && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
@@ -490,11 +483,6 @@ export function Terminal({
       window.removeEventListener('blur', blur);
     };
   }, []);
-
-  // A screen moved behind the other tab lets go of a held Alt+W
-  useEffect(() => {
-    if (!active) setTimesHeld(false);
-  }, [active]);
 
   // While line times show, follow the screen: new output, scrolling, resizing
   useEffect(() => {

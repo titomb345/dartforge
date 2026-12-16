@@ -36,9 +36,7 @@ import { StorageModeButton } from './StorageModeButton';
 
 interface ToolbarProps {
   connected: boolean;
-  /** On (or about to connect to) the beta server rather than the live game */
-  beta?: boolean;
-  /** The backend's connection status, e.g. "Connected to beta.dartmud.com:2526, encrypted" */
+  /** The backend's connection status, e.g. "Connected to dartmud.com:2526, encrypted" */
   statusMessage?: string;
   /** Phones currently on the Mobile Companion. */
   companionClients?: number;
@@ -64,7 +62,6 @@ function ToolbarRule() {
 
 export function Toolbar({
   connected,
-  beta = false,
   statusMessage,
   companionClients = 0,
   onReconnect,
@@ -145,18 +142,6 @@ export function Toolbar({
         </span>
         <span className="toolbar-label">{connected ? 'Online' : 'Offline'}</span>
       </button>
-      {beta && (
-        <span
-          className="ml-2 self-center text-[9px] font-mono font-semibold tracking-[0.08em] px-1.5 py-0.5 rounded border text-amber border-amber/30 bg-amber/10 select-none"
-          title={
-            connected
-              ? `On the beta server, a test copy of the game. Skill counts, counters and logs are kept apart from live. ${statusMessage ?? ''}`.trim()
-              : 'The next connection goes to the beta server (beta.dartmud.com). Change it in Settings > Characters.'
-          }
-        >
-          BETA
-        </span>
-      )}
       {companionClients > 0 && (
         <span
           className="ml-2 flex items-center gap-1 self-center text-[10px] font-mono text-text-muted select-none"

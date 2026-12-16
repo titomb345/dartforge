@@ -21,8 +21,7 @@ export interface TriggerLineEffect {
 /**
  * What the triggers that matched a line do: gag, highlight or rewrite it
  * (the last matching rewrite wins over `replacement`, e.g. skill-count
- * injection), play their sound, and run their body in the background. Shared
- * by the main connection and the beta tab, which differ only in the runner.
+ * injection), play their sound, and run their body in the background.
  */
 export function applyTriggerMatches(
   matches: TriggerMatch[],

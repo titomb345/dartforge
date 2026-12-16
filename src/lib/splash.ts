@@ -105,11 +105,8 @@ export function getStartupSplash(cols: number): string {
   return mainSplash(cols, `${GREEN}Press Enter to connect${RESET}`);
 }
 
-export function getConnectingSplash(cols: number, beta = false): string {
-  return mainSplash(
-    cols,
-    beta ? `${CYAN}Connecting to the beta server...${RESET}` : `${CYAN}Connecting...${RESET}`
-  );
+export function getConnectingSplash(cols: number): string {
+  return mainSplash(cols, `${CYAN}Connecting...${RESET}`);
 }
 
 export function getConnectedSplash(cols: number): string {

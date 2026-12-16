@@ -3,9 +3,8 @@ import { useDataStore } from '../contexts/DataStoreContext';
 import { getPlatform } from '../lib/platform';
 import type { ChatFilters } from '../types/chat';
 import { DEFAULT_GAG_GROUPS, type GagGroupSettings } from '../lib/gagPatterns';
-import type { AnnounceMode, MudServer } from '../types';
+import type { AnnounceMode } from '../types';
 import type { CustomSoundEntry } from './useSoundLibrary';
-import { DEFAULT_BETA_OUTLINE_COLOR } from '../lib/mudServer';
 
 let invoke: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
 if (getPlatform() === 'tauri') {
@@ -141,13 +140,6 @@ export function useAppSettings() {
   const [whoAutoRefreshEnabled, setWhoAutoRefreshEnabled] = useState(true);
   const [whoRefreshMinutes, setWhoRefreshMinutes] = useState(5);
 
-  // Server picked for the next connection
-  const [mudServer, setMudServer] = useState<MudServer>('live');
-  // A second game screen with its own connection to the beta server
-  const [betaTabEnabled, setBetaTabEnabled] = useState(false);
-  // Outline around the game screen while it shows beta
-  const [betaOutlineEnabled, setBetaOutlineEnabled] = useState(true);
-  const [betaOutlineColor, setBetaOutlineColor] = useState(DEFAULT_BETA_OUTLINE_COLOR);
   // Portrait mode: the left side's panels in a row above the game screen, and
   // six panels shared with the right column (at most three on top)
   const [portraitMode, setPortraitMode] = useState(false);
@@ -276,10 +268,6 @@ export function useAppSettings() {
       await load('whoAutoRefreshEnabled', setWhoAutoRefreshEnabled);
       await load('equipAutoRefreshEnabled', setEquipAutoRefreshEnabled);
       await load('equipRefreshMinutes', setEquipRefreshMinutes, (v) => v >= 1);
-      await load<MudServer>('mudServer', setMudServer, (v) => v === 'live' || v === 'beta');
-      await load('betaTabEnabled', setBetaTabEnabled);
-      await load('betaOutlineEnabled', setBetaOutlineEnabled);
-      await load('betaOutlineColor', setBetaOutlineColor, (v) => /^#[0-9a-f]{6}$/i.test(v));
       const savedPortrait = await ds.get<boolean>(SETTINGS_FILE, 'portraitMode');
       if (typeof savedPortrait === 'boolean') {
         setPortraitMode(savedPortrait);
@@ -452,11 +440,6 @@ export function useAppSettings() {
       // Loadout held-equipment refresh
       updateEquipAutoRefreshEnabled: make(setEquipAutoRefreshEnabled, 'equipAutoRefreshEnabled'),
       updateEquipRefreshMinutes: make(setEquipRefreshMinutes, 'equipRefreshMinutes'),
-      // Server picked for the next connection
-      updateMudServer: make(setMudServer, 'mudServer'),
-      updateBetaTabEnabled: make(setBetaTabEnabled, 'betaTabEnabled'),
-      updateBetaOutlineEnabled: make(setBetaOutlineEnabled, 'betaOutlineEnabled'),
-      updateBetaOutlineColor: make(setBetaOutlineColor, 'betaOutlineColor'),
       updatePortraitMode: make(setPortraitMode, 'portraitMode'),
       // Gag groups
       updateGagGroups: make(setGagGroups, 'gagGroups'),
@@ -644,10 +627,6 @@ export function useAppSettings() {
       // Loadout held-equipment refresh
       equipAutoRefreshEnabled,
       equipRefreshMinutes,
-      mudServer,
-      betaTabEnabled,
-      betaOutlineEnabled,
-      betaOutlineColor,
       portraitMode,
       whoFontSize,
       updateWhoFontSize,
@@ -733,10 +712,6 @@ export function useAppSettings() {
       whoRefreshMinutes,
       equipAutoRefreshEnabled,
       equipRefreshMinutes,
-      mudServer,
-      betaTabEnabled,
-      betaOutlineEnabled,
-      betaOutlineColor,
       portraitMode,
       whoFontSize,
       updateWhoFontSize,

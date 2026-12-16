@@ -423,7 +423,7 @@ export class OutputFilter {
    * Begin sync gagging for login command responses.
    * Only specific patterns (hp, score, alloc, magic) are suppressed.
    * All other MUD output passes through immediately.
-   * `vitals: false`: hp and score were not sent (beta's GMCP vitals fill
+   * `vitals: false`: hp and score were not sent (the GMCP vitals fill
    * the status bar instead), so their replies are not waited for.
    */
   startSync({ vitals = true }: { vitals?: boolean } = {}): void {

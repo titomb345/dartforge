@@ -28,20 +28,8 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Connection',
         description:
-          'DartForge is built exclusively for DartMUD. Press Enter or click the power button to connect. Green means connected, red means disconnected.',
+          'DartForge is built exclusively for DartMUD. Press Enter or click the power button to connect. Green means connected, red means disconnected. The connection is encrypted, so your password is not sent in the clear; hover the power button to see the connection.',
         helpId: 'toolbar-power',
-      },
-      {
-        title: 'Beta Server',
-        description:
-          'To try the beta test copy of DartMUD (beta.dartmud.com), pick Beta under Settings > Characters > Server, then connect. An amber BETA tag sits next to the power button while it is picked. A thin amber outline goes around the game screen whenever the one you are looking at is beta; turn it off or change its color under Settings > Characters. Beta connections are encrypted, so your password is not sent in the clear; hover the power button to see the connection. Skill counts, counters and session logs are kept apart from live (beta logs are named session_beta_...); aliases, triggers, settings and the map are shared. The first beta login starts your skill counts from your live ones. The change takes effect on the next connection.',
-      },
-      {
-        title: 'Beta Tab',
-        description:
-          'Play live and beta at the same time. Turn on Settings > Characters > Beta tab and a Live / Beta switch appears above the game screen. The Beta tab has its own game screen, command line and connection to the beta server; press Enter there to connect, or use the power button at the end of the tabs. It runs your aliases, triggers and macros, plus /door, /convert, /var, /apt, /levels and /gmcp. Panels, the status bar, quick buttons, timers and automation commands like /autocast stay with Live. A dot on a tab means it is connected, and a pulsing dot means new text arrived while you were on the other tab.',
-        kbd: ['Ctrl', 'Tab'],
-        helpId: 'screen-tabs',
       },
       {
         title: 'Word Wrap',
@@ -393,13 +381,6 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         helpId: 'toolbar-aliases',
       },
       {
-        title: 'Switch Live / Beta',
-        description:
-          'With the beta tab turned on, Ctrl+Tab flips between the Live and Beta game screens and puts the cursor in the command line for that tab.',
-        kbd: ['Ctrl', 'Tab'],
-        helpId: 'screen-tabs',
-      },
-      {
         title: 'Show Line Times',
         description:
           'Hold Alt+W and the time each line on the game screen arrived slides in from the left; let go and it slides away. It follows the 12-hour or 24-hour choice in the Chat panel. To keep the times showing, right-click the game screen and pick Show Line Times.',
@@ -598,7 +579,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: '/gmcp',
         description:
-          'See the hidden game data DartMUD sends next to the text (called GMCP). DartForge asks for it on every connection and writes every message to the session log. "/gmcp on" shows each message on screen as it arrives, "/gmcp off" stops that. "/gmcp" on its own lists everything received so far, and "/gmcp <name>" shows the newest message of one kind, for example "/gmcp room". It also says whether the connection has GMCP switched on. "/gmcp send <message>" sends the game a GMCP message of your own, for example "/gmcp send Core.Ping", to see what it answers. Works on the Beta tab too.',
+          'See the hidden game data DartMUD sends next to the text (called GMCP). DartForge asks for it on every connection and writes every message to the session log. "/gmcp on" shows each message on screen as it arrives, "/gmcp off" stops that. "/gmcp" on its own lists everything received so far, and "/gmcp <name>" shows the newest message of one kind, for example "/gmcp room". It also says whether the connection has GMCP switched on. "/gmcp send <message>" sends the game a GMCP message of your own, for example "/gmcp send Core.Ping", to see what it answers.',
       },
       {
         title: '/alloc',

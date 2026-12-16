@@ -1,9 +1,8 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import type { Terminal as XTerm } from '@xterm/xterm';
 import type { CharacterSkillFile, SkillMatchResult, SkillRecord } from '../types/skills';
-import type { AnnounceMode, MudServer } from '../types';
+import type { AnnounceMode } from '../types';
 import { getTierForCount, getTierByName, getImprovesToNextTier } from '../lib/skillTiers';
-import { recordsName } from '../lib/mudServer';
 import { matchSkillLine } from '../lib/skillPatterns';
 import { smartWrite } from '../lib/terminalUtils';
 import { migrateCharacterFile } from '../lib/settingsMigrations';
@@ -17,9 +16,9 @@ const SHOW_SKILL_TIMEOUT_MS = 15_000;
 
 const EMPTY_SKILL_FILE: CharacterSkillFile = { skills: {}, pets: {} };
 
-/** skills-<name>.json on live, skills-<name>.beta.json on beta */
-function skillFileName(name: string, server: MudServer): string {
-  return `skills-${recordsName(name.toLowerCase(), server)}.json`;
+/** skills-<name>.json */
+function skillFileName(name: string): string {
+  return `skills-${name.toLowerCase()}.json`;
 }
 
 export function useSkillTracker(
@@ -27,9 +26,7 @@ export function useSkillTracker(
   processorRef: React.RefObject<OutputProcessor | null>,
   terminalRef: React.RefObject<XTerm | null>,
   dataStore: DataStore,
-  writeToTermRef: React.RefObject<(text: string) => void> | undefined,
-  /** The server the session is on: beta counts are kept in their own file */
-  server: MudServer
+  writeToTermRef: React.RefObject<(text: string) => void> | undefined
 ) {
   const echoLine = useCallback(
     (line: string) => {
@@ -87,38 +84,25 @@ export function useSkillTracker(
     })();
   }, [dataStore.ready]);
 
-  // The server the session is on, read when a character's file is picked
-  const serverRef = useRef(server);
-  serverRef.current = server;
   /** The file the skill data on screen came from: saves go back to it, so
-   *  counts read from the live file are never written to the beta one, or
-   *  the other way round, while a reload for the other server is pending */
+   *  one character's counts are never written to another's file while a
+   *  load is pending */
   const loadedFileRef = useRef<string | null>(null);
-  /** Only the latest load lands (a server change can start one mid-load) */
+  /** Only the latest load lands (a character switch can start one mid-load) */
   const loadSeqRef = useRef(0);
 
   async function loadCharacterSkills(name: string) {
     const lower = name.toLowerCase();
     activeCharacterRef.current = lower;
     setActiveCharacterState(lower);
-    const server = serverRef.current;
-    const filename = skillFileName(lower, server);
+    const filename = skillFileName(lower);
     const seq = ++loadSeqRef.current;
     try {
       const ds = dataStoreRef.current;
       // Migrate character file if needed (e.g., spell renames)
       await migrateCharacterFile(ds, filename);
-      let skills = await ds.get<CharacterSkillFile['skills']>(filename, 'skills');
-      let pets = await ds.get<CharacterSkillFile['pets']>(filename, 'pets');
-      // First time on beta: start from the live counts, since the beta
-      // character is a copy of the live one. Saving writes the copy to the
-      // beta file; the live file is only read.
-      if (server === 'beta' && skills == null) {
-        const liveFile = skillFileName(lower, 'live');
-        await migrateCharacterFile(ds, liveFile);
-        skills = await ds.get<CharacterSkillFile['skills']>(liveFile, 'skills');
-        pets = await ds.get<CharacterSkillFile['pets']>(liveFile, 'pets');
-      }
+      const skills = await ds.get<CharacterSkillFile['skills']>(filename, 'skills');
+      const pets = await ds.get<CharacterSkillFile['pets']>(filename, 'pets');
       if (seq !== loadSeqRef.current) return;
       loadedFileRef.current = filename;
       setSkillData({ skills: skills ?? {}, pets: pets ?? {} });
@@ -148,16 +132,6 @@ export function useSkillTracker(
     if (!filename) return;
     saveSkillData(filename, skillData);
   }, [skillData]);
-
-  // Connecting to the other server swaps the active character's counts for
-  // that server's file
-  const prevServerRef = useRef(server);
-  useEffect(() => {
-    if (prevServerRef.current === server) return;
-    prevServerRef.current = server;
-    const name = activeCharacterRef.current;
-    if (name) void loadCharacterSkills(name);
-  }, [server]);
 
   const setActiveCharacter = useCallback(async (name: string) => {
     const lower = name.toLowerCase();
