@@ -101,6 +101,13 @@ export interface TownRoom {
    * (not firm) on fresh stamps and on maps saved before it was recorded.
    */
   numFirm?: boolean;
+  /**
+   * How many times the game had renumbered its rooms (TownMapStore.renumbered)
+   * when the game last sent this room's number: a number from before the
+   * latest renumbering, not sent since, may be one the game no longer uses.
+   * Absent for 0 (and on maps saved before it was recorded).
+   */
+  numEra?: number;
 }
 
 export interface Town {
@@ -179,8 +186,8 @@ function joinNotes(keep: string, add: string): string {
 
 /**
  * Room `into` takes `from`'s game room number when it has none, and a
- * number the two share is firm when either's is (folds and merges: the
- * rooms were one all along)
+ * number the two share is firm when either's is, and as recent as either's
+ * (folds and merges: the rooms were one all along)
  */
 function takeNum(into: TownRoom, from: TownRoom): void {
   if (!from.num) return;
@@ -188,8 +195,11 @@ function takeNum(into: TownRoom, from: TownRoom): void {
     into.num = from.num;
     if (from.numFirm) into.numFirm = true;
     else delete into.numFirm;
-  } else if (into.num === from.num && from.numFirm) {
-    into.numFirm = true;
+    if (from.numEra) into.numEra = from.numEra;
+    else delete into.numEra;
+  } else if (into.num === from.num) {
+    if (from.numFirm) into.numFirm = true;
+    if ((from.numEra ?? 0) > (into.numEra ?? 0)) into.numEra = from.numEra;
   }
 }
 
@@ -451,6 +461,13 @@ export class TownMapStore {
    */
   teleportReturn: TownPos | null = null;
   /**
+   * How many times a session saw the game renumber its rooms (a reboot:
+   * rooms that fit their message came back with new numbers, and none with
+   * its old one; see TownLocalizer.onRoomInfo). Saved with the map, so a
+   * later session still knows which numbers predate it (TownRoom.numEra).
+   */
+  renumbered = 0;
+  /**
    * Learned VOLATILE prose: sentences that swap with world state (time of
    * day) inside otherwise-identical descriptions — "The market is active
    * with shoppers..." alternating with "...mostly empty except for a few
@@ -594,6 +611,7 @@ export class TownMapStore {
     this.stretches = 0;
     this.portalDests.clear();
     this.teleportReturn = null;
+    this.renumbered = 0;
     this.volatileSentences.clear();
     this.volatilePending.clear();
   }
@@ -2232,6 +2250,7 @@ export class TownMapStore {
       pos: this.pos,
       portalDests: Object.fromEntries(this.portalDests),
       teleportReturn: this.teleportReturn,
+      ...(this.renumbered > 0 ? { renumbered: this.renumbered } : {}),
       volatileSentences: [...this.volatileSentences],
       volatilePending: Object.fromEntries(
         [...this.volatilePending].map(([k, ids]) => [k, [...ids]])
@@ -2272,6 +2291,10 @@ export class TownMapStore {
     };
     if (!Array.isArray(d.towns)) return store;
     store.nextTownId = d.nextTownId ?? 0;
+    const renumbered = (d as { renumbered?: unknown }).renumbered;
+    if (typeof renumbered === 'number' && Number.isInteger(renumbered) && renumbered > 0) {
+      store.renumbered = renumbered;
+    }
     for (const t of d.towns) {
       const town: Town = {
         id: t.id,
@@ -2297,6 +2320,12 @@ export class TownMapStore {
         };
         if (typeof room.num !== 'string' || !room.num) delete room.num;
         if (room.numFirm !== true || !room.num) delete room.numFirm;
+        // (Never newer than the renumberings the map has seen)
+        const era: unknown = room.numEra;
+        delete room.numEra;
+        if (room.num && typeof era === 'number' && Number.isInteger(era) && era > 0) {
+          if (store.renumbered > 0) room.numEra = Math.min(era, store.renumbered);
+        }
         // Optional field: absent unless a door was seen (see doorNounsOf)
         if (
           typeof room.doorNouns !== 'object' ||
