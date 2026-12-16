@@ -438,6 +438,56 @@ const AROUND: Direction[] = [
   check(w.loc.pendingMoves.length === 0, 'login: the queue is empty');
 }
 
+// 8. Plains after one-hex views: the chain's hex wins when nothing there
+//    contradicts the view, however little is painted there
+{
+  const plainsView = (rings: number, now: number): SurveyInput => {
+    const hexes = new Map<string, HexTerrainType>();
+    for (let dq = -rings; dq <= rings; dq++) {
+      for (let dr = -rings; dr <= rings; dr++)
+        if (Math.abs(dq + dr) <= rings) hexes.set(`${dq},${dr}`, 'plains');
+    }
+    const art: ParsedHexArt = {
+      hexes,
+      rivers: [],
+      riverEdges: [],
+      cliffEdges: [],
+      bridgeEdges: [],
+      rings,
+      landmarks: [],
+      rawLines: [],
+      source: 'template',
+    };
+    return { art, description: '', now };
+  };
+  /** Four steps north in one-hex views, then a fifth with a wide view */
+  const walk = (prepare?: (map: HexMapStore) => void) => {
+    const map = new HexMapStore();
+    const loc = new HexLocalizer(map);
+    let t = 1000;
+    loc.onSurvey(plainsView(2, t));
+    for (let i = 0; i < 4; i++) {
+      loc.trackCommand('n', (t += 100));
+      loc.onSurvey(plainsView(0, (t += 900)));
+    }
+    prepare?.(map);
+    loc.trackCommand('n', (t += 100));
+    return { map, loc, res: loc.onSurvey(plainsView(2, (t += 900))) };
+  };
+  const w = walk();
+  check(
+    w.res.kind === 'ambiguous' && isAt(w.map.pos, 0, 0, -5) && w.loc.pendingMoves.length === 0,
+    `chain: the wide view takes the move (${w.res.kind} ${posStr(w.map.pos)})`
+  );
+  // Control: a hex painted two ahead (only the chain's view reaches it)
+  // that the view contradicts
+  const c = walk((map) => map.paint(0, 0, -7, 'hills', 1));
+  check(
+    isAt(c.map.pos, 0, 0, -4),
+    `chain: (control) contradicted ahead, it stays (${posStr(c.map.pos)})`
+  );
+}
+
 if (failed > 0) {
   console.error(`\n${failed} check(s) failed`);
   process.exit(1);

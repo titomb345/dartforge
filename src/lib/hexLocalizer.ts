@@ -560,6 +560,13 @@ export class HexLocalizer {
       (c) => c.coord.q === expected.q && c.coord.r === expected.r
     )!;
     const good = candidates.filter(isGood);
+    // Nothing painted at the chain's hex contradicts the view, though too
+    // little may be painted there to judge it (after one-hex views, a wide
+    // view finds a hex or two ahead and the whole trail behind). When other
+    // hexes fit too, the terrain decides nothing and the chain still wins:
+    // taken as a failed move, the map fell a hex behind and painted every
+    // view after it one off.
+    const fitsExpected = expectedCand.known - expectedCand.match <= tolerance(expectedCand.known);
 
     let accepted: Candidate;
     let kind: ResolutionKind;
@@ -583,10 +590,7 @@ export class HexLocalizer {
     } else {
       // Multiple positions fit (uniform terrain) — prefer the chain
       const identity = good.find((c) => c.dir === null);
-      accepted =
-        good.find((c) => c.coord.q === expected.q && c.coord.r === expected.r) ??
-        identity ??
-        good[0];
+      accepted = (fitsExpected ? expectedCand : null) ?? identity ?? good[0];
       kind = 'ambiguous';
     }
 
