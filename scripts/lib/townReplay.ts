@@ -900,7 +900,7 @@ export class TownReplay {
     const hex = this.hexLocalizer.onRoomInfo(info, this.clock);
     if (hex.survey) this.countHex(hex.survey);
     if (hex.survey) this.townLocalizer.noteOutdoorPosition(this.currentAnchor());
-    if (hex.kind === 'corrected' || hex.kind === 'merged') {
+    if ((hex.kind === 'corrected' || hex.kind === 'merged') && !hex.stepped) {
       this.townLocalizer.onOutdoorCorrected(this.currentAnchor());
     }
     const town = this.townLocalizer.onRoomInfo(info);

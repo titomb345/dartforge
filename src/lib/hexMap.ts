@@ -505,6 +505,25 @@ export class HexMapStore {
   // -------------------------------------------------------------------------
 
   /**
+   * Would joining island `from` into `into`, with `fromAnchor` on
+   * `intoAnchor`, keep every address on one cell? False when a cell of
+   * `from` lands on one of `into` holding another address: the game's ids
+   * say the two pieces do not line up there. (An address is on one cell at
+   * a time, setAddr, so it cannot be on both islands already.)
+   */
+  addressesAgree(from: number, fromAnchor: HexCoord, into: number, intoAnchor: HexCoord): boolean {
+    if (from === into) return true;
+    const dq = intoAnchor.q - fromAnchor.q;
+    const dr = intoAnchor.r - fromAnchor.r;
+    for (const cell of this.cellsOfIsland(from)) {
+      if (!cell.addr) continue;
+      const there = this.get(into, cell.q + dq, cell.r + dr)?.addr;
+      if (there && there !== cell.addr) return false;
+    }
+    return true;
+  }
+
+  /**
    * Merge island `from` into island `into`, translating all cells so that
    * `fromAnchor` (a position in `from`) lands on `intoAnchor` (in `into`).
    * Cell data at colliding coordinates is merged (visited wins, landmarks union).

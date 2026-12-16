@@ -1,0 +1,447 @@
+/**
+ * Regression test: the world map when moves and views fall out of step
+ * (HexLocalizer, HexMapStore; review of Dec 16 2026).
+ *  1. a Room.Info correction spends the queued move: a dark step's (the
+ *     position before it was right: `stepped`), or one left over when the
+ *     surveys fell a move behind (a failure whose message is not known),
+ *     which the next survey would otherwise take again
+ *  2. none of the six addresses known and moves still queued: nothing is
+ *     learned until the surveys catch up
+ *  3. addresses learned a hex off, against a view the terrain singled out:
+ *     forgotten, and the right ones learned (no correction onto them)
+ *  4. islands are not joined by terrain where their addresses disagree
+ *  5. a town exit in country of one terrain is unconfirmed
+ *  6. a terrain search's placement that enough surveys fit is kept: a
+ *     teleport after it no longer throws its addresses away
+ *  7. a login drops the moves still queued
+ */
+import { HexLocalizer, type SurveyInput } from '../../src/lib/hexLocalizer';
+import { HexMapStore, type HexPos } from '../../src/lib/hexMap';
+import { applyDirection, type Direction } from '../../src/lib/hexUtils';
+import type { HexTerrainType } from '../../src/lib/hexTerrainPatterns';
+import type { ParsedHexArt } from '../../src/lib/hexArtParser';
+import { parseRoomInfo, type GmcpRoomInfo } from '../../src/lib/gmcpRoom';
+import { TownMapStore } from '../../src/lib/townMap';
+import { TownLocalizer } from '../../src/lib/townLocalizer';
+import { parseTownExits } from '../../src/lib/townParser';
+
+let failed = 0;
+const check = (cond: boolean, msg: string) => {
+  if (!cond) {
+    failed++;
+    console.error(`FAIL: ${msg}`);
+  } else console.log(`ok   ${msg}`);
+};
+const show = (v: unknown) => JSON.stringify(v);
+
+// --- The world -------------------------------------------------------------
+
+const TERRAINS: HexTerrainType[] = [
+  'plains',
+  'farmland',
+  'hills',
+  'swamp',
+  'woods',
+  'mountains',
+  'desert',
+];
+const NAME: Record<string, string> = {
+  plains: 'vast plains',
+  farmland: 'farmland',
+  hills: 'hills',
+  swamp: 'swamp',
+  woods: 'woods',
+  mountains: 'tall mountains',
+  desert: 'desert',
+};
+const CODE: Record<string, string> = {
+  plains: 'Pln',
+  farmland: 'Frm',
+  hills: 'Hls',
+  swamp: 'Swp',
+  woods: 'Wds',
+  mountains: 'Mtn',
+  desert: 'Dst',
+};
+const WORD: Record<Direction, string> = {
+  n: 'north',
+  ne: 'northeast',
+  se: 'southeast',
+  s: 'south',
+  sw: 'southwest',
+  nw: 'northwest',
+};
+const DIRS: Direction[] = ['n', 'ne', 'se', 's', 'sw', 'nw'];
+
+/** Deterministic, varied terrain: no two 19-hex patches alike */
+function terrainAt(q: number, r: number): HexTerrainType {
+  let h = (q * 374761393 + r * 668265263) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return TERRAINS[Math.abs(h) % TERRAINS.length];
+}
+const addressAt = (q: number, r: number) => `addr_${q}_${r}`;
+
+/** The survey a player at world (q, r) sees: `rings` 2 (19 hexes) or 0 */
+function survey(q: number, r: number, now: number, rings = 2): SurveyInput {
+  const hexes = new Map<string, HexTerrainType>();
+  for (let dq = -rings; dq <= rings; dq++) {
+    for (let dr = -rings; dr <= rings; dr++) {
+      if (Math.abs(dq + dr) > rings) continue;
+      hexes.set(`${dq},${dr}`, terrainAt(q + dq, r + dr));
+    }
+  }
+  const art: ParsedHexArt = {
+    hexes,
+    rivers: [],
+    riverEdges: [],
+    cliffEdges: [],
+    bridgeEdges: [],
+    rings,
+    landmarks: [],
+    rawLines: [],
+    source: 'template',
+  };
+  return { art, description: `You stand at ${q},${r}.`, now };
+}
+
+/** The Room.Info the game sends for world hex (q, r) */
+function roomInfo(q: number, r: number): GmcpRoomInfo {
+  const exits: Record<string, string> = {};
+  const adjacent: Record<string, string> = {};
+  for (const d of DIRS) {
+    const n = applyDirection({ q, r }, d);
+    exits[WORD[d]] = addressAt(n.q, n.r);
+    adjacent[WORD[d]] = CODE[terrainAt(n.q, n.r)];
+  }
+  return parseRoomInfo(
+    JSON.stringify({
+      adjacent_terrain: adjacent,
+      exits,
+      area: '',
+      name: NAME[terrainAt(q, r)],
+      num: `own_${q}_${r}_${Math.random()}`,
+    })
+  )!;
+}
+
+const step = (p: { q: number; r: number }, d: Direction) => applyDirection(p, d);
+const posStr = (p: HexPos | null) => (p ? `${p.island}:${p.q},${p.r}` : 'none');
+const isAt = (p: HexPos | null, island: number, q: number, r: number) =>
+  !!p && p.island === island && p.q === q && p.r === r;
+
+/** A Room.Info with world (q, r)'s terrain and its own `addr(dir)` addresses */
+function customInfo(q: number, r: number, addr: (d: Direction) => string): GmcpRoomInfo {
+  const exits: Record<string, string> = {};
+  const adjacent: Record<string, string> = {};
+  for (const d of DIRS) {
+    const n = applyDirection({ q, r }, d);
+    exits[WORD[d]] = addr(d);
+    adjacent[WORD[d]] = CODE[terrainAt(n.q, n.r)];
+  }
+  return parseRoomInfo(
+    JSON.stringify({ adjacent_terrain: adjacent, exits, area: '', name: NAME[terrainAt(q, r)] })
+  )!;
+}
+
+/**
+ * A localizer that has mapped world hexes along `route` from (0,0), with
+ * surveys only (no addresses): map coordinates = world. `rings` is the view.
+ */
+function mapped(route: Direction[], rings = 2) {
+  const map = new HexMapStore();
+  const loc = new HexLocalizer(map);
+  let t = 1_000_000;
+  let at = { q: 0, r: 0 };
+  loc.onSurvey(survey(0, 0, (t += 1000), rings));
+  const self = {
+    map,
+    loc,
+    get at() {
+      return at;
+    },
+    tick(ms = 1000) {
+      return (t += ms);
+    },
+    move(d: Direction, view = rings) {
+      loc.trackCommand(d, (t += 100));
+      at = step(at, d);
+      return loc.onSurvey(survey(at.q, at.r, (t += 900), view));
+    },
+    /** Stand somewhere else without the map knowing how */
+    teleport(q: number, r: number) {
+      at = { q, r };
+    },
+    look(input?: Partial<SurveyInput>, view = rings) {
+      return loc.onSurvey({ ...survey(at.q, at.r, (t += 1000), view), ...input });
+    },
+  };
+  for (const d of route) self.move(d);
+  return self;
+}
+/** A walk that paints the country within a few hexes of (0,0) and ends there */
+const AROUND: Direction[] = [
+  ...['n', 'n', 'n', 'se', 'se', 'se', 's', 's', 's', 'sw', 'sw', 'sw'],
+  ...['nw', 'nw', 'nw', 'n', 'n', 'n', 'ne', 'ne', 'ne', 's', 's', 's'],
+] as Direction[];
+
+// 1. Corrections spend the queued move
+{
+  // A dark step: the move is spent, the position before it was right
+  const w = mapped(AROUND);
+  w.loc.onRoomInfo(roomInfo(0, 0), w.tick(100));
+  w.loc.trackCommand('n', w.tick(100));
+  w.teleport(0, -1);
+  const dark = w.loc.onRoomInfo(roomInfo(0, -1), w.tick(1500));
+  check(
+    dark.kind === 'corrected' && dark.stepped === true && w.loc.pendingMoves.length === 0,
+    `correction: a dark step is spent (${show(dark)})`
+  );
+
+  // A move that failed unseen, then a one-hex view after the next one: the
+  // survey took the dead move, the queue is a move behind
+  const o = mapped(AROUND, 0);
+  o.loc.onRoomInfo(roomInfo(0, 0), o.tick(100));
+  o.loc.trackCommand('ne', o.tick(100)); // fails, message not known
+  o.loc.trackCommand('se', o.tick(100));
+  o.teleport(1, 0);
+  o.loc.onSurvey(survey(1, 0, o.tick(900), 0));
+  check(o.loc.pendingMoves.length === 1, 'correction: the survey took the dead move');
+  const fix = o.loc.onRoomInfo(roomInfo(1, 0), o.tick(1500));
+  check(
+    fix.kind === 'corrected' && !fix.stepped && isAt(o.map.pos, 0, 1, 0),
+    `correction: the position is put right (${show(fix)})`
+  );
+  check(o.loc.pendingMoves.length === 0, 'correction: the move left over is spent');
+  o.loc.onSurvey(survey(1, 0, o.tick(1000), 0));
+  check(isAt(o.map.pos, 0, 1, 0), `correction: a look stays put (${posStr(o.map.pos)})`);
+}
+
+// 2. No learning while moves are queued
+{
+  const w = mapped(AROUND);
+  w.loc.trackCommand('n', w.tick(100));
+  const ri = w.loc.onRoomInfo(roomInfo(0, 0), w.tick(100));
+  check(ri.kind === 'deferred' && ri.learned === 0, `deferred: nothing learned (${show(ri)})`);
+  check(w.map.addrCount === 0, 'deferred: no address on the map');
+  w.teleport(0, -1);
+  w.look();
+  const next = w.loc.onRoomInfo(roomInfo(0, -1), w.tick(100));
+  check(
+    next.kind === 'learned' && next.learned === 6,
+    `deferred: learned once caught up (${next.kind})`
+  );
+}
+
+// 3. Addresses a hex off, against a view the terrain singled out
+{
+  const w = mapped(AROUND);
+  w.look(); // in place: the view fits here and at no neighbour
+  const t = w.tick();
+  for (const d of DIRS) {
+    const n = step({ q: 0, r: 0 }, d);
+    w.map.setAddr(0, n.q + 1, n.r, addressAt(n.q, n.r), t); // learned one hex east
+  }
+  // The message's own terrain says nothing either way (the six neighbours
+  // look alike at both spots): only the wider view can tell them apart
+  const exits: Record<string, string> = {};
+  for (const d of DIRS)
+    exits[WORD[d]] = addressAt(step({ q: 0, r: 0 }, d).q, step({ q: 0, r: 0 }, d).r);
+  const blind = parseRoomInfo(
+    JSON.stringify({ adjacent_terrain: {}, exits, area: '', name: 'somewhere' })
+  )!;
+  const ri = w.loc.onRoomInfo(blind, w.tick(100));
+  check(ri.kind === 'repaired' && isAt(w.map.pos, 0, 0, 0), `repair: stays put (${show(ri)})`);
+  check(
+    isAt(w.map.cellByAddr(addressAt(0, -1)) as HexPos, 0, 0, -1),
+    'repair: the address is on its right cell'
+  );
+}
+
+// 4. Joins by terrain respect addresses
+{
+  const m2 = new HexMapStore();
+  m2.paint(0, 0, 0, 'plains', 1);
+  m2.setAddr(0, 1, 0, 'x', 1);
+  m2.paint(2, 0, 0, 'plains', 1);
+  m2.setAddr(2, 1, 0, 'y', 1);
+  check(
+    !m2.addressesAgree(2, { q: 0, r: 0 }, 0, { q: 0, r: 0 }),
+    'join: two addresses on one cell disagree'
+  );
+  check(
+    m2.addressesAgree(2, { q: 0, r: 0 }, 0, { q: 5, r: 5 }),
+    'join: addresses on different cells agree'
+  );
+  const m3 = new HexMapStore();
+  m3.paint(0, 0, 0, 'plains', 1);
+  m3.setAddr(0, 4, 4, 's', 1);
+  m3.paint(2, 0, 0, 'plains', 1);
+  m3.setAddr(2, 1, 1, 't', 1);
+  check(m3.addressesAgree(2, { q: 0, r: 0 }, 0, { q: 0, r: 0 }), 'join: nothing in common agrees');
+}
+
+// 4b. Joins by terrain, through a survey
+{
+  // Island 0 is the world around (0,0); island 1 is the world around (3,0)
+  // in a frame 10 hexes off; the player stands on island 1 at world (3,0).
+  // A look there fits island 0 at (3,0) and nowhere else: the two join.
+  const setup = (terrain: (q: number, r: number) => HexTerrainType, near: number) => {
+    const map = new HexMapStore();
+    const loc = new HexLocalizer(map);
+    for (let q = -6; q <= 6; q++) {
+      for (let r = -6; r <= 6; r++) {
+        if (Math.abs(q + r) > 6) continue;
+        const far = Math.max(Math.abs(q - 3), Math.abs(r), Math.abs(q - 3 + r));
+        if (far <= near) map.paint(0, q, r, terrain(q, r), 1);
+      }
+    }
+    for (let q = 0; q <= 6; q++) {
+      for (let r = -3; r <= 3; r++) {
+        if (Math.max(Math.abs(q - 3), Math.abs(r), Math.abs(q - 3 + r)) > 3) continue;
+        map.paint(1, q - 10, r - 10, terrain(q, r), 1);
+      }
+    }
+    map.pos = { island: 1, q: -7, r: -10 };
+    const look = (input: SurveyInput) => loc.onSurvey(input);
+    return { map, loc, look };
+  };
+  const view = (terrain: (q: number, r: number) => HexTerrainType): SurveyInput => {
+    const hexes = new Map<string, HexTerrainType>();
+    for (let dq = -2; dq <= 2; dq++) {
+      for (let dr = -2; dr <= 2; dr++) {
+        if (Math.abs(dq + dr) <= 2) hexes.set(`${dq},${dr}`, terrain(3 + dq, dr));
+      }
+    }
+    const art: ParsedHexArt = {
+      hexes,
+      rivers: [],
+      riverEdges: [],
+      cliffEdges: [],
+      bridgeEdges: [],
+      rings: 2,
+      landmarks: [],
+      rawLines: [],
+      source: 'template',
+    };
+    return { art, description: 'here', now: 5000 };
+  };
+
+  const ok = setup(terrainAt, 6);
+  const joined = ok.look(view(terrainAt));
+  check(
+    !!joined.merged && ok.map.islandSizes().size === 1,
+    `probe: a full match joins (${joined.kind})`
+  );
+
+  // The same, with island 1 holding an address where island 0 holds another
+  const clash = setup(terrainAt, 6);
+  clash.map.setAddr(0, 3, -1, 'addr_north', 1);
+  clash.map.setAddr(1, -7, -11, 'addr_elsewhere', 1);
+  const refused = clash.look(view(terrainAt));
+  check(
+    !refused.merged && clash.map.islandSizes().size === 2,
+    'probe: addresses that disagree refuse it'
+  );
+
+  // The view matches exactly, but the rest of island 1 says otherwise
+  const skewed = setup(terrainAt, 6);
+  for (let q = 0; q <= 6; q++) {
+    for (let r = -3; r <= 3; r++) {
+      if (Math.max(Math.abs(q - 3), Math.abs(r), Math.abs(q - 3 + r)) !== 3) continue;
+      skewed.map.paint(1, q - 10, r - 10, terrainAt(q, r) === 'desert' ? 'plains' : 'desert', 1);
+    }
+  }
+  const skewRes = skewed.look(view(terrainAt));
+  check(
+    !skewRes.merged && skewed.map.islandSizes().size === 2,
+    'probe: pieces that disagree beyond the view stay apart'
+  );
+
+  // Two terrains, and island 0 knows only a few hexes of the view
+  const two = (q: number, r: number): HexTerrainType =>
+    ['hills', 'woods', 'swamp'].includes(terrainAt(q, r)) ? 'hills' : 'plains';
+  const full = setup(two, 6);
+  check(!!full.look(view(two)).merged, 'probe: (control) two terrains, many hexes: joins');
+  const thin = setup(two, 1);
+  const thinRes = thin.look(view(two));
+  check(
+    !thinRes.merged && thin.map.islandSizes().size === 2,
+    'probe: two terrains, few hexes: no join'
+  );
+}
+
+// 5. A town exit in country of one terrain is unconfirmed
+{
+  const map = new HexMapStore();
+  const loc = new HexLocalizer(map);
+  const plains = (): ParsedHexArt => {
+    const hexes = new Map<string, HexTerrainType>();
+    for (let dq = -2; dq <= 2; dq++) {
+      for (let dr = -2; dr <= 2; dr++)
+        if (Math.abs(dq + dr) <= 2) hexes.set(`${dq},${dr}`, 'plains');
+    }
+    return {
+      hexes,
+      rivers: [],
+      riverEdges: [],
+      cliffEdges: [],
+      bridgeEdges: [],
+      rings: 2,
+      landmarks: [],
+      rawLines: [],
+      source: 'template',
+    };
+  };
+  loc.onSurvey({ art: plains(), description: '', now: 1000 });
+  loc.onTownRoom(2000);
+  loc.onSurvey({
+    art: plains(),
+    description: '',
+    now: 3000,
+    exitHexes: [{ island: 0, q: 1, r: 0 }],
+  });
+  const adj: Record<string, string> = {};
+  const exits: Record<string, string> = {};
+  for (const d of DIRS) {
+    adj[WORD[d]] = 'Pln';
+    exits[WORD[d]] = `p_${d}`;
+  }
+  const ri = loc.onRoomInfo(
+    parseRoomInfo(JSON.stringify({ adjacent_terrain: adj, exits, area: '', name: 'vast plains' }))!,
+    3100
+  );
+  check(ri.kind === 'unconfirmed', `exit: one terrain is a guess (${ri.kind})`);
+}
+
+// 6. A guess enough surveys fit is kept
+{
+  const w = mapped([...AROUND, 'n', 'n', 'n', 'n', 'n', 'n', 'n', 'n']);
+  w.loc.reset();
+  w.teleport(0, -2);
+  check(w.look().kind === 'relocalized', 'guess: placed by a terrain search');
+  w.loc.onRoomInfo(roomInfo(0, -2), w.tick(100));
+  for (let i = 0; i < 4; i++) w.move('n');
+  w.teleport(9, 9);
+  w.look();
+  check(
+    isAt(w.map.cellByAddr(addressAt(0, -3)) as HexPos, 0, 0, -3),
+    'guess: four fitting surveys keep what it learned past a teleport'
+  );
+}
+
+// 7. A login drops queued moves
+{
+  const w = mapped(AROUND);
+  w.loc.trackCommand('n', w.tick(100));
+  w.loc.onLogin(true);
+  check(w.loc.pendingMoves.length === 0, 'login: the queue is empty');
+}
+
+if (failed > 0) {
+  console.error(`\n${failed} check(s) failed`);
+  process.exit(1);
+}
+console.log(
+  'PASS: corrections spend the queued move, learning waits for the surveys, views repair stray addresses, joins respect addresses, guesses end'
+);

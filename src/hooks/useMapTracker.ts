@@ -534,8 +534,9 @@ export function useMapTracker(
       }
       if (hex.kind === 'corrected' || hex.kind === 'merged') {
         hexWalk().cancel('map corrected');
-        // Right after a town exit: that exit's hex moves with the position
-        townLocalizerRef.current.onOutdoorCorrected(currentAnchor());
+        // Right after a town exit placed wrong, that exit's hex moves with
+        // the position (not after a dark step: the exit's hex was right)
+        if (!hex.stepped) townLocalizerRef.current.onOutdoorCorrected(currentAnchor());
         changed = true;
       }
       if (hex.kind === 'relocalized' && !hex.survey) {

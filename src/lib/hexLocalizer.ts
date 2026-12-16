@@ -63,6 +63,27 @@ const RELOC_MIN_OVERLAP = 6;
 /** A queued move consumed by an identity match must be at least this stale (ms) */
 const STALE_MOVE_AGE = 5_000;
 /**
+ * Surveys that must fit a terrain search's placement before what was learned
+ * since counts as sure (see `unconfirmed`): each one a wide view that fits
+ * its hex exactly, where no neighbouring hex fits, on painted ground.
+ */
+const GUESS_CONFIRM_FITS = 4;
+/**
+ * A join by terrain (tryMergeProbe) cannot be undone, so it needs two
+ * things. The view's match on the other island covers MERGE_MIN_OVERLAP
+ * known hexes, or shows MERGE_MIN_TERRAINS terrains: in country of one or
+ * two terrains a smaller match is often a hex off. And the two islands,
+ * laid over each other there, differ on no more than one hex per
+ * MERGE_AGREE_PER_DIFFER that agree (at least one: a misread hex, a piece's
+ * own slip): a view can match exactly where the rest of the two pieces
+ * says it is wrong (in the replayed logs, 3 or 4 of a dozen hexes). Any
+ * stricter, and big pieces built with a few slips of their own stay apart
+ * for good.
+ */
+const MERGE_MIN_OVERLAP = 12;
+const MERGE_MIN_TERRAINS = 3;
+const MERGE_AGREE_PER_DIFFER = 4;
+/**
  * Room.Info comes on a 4-second beat while the player moves. A wait for one
  * this long with none coming means the game stopped sending them (a
  * reconnect does): surveys are placed by terrain again (ms).
@@ -125,6 +146,7 @@ export type RoomInfoKind =
   | 'relocalized' // position was unknown: placed by address
   | 'unplaced' // position unknown and no address known
   | 'unconfirmed' // the position is a terrain search's, unconfirmed: learned provisionally
+  | 'deferred' // none of the addresses known, moves still queued: nothing learned yet
   | 'repaired' // the terrain proved known addresses wrong: forgotten, relearned here
   | 'conflict'; // the evidence disagrees: nothing changed or learned
 
@@ -137,6 +159,9 @@ export interface RoomInfoResolution {
   merged?: { from: number; into: number };
   /** A survey that waited for this message (see heldSurvey), now resolved */
   survey?: SurveyResolution;
+  /** 'corrected'/'merged' by spending the queued move: a step no survey
+   *  showed (a dark step), the position before it was right */
+  stepped?: true;
 }
 
 // ---------------------------------------------------------------------------
@@ -236,6 +261,17 @@ export class HexLocalizer {
   private unconfirmed = false;
   /** Addresses learned while unconfirmed, in this session */
   private provisional = new Set<string>();
+  /** Surveys that fitted the unconfirmed placement since it was made (see
+   *  GUESS_CONFIRM_FITS) */
+  private guessFits = 0;
+  /**
+   * The last survey's view and the hex it was placed on, `verified` when the
+   * map there already matched it in full and no neighbouring hex did (the
+   * terrain singled the hex out). Room.Info corrections check against it.
+   * Null once the position moves without a survey.
+   */
+  private lastView: { patch: Map<string, HexTerrainType>; at: HexPos; verified: boolean } | null =
+    null;
   /**
    * True after a town/building room was seen and until the next survey.
    * While indoors, direction commands move you through ROOMS, not hexes —
@@ -354,6 +390,7 @@ export class HexLocalizer {
     // the first survey out after a minute indoors searched by terrain at
     // once and started a stray island at the gate)
     this.waitingSince = null;
+    this.lastView = null;
     if (markEntry && !this.indoors && this.map.pos && !this.lost) {
       const head = this.queue[0];
       if (head && now - head.at < 5_000) {
@@ -393,6 +430,7 @@ export class HexLocalizer {
    *  a fresh login forgets it, onLogin). */
   reset(): void {
     this.queue = [];
+    this.lastView = null;
     this.lost = false;
     this.indoors = false;
     this.roomInfoFlowing = false;
@@ -414,6 +452,9 @@ export class HexLocalizer {
    */
   onLogin(resumed = false): void {
     this.dropHeld();
+    // A move sent as the link dropped may never have reached the game
+    this.queue = [];
+    this.lastView = null;
     this.waitingSince = null;
     this.roomInfoFlowing = false;
     if (!resumed) this.lastMove = null;
@@ -454,6 +495,7 @@ export class HexLocalizer {
         const n = applyDirection(this.map.pos, move.dir);
         this.map.pos = { island: this.map.pos.island, q: n.q, r: n.r };
         this.lastMove = move.dir;
+        this.lastView = null;
         return { kind: 'blind', pos: this.map.pos, moved: move.dir, conflicts: 0 };
       }
       if (this.lost || move) this.lastMove = null;
@@ -588,6 +630,21 @@ export class HexLocalizer {
 
     // While on a secondary island, probe for a merge with the rest of the map
     const merged = this.tryMergeProbe(patch, now);
+
+    // The terrain singled this hex out: the map there matched the view in
+    // full before it was painted, and no neighbouring hex did
+    const verified =
+      good.length === 1 &&
+      good[0] === accepted &&
+      accepted.known >= RELOC_MIN_OVERLAP &&
+      accepted.known === accepted.match;
+    this.lastView = merged ? null : { patch, at: this.map.pos, verified };
+    // Enough of those on a terrain search's placement show it right: what
+    // was learned since is kept (a later contradiction, a teleport or a
+    // hex the old map painted wrong, no longer throws it away)
+    if (this.unconfirmed && verified && this.isDistinctive(patch)) {
+      if (++this.guessFits >= GUESS_CONFIRM_FITS) this.endGuess(false);
+    }
 
     return {
       kind,
@@ -771,14 +828,17 @@ export class HexLocalizer {
     now: number,
     fresh = true
   ): SurveyResolution {
-    // Wherever this puts the player, the hex they came from is unknown
+    // Wherever this puts the player, the hex they came from is unknown, and
+    // the view is not checked against neighbours (see lastView)
     this.lastMove = null;
+    this.lastView = null;
     if (this.isDistinctive(patch)) {
       const anchor = this.findUniqueAnchor(patch);
       if (anchor) {
         this.map.pos = anchor;
         this.lost = false;
         this.unconfirmed = true;
+        this.guessFits = 0;
         // (What the last unconfirmed stretch learned stays as it is)
         this.provisional.clear();
         if (fresh) this.queue = [];
@@ -842,11 +902,16 @@ export class HexLocalizer {
     if (!best || tie) return null;
     this.map.pos = { ...best.pos };
     this.lost = false;
-    // As sure as a search's match only when the view fits in full
-    this.unconfirmed = best.differ > 0 || best.known < RELOC_MIN_OVERLAP;
+    // As sure as a search's match only when the view fits in full, and
+    // tells places apart (in country all of one terrain, any anchor fits,
+    // and a wrong one would learn six addresses in the wrong place)
+    this.unconfirmed =
+      best.differ > 0 || best.known < RELOC_MIN_OVERLAP || !this.isDistinctive(patch);
+    this.guessFits = 0;
     this.provisional.clear();
     this.queue = [];
     this.lastMove = null;
+    this.lastView = null;
     this.waitingSince = null;
     const conflicts = this.paint(patch, art, description, now, best.differ === 0);
     return { kind: 'exited', pos: this.map.pos, moved: null, conflicts };
@@ -860,6 +925,38 @@ export class HexLocalizer {
    * walking from a side region into the main map's territory, or sailing
    * from the main map into a side region's territory.
    */
+  /** May the islands of `pos` and `target` be joined with `pos` on
+   *  `target`, where the view `patch` matched (see MERGE_MIN_OVERLAP)? */
+  private mergeSupported(pos: HexPos, target: HexPos, patch: Map<string, HexTerrainType>): boolean {
+    let known = 0;
+    const shown = new Set<HexTerrainType>();
+    for (const [rel, terrain] of patch) {
+      if (terrain === 'unknown') continue;
+      const [dq, dr] = rel.split(',').map(Number);
+      const t = this.map.get(target.island, target.q + dq, target.r + dr)?.terrain;
+      if (!t || t === 'unknown') continue;
+      known++;
+      shown.add(t);
+    }
+    if (known < MERGE_MIN_OVERLAP && shown.size < MERGE_MIN_TERRAINS) return false;
+    // Walk the smaller island's cells, looking each up on the other
+    const sizes = this.map.islandSizes();
+    const flip = (sizes.get(pos.island) ?? 0) > (sizes.get(target.island) ?? 0);
+    const [from, onto] = flip ? [target, pos] : [pos, target];
+    const dq = onto.q - from.q;
+    const dr = onto.r - from.r;
+    let agree = 0;
+    let differ = 0;
+    for (const cell of this.map.cellsOfIsland(from.island)) {
+      if (cell.terrain === 'unknown') continue;
+      const other = this.map.get(onto.island, cell.q + dq, cell.r + dr)?.terrain;
+      if (!other || other === 'unknown') continue;
+      if (other === cell.terrain) agree++;
+      else differ++;
+    }
+    return differ <= Math.max(1, Math.floor(agree / MERGE_AGREE_PER_DIFFER));
+  }
+
   private tryMergeProbe(
     patch: Map<string, HexTerrainType>,
     now: number
@@ -872,6 +969,11 @@ export class HexLocalizer {
 
     const target = this.findUniqueAnchor(patch, pos.island);
     if (!target) return undefined;
+    if (!this.mergeSupported(pos, target, patch)) return undefined;
+    // Terrain alone is weak where the land looks alike: the game's ids on
+    // either piece must not say they line up elsewhere (a wrong join cannot
+    // be undone, and taught later visits the wrong place)
+    if (!this.map.addressesAgree(pos.island, pos, target.island, target)) return undefined;
 
     // The current position (in our frame) and the matched anchor (in the
     // other frame) are the SAME physical hex — merge the smaller island
@@ -921,6 +1023,7 @@ export class HexLocalizer {
       if (at && this.terrainFits(at, info)) {
         this.map.pos = at;
         this.lastMove = null;
+        this.lastView = null;
         this.lost = false;
         this.unconfirmed = false;
         this.provisional.clear();
@@ -937,7 +1040,11 @@ export class HexLocalizer {
       // A match there is unconfirmed: what is learned is provisional
       const survey = this.relocalize(held.patch, held.art, held.description, held.now, false);
       const placed = survey.kind === 'relocalized' || survey.kind === 'new-island';
-      const learned = placed && this.terrainFits(this.map.pos!, info) ? this.learn(info, now) : 0;
+      // (Moves sent after the survey: the message is for a hex further on)
+      const learned =
+        placed && this.queue.length === 0 && this.terrainFits(this.map.pos!, info)
+          ? this.learn(info, now)
+          : 0;
       return { kind: 'unplaced', pos: this.map.pos, learned, survey };
     }
 
@@ -950,6 +1057,7 @@ export class HexLocalizer {
       }
       this.map.pos = at;
       this.lastMove = null;
+      this.lastView = null;
       this.lost = false;
       this.unconfirmed = false;
       this.provisional.clear();
@@ -974,6 +1082,14 @@ export class HexLocalizer {
         }
         return { kind: 'conflict', pos, learned: 0 };
       }
+      // Moves still queued: the surveys have not caught up with them, or
+      // they are out of step (a move that failed with a message not known
+      // leaves every survey after it taking the move before its own, which
+      // in country of one terrain always fits). Learned now, addresses for
+      // country nobody knows yet would be one hex off for good, and pull a
+      // right position onto them later. The next message with the queue
+      // empty learns them.
+      if (this.queue.length > 0) return { kind: 'deferred', pos, learned: 0 };
       const learned = this.learn(info, now);
       return { kind: this.unconfirmed ? 'unconfirmed' : 'learned', pos, learned };
     }
@@ -992,8 +1108,29 @@ export class HexLocalizer {
     const atBest = this.terrainCheck(best, info);
     const atPos = this.terrainCheck(pos, info);
     const better = atBest.known >= 3 && atBest.differ === 0 && atPos.differ > 0;
+    // The last survey singled this hex out by terrain, with nothing since
+    // that could have moved the player, and its view does not fit where the
+    // addresses say: those addresses were learned one hex off (a step that
+    // failed unseen in country of one terrain, before any address there was
+    // known), and followed they would pull a right position onto them.
+    // Forget them and learn the right ones here.
+    const view = this.lastView;
+    if (
+      view?.verified &&
+      !this.unconfirmed &&
+      this.queue.length === 0 &&
+      samePos(view.at, pos) &&
+      best.island === pos.island
+    ) {
+      const there = this.score(best.island, best, view.patch);
+      if (there.known >= RELOC_MIN_OVERLAP && there.known - there.match >= 2) {
+        for (const addr of vote.against(pos)) this.map.forgetAddr(addr);
+        return { kind: 'repaired', pos, learned: this.learn(info, now) };
+      }
+    }
     if ((vote.count >= 2 || this.unconfirmed || better) && atBest.differ <= 1) {
       let merged: { from: number; into: number } | undefined;
+      let stepped = false;
       if (best.island !== pos.island && !this.unconfirmed) {
         // A sound position on one island, its address on another: they are
         // one place. Sound means the game's terrain fits it. A step the
@@ -1003,27 +1140,39 @@ export class HexLocalizer {
         // moves to the address and the islands stay apart (a join one hex
         // off cannot be undone; a later message joins them).
         const head = this.queue[0];
-        const stepped = head ? applyDirectionPos(pos, head.dir) : null;
+        const steppedPos = head ? applyDirectionPos(pos, head.dir) : null;
         const posFits = atPos.differ === 0;
-        const stepFits = stepped !== null && this.terrainCheck(stepped, info).differ === 0;
+        const stepFits = steppedPos !== null && this.terrainCheck(steppedPos, info).differ === 0;
         if (posFits && !stepFits) {
           merged = this.joinIslands(pos, best);
-        } else if (stepFits && !posFits && head && stepped) {
+        } else if (stepFits && !posFits && head && steppedPos) {
           this.queue.shift();
           this.lastMove = head.dir;
           this.rebaseBacks();
-          this.map.pos = stepped;
-          merged = this.joinIslands(stepped, best);
+          this.map.pos = steppedPos;
+          stepped = true;
+          merged = this.joinIslands(steppedPos, best);
         } else {
           this.map.pos = best;
         }
       } else {
-        // A move the surveys never showed (a dark step) took the player
-        // one hex on: it is spent
+        // The queued move is spent either way. It took the player one hex
+        // on (a dark step: no survey showed it), or, when the correction is
+        // not that step, the surveys and the queue fell out of step by a
+        // move (a failure whose message is not known, a survey whose text
+        // was missed): every survey since took the move before its own,
+        // and the head is a move already made. Kept, the next survey took
+        // it again, one hex off after every correction in country of one
+        // terrain.
         const head = this.queue[0];
-        if (head && samePos(applyDirectionPos(pos, head.dir), best)) {
+        if (head) {
           this.queue.shift();
-          this.lastMove = head.dir;
+          if (samePos(applyDirectionPos(pos, head.dir), best)) {
+            stepped = true;
+            this.lastMove = head.dir;
+          } else {
+            this.lastMove = null;
+          }
           this.rebaseBacks();
         }
         // A terrain search's wrong match: what was learned since moves with it
@@ -1033,12 +1182,14 @@ export class HexLocalizer {
       this.unconfirmed = false;
       this.provisional.clear();
       this.lost = false;
+      this.lastView = null;
       const learned = this.learn(info, now);
       return {
         kind: merged ? 'merged' : 'corrected',
         pos: this.map.pos,
         learned,
         ...(merged ? { merged } : {}),
+        ...(stepped ? { stepped: true as const } : {}),
       };
     }
     // Plain terrain proof the other way: the game's terrain matches here in
