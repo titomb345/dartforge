@@ -92,11 +92,14 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
   /** The town map editor (TownMapCanvas edit mode) */
   const [editing, setEditing] = useState(false);
 
-  // Esc leaves full screen
+  // Esc leaves full screen, unless an open menu or popover takes it (it
+  // closes on the same key) or the town map editor used it
   useEffect(() => {
     if (!fullscreen) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFullscreen(false);
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[data-popover-menu]')) return;
+      setFullscreen(false);
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
@@ -134,6 +137,15 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
   useEffect(() => {
     setBrowseTownId(null);
   }, [town?.id]);
+
+  // The town on show is gone (the editor deleted its last room, or the
+  // gear menu the town): stop browsing it, and stop editing it
+  const displayedGone = displayedTownId !== undefined && !displayed;
+  useEffect(() => {
+    if (!displayedGone) return;
+    setBrowseTownId(null);
+    setEditing(false);
+  }, [displayedGone]);
 
   // Kill switch flipped off while Town view was selected — back to Auto
   useEffect(() => {
