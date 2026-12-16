@@ -134,6 +134,12 @@ export class HexMapStore {
   private addrIndex = new Map<string, string>();
   pos: HexPos | null = null;
   nextIsland = 1;
+  /**
+   * Told when an island is joined into another (mergeIslands): its hexes
+   * moved by (dq, dr) into `into`'s frame. The owner moves what it keys by
+   * hex (town anchors) along. Not saved.
+   */
+  onIslandsMerged: ((from: number, into: number, dq: number, dr: number) => void) | null = null;
 
   get size(): number {
     return this.cells.size;
@@ -560,6 +566,7 @@ export class HexMapStore {
     if (this.pos && this.pos.island === from) {
       this.pos = { island: into, q: this.pos.q + dq, r: this.pos.r + dr };
     }
+    this.onIslandsMerged?.(from, into, dq, dr);
   }
 
   // -------------------------------------------------------------------------

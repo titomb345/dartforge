@@ -532,6 +532,8 @@ export function useMapTracker(
       }
       if (hex.kind === 'corrected' || hex.kind === 'merged') {
         hexWalk().cancel('map corrected');
+        // Right after a town exit: that exit's hex moves with the position
+        townLocalizerRef.current.onOutdoorCorrected(currentAnchor());
         changed = true;
       }
       if (hex.kind === 'relocalized' && !hex.survey) {
@@ -586,6 +588,10 @@ export function useMapTracker(
         localizerRef.current = new HexLocalizer(mapRef.current);
         townMapRef.current = stores?.town ?? new TownMapStore();
         townLocalizerRef.current = new TownLocalizer(townMapRef.current);
+        // Town anchors follow world-map islands when they join
+        const town = townMapRef.current;
+        mapRef.current.onIslandsMerged = (from, into, dq, dr) =>
+          town.rekeyAnchors(from, into, dq, dr);
         parserRef.current = makeHexParser();
         townParserRef.current = makeTownParser();
         syncState();

@@ -785,6 +785,7 @@ export class TownLocalizer {
    * as an anchor (via noteOutdoorPosition once the survey resolves).
    */
   onWilderness(): void {
+    this.notedExit = null;
     // (Not from an unmapped dark room: the town exit it would anchor is a
     // room the player has left behind — see onDarkArrival)
     if (this.active && this.map.pos && !this.darkUnanchored) this.pendingExit = this.map.pos;
@@ -900,13 +901,32 @@ export class TownLocalizer {
   noteOutdoorPosition(anchor: string | null): void {
     const exit = this.pendingExit;
     this.pendingExit = null;
+    this.notedExit = null;
     if (!exit || !anchor) return;
     const town = this.map.get(exit.townId);
     if (!town || !town.rooms.has(exit.roomId)) return;
     this.map.setAnchor(town, anchor, exit.roomId);
+    this.notedExit = { townId: exit.townId, roomId: exit.roomId, anchor };
   }
 
   private pendingExit: TownPos | null = null;
+  /** The anchor the last town exit just learned, until the next survey */
+  private notedExit: { townId: number; roomId: number; anchor: string } | null = null;
+
+  /**
+   * The game's Room.Info moved the hex position (to `anchor`) before any
+   * survey since the last town exit: the hex that exit was noted at was the
+   * wrong one, and the anchor it learned moves to where the player is.
+   */
+  onOutdoorCorrected(anchor: string | null): void {
+    const noted = this.notedExit;
+    this.notedExit = null;
+    if (!noted || !anchor || anchor === noted.anchor) return;
+    const town = this.map.get(noted.townId);
+    if (!town || !town.rooms.has(noted.roomId)) return;
+    if (town.anchors[noted.anchor] === noted.roomId) delete town.anchors[noted.anchor];
+    this.map.setAnchor(town, anchor, noted.roomId);
+  }
 
   /**
    * The hexes leaving the room the player just left has put them on before

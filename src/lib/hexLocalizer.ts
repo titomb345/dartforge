@@ -344,6 +344,10 @@ export class HexLocalizer {
     // A survey still waiting for Room.Info was a step outside and back: the
     // position stays unknown (the next survey outside waits in its place)
     this.dropHeld();
+    // The wait for Room.Info ends here: a stay in town is no lapse (kept,
+    // the first survey out after a minute indoors searched by terrain at
+    // once and started a stray island at the gate)
+    this.waitingSince = null;
     if (markEntry && !this.indoors && this.map.pos && !this.lost) {
       const head = this.queue[0];
       if (head && now - head.at < 5_000) {
@@ -365,6 +369,7 @@ export class HexLocalizer {
   onBoardBoat(): void {
     this.queue = [];
     this.lastMove = null;
+    this.waitingSince = null;
     this.indoors = false;
   }
 
@@ -520,7 +525,7 @@ export class HexLocalizer {
         kind = 'frontier';
       } else {
         // Solid evidence contradicts every nearby position — we teleported
-        return this.relocalizeOrHold(patch, art, description, now);
+        return this.relocalizeOrHold(patch, art, description, now, true);
       }
     } else {
       // Multiple positions fit (uniform terrain) — prefer the chain
@@ -690,8 +695,11 @@ export class HexLocalizer {
     patch: Map<string, HexTerrainType>,
     art: ParsedHexArt,
     description: string,
-    now: number
+    now: number,
+    contradicted = false
   ): SurveyResolution {
+    // A survey contradicting a terrain search's guess shows it wrong
+    if (contradicted && this.unconfirmed) this.endGuess(true);
     if (this.roomInfoFlowing && this.waitingSince !== null) {
       if (now - this.waitingSince > ROOM_INFO_LAPSE_MS) this.roomInfoFlowing = false;
     }
@@ -705,6 +713,39 @@ export class HexLocalizer {
     this.lost = true;
     this.heldSurvey = { patch, art, description, now };
     return { kind: 'lost', pos: null, moved: null, conflicts: 0 };
+  }
+
+  /**
+   * An unconfirmed stretch (see `unconfirmed`) ends without an address
+   * confirming it. `wrong`: a survey or the game's terrain contradicted the
+   * guess it started from, so the addresses it learned sit in the wrong
+   * place and are forgotten (kept, they would place the player there on
+   * every later visit, and "confirm" the same wrong guess). Otherwise (a
+   * new placement, a building, a reconnect) they stay: nothing showed the
+   * guess wrong, and addresses learned from scratch have no other way to
+   * become known.
+   */
+  private endGuess(wrong: boolean): void {
+    if (wrong) for (const addr of this.provisional) this.map.forgetAddr(addr);
+    this.provisional.clear();
+    this.unconfirmed = false;
+  }
+
+  /**
+   * Cells around `pos` the map knows by another address than the game
+   * gives for that neighbor (the stretch's own provisional ones aside): the
+   * player is not where the map says.
+   */
+  private ringClashes(pos: HexPos, info: GmcpRoomInfo): number {
+    let clashes = 0;
+    for (const dir of ROOM_INFO_HEX_DIRS) {
+      const addr = info.neighbors[dir];
+      if (!addr) continue;
+      const n = applyDirection(pos, dir);
+      const have = this.map.get(pos.island, n.q, n.r)?.addr;
+      if (have && have !== addr && !this.provisional.has(have)) clashes++;
+    }
+    return clashes;
   }
 
   /**
@@ -872,7 +913,11 @@ export class HexLocalizer {
         this.lost = false;
         this.unconfirmed = false;
         this.provisional.clear();
-        const conflicts = this.paint(held.patch, held.art, held.description, held.now);
+        // The view is painted only where it fits: a step the surveys never
+        // showed between the survey and the message put its hexes one off
+        const view = this.score(at.island, at, held.patch);
+        const fits = view.known - view.match <= (view.known >= 6 ? 1 : 0);
+        const conflicts = fits ? this.paint(held.patch, held.art, held.description, held.now) : 0;
         const survey: SurveyResolution = { kind: 'relocalized', pos: at, moved: null, conflicts };
         const learned = this.learn(info, now);
         return { kind: 'relocalized', pos: this.map.pos, learned, survey };
@@ -903,7 +948,21 @@ export class HexLocalizer {
 
     // --- Position known: confirm, correct, or learn ---
     if (vote.known === 0) {
-      if (!this.terrainFits(pos, info)) return { kind: 'conflict', pos, learned: 0 };
+      // None of the six addresses is known. The game's terrain contradicting
+      // the position, or cells around it known by other addresses, says the
+      // player is not here: nothing is learned (taken, good addresses were
+      // overwritten by a far place's), and with plain proof the position is
+      // dropped, so the next survey waits for the game to place it.
+      const clashes = this.ringClashes(pos, info);
+      if (!this.terrainFits(pos, info) || clashes > 0) {
+        if (clashes >= 2 || (this.unconfirmed && !this.terrainFits(pos, info))) {
+          if (this.unconfirmed) this.endGuess(true);
+          this.lost = true;
+          this.queue = [];
+          this.lastMove = null;
+        }
+        return { kind: 'conflict', pos, learned: 0 };
+      }
       const learned = this.learn(info, now);
       return { kind: this.unconfirmed ? 'unconfirmed' : 'learned', pos, learned };
     }
@@ -926,8 +985,27 @@ export class HexLocalizer {
       let merged: { from: number; into: number } | undefined;
       if (best.island !== pos.island && !this.unconfirmed) {
         // A sound position on one island, its address on another: they are
-        // one place
-        merged = this.joinIslands(pos, best);
+        // one place. Sound means the game's terrain fits it. A step the
+        // surveys never showed (a dark step) can have put the player on the
+        // queued move's hex: when only that hex fits, the move is spent and
+        // the islands join there. When both fit or neither does, the player
+        // moves to the address and the islands stay apart (a join one hex
+        // off cannot be undone; a later message joins them).
+        const head = this.queue[0];
+        const stepped = head ? applyDirectionPos(pos, head.dir) : null;
+        const posFits = atPos.differ === 0;
+        const stepFits = stepped !== null && this.terrainCheck(stepped, info).differ === 0;
+        if (posFits && !stepFits) {
+          merged = this.joinIslands(pos, best);
+        } else if (stepFits && !posFits && head && stepped) {
+          this.queue.shift();
+          this.lastMove = head.dir;
+          this.rebaseBacks();
+          this.map.pos = stepped;
+          merged = this.joinIslands(stepped, best);
+        } else {
+          this.map.pos = best;
+        }
       } else {
         // A move the surveys never showed (a dark step) took the player
         // one hex on: it is spent

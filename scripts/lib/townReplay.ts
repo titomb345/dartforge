@@ -92,7 +92,14 @@ import {
   type TownResolution,
   type TownRoomInfoResolution,
 } from '../../src/lib/townLocalizer';
-import { parseRoomInfo, roomInfoNames, type GmcpRoomInfo } from '../../src/lib/gmcpRoom';
+import {
+  ROOM_INFO_HEX_DIRS,
+  parseRoomInfo,
+  roomInfoNames,
+  type GmcpRoomInfo,
+} from '../../src/lib/gmcpRoom';
+import { getDirectionOffset } from '../../src/lib/hexUtils';
+import type { HexTerrainType } from '../../src/lib/hexTerrainPatterns';
 import { GMCP_PREFIX } from '../../src/lib/sessionLog';
 import { TownMapStore, hexAnchorKey, type Town, type TownRoom } from '../../src/lib/townMap';
 import {
@@ -208,6 +215,33 @@ export function mergeCopyIds(
 /** The character a live map file belongs to — only its NAME says so
  *  (useMapTracker saves map-<character>.json; the content has no owner).
  *  A prefixed copy counts too ("live-map-mazorn.json"). */
+/**
+ * Whether a hex Room.Info's terrain (its hex and the six around it) matches
+ * the terrain `at` gives by relative hex ("dq,dr"): true when at least three
+ * are known and none differs, false when one differs, null when too few
+ * are known to say.
+ */
+function roomInfoFits(
+  info: GmcpRoomInfo,
+  at: (rel: string) => HexTerrainType | undefined
+): boolean | null {
+  let known = 0;
+  let differ = 0;
+  const check = (rel: string, terrain: HexTerrainType | null | undefined) => {
+    const have = at(rel);
+    if (!terrain || !have || have === 'unknown') return;
+    known++;
+    if (have !== terrain) differ++;
+  };
+  check('0,0', info.terrain);
+  for (const dir of ROOM_INFO_HEX_DIRS) {
+    const o = getDirectionOffset(dir);
+    check(`${o.dq},${o.dr}`, info.adjacent[dir]);
+  }
+  if (differ > 0) return false;
+  return known >= 3 ? true : null;
+}
+
 export function mapFileOwner(file: string): string | null {
   const m = /(?:^|[-_. ])map-([a-z]+)\.json$/i.exec(path.basename(file));
   return m ? m[1].toLowerCase() : null;
@@ -488,6 +522,9 @@ export class TownReplay {
   private freshLocalizers(): void {
     this.townLocalizer = new TownLocalizer(this.townMap);
     this.hexLocalizer = new HexLocalizer(this.hexMap);
+    // (useMapTracker's install: town anchors follow joined islands)
+    const town = this.townMap;
+    this.hexMap.onIslandsMerged = (from, into, dq, dr) => town.rekeyAnchors(from, into, dq, dr);
     this.hooks.onStoresChanged?.();
   }
 
@@ -645,7 +682,21 @@ export class TownReplay {
               // on: it came before this survey
               const place = this.hexLocalizer.roomInfoPlace(info);
               const pos = this.hexMap.pos;
-              if (!place || this.hexLocalizer.lost || !pos) return belongsAfter(null, null);
+              if (!place || this.hexLocalizer.lost || !pos) {
+                // No address decides: the message's own terrain (its hex and
+                // the six around) against this survey's view and against the
+                // map where the player was. Defaulted to after, a message
+                // about the hex just left was learned one hex on.
+                return belongsAfter(
+                  event.art ? roomInfoFits(info, (rel) => event.art!.hexes.get(rel)) : null,
+                  pos && !this.hexLocalizer.lost
+                    ? roomInfoFits(info, (rel) => {
+                        const [dq, dr] = rel.split(',').map(Number);
+                        return this.hexMap.get(pos.island, pos.q + dq, pos.r + dr)?.terrain;
+                      })
+                    : null
+                );
+              }
               const here = place.island === pos.island && place.q === pos.q && place.r === pos.r;
               return here ? 'before' : 'after';
             },
@@ -849,6 +900,9 @@ export class TownReplay {
     const hex = this.hexLocalizer.onRoomInfo(info, this.clock);
     if (hex.survey) this.countHex(hex.survey);
     if (hex.survey) this.townLocalizer.noteOutdoorPosition(this.currentAnchor());
+    if (hex.kind === 'corrected' || hex.kind === 'merged') {
+      this.townLocalizer.onOutdoorCorrected(this.currentAnchor());
+    }
     const town = this.townLocalizer.onRoomInfo(info);
     this.roomInfoKinds[`hex:${hex.kind}`] = (this.roomInfoKinds[`hex:${hex.kind}`] ?? 0) + 1;
     this.roomInfoKinds[`town:${town.kind}`] = (this.roomInfoKinds[`town:${town.kind}`] ?? 0) + 1;

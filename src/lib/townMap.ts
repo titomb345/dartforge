@@ -494,6 +494,29 @@ export class TownMapStore {
     town.anchors[anchor] = roomId;
   }
 
+  /**
+   * The hex map joined island `from` into `into`, moving its hexes by
+   * (dq, dr) (HexMapStore.onIslandsMerged): anchors on `from` follow. Left
+   * behind they named an island that no longer exists, so entering from
+   * that hex, or leaving by that room, was no longer known. An anchor
+   * already on the hex it moves to stays.
+   */
+  rekeyAnchors(from: number, into: number, dq: number, dr: number): void {
+    const taken = new Set<string>();
+    for (const town of this.towns.values()) for (const key in town.anchors) taken.add(key);
+    for (const town of this.towns.values()) {
+      for (const [key, roomId] of Object.entries(town.anchors)) {
+        const hex = parseHexAnchor(key);
+        if (!hex || hex.island !== from) continue;
+        delete town.anchors[key];
+        const moved = hexAnchorKey(into, hex.q + dq, hex.r + dr);
+        if (taken.has(moved)) continue;
+        town.anchors[moved] = roomId;
+        taken.add(moved);
+      }
+    }
+  }
+
   deleteTown(townId: number): void {
     this.towns.delete(townId);
     if (this.pos?.townId === townId) this.pos = null;
