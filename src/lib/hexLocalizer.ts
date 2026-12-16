@@ -712,13 +712,36 @@ export class HexLocalizer {
     const seeds = this.map.keysWithTerrain(centerTerrain);
     if (!seeds) return [];
 
+    // The view's known hexes, read once for every seed (score's reading)
+    const dqs: number[] = [];
+    const drs: number[] = [];
+    const terrains: HexTerrainType[] = [];
+    for (const [rel, terrain] of patch) {
+      if (terrain === 'unknown') continue;
+      const comma = rel.indexOf(',');
+      dqs.push(Number(rel.slice(0, comma)));
+      drs.push(Number(rel.slice(comma + 1)));
+      terrains.push(terrain);
+    }
+    /** score() finds known >= RELOC_MIN_OVERLAP and known === match here,
+     *  told from its first differing hex on (most seeds differ early) */
+    const fits = (island: number, q: number, r: number): boolean => {
+      let known = 0;
+      for (let i = 0; i < terrains.length; i++) {
+        const cell = this.map.get(island, q + dqs[i], r + drs[i]);
+        if (!cell || cell.terrain === 'unknown') continue;
+        if (cell.terrain !== terrains[i]) return false;
+        known++;
+      }
+      return known >= RELOC_MIN_OVERLAP;
+    };
+
     const matches: HexPos[] = [];
     for (const key of seeds) {
       const cand = this.map.parseKey(key);
       if (opts.onlyIsland !== undefined && cand.island !== opts.onlyIsland) continue;
       if (opts.excludeIsland !== undefined && cand.island === opts.excludeIsland) continue;
-      const { known, match } = this.score(cand.island, cand, patch);
-      if (known >= RELOC_MIN_OVERLAP && known - match === 0) {
+      if (fits(cand.island, cand.q, cand.r)) {
         matches.push(cand);
         if (matches.length > limit) break;
       }

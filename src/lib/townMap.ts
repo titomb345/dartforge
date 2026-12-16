@@ -256,6 +256,7 @@ function cutBoatRooms(town: Town): number {
 
 /** Every direction, in the fixed order merges walk links (deterministic) */
 const ALL_DIRS: TownDir[] = ['n', 'e', 's', 'w', 'u', 'd', 'ne', 'nw', 'se', 'sw'];
+const DIRECTIONS: ReadonlySet<string> = new Set(ALL_DIRS);
 
 /** A room's walked directional links as [direction, room id], in ALL_DIRS
  *  order. Link components and merge placement both follow exactly these. */
@@ -312,6 +313,22 @@ const AMBIENT_SENTENCE =
   'The air is quite (?:warm|humid|chilly|dry)\\.|A sheet of silvery-white fire fills the (?:[a-z]+ )?portal(?: and the [a-z]+ portal)*\\.';
 const AMBIENT_SENTENCE_ANYWHERE = new RegExp('\\b(?:' + AMBIENT_SENTENCE + ')', 'g');
 const AMBIENT_SENTENCE_WHOLE = new RegExp('^(?:' + AMBIENT_SENTENCE + ')$');
+const LIGHTING_SENTENCE_ANYWHERE = new RegExp('\\b' + LIGHTING_SENTENCE, 'g');
+
+/**
+ * descKey and splitSentences results by text. A room's description comes
+ * back on every sighting, and one block compared it several times over
+ * (reprint test, description agreement, headlines, volatile prose): each
+ * time several regex passes over the whole text. Both are pure, so a
+ * remembered result is the same result. Bounded: emptied when full.
+ */
+const descKeys = new Map<string, string>();
+const sentenceLists = new Map<string, readonly string[]>();
+const TEXT_MEMO_MAX = 1024;
+function remember<T>(memo: Map<string, T>, text: string, value: T): void {
+  if (memo.size >= TEXT_MEMO_MAX) memo.clear();
+  memo.set(text, value);
+}
 
 /**
  * Canonical description for identity comparison: lighting (time of day) and
@@ -323,12 +340,17 @@ const AMBIENT_SENTENCE_WHOLE = new RegExp('^(?:' + AMBIENT_SENTENCE + ')$');
  * descUsable() first.
  */
 export function descKey(desc: string): string {
-  return desc
-    .replace(new RegExp('\\b' + LIGHTING_SENTENCE, 'g'), '')
-    .replace(/\s+/g, ' ')
-    .replace(AMBIENT_SENTENCE_ANYWHERE, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  let key = descKeys.get(desc);
+  if (key === undefined) {
+    key = desc
+      .replace(LIGHTING_SENTENCE_ANYWHERE, '')
+      .replace(/\s+/g, ' ')
+      .replace(AMBIENT_SENTENCE_ANYWHERE, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    remember(descKeys, desc, key);
+  }
+  return key;
 }
 
 const DESC_KEY_MIN = 20;
@@ -337,14 +359,20 @@ export function descUsable(desc: string): boolean {
   return descKey(desc).length >= DESC_KEY_MIN;
 }
 
-/** Split prose into normalized sentences (whitespace collapsed). */
-function splitSentences(text: string): string[] {
-  return text
-    .replace(/\s+/g, ' ')
-    .trim()
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+/** Split prose into normalized sentences (whitespace collapsed). Shared
+ *  (remembered) lists: read them, never change them. */
+function splitSentences(text: string): readonly string[] {
+  let list = sentenceLists.get(text);
+  if (list === undefined) {
+    list = text
+      .replace(/\s+/g, ' ')
+      .trim()
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    remember(sentenceLists, text, list);
+  }
+  return list;
 }
 
 /** Sentences too short to be meaningful volatile-prose evidence, plus the
@@ -1481,13 +1509,16 @@ export class TownMapStore {
    * neighborhoods agree: at least `minMatches` shared directions lead to
    * same-named rooms, with zero contradictions. A room name alone is far
    * too generic; a room plus its neighbors is a reliable "patch".
+   * `linksB`: roomB's links as Object.entries gives them (a caller trying
+   * one room against many reads them once).
    */
   private structuralMatch(
     townB: Town,
     roomB: TownRoom,
     townA: Town,
     roomA: TownRoom,
-    minMatches: number
+    minMatches: number,
+    linksB = Object.entries(roomB.links) as [TownDir, number][]
   ): boolean {
     if (roomB.name !== roomA.name) return false;
     // Two different room numbers are two rooms (see TownRoom.num)
@@ -1495,7 +1526,7 @@ export class TownMapStore {
     let matches = 0;
     let lateralMatch = false; // a matched non-u/d direction
     let distinctName = false; // a matched neighbor named differently than us
-    for (const [dir, idB] of Object.entries(roomB.links) as [TownDir, number][]) {
+    for (const [dir, idB] of linksB) {
       const idA = roomA.links[dir];
       if (idA === undefined) continue;
       const nB = townB.rooms.get(idB);
@@ -1529,8 +1560,53 @@ export class TownMapStore {
    * transit once left the portal hub and its spokes named-linked to an Eris
    * fragment, and merging that fragment carried them all into Eris (18
    * rooms of other places, in the raw-line replays).
+   *
+   * Callers use the set's members only, never its order. The room probe
+   * asks on most blocks, so the members are found by joining linked rooms
+   * in one pass over an array indexed by room id (room ids are small
+   * counters); a town whose ids are not falls back to a walk over an
+   * adjacency map, with the same members.
    */
   componentOf(town: Town, startId: number): Set<number> {
+    const rooms = town.rooms;
+    let maxId = -1;
+    let counters = true;
+    for (const [id, r] of rooms) {
+      counters &&= Number.isInteger(id) && id >= 0 && r.id === id;
+      if (id > maxId) maxId = id;
+    }
+    if (!counters || maxId >= 8 * rooms.size + 1024) return this.componentByWalk(town, startId);
+    // Union-find over room ids (-1: no such room)
+    const parent = new Int32Array(maxId + 1).fill(-1);
+    for (const id of rooms.keys()) parent[id] = id;
+    const find = (i: number): number => {
+      while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+      return i;
+    };
+    for (const r of rooms.values()) {
+      const links = r.links;
+      // (The keys present only: the walked directional links, as
+      // directionalLinks reads them)
+      for (const dir in links) {
+        if (!DIRECTIONS.has(dir)) continue;
+        const id = links[dir as TownDir];
+        if (id === undefined || !Number.isInteger(id) || id < 0 || id > maxId || parent[id] < 0) {
+          continue;
+        }
+        const a = find(r.id);
+        const b = find(id);
+        if (a !== b) parent[a] = b;
+      }
+    }
+    const out = new Set<number>([startId]);
+    if (!rooms.has(startId)) return out;
+    const root = find(startId);
+    for (const id of rooms.keys()) if (find(id) === root) out.add(id);
+    return out;
+  }
+
+  /** componentOf by a walk over an adjacency map (any room ids) */
+  private componentByWalk(town: Town, startId: number): Set<number> {
     const adjacent = new Map<number, number[]>();
     const join = (a: number, b: number) => {
       let list = adjacent.get(a);
@@ -1577,10 +1653,14 @@ export class TownMapStore {
     if (linkCount < minMatches) return null;
     let found: { town: Town; room: TownRoom } | null = null;
     let ownComponent: Set<number> | null = null;
+    // Every room of every town is tried: the name (structuralMatch's first
+    // test) is checked here, and the room's links are read once
+    const name = room.name;
+    const links = Object.entries(room.links) as [TownDir, number][];
     for (const other of this.towns.values()) {
       for (const cand of other.rooms.values()) {
-        if (cand === room) continue;
-        if (!this.structuralMatch(town, room, other, cand, minMatches)) continue;
+        if (cand === room || cand.name !== name) continue;
+        if (!this.structuralMatch(town, room, other, cand, minMatches, links)) continue;
         if (other === town) {
           ownComponent ??= this.componentOf(town, room.id);
           if (ownComponent.has(cand.id)) continue;
