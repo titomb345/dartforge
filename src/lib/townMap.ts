@@ -256,6 +256,7 @@ function cutBoatRooms(town: Town): number {
 
 /** Every direction, in the fixed order merges walk links (deterministic) */
 const ALL_DIRS: TownDir[] = ['n', 'e', 's', 'w', 'u', 'd', 'ne', 'nw', 'se', 'sw'];
+const DIRECTIONS: ReadonlySet<string> = new Set(ALL_DIRS);
 
 /** A room's walked directional links as [direction, room id], in ALL_DIRS
  *  order. Link components and merge placement both follow exactly these. */
@@ -1532,8 +1533,53 @@ export class TownMapStore {
    * transit once left the portal hub and its spokes named-linked to an Eris
    * fragment, and merging that fragment carried them all into Eris (18
    * rooms of other places, in the raw-line replays).
+   *
+   * Callers use the set's members only, never its order. The room probe
+   * asks on most blocks, so the members are found by joining linked rooms
+   * in one pass over an array indexed by room id (room ids are small
+   * counters); a town whose ids are not falls back to a walk over an
+   * adjacency map, with the same members.
    */
   componentOf(town: Town, startId: number): Set<number> {
+    const rooms = town.rooms;
+    let maxId = -1;
+    let counters = true;
+    for (const [id, r] of rooms) {
+      counters &&= Number.isInteger(id) && id >= 0 && r.id === id;
+      if (id > maxId) maxId = id;
+    }
+    if (!counters || maxId >= 8 * rooms.size + 1024) return this.componentByWalk(town, startId);
+    // Union-find over room ids (-1: no such room)
+    const parent = new Int32Array(maxId + 1).fill(-1);
+    for (const id of rooms.keys()) parent[id] = id;
+    const find = (i: number): number => {
+      while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+      return i;
+    };
+    for (const r of rooms.values()) {
+      const links = r.links;
+      // (The keys present only: the walked directional links, as
+      // directionalLinks reads them)
+      for (const dir in links) {
+        if (!DIRECTIONS.has(dir)) continue;
+        const id = links[dir as TownDir];
+        if (id === undefined || !Number.isInteger(id) || id < 0 || id > maxId || parent[id] < 0) {
+          continue;
+        }
+        const a = find(r.id);
+        const b = find(id);
+        if (a !== b) parent[a] = b;
+      }
+    }
+    const out = new Set<number>([startId]);
+    if (!rooms.has(startId)) return out;
+    const root = find(startId);
+    for (const id of rooms.keys()) if (find(id) === root) out.add(id);
+    return out;
+  }
+
+  /** componentOf by a walk over an adjacency map (any room ids) */
+  private componentByWalk(town: Town, startId: number): Set<number> {
     const adjacent = new Map<number, number[]>();
     const join = (a: number, b: number) => {
       let list = adjacent.get(a);
