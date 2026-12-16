@@ -10,6 +10,14 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Added
+
+- The town map now uses the game's room numbers. The game sends a number for the room you're in (through GMCP, at most every 4 seconds), and each room on the map learns its number as you pass through. When the number shows that two map rooms are one room, the copy is folded into the original, along with any copied rooms next to it, keeping its links, visits and notes. Rooms that only look alike, like a street of "Onyx Street" rooms, are told apart by their numbers instead of being merged. When the mapper guessed the wrong room, the number moves you to the right one and fixes the exit that led there. If the game renumbers its rooms (it did once on beta), the map notices after two rooms and takes the new numbers
+- The world map now uses the game's hex ids. Each hex you stand on tells the map the ids of its six neighbors, so after a portal, a teleport or a reconnect the map finds you by id instead of guessing from the terrain it can see (it waits a few seconds for the game's message, and goes by terrain when none comes). A terrain guess that put you in the wrong place is corrected as soon as you walk into country the map already knows, and with a one-hex view the six hexes around you are filled in from the game's terrain
+- A town map editor. In the town view, the four-arrow button beside the gear turns it on. Drag rooms to other squares, alone or several at once (Ctrl+click, Ctrl+drag a box, or right-click > "Select linked rooms"); arrow keys nudge them and Ctrl+Z undoes a move. Rooms that nothing on the map leads into, named like rooms it does reach, are outlined in red: copies the mapper made when it lost track. Drop a copy onto the room it copies to merge them, or right-click to delete rooms (never the one you're in). Moving rooms only changes the drawing, so it can't make the mapper worse at finding you; "Auto layout" goes back to the automatic arrangement
+
 ## [1.29.1] - 2026-12-16
 
 ### Fixed

@@ -1160,6 +1160,7 @@ function AppMain() {
   const mapTrackCommandRef = useLatestRef(mapTracker.trackCommand);
   const mapBeginCharacterRef = useLatestRef(mapTracker.beginCharacter);
   const mapNoteLoginRef = useLatestRef(mapTracker.noteLogin);
+  const mapFeedGmcpRef = useLatestRef(mapTracker.feedGmcp);
 
   // Loadout tracker — hands/worn state from output + outgoing commands.
   // refreshEquipRef is filled in after useTimerEngines mounts; the tracker
@@ -1260,11 +1261,13 @@ function AppMain() {
   const onGmcp = useCallback(
     (p: GmcpPayload) => {
       logGmcpRef.current?.(p);
+      // Room.Info: both mappers (it follows its room's text in the stream)
+      mapFeedGmcpRef.current(p);
       if (p.package !== 'Char.Vitals') return;
       lastGmcpVitalsRef.current = { data: p.data, at: Date.now() };
       if (gmcpVitalsWaitRef.current && applyGmcpVitals(p.data)) stopGmcpVitalsWait();
     },
-    [applyGmcpVitals, stopGmcpVitalsWait]
+    [applyGmcpVitals, stopGmcpVitalsWait, mapFeedGmcpRef]
   );
   /**
    * Where a command goes out to the MUD past the action blocker: the direct

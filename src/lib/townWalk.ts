@@ -276,6 +276,15 @@ export class TownWalkExecutor {
     }
   }
 
+  /**
+   * The game's room number moved the position or folded rooms together
+   * (TownLocalizer.onRoomInfo): the route was planned on a map that has
+   * changed under it
+   */
+  onMapCorrected(): void {
+    if (this.walk) this.cancel('map corrected');
+  }
+
   /** A movement failure indoors ("The oak door is closed.") */
   onMoveFailed(): void {
     this.cancel('movement blocked');

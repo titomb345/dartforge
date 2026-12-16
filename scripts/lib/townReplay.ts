@@ -36,6 +36,11 @@
  *    the newline. A log written since Oct 2026 has whole lines (the logger
  *    cuts the stream by the OutputFilter's own rule) and blank lines; it is
  *    read as it stands.
+ *  - A GMCP Room.Info goes to both localizers where it came in the stream
+ *    (useMapTracker.processRoomInfo: the parsers' half-read text first).
+ *    Logs written before Dec 2026's in-order backend put every message of
+ *    a read BEFORE that read's text, so a message logged just ahead of room
+ *    text in the same second may belong after it: see settleRoomInfo.
  *  - The pager's prompt (PAGER_PROMPT) never reaches the parsers live: it
  *    ends a read with no newline and goes to the screen only (see
  *    partialLine.ts). The loggers wrote it as a line of its own, and a
@@ -73,11 +78,18 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { RoomParser } from '../../src/lib/roomParser';
-import { HexLocalizer } from '../../src/lib/hexLocalizer';
+import { HexLocalizer, type RoomInfoResolution } from '../../src/lib/hexLocalizer';
 import { HexMapStore } from '../../src/lib/hexMap';
 import { dispatchTownLine } from '../../src/lib/townLineEvents';
 import { TownParser, type TownRoomBlock } from '../../src/lib/townParser';
-import { TownLocalizer, type DarkArrival, type TownResolution } from '../../src/lib/townLocalizer';
+import {
+  TownLocalizer,
+  type DarkArrival,
+  type TownResolution,
+  type TownRoomInfoResolution,
+} from '../../src/lib/townLocalizer';
+import { parseRoomInfo, roomInfoNames, type GmcpRoomInfo } from '../../src/lib/gmcpRoom';
+import { GMCP_PREFIX } from '../../src/lib/sessionLog';
 import { TownMapStore, hexAnchorKey, type Town, type TownRoom } from '../../src/lib/townMap';
 import {
   isMarkedLog,
@@ -94,6 +106,17 @@ import { EXITS_START_RE, NO_EXITS_RE } from './serverLines';
 /** Fallback for a late switch whose login burst never shows a room */
 const LATE_SWITCH_MAX_MS = 30_000;
 
+/** A logged GMCP Room.Info line's prefix */
+const ROOM_INFO_LINE = `${GMCP_PREFIX}Room.Info `;
+
+/**
+ * Logs started from this day on may come from the in-order backend (each
+ * message logged where it came in the stream); older ones put a read's
+ * messages before its text. Only breaks a tie settleRoomInfo's evidence
+ * leaves (see there).
+ */
+const GMCP_IN_ORDER_SINCE = new Date(2026, 11, 16).getTime();
+
 export interface ReplayOptions {
   /** Raw logged input → the commands live sent, for the active character
    *  (replayInput.makeCharExpander; null before the first identified login) */
@@ -106,6 +129,9 @@ export interface ReplayOptions {
   rejoin?: boolean;
   /** Round-trip the stores between session files like an app restart (default true) */
   restart?: boolean;
+  /** Apply logged GMCP Room.Info messages (default true; false: the app
+   *  before it read them, for comparisons) */
+  roomInfo?: boolean;
 }
 
 export interface BlockEvent {
@@ -120,6 +146,17 @@ export interface BlockEvent {
   wasActive: boolean;
   /** First room block after a login line */
   afterLogin: boolean;
+}
+
+export interface RoomInfoEvent {
+  info: GmcpRoomInfo;
+  hex: RoomInfoResolution;
+  town: TownRoomInfoResolution;
+  /** Where the message was applied: 'log' (where it was logged), or, for
+   *  one logged ahead of room text in its second, 'after' that text (the
+   *  old backend's order) or 'before' it, by evidence (the message names
+   *  the new room or the old one), or by the log's era ('tie-...') */
+  placed: 'log' | 'after' | 'before' | 'tie-after' | 'tie-before';
 }
 
 export interface SwitchEvent {
@@ -227,6 +264,8 @@ export interface ReplayHooks {
   onSwitch?(ev: SwitchEvent): void;
   /** The live stores were replaced (restart, character switch) */
   onStoresChanged?(): void;
+  /** A GMCP Room.Info went to both localizers */
+  onRoomInfo?(ev: RoomInfoEvent): void;
 }
 
 interface Counters {
@@ -295,8 +334,16 @@ export class TownReplay {
     loginsUnidentified: 0,
     switches: 0,
     lateSwitches: 0,
+    /** GMCP Room.Info messages applied */
+    roomInfos: 0,
+    /** Rooms the town engine folded into their originals by room number */
+    roomsFolded: 0,
   };
   readonly kinds: Record<string, number> = {};
+  /** Room.Info outcomes: `hex:<kind>` and `town:<kind>` */
+  readonly roomInfoKinds: Record<string, number> = {};
+  /** Where Room.Info messages were applied (RoomInfoEvent.placed) */
+  readonly roomInfoPlaced: Record<string, number> = {};
   readonly kindsByChar: Record<string, Record<string, number>> = {};
   readonly switchLog: string[] = [];
 
@@ -314,7 +361,14 @@ export class TownReplay {
     opts: ReplayOptions,
     private readonly hooks: ReplayHooks = {}
   ) {
-    this.opts = { perChar: true, switchLate: false, rejoin: true, restart: true, ...opts };
+    this.opts = {
+      perChar: true,
+      switchLate: false,
+      rejoin: true,
+      restart: true,
+      roomInfo: true,
+      ...opts,
+    };
   }
 
   /** The live activeCharacter (whose aliases expand the input): the store
@@ -508,10 +562,54 @@ export class TownReplay {
     // An exits line read aboard a boat, held from the hex engine until the
     // town engine says whose room it is (useMapTracker's heldTownRoomRef)
     let heldTownRoom: number | null = null;
+    // A Room.Info logged ahead of room text in its second (see settleRoomInfo)
+    let pendingInfo: { info: GmcpRoomInfo; t: number | null } | null = null;
+    /** This file showed the old backend's order (a message placed after) */
+    let oldOrderSeen = false;
+    let fileStart: number | null = null;
+    /** The pending message belongs after the room text that just completed? */
+    const belongsAfter = (
+      fitsNew: boolean | null,
+      fitsCurrent: boolean | null
+    ): RoomInfoEvent['placed'] => {
+      if (fitsNew === true && fitsCurrent !== true) return 'after';
+      if (fitsCurrent === true && fitsNew !== true) return 'before';
+      const oldLog = oldOrderSeen || (fileStart !== null && fileStart < GMCP_IN_ORDER_SINCE);
+      return oldLog ? 'tie-after' : 'tie-before';
+    };
+    /** Room text completed while a message waited: place it, then resolve */
+    const withPending = <T>(
+      decide: (info: GmcpRoomInfo) => RoomInfoEvent['placed'],
+      resolve: () => T
+    ): T => {
+      const p = pendingInfo;
+      if (!p) return resolve();
+      pendingInfo = null;
+      const placed = decide(p.info);
+      if (placed === 'after') oldOrderSeen = true;
+      if (placed === 'before' || placed === 'tie-before') {
+        this.applyRoomInfo(p.info, placed);
+        return resolve();
+      }
+      const out = resolve();
+      this.applyRoomInfo(p.info, placed);
+      return out;
+    };
     const townParser = new TownParser((block) => {
       emitted++;
       sawRoomOrSurvey = true;
-      const res = this.onBlock(block, afterLogin);
+      const res = withPending(
+        (info) => {
+          const here = this.townLocalizer.active ? this.townMap.room(this.townMap.pos) : undefined;
+          if (here?.num && here.num === info.num) return 'before';
+          if (info.hex) return belongsAfter(false, null);
+          return belongsAfter(
+            roomInfoNames(info, block.name),
+            here ? roomInfoNames(info, here.name) : null
+          );
+        },
+        () => this.onBlock(block, afterLogin)
+      );
       afterLogin = false;
       const held = heldTownRoom;
       heldTownRoom = null;
@@ -525,14 +623,33 @@ export class TownReplay {
           sawRoomOrSurvey = true;
           afterLogin = false;
           heldTownRoom = null;
-          this.townLocalizer.onWilderness();
-          this.hexLocalizer.onSurvey({
-            art: event.art,
-            description: event.description,
-            now: this.clock,
-          });
-          this.townLocalizer.noteOutdoorPosition(this.currentAnchor());
-          this.hooks.onSurvey?.();
+          withPending(
+            (info) => {
+              if (!info.hex) return belongsAfter(false, null);
+              // The message's addresses place it on the hex the player was
+              // on: it came before this survey
+              const place = this.hexLocalizer.roomInfoPlace(info);
+              const pos = this.hexMap.pos;
+              if (!place || this.hexLocalizer.lost || !pos) return belongsAfter(null, null);
+              const here = place.island === pos.island && place.q === pos.q && place.r === pos.r;
+              return here ? 'before' : 'after';
+            },
+            () => {
+              this.townLocalizer.onWilderness();
+              const wasWaiting = this.hexLocalizer.waitingForRoomInfo;
+              this.hexLocalizer.onSurvey({
+                art: event.art,
+                description: event.description,
+                now: this.clock,
+              });
+              // (useMapTracker's survey handler)
+              if (wasWaiting) this.townLocalizer.noteOutdoorPosition(null);
+              else if (!this.hexLocalizer.waitingForRoomInfo) {
+                this.townLocalizer.noteOutdoorPosition(this.currentAnchor());
+              }
+              this.hooks.onSurvey?.();
+            }
+          );
           break;
         case 'move-failed':
           this.stats.moveFails++;
@@ -579,10 +696,40 @@ export class TownReplay {
       this.townLocalizer.onLogin();
     };
 
+    /** Apply a waiting message as logged: its second is over, or a
+     *  command went out after it. Room text the parsers still hold is
+     *  completed first (live: processRoomInfo flushes them), and may claim
+     *  the message (withPending) */
+    const settleRoomInfo = () => {
+      if (!pendingInfo) return;
+      hexParser.flushPending();
+      townParser.flushPending();
+      const p = pendingInfo;
+      pendingInfo = null;
+      if (p) this.applyRoomInfo(p.info, 'log');
+    };
+
     for (let i = 0; i < lines.length; i++) {
       const entry = lines[i];
       if (!entry) continue; // a TCP fragment rejoined into a later line
       this.line = i + 1;
+      if (fileStart === null && entry.t !== null) fileStart = entry.t;
+      if (pendingInfo && (entry.t === null || entry.t !== pendingInfo.t)) {
+        if (entry.t !== null && entry.t > this.clock) this.clock = entry.t;
+        settleRoomInfo();
+      }
+      if (!mush && this.opts.roomInfo && entry.text.startsWith(ROOM_INFO_LINE)) {
+        if (entry.t !== null) this.clock = entry.t > this.clock ? entry.t : this.clock + 1;
+        const info = parseRoomInfo(entry.text.slice(ROOM_INFO_LINE.length));
+        settleRoomInfo();
+        if (info) {
+          // Live order: the text before the message is complete
+          hexParser.flushPending();
+          townParser.flushPending();
+          pendingInfo = { info, t: entry.t };
+        }
+        continue;
+      }
       // The pager's prompt is screen-only live (see the module comment);
       // null: the prompt alone
       const parsed = parserText(entry.text);
@@ -602,6 +749,7 @@ export class TownReplay {
       if (!mush) {
         const cmd = loggedCommand(text);
         if (cmd) {
+          settleRoomInfo();
           // A sent line is what live tracked; a typed line is tracked only
           // in a log without sent lines, through the alias engine
           const raw = cmd.command;
@@ -669,10 +817,24 @@ export class TownReplay {
       if (late && sawRoomOrSurvey) applyLate();
       sawRoomOrSurvey = false;
     }
+    settleRoomInfo();
     townParser.flushPending();
     closeExits();
     applyLate();
     if (mush) this.clock += 60_000; // gap between MUSH logs (no timestamps)
+  }
+
+  /** A Room.Info to both localizers (useMapTracker.processRoomInfo) */
+  private applyRoomInfo(info: GmcpRoomInfo, placed: RoomInfoEvent['placed']): void {
+    this.stats.roomInfos++;
+    this.roomInfoPlaced[placed] = (this.roomInfoPlaced[placed] ?? 0) + 1;
+    const hex = this.hexLocalizer.onRoomInfo(info, this.clock);
+    if (hex.survey) this.townLocalizer.noteOutdoorPosition(this.currentAnchor());
+    const town = this.townLocalizer.onRoomInfo(info);
+    this.roomInfoKinds[`hex:${hex.kind}`] = (this.roomInfoKinds[`hex:${hex.kind}`] ?? 0) + 1;
+    this.roomInfoKinds[`town:${town.kind}`] = (this.roomInfoKinds[`town:${town.kind}`] ?? 0) + 1;
+    if (town.folded) this.stats.roomsFolded += town.folded;
+    this.hooks.onRoomInfo?.({ info, hex, town, placed });
   }
 
   /**
@@ -684,6 +846,8 @@ export class TownReplay {
   private onLogin(login: LoginInfo): LateSwitch | null {
     const late = this.switchAtLogin(login);
     this.townLocalizer.onLogin();
+    // (useMapTracker.applyLogin: whether Room.Info flows is seen afresh)
+    this.hexLocalizer.onLogin();
     return late;
   }
 

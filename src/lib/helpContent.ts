@@ -227,6 +227,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         interaction: 'click',
       },
       {
+        title: 'Edit the Town Map',
+        description:
+          'In the town view, click the four-arrow button beside the gear to edit the map. Drag a room to another square, or select several (Ctrl+click them, or Ctrl+drag a box on empty space) and drag them together; right-click a room for "Select linked rooms" to grab a whole street at once. Arrow keys nudge the selection, Ctrl+Z undoes a move, and "Auto layout" goes back to the automatic arrangement. Rooms that nothing on the map leads into, named like rooms it does reach, are outlined in red: almost always copies the mapper made when it lost track (the Copies button selects them). Drop a copy onto the room it copies to merge them, links and visits included, or right-click it to delete it (never the room you are in). Moving rooms only changes the drawing, never how the mapper finds its way; merges and deletes change the map itself and cannot be undone.',
+        helpId: 'toolbar-map',
+        interaction: 'drag',
+      },
+      {
         title: 'Room Icons on the Town Map',
         description:
           "Rooms whose names give them away are tagged automatically: banks (coin), shops and stores (awning), inns and taverns (tankard), temples, smithies (anvil), stables (horseshoe), and rooms whose descriptions mention a bulletin board. Shift+click any room to set or clear its icon manually, or return it to auto-detection. Hover the room to see the icon's meaning.",

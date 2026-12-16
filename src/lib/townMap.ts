@@ -83,6 +83,15 @@ export interface TownRoom {
   visits: number;
   lastSeen: number;
   notes: string;
+  /**
+   * The game's number for this room (GMCP Room.Info `num`, see gmcpRoom.ts
+   * and TownLocalizer.onRoomInfo): one number, one physical room. Two map
+   * rooms with the same number are one room mapped twice; two rooms with
+   * different numbers are two rooms however alike they read. Absent until
+   * the player stands in the room when a Room.Info comes (and on maps saved
+   * before GMCP).
+   */
+  num?: string;
 }
 
 export interface Town {
@@ -102,6 +111,15 @@ export interface Town {
   nextRoomId: number;
   /** Room seen first when entering from the wilderness */
   entryRoomId: number | null;
+  /**
+   * Where the player put the rooms by hand in the map editor: display cells
+   * (see townDisplayLayout.ts), absent until the first edit, then one per
+   * room that existed at that edit plus each room moved since. Display
+   * only: the localizer works on x/y and never reads it, so arranging a map
+   * cannot make the mapping any worse. A room without a cell here is drawn
+   * beside a linked neighbor (applyManualLayout).
+   */
+  layout?: Map<number, { x: number; y: number }>;
 }
 
 export interface TownPos {
@@ -998,6 +1016,329 @@ export class TownMapStore {
   }
 
   // -------------------------------------------------------------------------
+  // The game's room numbers (GMCP)
+  // -------------------------------------------------------------------------
+
+  /** Every map room carrying the game's room number `num` (one physical
+   *  room: several only when it was mapped more than once) */
+  findRoomsByNum(num: string): { town: Town; room: TownRoom }[] {
+    const out: { town: Town; room: TownRoom }[] = [];
+    if (!num) return out;
+    for (const town of this.towns.values()) {
+      for (const room of town.rooms.values()) {
+        if (room.num === num) out.push({ town, room });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The fewest walked directional links (followed either way) between two
+   * rooms of `town`, or null when more than `max` apart or not linked
+   */
+  linkSteps(town: Town, fromId: number, toId: number, max: number): number | null {
+    if (fromId === toId) return 0;
+    // Links are one-way records: a room knows its exits, so the way back is
+    // found through the other rooms' links to it
+    const back = new Map<number, number[]>();
+    for (const r of town.rooms.values()) {
+      for (const [, id] of directionalLinks(r)) {
+        const list = back.get(id);
+        if (list) list.push(r.id);
+        else back.set(id, [r.id]);
+      }
+    }
+    let frontier = [fromId];
+    const seen = new Set<number>(frontier);
+    for (let step = 1; step <= max; step++) {
+      const next: number[] = [];
+      for (const id of frontier) {
+        const room = town.rooms.get(id);
+        const out = room ? directionalLinks(room).map(([, to]) => to) : [];
+        for (const n of [...out, ...(back.get(id) ?? [])]) {
+          if (seen.has(n)) continue;
+          if (n === toId) return step;
+          seen.add(n);
+          next.push(n);
+        }
+      }
+      frontier = next;
+    }
+    return null;
+  }
+
+  /** How many rooms carry a room number */
+  get numberedRooms(): number {
+    let n = 0;
+    for (const town of this.towns.values()) {
+      for (const room of town.rooms.values()) if (room.num) n++;
+    }
+    return n;
+  }
+
+  /**
+   * Could `a` and `b` be one room seen twice? Never with different room
+   * numbers or names, a different headline, or mirror-image exits (see
+   * exitsContradict).
+   */
+  mayBeOneRoom(a: TownRoom, b: TownRoom): boolean {
+    if (a.name !== b.name) return false;
+    if (a.num && b.num && a.num !== b.num) return false;
+    return !this.headlinesConflict(a, b) && !this.exitsContradict(a, b);
+  }
+
+  /**
+   * Fold room `dupId` into room `keepId`, both in `town`: the game's room
+   * number proved them one room mapped twice (TownLocalizer.onRoomInfo).
+   * A copy rarely comes alone: once the engine took a wrong turn onto it,
+   * it kept walking a parallel copy of the street. So the fold walks both
+   * rooms' links in lockstep, like mergeTowns: where the same exit of the
+   * two leads to two different rooms that may be one (same name, no
+   * conflicting number, headline or exits, same floor step, and not linked
+   * to each other: twins that know each other are two rooms), those are
+   * folded too. Every link to a folded room is moved to its keeper, the
+   * keeper takes the copy's links where it has none, and anchors, the
+   * position, portal memory and the teleport return follow. Returns the
+   * number of rooms folded away (0: nothing done).
+   *
+   * mergeTowns cannot do this: it moves a link component onto another, and
+   * a copy linked into the same component as its original is refused there.
+   * A copy in another component or town goes through mergeTowns, which
+   * also re-places the rest of the component beside the original.
+   */
+  fuseRooms(town: Town, dupId: number, keepId: number): number {
+    const fused = this.fusePlan(town, dupId, keepId);
+    if (!fused) return 0;
+    this.applyFuse(town, fused);
+    return fused.size;
+  }
+
+  /**
+   * What fuseRooms(town, dupId, keepId) would fold: copy id → keeper id,
+   * the pair itself first; null when the two cannot be one room. Changes
+   * nothing (the map editor shows the count before the player confirms).
+   */
+  fusePlan(town: Town, dupId: number, keepId: number): Map<number, number> | null {
+    const dup = town.rooms.get(dupId);
+    const keep = town.rooms.get(keepId);
+    if (!dup || !keep || dup === keep || !this.mayBeOneRoom(dup, keep)) return null;
+    const fused = new Map<number, number>([[dupId, keepId]]); // copy → keeper
+    const keepers = new Set<number>([keepId]);
+    const linked = (a: TownRoom, b: TownRoom) =>
+      Object.values(a.links).includes(b.id) || Object.values(b.links).includes(a.id);
+    const queue: [TownRoom, TownRoom][] = [[dup, keep]];
+    while (queue.length > 0) {
+      const [a, b] = queue.shift()!;
+      for (const dir of ALL_DIRS) {
+        const aId = a.links[dir];
+        const bId = b.links[dir];
+        if (aId === undefined || bId === undefined || aId === bId) continue;
+        if (fused.has(aId) || keepers.has(aId) || fused.has(bId) || keepers.has(bId)) continue;
+        const a2 = town.rooms.get(aId);
+        const b2 = town.rooms.get(bId);
+        if (!a2 || !b2) continue;
+        // A link its rooms' own exits contradict is a scar, not geometry
+        if (linkContradicted(a, dir, a2) || linkContradicted(b, dir, b2)) continue;
+        if (a2.z - a.z !== b2.z - b.z || !this.mayBeOneRoom(a2, b2) || linked(a2, b2)) continue;
+        fused.set(aId, bId);
+        keepers.add(bId);
+        queue.push([a2, b2]);
+      }
+    }
+    return fused;
+  }
+
+  private applyFuse(town: Town, fused: ReadonlyMap<number, number>): void {
+    const mapId = (id: number) => fused.get(id) ?? id;
+
+    // --- Links into a copy now lead to its keeper ---
+    for (const r of town.rooms.values()) {
+      if (fused.has(r.id)) continue;
+      for (const [dir, id] of Object.entries(r.links) as [TownDir, number][]) {
+        if (!fused.has(id)) continue;
+        const to = mapId(id);
+        if (to === r.id)
+          delete r.links[dir]; // a link onto its own copy
+        else r.links[dir] = to;
+      }
+      for (const [cmd, id] of Object.entries(r.namedLinks)) {
+        if (!fused.has(id)) continue;
+        const to = mapId(id);
+        if (to === r.id) delete r.namedLinks[cmd];
+        else r.namedLinks[cmd] = to;
+      }
+    }
+    // --- The keeper takes what the copy knew that it did not ---
+    for (const [aId, bId] of fused) {
+      const a = town.rooms.get(aId)!;
+      const b = town.rooms.get(bId)!;
+      for (const [dir, id] of Object.entries(a.links) as [TownDir, number][]) {
+        const to = mapId(id);
+        if (to !== b.id && b.links[dir] === undefined) b.links[dir] = to;
+      }
+      for (const [cmd, id] of Object.entries(a.namedLinks)) {
+        const to = mapId(id);
+        if (to !== b.id && b.namedLinks[cmd] === undefined) b.namedLinks[cmd] = to;
+      }
+      for (const d of a.exitsEver) if (!b.exitsEver.includes(d)) b.exitsEver.push(d);
+      b.visits += a.visits;
+      if (a.lastSeen > b.lastSeen) {
+        // The copy was seen last: its sighting is the room's current state
+        b.lastSeen = a.lastSeen;
+        b.exits = [...a.exits];
+        b.doorDirs = [...a.doorDirs];
+        b.openDoorDirs = [...a.openDoorDirs];
+        if (a.doorNouns) b.doorNouns = { ...a.doorNouns };
+        b.namedExits = [...a.namedExits];
+      }
+      if (!b.notes && a.notes) b.notes = a.notes;
+      if (a.portal) b.portal = true;
+      if (b.icon === null) b.icon = a.icon;
+      b.num ??= a.num;
+    }
+
+    // --- Everything that named a copy names its keeper ---
+    for (const [anchor, roomId] of Object.entries(town.anchors)) {
+      if (fused.has(roomId)) town.anchors[anchor] = mapId(roomId);
+    }
+    if (town.entryRoomId !== null) town.entryRoomId = mapId(town.entryRoomId);
+    if (this.pos?.townId === town.id)
+      this.pos = { townId: town.id, roomId: mapId(this.pos.roomId) };
+    if (this.teleportReturn?.townId === town.id) {
+      this.teleportReturn = { townId: town.id, roomId: mapId(this.teleportReturn.roomId) };
+    }
+    const remapped = new Map<string, TownPos>();
+    for (const [key, dest] of this.portalDests) {
+      const [townIdStr, roomIdStr, dirWord] = key.split(':');
+      const newKey =
+        Number(townIdStr) === town.id ? `${town.id}:${mapId(Number(roomIdStr))}:${dirWord}` : key;
+      const newDest =
+        dest.townId === town.id ? { townId: town.id, roomId: mapId(dest.roomId) } : dest;
+      remapped.set(newKey, newDest);
+    }
+    this.portalDests = remapped;
+
+    // --- The copies go ---
+    for (const aId of fused.keys()) {
+      const a = town.rooms.get(aId)!;
+      if (town.grid.get(gridKey(a.x, a.y, a.z)) === aId) town.grid.delete(gridKey(a.x, a.y, a.z));
+      town.rooms.delete(aId);
+      town.layout?.delete(aId);
+    }
+    // Pending volatile-prose witnesses hold bare room ids (see mergeTowns)
+    this.volatilePending.clear();
+  }
+
+  // -------------------------------------------------------------------------
+  // Map editor
+  // -------------------------------------------------------------------------
+
+  /** Set a town's hand-arranged layout (see Town.layout); null or empty
+   *  clears it (the map is drawn from its own grid again) */
+  setLayout(townId: number, cells: ReadonlyMap<number, { x: number; y: number }> | null): void {
+    const town = this.towns.get(townId);
+    if (!town) return;
+    const kept = [...(cells ?? [])].filter(([id]) => town.rooms.has(id));
+    if (kept.length === 0) delete town.layout;
+    else town.layout = new Map(kept.map(([id, c]) => [id, { x: c.x, y: c.y }]));
+  }
+
+  /**
+   * Remove rooms by hand (the map editor): copies and junk the player
+   * recognized. Every link into them goes, and whatever named them:
+   * anchors and portal memory are dropped, the entry room, position and
+   * teleport return cleared (the owner keeps the player's own room out of
+   * it). A town left without rooms is deleted. Returns the rooms removed.
+   */
+  deleteRooms(town: Town, ids: Iterable<number>): number {
+    const gone = new Set([...ids].filter((id) => town.rooms.has(id)));
+    if (gone.size === 0) return 0;
+    if (gone.size === town.rooms.size) {
+      this.deleteTown(town.id);
+      return gone.size;
+    }
+    for (const id of gone) {
+      const r = town.rooms.get(id)!;
+      if (town.grid.get(gridKey(r.x, r.y, r.z)) === id) town.grid.delete(gridKey(r.x, r.y, r.z));
+      town.rooms.delete(id);
+      town.layout?.delete(id);
+    }
+    for (const r of town.rooms.values()) {
+      for (const [dir, id] of Object.entries(r.links) as [TownDir, number][]) {
+        if (gone.has(id)) delete r.links[dir];
+      }
+      for (const [cmd, id] of Object.entries(r.namedLinks)) {
+        if (gone.has(id)) delete r.namedLinks[cmd];
+      }
+    }
+    for (const [anchor, id] of Object.entries(town.anchors)) {
+      if (gone.has(id)) delete town.anchors[anchor];
+    }
+    if (town.entryRoomId !== null && gone.has(town.entryRoomId)) town.entryRoomId = null;
+    const named = (p: TownPos | null) => p?.townId === town.id && gone.has(p.roomId);
+    if (named(this.pos)) this.pos = null;
+    if (named(this.teleportReturn)) this.teleportReturn = null;
+    for (const [key, dest] of [...this.portalDests]) {
+      const [townIdStr, roomIdStr] = key.split(':');
+      if (named(dest) || (Number(townIdStr) === town.id && gone.has(Number(roomIdStr)))) {
+        this.portalDests.delete(key);
+      }
+    }
+    // Pending volatile-prose witnesses hold bare room ids (see mergeTowns)
+    this.volatilePending.clear();
+    return gone.size;
+  }
+
+  /**
+   * Rooms that look like copies left over from a wrong turn: nothing on
+   * the map leads into them, and another room the map does lead to has
+   * their name. A copy is born when the engine loses track and starts a
+   * new room for a known one; walking on, it links the copy forward into
+   * the real map, but the real map never links back (its exits already
+   * lead to the originals). Reachable means: by walked links (named exits
+   * included) from a room known to be real, namely the entry room, every
+   * anchor, portal and teleport arrival, the player's room and every room
+   * with a game room number. In Bill's Soriktos (Dec 2026) this found 17
+   * rooms, all one to three visits, on Onyx Street, Port Street and the
+   * Souk; a shop reached only through one of them (a real room with a real
+   * description) has a unique name and is not one.
+   */
+  unreachableCopies(town: Town): Set<number> {
+    const roots: number[] = [];
+    if (town.entryRoomId !== null) roots.push(town.entryRoomId);
+    roots.push(...Object.values(town.anchors));
+    for (const dest of this.portalDests.values())
+      if (dest.townId === town.id) roots.push(dest.roomId);
+    for (const p of [this.pos, this.teleportReturn])
+      if (p?.townId === town.id) roots.push(p.roomId);
+    for (const r of town.rooms.values()) if (r.num) roots.push(r.id);
+    const reached = new Set<number>();
+    const queue: number[] = [];
+    for (const id of roots) {
+      if (!town.rooms.has(id) || reached.has(id)) continue;
+      reached.add(id);
+      queue.push(id);
+    }
+    while (queue.length > 0) {
+      const r = town.rooms.get(queue.pop()!)!;
+      for (const id of [...Object.values(r.links), ...Object.values(r.namedLinks)] as number[]) {
+        if (reached.has(id) || !town.rooms.has(id)) continue;
+        reached.add(id);
+        queue.push(id);
+      }
+    }
+    const names = new Set<string>();
+    for (const id of reached) names.add(town.rooms.get(id)!.name);
+    const out = new Set<number>();
+    // No root at all (an old fragment): nothing to tell copies from
+    if (reached.size === 0) return out;
+    for (const r of town.rooms.values()) {
+      if (!reached.has(r.id) && names.has(r.name)) out.add(r.id);
+    }
+    return out;
+  }
+
+  // -------------------------------------------------------------------------
   // Town merging (the hex engine's island-merge, ported to room graphs)
   // -------------------------------------------------------------------------
 
@@ -1015,6 +1356,8 @@ export class TownMapStore {
     minMatches: number
   ): boolean {
     if (roomB.name !== roomA.name) return false;
+    // Two different room numbers are two rooms (see TownRoom.num)
+    if (roomB.num && roomA.num && roomB.num !== roomA.num) return false;
     let matches = 0;
     let lateralMatch = false; // a matched non-u/d direction
     let distinctName = false; // a matched neighbor named differently than us
@@ -1274,6 +1617,7 @@ export class TownMapStore {
     if (this.headlinesConflict(fromRoom, intoRoom) || this.exitsContradict(fromRoom, intoRoom)) {
       return null;
     }
+    if (fromRoom.num && intoRoom.num && fromRoom.num !== intoRoom.num) return null;
     const order = [...moving].sort((a, b) => a - b);
 
     // --- Alignment: decided in full before anything is changed ---
@@ -1301,7 +1645,11 @@ export class TownMapStore {
           // A link its own rooms' exits lines contradict is a queue-desync
           // scar, not geometry: it proves nothing either way.
           if (!a2 || !b2 || linkContradicted(a, dir, a2) || linkContradicted(b, dir, b2)) continue;
-          if (a2.name !== b2.name || this.headlinesConflict(a2, b2)) {
+          if (
+            a2.name !== b2.name ||
+            this.headlinesConflict(a2, b2) ||
+            (a2.num && b2.num && a2.num !== b2.num)
+          ) {
             for (const id of walked) {
               claimed.delete(fused.get(id)!);
               fused.delete(id);
@@ -1439,6 +1787,7 @@ export class TownMapStore {
         if (!t.notes && r.notes) t.notes = r.notes;
         if (r.portal) t.portal = true;
         if (t.icon === null) t.icon = r.icon;
+        t.num ??= r.num;
         // Exits seen only from the fragment's side are still real exits —
         // without them, the load-time linkContradicted cleanse would sever
         // the very links merged below.
@@ -1471,6 +1820,9 @@ export class TownMapStore {
 
     // --- Retire the moved rooms from `from` (same town: only the fused) ---
     for (const id of order) {
+      // A room moved beside its aligned neighbors is drawn beside them too
+      // (a hand-placed cell would leave it where it floated)
+      from.layout?.delete(id);
       if (sameTown && !fused.has(id)) continue;
       const r = from.rooms.get(id)!;
       if (from.grid.get(gridKey(r.x, r.y, r.z)) === id) from.grid.delete(gridKey(r.x, r.y, r.z));
@@ -1787,6 +2139,13 @@ export class TownMapStore {
         nextRoomId: t.nextRoomId,
         entryRoomId: t.entryRoomId,
         rooms: [...t.rooms.values()],
+        ...(t.layout && t.layout.size > 0
+          ? {
+              layout: [...t.layout]
+                .filter(([id]) => t.rooms.has(id))
+                .map(([id, c]) => [id, c.x, c.y]),
+            }
+          : {}),
       })),
     };
   }
@@ -1804,6 +2163,7 @@ export class TownMapStore {
         nextRoomId: number;
         entryRoomId: number | null;
         rooms: TownRoom[];
+        layout?: unknown;
       }>;
     };
     if (!Array.isArray(d.towns)) return store;
@@ -1831,6 +2191,7 @@ export class TownMapStore {
           namedLinks: r.namedLinks ?? {},
           notes: r.notes ?? '',
         };
+        if (typeof room.num !== 'string' || !room.num) delete room.num;
         // Optional field: absent unless a door was seen (see doorNounsOf)
         if (
           typeof room.doorNouns !== 'object' ||
@@ -1841,6 +2202,14 @@ export class TownMapStore {
         }
         town.rooms.set(r.id, room);
         town.grid.set(gridKey(r.x, r.y, r.z), r.id);
+      }
+      if (Array.isArray(t.layout)) {
+        const layout = new Map<number, { x: number; y: number }>();
+        for (const e of t.layout) {
+          if (!Array.isArray(e) || e.length !== 3 || !e.every((v) => Number.isInteger(v))) continue;
+          if (town.rooms.has(e[0])) layout.set(e[0], { x: e[1], y: e[2] });
+        }
+        if (layout.size > 0) town.layout = layout;
       }
       store.towns.set(town.id, town);
       if (town.id >= store.nextTownId) store.nextTownId = town.id + 1;

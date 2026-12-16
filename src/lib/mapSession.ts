@@ -48,6 +48,8 @@ import { realTimers, type Timers } from './timers';
 export type HeldMapInput =
   | { kind: 'line'; line: string; raw?: string; at: number }
   | { kind: 'command'; command: string; at: number }
+  /** A GMCP Room.Info's data (the JSON as sent) */
+  | { kind: 'room-info'; data: string; at: number }
   | { kind: 'login'; at: number };
 
 export interface MapSessionIO<S> {

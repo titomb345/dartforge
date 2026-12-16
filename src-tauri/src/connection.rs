@@ -455,19 +455,21 @@ pub async fn connect(
                         let _ = write_tx.send(data).await;
                     }
                 }
-                for message in &processed.gmcp {
-                    let _ = app.emit(events.gmcp, GmcpPayload::parse(message));
-                }
-
-                // Emit display text to frontend (companion gets post-gag output from frontend)
-                if !processed.display.is_empty() {
-                    let _ = app.emit(
-                        events.output,
-                        MudOutputPayload {
-                            data: processed.display,
-                            ga: processed.ga,
-                        },
-                    );
+                // Text and GMCP go out in the order they came: a Room.Info
+                // describes the room of the text before it (see OutputPart).
+                // The companion gets post-gag output from the frontend.
+                for part in processed.parts {
+                    match part {
+                        ansi::OutputPart::Gmcp(message) => {
+                            let _ = app.emit(events.gmcp, GmcpPayload::parse(&message));
+                        }
+                        ansi::OutputPart::Text { text, ga } => {
+                            if !text.is_empty() {
+                                let _ =
+                                    app.emit(events.output, MudOutputPayload { data: text, ga });
+                            }
+                        }
+                    }
                 }
             }
             Err(e) => {

@@ -10,13 +10,25 @@
  *
  * Everything is placed on the DISPLAY layout (townDisplayLayout.ts): the
  * store's grid with collision-stretch gaps compacted, for presentation
- * only. Drawing, hit-testing, centering, search focus and the walk overlay
- * all read that one layout, so what you click is what you see.
+ * only, or the player's own arrangement once they edited it. Drawing,
+ * hit-testing, centering, search focus and the walk overlay all read that
+ * one layout, so what you click is what you see.
+ *
+ * Edit mode (the map editor, `editing`): drag a room, or the selected
+ * rooms, onto other squares; drop a copy onto the room it copies to merge
+ * them; Ctrl+drag a box to select; right-click for "select linked rooms"
+ * and delete; arrow keys nudge, Ctrl+Z undoes a move. Rooms nothing leads
+ * into that copy a reachable room are outlined in red. Moves change the
+ * drawing only (Town.layout); merges and deletes change the map itself.
  */
 
 import { useRef, useEffect, useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMapContext } from '../contexts/MapContext';
+import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+import { PopoverMenu } from './PopoverMenu';
+import { MudButton } from './shared';
+import { linkedOnFloor, planMove, roomsInBox } from '../lib/townMapEdit';
 import type { TownRoom } from '../lib/townMap';
 import { TOWN_REVERSE, type TownDir } from '../lib/townParser';
 import {
@@ -29,6 +41,7 @@ import {
   linkShape,
   stairJumpTarget,
   type DisplayCell,
+  type ManualLayout,
   type Point,
 } from '../lib/townDisplayLayout';
 import {
@@ -65,6 +78,42 @@ const LABEL_FONT = '8px "Courier New", monospace';
 const LABEL_GAP = 6;
 /** Widest label for a room with no east/west neighbour */
 const LABEL_MAX_W = 2 * CELL - 6;
+/** Edit mode: selection, rooms that look like copies, a drop that merges */
+const SELECT_COLOR = 'rgb(70, 180, 210)';
+const COPY_COLOR = 'rgba(225, 95, 85, 0.9)';
+const MERGE_COLOR = 'rgb(110, 200, 120)';
+/** A press that moves less than this (px) is a click, not a drag */
+const CLICK_SLOP = 4;
+/** Layout moves kept for Ctrl+Z (per town, this session) */
+const UNDO_MAX = 50;
+const EDIT_HINT =
+  'Drag rooms to move them. Drop a copy onto the room it copies to merge them. Ctrl+drag to select an area. Right-click for more. Arrow keys nudge, Ctrl+Z undoes a move, Esc ends.';
+const NO_ROOMS: ReadonlySet<number> = new Set();
+const ARROW_STEP: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+
+/** A room drag or box selection under way (edit mode) */
+type EditDrag =
+  | {
+      kind: 'room';
+      /** The rooms that move: the selection, or the room grabbed */
+      ids: ReadonlySet<number>;
+      /** The room under the pointer at the press */
+      grabbed: number;
+      ctrl: boolean;
+      startX: number;
+      startY: number;
+      startCell: { x: number; y: number };
+      dx: number;
+      dy: number;
+      moved: boolean;
+    }
+  | { kind: 'box'; from: Point; to: Point };
+
 const TOOLTIP_BG = 'rgba(20, 18, 16, 0.95)';
 const TOOLTIP_BORDER = 'rgba(140, 125, 100, 0.5)';
 const TOOLTIP_TEXT = '#c8b9a0';
@@ -99,6 +148,10 @@ interface TownMapCanvasProps {
    *  staircase leads to (the canvas then centers on the arrival room).
    *  Returns whether the panel switched to that floor. */
   onStairJump?: (floor: number) => boolean;
+  /** The map editor is on (see the header) */
+  editing?: boolean;
+  /** The editor's Done button / Esc with nothing selected */
+  onEditDone?: () => void;
 }
 
 export function TownMapCanvas({
@@ -111,9 +164,23 @@ export function TownMapCanvas({
   onWalkTo,
   focus = null,
   onStairJump,
+  editing = false,
+  onEditDone,
 }: TownMapCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { town, townWalking, centerVersion, getTownRooms, setRoomIcon } = useMapContext();
+  const {
+    town,
+    townWalking,
+    centerVersion,
+    getTownRooms,
+    setRoomIcon,
+    getTownLayout,
+    setTownLayout,
+    getUnreachableCopies,
+    planRoomMerge,
+    mergeRooms,
+    deleteRooms,
+  } = useMapContext();
   /** Is the displayed town the one the player is (last) in? */
   const isPlayerTown = town !== null && town.id === townId;
 
@@ -123,7 +190,8 @@ export function TownMapCanvas({
   // read this render's snapshot through viewRef.
   const [layoutFor] = useState(() => createTownDisplayLayoutCache());
   const rooms = getTownRooms(townId);
-  const layout = layoutFor(townId, rooms);
+  const manual = getTownLayout(townId);
+  const layout = layoutFor(townId, rooms, manual);
   const byId = new Map(rooms.map((r) => [r.id, r]));
   const viewRef = useRef({ rooms, byId, layout });
   viewRef.current = { rooms, byId, layout };
@@ -182,6 +250,132 @@ export function TownMapCanvas({
 
   const [, setRedraw] = useState(0);
   const requestRedraw = useCallback(() => setRedraw((v) => v + 1), []);
+
+  // -------------------------------------------------------------------------
+  // Edit mode state
+  // -------------------------------------------------------------------------
+
+  const [selected, setSelected] = useState<ReadonlySet<number>>(NO_ROOMS);
+  const editDragRef = useRef<EditDrag | null>(null);
+  /** The layout before each move, newest last (Ctrl+Z) */
+  const undoRef = useRef<(ManualLayout | null)[]>([]);
+  const [undoDepth, setUndoDepth] = useState(0);
+  /** Right-click menu on a room (edit mode) */
+  const [menu, setMenu] = useState<{ x: number; y: number; roomId: number } | null>(null);
+  /** A copy dropped onto its twin, waiting for the player's yes */
+  const [mergeAsk, setMergeAsk] = useState<{
+    x: number;
+    y: number;
+    dupId: number;
+    keepId: number;
+    count: number;
+  } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flash = useCallback((text: string) => {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    setNotice(text);
+    noticeTimerRef.current = setTimeout(() => setNotice(null), 5000);
+  }, []);
+  useEffect(
+    () => () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    },
+    []
+  );
+
+  // Another town or floor, or leaving edit mode, starts the selection over
+  useEffect(() => {
+    setSelected(NO_ROOMS);
+    setMenu(null);
+    setMergeAsk(null);
+    editDragRef.current = null;
+  }, [townId, floor, editing]);
+  // Done editing: the keys go back to the page (the command input's
+  // focus-on-typing), not to a canvas that no longer takes them
+  useEffect(() => {
+    if (!editing && document.activeElement === canvasRef.current) canvasRef.current?.blur();
+  }, [editing]);
+  // Undo is per town: a move in one town is no step back in another
+  useEffect(() => {
+    undoRef.current = [];
+    setUndoDepth(0);
+  }, [townId]);
+
+  /** Rooms that look like copies (outlined while editing) */
+  const copies = editing ? getUnreachableCopies(townId) : NO_ROOMS;
+  /** The rooms of `ids` that still exist on the displayed floor */
+  const selectedHere = useCallback(
+    (ids: ReadonlySet<number>) => {
+      const index = viewRef.current.byId;
+      return new Set([...ids].filter((id) => index.get(id)?.z === floor));
+    },
+    [floor]
+  );
+
+  /** Save a new arrangement, remembering the old one for Ctrl+Z */
+  const commitLayout = useCallback(
+    (next: ManualLayout | null) => {
+      const stack = undoRef.current;
+      stack.push(getTownLayout(townId));
+      if (stack.length > UNDO_MAX) stack.shift();
+      setUndoDepth(stack.length);
+      setTownLayout(townId, next);
+    },
+    [townId, getTownLayout, setTownLayout]
+  );
+
+  const undo = useCallback(() => {
+    const stack = undoRef.current;
+    if (stack.length === 0) return;
+    setTownLayout(townId, stack.pop() ?? null);
+    setUndoDepth(stack.length);
+  }, [townId, setTownLayout]);
+
+  /**
+   * Move rooms by whole squares. Onto another room: a single room dropped
+   * on a room of its name asks to merge them (`at`: where to ask);
+   * anything else is refused, since two rooms never share a square.
+   */
+  const moveRooms = useCallback(
+    (ids: ReadonlySet<number>, dx: number, dy: number, at: { x: number; y: number } | null) => {
+      if (ids.size === 0 || (dx === 0 && dy === 0)) return;
+      const { rooms: all, byId: index, layout: lay } = viewRef.current;
+      const plan = planMove(all, lay, ids, dx, dy);
+      if (plan.blockedBy === null) {
+        commitLayout(plan.layout);
+        return;
+      }
+      const keep = index.get(plan.blockedBy);
+      const dup = ids.size === 1 ? index.get([...ids][0]) : undefined;
+      if (dup && keep && at && dup.name === keep.name) {
+        const count = planRoomMerge(townId, dup.id, keep.id);
+        if (count > 0) setMergeAsk({ ...at, dupId: dup.id, keepId: keep.id, count });
+        else {
+          flash(
+            'These two differ in their exits, description or room number, so they are not one room.'
+          );
+        }
+        return;
+      }
+      flash(`${keep?.name ?? 'Another room'} is in the way: two rooms can't share a square.`);
+    },
+    [townId, commitLayout, planRoomMerge, flash]
+  );
+
+  const confirmMerge = useCallback(() => {
+    if (!mergeAsk) return;
+    const folded = mergeRooms(townId, mergeAsk.dupId, mergeAsk.keepId);
+    setMergeAsk(null);
+    setSelected(NO_ROOMS);
+    flash(
+      folded > 1
+        ? `Merged ${folded} copied rooms into their originals.`
+        : folded === 1
+          ? 'Merged the copy into its original.'
+          : 'The rooms changed meanwhile: nothing merged.'
+    );
+  }, [mergeAsk, mergeRooms, townId, flash]);
 
   const centerOn = useCallback(
     (cell: DisplayCell) => {
@@ -388,6 +582,56 @@ export function TownMapCanvas({
       if (cur && cur.z === floor) drawCurrentGlow(ctx, at(cur));
     }
 
+    if (editing) {
+      const ring = (p: Point, half: number) =>
+        ctx.strokeRect(p.x - half, p.y - half, half * 2, half * 2);
+      // Rooms that look like copies, then the selection
+      ctx.strokeStyle = COPY_COLOR;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 2]);
+      for (const room of floorRooms) if (copies.has(room.id)) ring(at(room), ROOM_HALF + 4);
+      ctx.setLineDash([]);
+      ctx.strokeStyle = SELECT_COLOR;
+      ctx.lineWidth = 2;
+      for (const room of floorRooms) if (selected.has(room.id)) ring(at(room), ROOM_HALF + 1.5);
+
+      const drag = editDragRef.current;
+      if (drag?.kind === 'room' && drag.moved) {
+        // Where the rooms would land: blue, red where blocked, green where
+        // a copy would merge into its twin
+        const plan = planMove(rooms, layout, drag.ids, drag.dx, drag.dy);
+        let color = SELECT_COLOR;
+        if (plan.blockedBy !== null) {
+          const keep = byId.get(plan.blockedBy);
+          const dup = drag.ids.size === 1 ? byId.get([...drag.ids][0]) : undefined;
+          const merges =
+            !!dup && !!keep && dup.name === keep.name && planRoomMerge(townId, dup.id, keep.id) > 0;
+          color = merges ? MERGE_COLOR : COPY_COLOR;
+        }
+        ctx.globalAlpha = 0.55;
+        for (const id of drag.ids) {
+          const room = byId.get(id);
+          const cell = plan.layout.get(id);
+          if (!room || !cell || room.z !== floor) continue;
+          const p = { x: cell.x * CELL, y: cell.y * CELL };
+          ctx.beginPath();
+          ctx.roundRect(p.x - ROOM_HALF, p.y - ROOM_HALF, ROOM_HALF * 2, ROOM_HALF * 2, 4);
+          ctx.fillStyle = roomFill(room);
+          ctx.fill();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      } else if (drag?.kind === 'box') {
+        ctx.strokeStyle = SELECT_COLOR;
+        ctx.lineWidth = 1 / zoom;
+        ctx.setLineDash([4 / zoom, 3 / zoom]);
+        ctx.strokeRect(drag.from.x, drag.from.y, drag.to.x - drag.from.x, drag.to.y - drag.from.y);
+        ctx.setLineDash([]);
+      }
+    }
+
     ctx.restore();
 
     if (dimmed) {
@@ -400,29 +644,72 @@ export function TownMapCanvas({
   // Interaction (mirrors MapCanvas: drag-pan, wheel-zoom, hover, right-click)
   // -------------------------------------------------------------------------
 
+  /** Canvas-world pixel under the pointer (room centers sit at cell × CELL) */
+  const worldAt = useCallback((e: { clientX: number; clientY: number }): Point | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const zoom = zoomRef.current;
+    const pan = panRef.current;
+    return {
+      x: (e.clientX - rect.left - rect.width / 2) / zoom - pan.x,
+      y: (e.clientY - rect.top - rect.height / 2) / zoom - pan.y,
+    };
+  }, []);
+
   const roomAtMouse = useCallback(
     (e: React.MouseEvent): TownRoom | null => {
-      const canvas = canvasRef.current;
-      if (!canvas) return null;
-      const rect = canvas.getBoundingClientRect();
-      const zoom = zoomRef.current;
-      const pan = panRef.current;
-      const worldX = (e.clientX - rect.left - rect.width / 2) / zoom - pan.x;
-      const worldY = (e.clientY - rect.top - rect.height / 2) / zoom - pan.y;
-      const gx = Math.round(worldX / CELL);
-      const gy = Math.round(worldY / CELL);
-      if (Math.abs(worldX - gx * CELL) > ROOM_HALF + 4) return null;
-      if (Math.abs(worldY - gy * CELL) > ROOM_HALF + 4) return null;
+      const w = worldAt(e);
+      if (!w) return null;
+      const gx = Math.round(w.x / CELL);
+      const gy = Math.round(w.y / CELL);
+      if (Math.abs(w.x - gx * CELL) > ROOM_HALF + 4) return null;
+      if (Math.abs(w.y - gy * CELL) > ROOM_HALF + 4) return null;
       const { layout: lay, byId: rooms } = viewRef.current;
       const id = lay.roomAt(gx, gy, floor);
       return id === undefined ? null : (rooms.get(id) ?? null);
     },
-    [floor]
+    [floor, worldAt]
   );
+
+  const scheduleRedraw = useCallback(() => {
+    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    animFrameRef.current = requestAnimationFrame(() => requestRedraw());
+  }, [requestRedraw]);
 
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
       cancelHover(true);
+      if (editing && e.button === 0) {
+        // Keys reach the editor (arrows, Ctrl+Z, Esc) while it has focus
+        canvasRef.current?.focus({ preventScroll: true });
+        const room = roomAtMouse(e);
+        const w = worldAt(e);
+        // (Shift+click stays the icon picker)
+        if (room && w && !e.shiftKey) {
+          const here = selectedHere(selected);
+          let ids: ReadonlySet<number>;
+          if (e.ctrlKey) ids = new Set([...here, room.id]);
+          else ids = here.has(room.id) ? here : new Set([room.id]);
+          editDragRef.current = {
+            kind: 'room',
+            ids,
+            grabbed: room.id,
+            ctrl: e.ctrlKey,
+            startX: e.clientX,
+            startY: e.clientY,
+            startCell: { x: Math.round(w.x / CELL), y: Math.round(w.y / CELL) },
+            dx: 0,
+            dy: 0,
+            moved: false,
+          };
+          return;
+        }
+        if (!room && w && e.ctrlKey) {
+          editDragRef.current = { kind: 'box', from: w, to: w };
+          return;
+        }
+      }
       dragRef.current = {
         startX: e.clientX,
         startY: e.clientY,
@@ -430,17 +717,66 @@ export function TownMapCanvas({
         panY: panRef.current.y,
       };
     },
-    [cancelHover]
+    [cancelHover, editing, roomAtMouse, worldAt, selected, selectedHere]
   );
 
-  const handleMouseUp = useCallback(() => {
-    dragRef.current = null;
-  }, []);
+  const handleMouseUp = useCallback(
+    (e: React.MouseEvent) => {
+      const drag = editDragRef.current;
+      if (drag) {
+        editDragRef.current = null;
+        if (drag.kind === 'box') {
+          const { rooms: all, layout: lay } = viewRef.current;
+          const boxed = roomsInBox(
+            all,
+            lay,
+            floor,
+            { x: drag.from.x / CELL, y: drag.from.y / CELL },
+            { x: drag.to.x / CELL, y: drag.to.y / CELL }
+          );
+          setSelected(new Set([...selected, ...boxed]));
+        } else if (!drag.moved) {
+          // A click: select the room (Ctrl: add or take it away)
+          if (!drag.ctrl) setSelected(new Set([drag.grabbed]));
+          else {
+            const next = new Set(selected);
+            if (next.has(drag.grabbed)) next.delete(drag.grabbed);
+            else next.add(drag.grabbed);
+            setSelected(next);
+          }
+        } else {
+          moveRooms(drag.ids, drag.dx, drag.dy, { x: e.clientX, y: e.clientY });
+        }
+        requestRedraw();
+        return;
+      }
+      const pan = dragRef.current;
+      dragRef.current = null;
+      // A click on empty space clears the selection
+      if (
+        editing &&
+        pan &&
+        e.button === 0 &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        Math.hypot(e.clientX - pan.startX, e.clientY - pan.startY) < CLICK_SLOP &&
+        !roomAtMouse(e)
+      ) {
+        setSelected(NO_ROOMS);
+      }
+    },
+    [editing, floor, selected, moveRooms, roomAtMouse, requestRedraw]
+  );
 
   const handleMouseLeave = useCallback(() => {
     dragRef.current = null;
+    // Leaving the map drops a drag where it started
+    if (editDragRef.current) {
+      editDragRef.current = null;
+      requestRedraw();
+    }
     cancelHover(true);
-  }, [cancelHover]);
+  }, [cancelHover, requestRedraw]);
 
   const handleWheel = useCallback(
     (e: React.WheelEvent) => {
@@ -457,6 +793,26 @@ export function TownMapCanvas({
 
   const handleMouseMove = useCallback(
     (e: React.MouseEvent) => {
+      const drag = editDragRef.current;
+      if (drag) {
+        const w = worldAt(e);
+        if (!w) return;
+        if (drag.kind === 'box') {
+          drag.to = w;
+        } else {
+          if (
+            !drag.moved &&
+            Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < CLICK_SLOP
+          ) {
+            return;
+          }
+          drag.moved = true;
+          drag.dx = Math.round(w.x / CELL) - drag.startCell.x;
+          drag.dy = Math.round(w.y / CELL) - drag.startCell.y;
+        }
+        scheduleRedraw();
+        return;
+      }
       if (dragRef.current) {
         const dx = (e.clientX - dragRef.current.startX) / zoomRef.current;
         const dy = (e.clientY - dragRef.current.startY) / zoomRef.current;
@@ -464,8 +820,7 @@ export function TownMapCanvas({
           x: dragRef.current.panX + dx,
           y: dragRef.current.panY + dy,
         };
-        if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
-        animFrameRef.current = requestAnimationFrame(() => requestRedraw());
+        scheduleRedraw();
         return;
       }
 
@@ -491,16 +846,57 @@ export function TownMapCanvas({
         setTooltip({ x: tipX, y: tipY, room });
       }, HOVER_DELAY);
     },
-    [roomAtMouse, cancelHover, requestRedraw]
+    [roomAtMouse, cancelHover, worldAt, scheduleRedraw]
   );
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
       const room = roomAtMouse(e);
-      if (room && onWalkTo) onWalkTo(room.id);
+      if (!room) return;
+      if (!editing) {
+        onWalkTo?.(room.id);
+        return;
+      }
+      // A room outside the selection becomes the selection, as in a file list
+      if (!selected.has(room.id)) setSelected(new Set([room.id]));
+      setMenu({ x: e.clientX, y: e.clientY, roomId: room.id });
     },
-    [roomAtMouse, onWalkTo]
+    [roomAtMouse, onWalkTo, editing, selected]
+  );
+
+  /** The rooms a menu action applies to: the selection, if the menu's room is in it */
+  const menuTargets = (roomId: number): number[] => {
+    const here = selectedHere(selected);
+    return here.has(roomId) ? [...here] : [roomId];
+  };
+
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (!editing) return;
+      // An open menu takes its own Escape (PopoverMenu)
+      if (menu || mergeAsk) return;
+      const step = ARROW_STEP[e.key];
+      if (e.key === 'Escape') {
+        if (editDragRef.current) {
+          editDragRef.current = null;
+          requestRedraw();
+        } else if (selected.size > 0) setSelected(NO_ROOMS);
+        else onEditDone?.();
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        undo();
+      } else if (step && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        const ids = selectedHere(selected);
+        if (ids.size === 0) return;
+        moveRooms(ids, step[0], step[1], null);
+      } else {
+        return;
+      }
+      // Handled here: not the command input's, not a panel shortcut
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    [editing, menu, mergeAsk, selected, selectedHere, onEditDone, undo, moveRooms, requestRedraw]
   );
 
   const handleClick = useCallback(
@@ -554,6 +950,16 @@ export function TownMapCanvas({
     [roomAtMouse, onStairJump, townId]
   );
 
+  // Edit mode: what the bar and the menu offer
+  const copiesHere = editing ? [...copies].filter((id) => byId.get(id)?.z === floor) : [];
+  const menuRoom = editing && menu ? byId.get(menu.roomId) : undefined;
+  const menuIds = menuRoom ? menuTargets(menuRoom.id) : [];
+  /** Never the player's room: the map would have nowhere to put them */
+  const deletable = menuIds.filter((id) => !(isPlayerTown && id === pRoom));
+  const closeMenu = () => setMenu(null);
+  const menuItem =
+    'text-left px-2 py-1 text-text-label hover:bg-bg-primary cursor-pointer transition-colors';
+
   return (
     <div
       className="relative"
@@ -561,7 +967,8 @@ export function TownMapCanvas({
     >
       <canvas
         ref={canvasRef}
-        style={{ width, height, display: 'block' }}
+        tabIndex={editing ? 0 : undefined}
+        style={{ width, height, display: 'block', outline: 'none' }}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
@@ -570,7 +977,133 @@ export function TownMapCanvas({
         onClick={handleClick}
         onContextMenu={handleContextMenu}
         onDoubleClick={handleDoubleClick}
+        onKeyDown={handleKeyDown}
       />
+      {editing && (
+        <div
+          className="absolute top-0 inset-x-0 z-30 flex items-center gap-1.5 px-2 py-1 bg-[#171512]/95 border-b border-[#e8a849]/30 text-[9px] font-mono"
+          title={EDIT_HINT}
+        >
+          <span className="shrink-0 font-semibold tracking-[0.12em] text-[#e8a849]">EDITING</span>
+          <span
+            className={`min-w-0 flex-1 truncate ${notice ? 'text-text-label' : 'text-text-dim'}`}
+          >
+            {notice ?? EDIT_HINT}
+          </span>
+          {copies.size > 0 && (
+            <MudButton
+              size="sm"
+              accent="red"
+              disabled={copiesHere.length === 0}
+              onClick={() => setSelected(new Set(copiesHere))}
+              title={`${copies.size} room${copies.size === 1 ? '' : 's'} nothing on the map leads into, named like a room it does lead to: most likely copies made when the mapper lost track (outlined in red). Click to select the ${copiesHere.length} on this floor. Drop a copy onto the room it copies to merge them, or right-click to delete.`}
+            >
+              Copies {copiesHere.length}
+            </MudButton>
+          )}
+          <MudButton
+            size="sm"
+            variant="ghost"
+            disabled={undoDepth === 0}
+            onClick={undo}
+            title="Undo the last move (Ctrl+Z)"
+          >
+            Undo
+          </MudButton>
+          {manual && (
+            <MudButton
+              size="sm"
+              variant="ghost"
+              onClick={() => commitLayout(null)}
+              title="Drop your arrangement and draw this town the automatic way again (Undo brings it back)"
+            >
+              Auto layout
+            </MudButton>
+          )}
+          <MudButton size="sm" onClick={onEditDone} title="Stop editing (Esc)">
+            Done
+          </MudButton>
+        </div>
+      )}
+      {menu && menuRoom && (
+        <PopoverMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={closeMenu}
+          className="flex flex-col py-1 bg-bg-secondary border border-border rounded-md shadow-lg min-w-[180px] max-w-[260px] text-[10px]"
+        >
+          <div className="px-2 pb-1 text-[9px] text-text-dim truncate">
+            {menuIds.length > 1 ? `${menuIds.length} rooms selected` : menuRoom.name}
+          </div>
+          {onWalkTo && menuIds.length === 1 && !(isPlayerTown && menuRoom.id === pRoom) && (
+            <button
+              className={menuItem}
+              onClick={() => {
+                onWalkTo(menuRoom.id);
+                closeMenu();
+              }}
+            >
+              Walk here
+            </button>
+          )}
+          <button
+            className={menuItem}
+            onClick={() => {
+              setSelected(linkedOnFloor(rooms, menuRoom.id));
+              closeMenu();
+            }}
+            title="Select every room joined to this one on this floor, to move them as one piece"
+          >
+            Select linked rooms
+          </button>
+          <div className="h-px bg-border-subtle my-1" />
+          <div className="flex items-center justify-between gap-3 px-2 py-0.5">
+            <span className="text-text-dim">
+              {deletable.length === 0
+                ? 'You are in this room'
+                : `Delete ${deletable.length === 1 ? 'room' : `${deletable.length} rooms`}${deletable.length < menuIds.length ? ' (not yours)' : ''}`}
+            </span>
+            {deletable.length > 0 && (
+              <ConfirmDeleteButton
+                variant="fixed"
+                title="Delete from the map, with every link into it (a real room maps again when you walk in)"
+                onDelete={() => {
+                  const n = deleteRooms(townId, deletable);
+                  setSelected(NO_ROOMS);
+                  closeMenu();
+                  flash(`Deleted ${n} room${n === 1 ? '' : 's'}.`);
+                }}
+              />
+            )}
+          </div>
+        </PopoverMenu>
+      )}
+      {mergeAsk && (
+        <PopoverMenu
+          x={mergeAsk.x}
+          y={mergeAsk.y}
+          onClose={() => setMergeAsk(null)}
+          className="flex flex-col gap-1.5 p-2 bg-bg-secondary border border-border rounded-md shadow-lg max-w-[250px] text-[10px]"
+        >
+          <div className="text-text-label">Merge this copy into the room you dropped it on?</div>
+          <div className="text-[9px] leading-snug text-text-dim">
+            {mergeAsk.count > 2
+              ? `It and ${mergeAsk.count - 1} copied neighbors fold into the rooms they copy.`
+              : mergeAsk.count === 2
+                ? 'It and a copied neighbor fold into the rooms they copy.'
+                : 'It folds into the room it copies.'}{' '}
+            Links, visits and notes carry over. A merge can't be undone.
+          </div>
+          <div className="flex justify-end gap-1.5">
+            <MudButton size="sm" variant="ghost" onClick={() => setMergeAsk(null)}>
+              Cancel
+            </MudButton>
+            <MudButton size="sm" accent="green" onClick={confirmMerge}>
+              Merge
+            </MudButton>
+          </div>
+        </PopoverMenu>
+      )}
       {tooltip && (
         <RoomTooltip
           room={tooltip.room}
@@ -578,6 +1111,8 @@ export function TownMapCanvas({
           y={tooltip.y}
           isCurrent={isPlayerTown && !!town && tooltip.room.id === town.roomId}
           showWalkHint={!!onWalkTo}
+          editing={editing}
+          copy={copies.has(tooltip.room.id)}
         />
       )}
       {picker && (
@@ -800,6 +1335,8 @@ function RoomTooltip({
   y,
   isCurrent,
   showWalkHint,
+  editing,
+  copy,
 }: {
   room: TownRoom;
   /** Viewport (client) coords — rendered via portal with fixed positioning */
@@ -807,6 +1344,9 @@ function RoomTooltip({
   y: number;
   isCurrent: boolean;
   showWalkHint: boolean;
+  editing: boolean;
+  /** Edit mode flags it as a likely copy */
+  copy: boolean;
 }) {
   const tipW = 230;
   const tipH = 100;
@@ -849,8 +1389,15 @@ function RoomTooltip({
         </div>
       )}
       <div className="text-[9px] opacity-40 mt-0.5">Visited {room.visits}x</div>
+      {copy && (
+        <div className="text-[9px] mt-0.5" style={{ color: COPY_COLOR }}>
+          Nothing on the map leads here: likely a copy
+        </div>
+      )}
       <div className="text-[9px] opacity-40 mt-0.5 italic">
-        {!isCurrent && showWalkHint ? 'Right-click to walk here · ' : ''}Shift+click to set icon
+        {editing
+          ? 'Drag to move · right-click for more'
+          : `${!isCurrent && showWalkHint ? 'Right-click to walk here · ' : ''}Shift+click to set icon`}
       </div>
     </div>,
     document.body

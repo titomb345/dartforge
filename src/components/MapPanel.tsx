@@ -28,6 +28,7 @@ import {
   HexGridIcon,
   HouseIcon,
   MapIcon,
+  MoveIcon,
 } from './icons';
 import { MapCanvas } from './MapCanvas';
 import { TownMapCanvas } from './TownMapCanvas';
@@ -88,6 +89,8 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const [focusRoom, setFocusRoom] = useState<{ roomId: number; nonce: number } | null>(null);
   /** Full-screen popout (same pattern as the script editor's expand) */
   const [fullscreen, setFullscreen] = useState(false);
+  /** The town map editor (TownMapCanvas edit mode) */
+  const [editing, setEditing] = useState(false);
 
   // Esc leaves full screen
   useEffect(() => {
@@ -109,6 +112,11 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
     townMapperEnabled &&
     (viewMode === 'town' || (viewMode === 'auto' && indoors && townActive && town !== null));
   const effectiveView: 'hex' | 'town' = townView ? 'town' : 'hex';
+
+  // The editor belongs to the town view: leaving it ends editing
+  useEffect(() => {
+    if (!townView) setEditing(false);
+  }, [townView]);
 
   const towns = getTowns();
   const displayedTownId = browseTownId ?? town?.id ?? towns[0]?.id;
@@ -299,6 +307,28 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
           )
         )}
 
+        {townView && displayed && (
+          <button
+            onClick={() => {
+              setMenuOpen(false);
+              setEditing((v) => !v);
+            }}
+            data-help-id="map-town-edit"
+            className={
+              editing
+                ? 'flex items-center justify-center w-[22px] h-[20px] rounded border transition-colors cursor-pointer border-[#e8a849]/60 text-[#e8a849] bg-[#e8a849]/15'
+                : plainIconBtn
+            }
+            title={
+              editing
+                ? 'Stop editing the town map'
+                : 'Edit the town map: move rooms, merge copies, delete junk'
+            }
+          >
+            <MoveIcon size={11} />
+          </button>
+        )}
+
         {/* Options menu (Labels / Fog / rename / delete) — far right.
             Rendered through a portal so a small pinned panel can't clip it. */}
         <div className="relative">
@@ -478,6 +508,8 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
                 onWalkTo={browsing ? undefined : walkToRoom}
                 focus={focusRoom}
                 onStairJump={handleStairJump}
+                editing={editing}
+                onEditDone={() => setEditing(false)}
               />
             )
           ) : (
@@ -564,7 +596,7 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
           </div>
         )}
 
-        {locationLabel && (
+        {locationLabel && !(townView && editing) && (
           <div
             className="absolute top-2 left-2 z-20 pointer-events-none max-w-[70%] px-2 py-1 rounded border border-border-subtle bg-[#171512]/85"
             title="Current location"
@@ -587,7 +619,7 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
             </span>
           </div>
         )}
-        {townView && browsing && (
+        {townView && browsing && !editing && (
           <button
             onClick={() => setBrowseTownId(null)}
             className="absolute top-2 right-2 z-20 flex items-center justify-center gap-1 px-2.5 py-1 rounded border border-cyan/35 bg-[#121517]/85 hover:bg-cyan/15 transition-colors cursor-pointer"
@@ -601,7 +633,7 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
             </span>
           </button>
         )}
-        {townView && !browsing && !indoors && (
+        {townView && !browsing && !indoors && !editing && (
           <div
             className="absolute top-2 right-2 z-20 pointer-events-none flex items-center justify-center px-2.5 py-1 rounded border border-[#e8a849]/35 bg-[#171512]/85"
             title="Room movement is unavailable outdoors"
