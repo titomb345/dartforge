@@ -307,6 +307,34 @@ function build(
     boxed.size === 2 && boxed.has(r[1].id) && boxed.has(r[2].id),
     'box: the rooms inside it, on its floor'
   );
+  // Dragged from any corner to the opposite one: the same rooms
+  const [lo, hi] = [
+    { x: 0.6, y: -0.5 },
+    { x: 2.4, y: 1.3 },
+  ];
+  const corners: [{ x: number; y: number }, { x: number; y: number }][] = [
+    [lo, hi],
+    [hi, lo],
+    [
+      { x: lo.x, y: hi.y },
+      { x: hi.x, y: lo.y },
+    ],
+    [
+      { x: hi.x, y: lo.y },
+      { x: lo.x, y: hi.y },
+    ],
+  ];
+  check(
+    corners.every(([a, b]) => {
+      const s = roomsInBox(rooms, lay, 0, a, b);
+      return s.size === 2 && s.has(r[1].id) && s.has(r[2].id);
+    }),
+    'box: all four drag directions select the same rooms'
+  );
+  check(
+    roomsInBox(rooms, lay, 1, lo, hi).size === 1 && roomsInBox(rooms, lay, 1, lo, hi).has(r[4].id),
+    'box: on the floor above, only that floor'
+  );
 }
 
 // 4. The store
