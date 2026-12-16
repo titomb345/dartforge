@@ -250,6 +250,10 @@ interface HeldSurvey {
   art: ParsedHexArt;
   description: string;
   now: number;
+  /** The queued move the survey answered: once it is placed, the step
+   *  "back" retraces (unknown, "back" was not tracked, and with a one-hex
+   *  view the map fell a hex behind the player for good) */
+  step: Direction | null;
 }
 
 export class HexLocalizer {
@@ -864,11 +868,26 @@ export class HexLocalizer {
       return this.relocalize(patch, art, description, now);
     }
     this.waitingSince ??= now;
+    const step = this.queue[0]?.dir ?? null;
     this.queue = [];
     this.lastMove = null;
     this.lost = true;
-    this.heldSurvey = { patch, art, description, now };
+    this.heldSurvey = { patch, art, description, now, step };
     return { kind: 'lost', pos: null, moved: null, conflicts: 0 };
+  }
+
+  /**
+   * A correction from `pos` to `best` spends the queued move (see
+   * onRoomInfo): true when it was the step that led there (a dark step).
+   */
+  private spendHead(pos: HexPos, best: HexPos): boolean {
+    const head = this.queue[0];
+    if (!head) return false;
+    this.queue.shift();
+    const stepped = samePos(applyDirectionPos(pos, head.dir), best);
+    this.lastMove = stepped ? head.dir : null;
+    this.rebaseBacks();
+    return stepped;
   }
 
   /**
@@ -933,22 +952,35 @@ export class HexLocalizer {
         const conflicts = this.paint(patch, art, description, now);
         return { kind: 'relocalized', pos: this.map.pos, moved: null, conflicts };
       }
-      // No unique match — start a fresh island and keep mapping. Its frame
-      // is new, so addresses learned on it are right relative to it, and
-      // join it to the rest once one of them turns up there.
-      const island = this.map.nextIsland++;
-      this.map.pos = { island, q: 0, r: 0 };
-      this.lost = false;
-      this.unconfirmed = false;
-      this.provisional.clear();
-      if (fresh) this.queue = [];
-      const conflicts = this.paint(patch, art, description, now);
-      return { kind: 'new-island', pos: this.map.pos, moved: null, conflicts };
+      // No unique match: start a fresh island and keep mapping
+      return this.startIsland(patch, art, description, now, fresh);
     }
 
     // Patch too weak to identify anything — stay lost, don't paint
     this.lost = true;
     return { kind: 'lost', pos: null, moved: null, conflicts: 0 };
+  }
+
+  /**
+   * A fresh island at the survey, to keep mapping where nothing places the
+   * player. Its frame is new, so addresses learned on it are right relative
+   * to it, and join it to the rest once one of them turns up there.
+   */
+  private startIsland(
+    patch: Map<string, HexTerrainType>,
+    art: ParsedHexArt,
+    description: string,
+    now: number,
+    fresh: boolean
+  ): SurveyResolution {
+    const island = this.map.nextIsland++;
+    this.map.pos = { island, q: 0, r: 0 };
+    this.lost = false;
+    this.unconfirmed = false;
+    this.provisional.clear();
+    if (fresh) this.queue = [];
+    const conflicts = this.paint(patch, art, description, now);
+    return { kind: 'new-island', pos: this.map.pos, moved: null, conflicts };
   }
 
   /**
@@ -1041,7 +1073,13 @@ export class HexLocalizer {
       if (b === undefined) bitsOf.set(other, (b = -Math.log2(this.map.terrainShare(other))));
       bits += b;
     }
-    const places = Math.max(sizes.get(pos.island) ?? 1, sizes.get(target.island) ?? 1);
+    // Against every place the search for the match looked (findUniqueAnchor:
+    // every island but the player's), not just the island it fell on: two
+    // stray pieces matched after the whole map was searched
+    const places = Math.max(
+      sizes.get(target.island) ?? 1,
+      this.map.knownCount - (sizes.get(pos.island) ?? 0)
+    );
     if (bits < Math.log2(places) + MATCH_SPARE_BITS) return false;
     return differ <= Math.max(1, Math.floor(agree / MERGE_AGREE_PER_DIFFER));
   }
@@ -1111,7 +1149,7 @@ export class HexLocalizer {
       const at = vote.majority ? vote.best : null;
       if (at && this.terrainFits(at, info)) {
         this.map.pos = at;
-        this.lastMove = null;
+        this.lastMove = held.step;
         this.lastView = null;
         this.lost = false;
         this.unconfirmed = false;
@@ -1127,8 +1165,17 @@ export class HexLocalizer {
       }
       // No address known (or none that fits): search by terrain, as before.
       // A match there is unconfirmed: what is learned is provisional
-      const survey = this.relocalize(held.patch, held.art, held.description, held.now, false);
+      let survey = this.relocalize(held.patch, held.art, held.description, held.now, false);
+      // A view too small to search (one hex), in country none of whose
+      // addresses are known: a fresh island, as a wide view gets, which the
+      // addresses learned on it join to the rest once the player reaches
+      // known ground. Lost, nothing was painted or learned on any step
+      // after, and with no address known, nothing could ever place it.
+      if (survey.kind === 'lost' && vote.known === 0) {
+        survey = this.startIsland(held.patch, held.art, held.description, held.now, false);
+      }
       const placed = survey.kind === 'relocalized' || survey.kind === 'new-island';
+      if (placed) this.lastMove = held.step;
       // (Moves sent after the survey: the message is for a hex further on)
       const learned =
         placed && this.queue.length === 0 && this.terrainFits(this.map.pos!, info)
@@ -1242,6 +1289,10 @@ export class HexLocalizer {
           stepped = true;
           merged = this.joinIslands(steppedPos, best);
         } else {
+          // (The queued move is spent, as below: kept, the next survey took
+          // it again, and the piece it walked on slipped a hex, to be joined
+          // that far off by the next message)
+          stepped = this.spendHead(pos, best);
           this.map.pos = best;
         }
       } else {
@@ -1253,17 +1304,7 @@ export class HexLocalizer {
         // and the head is a move already made. Kept, the next survey took
         // it again, one hex off after every correction in country of one
         // terrain.
-        const head = this.queue[0];
-        if (head) {
-          this.queue.shift();
-          if (samePos(applyDirectionPos(pos, head.dir), best)) {
-            stepped = true;
-            this.lastMove = head.dir;
-          } else {
-            this.lastMove = null;
-          }
-          this.rebaseBacks();
-        }
+        stepped = this.spendHead(pos, best);
         // A terrain search's wrong match: what was learned since moves with it
         if (this.unconfirmed) this.shiftProvisional(pos, best, now);
         this.map.pos = best;

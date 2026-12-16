@@ -21,6 +21,10 @@
  * 11. a one-hex view with no move queued that the hex underfoot
  *     contradicts is not walked on
  * 12. a terrain search must match more than chance would
+ * 13. a one-hex view no known address can place starts a fresh island,
+ *     joined to the rest by its addresses
+ * 14. "back" right after Room.Info placed a survey retraces its move
+ * 15. Room.Info moving the player to another island spends the queued move
  */
 import { HexLocalizer, type SurveyInput } from '../../src/lib/hexLocalizer';
 import { HexMapStore, type HexPos } from '../../src/lib/hexMap';
@@ -681,6 +685,133 @@ const AROUND: Direction[] = [
   check(
     sixteen.startsWith('new-island'),
     `search bits: sixteen hexes, under 8 bits to spare, place nothing (${sixteen})`
+  );
+}
+
+// 13. A one-hex view no known address can place (a portal into country the
+//     map has no addresses for): a fresh island, joined to the rest by the
+//     addresses learned on it once the player walks back to known ground
+{
+  const dist = (a: { q: number; r: number }, b: { q: number; r: number }) =>
+    (Math.abs(a.q - b.q) + Math.abs(a.r - b.r) + Math.abs(a.q + a.r - b.q - b.r)) / 2;
+  const w = mapped([], 0);
+  w.loc.onRoomInfo(roomInfo(0, 0), w.tick(100));
+  for (const d of ['n', 'n', 'n'] as Direction[]) {
+    w.move(d, 0);
+    w.loc.onRoomInfo(roomInfo(w.at.q, w.at.r), w.tick(100));
+  }
+  // Five hexes east of the start, on a terrain the hex underfoot contradicts
+  let q = 5;
+  while (terrainAt(q, -2) === terrainAt(w.at.q, w.at.r)) q++;
+  w.teleport(q, -2);
+  w.look(undefined, 0);
+  const placed = w.loc.onRoomInfo(roomInfo(w.at.q, w.at.r), w.tick(100));
+  const island = w.map.pos?.island ?? 0;
+  check(
+    !w.loc.lost && island !== 0 && placed.survey?.kind === 'new-island',
+    `fresh island: a one-hex view no address places starts one (${placed.kind} ${placed.survey?.kind} ${posStr(w.map.pos)})`
+  );
+  // Walk back west towards the mapped column, a Room.Info at every hex
+  const home = { q: 0, r: -2 };
+  const seen: { q: number; r: number }[] = [];
+  let back = false;
+  for (let i = 0; i < 10 && !back; i++) {
+    const d = DIRS.reduce((best, x) =>
+      dist(step(w.at, x), home) < dist(step(w.at, best), home) ? x : best
+    );
+    w.move(d, 0);
+    seen.push({ ...w.at });
+    w.loc.onRoomInfo(roomInfo(w.at.q, w.at.r), w.tick(100));
+    back = isAt(w.map.pos, 0, w.at.q, w.at.r);
+  }
+  check(back, `fresh island: back on the main map where the player stands (${posStr(w.map.pos)})`);
+  check(
+    seen.every((h) => w.map.get(0, h.q, h.r)?.terrain === terrainAt(h.q, h.r)),
+    'fresh island: the hexes walked on it now lie on the main map, where they are'
+  );
+
+  // Control: a message naming an address the map holds, though it does not
+  // fit there, waits: a fresh island would take the address off the map
+  const c = mapped([], 0);
+  c.loc.onRoomInfo(roomInfo(0, 0), c.tick(100));
+  c.teleport(q, -2);
+  c.look(undefined, 0);
+  const odd = roomInfo(c.at.q, c.at.r);
+  odd.neighbors.n = addressAt(0, -1);
+  const held = c.loc.onRoomInfo(odd, c.tick(100));
+  check(
+    held.survey?.kind === 'lost' && c.loc.lost && c.map.cellByAddr(addressAt(0, -1))?.island === 0,
+    `fresh island: (control) a known address that does not fit waits (${held.kind} ${held.survey?.kind})`
+  );
+
+  // A fresh island from a survey that answered a move: "back" retraces it
+  const m = mapped([], 0);
+  m.loc.onRoomInfo(roomInfo(0, 0), m.tick(100));
+  m.teleport(q, -2);
+  m.look(undefined, 0);
+  m.move('n', 0);
+  const fresh = m.loc.onRoomInfo(roomInfo(m.at.q, m.at.r), m.tick(100));
+  check(
+    fresh.survey?.kind === 'new-island' && m.loc.trackCommand('back', m.tick(100)),
+    `fresh island: "back" from its first hex is tracked (${fresh.survey?.kind})`
+  );
+}
+
+// 14. A survey Room.Info placed: "back" right after retraces the move the
+//     survey answered (the map knows it; untracked, a one-hex view fell a
+//     hex behind for good)
+{
+  const w = mapped([], 0);
+  w.loc.onRoomInfo(roomInfo(0, 0), w.tick(100));
+  for (const d of ['n', 'n', 'ne', 'se', 's', 's', 'sw'] as Direction[]) {
+    w.move(d, 0);
+    w.loc.onRoomInfo(roomInfo(w.at.q, w.at.r), w.tick(100));
+  }
+  // Moved unseen to a hex the map knows otherwise: the position is dropped
+  let to = { q: 0, r: -1 };
+  for (const d of DIRS) {
+    const c = step({ q: 0, r: -1 }, d);
+    if (terrainAt(c.q, c.r) !== terrainAt(w.at.q, w.at.r) && w.map.get(0, c.q, c.r)) to = c;
+  }
+  w.teleport(to.q, to.r);
+  w.look(undefined, 0);
+  const dropped = w.loc.lost;
+  const d: Direction = 'n';
+  w.move(d, 0); // held: lost, it waits for the message
+  const placed = w.loc.onRoomInfo(roomInfo(w.at.q, w.at.r), w.tick(100));
+  check(
+    dropped && placed.kind === 'relocalized' && isAt(w.map.pos, 0, w.at.q, w.at.r),
+    `back after: (setup) dropped, then placed by address (${placed.kind} ${posStr(w.map.pos)})`
+  );
+  check(w.loc.trackCommand('back', w.tick(100)), 'back after: "back" is tracked');
+  w.teleport(step(w.at, 's').q, step(w.at, 's').r);
+  w.look(undefined, 0);
+  check(
+    isAt(w.map.pos, 0, w.at.q, w.at.r),
+    `back after: it retraces the move the survey answered (${posStr(w.map.pos)}, player ${w.at.q},${w.at.r})`
+  );
+}
+
+// 15. Room.Info moving the player to another island, joining nothing,
+//     spends the queued move as a move on one island does (kept, the next
+//     survey took it again, a hex off)
+{
+  const w = mapped([], 0);
+  w.loc.onRoomInfo(roomInfo(0, 0), w.tick(100));
+  // A second island somewhere else, its own addresses learned there
+  const far = { q: 30, r: 0 };
+  w.teleport(far.q, far.r);
+  w.look(undefined, 0);
+  w.loc.onRoomInfo(roomInfo(far.q, far.r), w.tick(100));
+  const second = w.map.pos?.island ?? 0;
+  check(second !== 0, `other island: (setup) a second island (${posStr(w.map.pos)})`);
+  // Back on island 0 by address: a message from home's hex
+  w.teleport(0, 0);
+  w.loc.trackCommand('n', w.tick(100)); // sent, its survey not shown yet
+  const moved = w.loc.onRoomInfo(roomInfo(0, 0), w.tick(1500));
+  check(
+    moved.kind === 'corrected' && isAt(w.map.pos, 0, 0, 0) && w.loc.pendingMoves.length === 0,
+    `other island: the queued move is spent (${moved.kind} ${posStr(w.map.pos)} queue ${w.loc.pendingMoves.length})`
   );
 }
 
