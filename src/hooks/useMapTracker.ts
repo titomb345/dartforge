@@ -874,10 +874,12 @@ export function useMapTracker(
   // Town map editor
   // ---------------------------------------------------------------------
 
-  const getTownLayout = useCallback(
-    (townId: number): ManualLayout | null => townMapRef.current.get(townId)?.layout ?? null,
-    []
-  );
+  const getTownLayout = useCallback((townId: number): ManualLayout | null => {
+    // Deletes and merges take rooms out of the layout in place: one left
+    // empty is no arrangement (no "Auto layout" button, nothing to restore)
+    const layout = townMapRef.current.get(townId)?.layout;
+    return layout && layout.size > 0 ? layout : null;
+  }, []);
 
   const setTownLayout = useCallback(
     (townId: number, cells: ManualLayout | null) => {
