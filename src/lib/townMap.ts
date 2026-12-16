@@ -908,7 +908,7 @@ export class TownMapStore {
     }
     if (this.volatileSentences.has(removed[0]) && this.volatileSentences.has(added[0])) return;
     const pair = [removed[0], added[0]].sort();
-    const key = pair.join(' ');
+    const key = pair.join('\u0000');
     let seenOn = this.volatilePending.get(key);
     if (!seenOn) {
       if (this.volatilePending.size >= VOLATILE_PENDING_MAX) return;
