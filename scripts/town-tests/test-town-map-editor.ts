@@ -16,6 +16,12 @@
  *     real room hanging off a copy is no copy; numbered rooms are real
  *  6. a merge preview changes nothing and counts what the merge folds
  *  7. the localizer forgets deleted rooms without tripping over them
+ *  8. merge rules: two rooms that lead into each other (by any exit, either
+ *     way) are two real rooms; a selection dragged onto a twin merges the
+ *     room under the pointer, found even when another room blocks first
+ *  9. the editor's own keys (never a macro's)
+ * 10. undo history: per town, bounded, and a map loaded since (another
+ *     character's) is not undone into
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -26,7 +32,19 @@ import {
   createTownDisplayLayoutCache,
   type DisplayCell,
 } from '../../src/lib/townDisplayLayout';
-import { linkedOnFloor, planMove, roomsInBox } from '../../src/lib/townMapEdit';
+import {
+  dropTarget,
+  isMapEditorKey,
+  linkedDirectly,
+  linkedOnFloor,
+  peekUndo,
+  planMove,
+  pushUndo,
+  roomsInBox,
+  takeUndo,
+  type LayoutUndo,
+  type LayoutUndoStacks,
+} from '../../src/lib/townMapEdit';
 import { parseRoomInfo } from '../../src/lib/gmcpRoom';
 
 let failed = 0;
@@ -572,6 +590,161 @@ function build(
     !town.rooms.has(r[0].id) && store.pos?.roomId === r[2].id,
     'forget: no link revived into a deleted room'
   );
+}
+
+// 8. Merge rules
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Soriktos');
+  const r = build(
+    store,
+    town,
+    [
+      ['Gate', 0, 0, 0, ['e']], // 0
+      ['Onyx Street', 1, 0, 0, ['e', 'w']], // 1
+      ['Onyx Street', 2, 0, 0, ['e', 'w']], // 2
+      ['Onyx Street', 3, 0, 0, ['e', 'w']], // 3
+      ['Plaza', 4, 0, 0, ['w']], // 4
+      ['Onyx Street', 2, -3, 0, ['e', 'w']], // 5 copy of 2: leads into 3, nothing back
+      ['Tower', 6, 6, 0, ['d']], // 6
+      ['Tower', 6, 6, 1, ['u']], // 7 the same name up a stair
+      ['Hut', 9, 9, 0, []], // 8
+      ['Hut', 9, 8, 0, []], // 9 linked to 8 by a named exit only
+    ],
+    [
+      [0, 'e', 1],
+      [1, 'e', 2],
+      [2, 'e', 3],
+      [3, 'e', 4],
+      [6, 'u', 7],
+    ],
+    [[5, 'e', 3]]
+  );
+  r[9].namedLinks['back'] = r[8].id;
+  check(
+    linkedDirectly(r[2], r[3]) && linkedDirectly(r[3], r[2]),
+    'neighbors: the middle Onyx Street and the next one are two real rooms'
+  );
+  check(linkedDirectly(r[6], r[7]), 'neighbors: a stair between two same-named rooms counts');
+  check(
+    linkedDirectly(r[8], r[9]) && linkedDirectly(r[9], r[8]),
+    'neighbors: a named exit counts, either way round'
+  );
+  check(
+    !linkedDirectly(r[5], r[2]) && !linkedDirectly(r[2], r[5]),
+    'neighbors: a copy and its original are not linked to each other'
+  );
+  check(linkedDirectly(r[5], r[3]), 'neighbors: a one-way link counts');
+
+  // Dropping onto a twin
+  const rooms = [...town.rooms.values()];
+  const lay = computeTownDisplayLayout(rooms);
+  const one = new Set([r[5].id]);
+  check(
+    dropTarget(lay, r[5], one, 0, 3) === r[2].id,
+    'drop: a room dropped on another lands on it'
+  );
+  check(dropTarget(lay, r[5], one, 0, 2) === null, 'drop: an empty square: nothing');
+  const street = new Set([r[1].id, r[2].id, r[3].id]);
+  check(
+    dropTarget(lay, r[1], street, 1, 0) === null,
+    'drop: a square another moving room leaves is no target'
+  );
+  check(
+    dropTarget(lay, r[3], street, 1, 0) === r[4].id,
+    'drop: the end of a dragged street lands on the room beyond'
+  );
+  // A selection of copies (the Copies button): the one under the pointer
+  // goes onto its twin, another selected room is blocked first
+  const t2 = store.createTown('Market');
+  const m = build(
+    store,
+    t2,
+    [
+      ['Stall', 0, 0, 0, []], // 0 original
+      ['Well', 0, 1, 0, []], // 1
+      ['Bench', 0, 2, 0, []], // 2
+      ['Bench', 3, 1, 0, []], // 3 copy of the bench, selected too (id lower than the next)
+      ['Stall', 3, 0, 0, []], // 4 copy of the stall, grabbed
+    ],
+    []
+  );
+  const mRooms = [...t2.rooms.values()];
+  const mLay = computeTownDisplayLayout(mRooms);
+  const selection = new Set([m[3].id, m[4].id]);
+  const plan = planMove(mRooms, mLay, selection, -3, 0);
+  check(
+    plan.blockedBy === m[1].id,
+    `drop: the selection is blocked first by the well (${plan.blockedBy})`
+  );
+  check(
+    dropTarget(mLay, m[4], selection, -3, 0) === m[0].id,
+    'drop: the grabbed copy still finds its twin'
+  );
+}
+
+// 9. The editor's keys
+{
+  const key = (k: string, mods: Partial<Record<'ctrl' | 'meta' | 'alt' | 'shift', boolean>> = {}) =>
+    isMapEditorKey({
+      key: k,
+      ctrlKey: !!mods.ctrl,
+      metaKey: !!mods.meta,
+      altKey: !!mods.alt,
+      shiftKey: !!mods.shift,
+    });
+  check(key('Escape') && key('ArrowLeft') && key('ArrowDown'), 'keys: Esc and the arrows');
+  check(key('ArrowRight', { shift: true }), 'keys: Shift+arrow still nudges');
+  check(
+    !key('ArrowLeft', { ctrl: true }) && !key('ArrowUp', { alt: true }),
+    'keys: Ctrl/Alt+arrow are not'
+  );
+  check(
+    key('z', { ctrl: true }) && key('Z', { ctrl: true }) && key('z', { meta: true }),
+    'keys: Ctrl+Z'
+  );
+  check(
+    !key('z') && !key('z', { ctrl: true, shift: true }) && !key('z', { ctrl: true, alt: true }),
+    'keys: a plain z, Ctrl+Shift+Z, Ctrl+Alt+Z are not'
+  );
+  check(!key('F5') && !key('a') && !key('Enter'), "keys: anything else is a macro's");
+}
+
+// 10. Undo history
+{
+  const stacks: LayoutUndoStacks = new Map();
+  const roomA = { id: 1 };
+  const roomB = { id: 1 }; // the same id in a map loaded since
+  const step = (what: string, witness: { id: number } | null = roomA): LayoutUndo => ({
+    layout: new Map([[1, { x: 0, y: 0 }]]),
+    what,
+    floor: 0,
+    witness,
+  });
+  const live = (id: number) => (id === 1 ? roomA : undefined);
+  pushUndo(stacks, 1, step('moving A'), 3);
+  pushUndo(stacks, 2, step('moving B'), 3);
+  pushUndo(stacks, 1, step('moving C'), 3);
+  check(peekUndo(stacks, 1)?.what === 'moving C', 'undo: the newest step is next');
+  check(takeUndo(stacks, 1, live)?.what === 'moving C', 'undo: takes the newest step');
+  check(peekUndo(stacks, 2)?.what === 'moving B', 'undo: another town keeps its own history');
+  check(takeUndo(stacks, 1, live)?.what === 'moving A', 'undo: then the one before');
+  check(takeUndo(stacks, 1, live) === null, 'undo: then nothing');
+  for (const w of ['1', '2', '3', '4', '5']) pushUndo(stacks, 3, step(w), 3);
+  check(
+    stacks.get(3)?.length === 3 && stacks.get(3)?.[0].what === '3',
+    'undo: only the newest steps are kept'
+  );
+  check(
+    takeUndo(stacks, 3, () => undefined)?.what === '5',
+    'undo: a deleted witness is no reason to refuse'
+  );
+  check(
+    takeUndo(stacks, 2, (id) => (id === 1 ? roomB : undefined)) === null && !stacks.has(2),
+    "undo: another map's history is dropped, not undone into"
+  );
+  pushUndo(stacks, 4, step('Auto layout', null), 3);
+  check(takeUndo(stacks, 4, live)?.what === 'Auto layout', 'undo: a step without a witness works');
 }
 
 if (failed > 0) {

@@ -5,7 +5,8 @@
  * arrangement can make the mapping worse.
  */
 
-import type { DisplayCell, LayoutRoom, TownDisplayLayout } from './townDisplayLayout';
+import type { TownRoom } from './townMap';
+import type { DisplayCell, LayoutRoom, ManualLayout, TownDisplayLayout } from './townDisplayLayout';
 
 export interface MovePlan {
   /** Every room of the town on its display cell after the move: the town's
@@ -44,6 +45,119 @@ export function planMove(
     cells.set(r.id, to);
   }
   return { layout: cells, blockedBy };
+}
+
+/**
+ * The room a dragged room would land on that is not part of the drag (the
+ * one a drop onto a twin merges into), or null when its square is free or
+ * holds another moving room. `room` is the one under the pointer, moving
+ * with `ids` by (dx, dy).
+ */
+export function dropTarget(
+  layout: TownDisplayLayout,
+  room: Pick<LayoutRoom, 'id' | 'z'>,
+  ids: ReadonlySet<number>,
+  dx: number,
+  dy: number
+): number | null {
+  const c = layout.pos(room.id);
+  if (!c) return null;
+  const occupant = layout.roomAt(c.x + dx, c.y + dy, room.z);
+  return occupant === undefined || occupant === room.id || ids.has(occupant) ? null : occupant;
+}
+
+/**
+ * Do `a` and `b` lead into each other, by a street, diagonal, stair or
+ * named exit, either way? Then they are two real rooms that share a name
+ * (three "Onyx Street" rooms in a row), never a copy and its original: a
+ * copy is made when the mapper loses track, and the real map never links
+ * to it from its twin.
+ */
+export function linkedDirectly(
+  a: Pick<TownRoom, 'id' | 'links' | 'namedLinks'>,
+  b: Pick<TownRoom, 'id' | 'links' | 'namedLinks'>
+): boolean {
+  const leads = (from: typeof a, to: typeof b) =>
+    Object.values(from.links).includes(to.id) || Object.values(from.namedLinks).includes(to.id);
+  return leads(a, b) || leads(b, a);
+}
+
+/** Keys the editing canvas keeps for itself (never a macro's): Escape, the
+ *  arrows (nudge; Shift allowed) and Ctrl+Z / Cmd+Z (undo) */
+export function isMapEditorKey(e: {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}): boolean {
+  if (e.key === 'Escape') return true;
+  if (e.key.toLowerCase() === 'z') return (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+  return e.key.startsWith('Arrow') && !e.ctrlKey && !e.altKey && !e.metaKey;
+}
+
+// ---------------------------------------------------------------------------
+// Undo (Ctrl+Z): moves and Auto layout only; merges and deletes are final
+// ---------------------------------------------------------------------------
+
+/** A town's arrangement before one change */
+export interface LayoutUndo {
+  /** The hand-made layout before it (null: drawn automatically) */
+  layout: ManualLayout | null;
+  /** What the change was, for the notice: "moving 3 rooms", "Auto layout" */
+  what: string;
+  /** The floor it happened on (null: the whole town) */
+  floor: number | null;
+  /** A room of the town when it happened, the object itself: a map loaded
+   *  since (another character's, whose town ids start over) holds a
+   *  different object under that id, and its history is not this one's */
+  witness: Pick<LayoutRoom, 'id'> | null;
+}
+
+/** Undo history by town id, kept for the session */
+export type LayoutUndoStacks = Map<number, LayoutUndo[]>;
+
+/** Remember a change; the oldest steps go past `max`. Returns the depth. */
+export function pushUndo(
+  stacks: LayoutUndoStacks,
+  townId: number,
+  step: LayoutUndo,
+  max: number
+): number {
+  let stack = stacks.get(townId);
+  if (!stack) stacks.set(townId, (stack = []));
+  stack.push(step);
+  if (stack.length > max) stack.splice(0, stack.length - max);
+  return stack.length;
+}
+
+/**
+ * The newest step back for a town, taken off its history; null when there
+ * is none. A history written against another map (its witness room's id
+ * now holds a different room object) is dropped whole.
+ */
+export function takeUndo(
+  stacks: LayoutUndoStacks,
+  townId: number,
+  roomById: (id: number) => object | undefined
+): LayoutUndo | null {
+  const stack = stacks.get(townId);
+  const step = stack?.pop();
+  if (!stack || !step) return null;
+  const w = step.witness;
+  const now = w ? roomById(w.id) : undefined;
+  if (w && now !== undefined && now !== w) {
+    stacks.delete(townId);
+    return null;
+  }
+  if (stack.length === 0) stacks.delete(townId);
+  return step;
+}
+
+/** The step Ctrl+Z would take next (for the Undo button), or null */
+export function peekUndo(stacks: LayoutUndoStacks, townId: number): LayoutUndo | null {
+  const stack = stacks.get(townId);
+  return stack?.[stack.length - 1] ?? null;
 }
 
 /**

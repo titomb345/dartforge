@@ -86,6 +86,7 @@ import { AutoInscriber } from './lib/autoInscriber';
 import { AutoCaster } from './lib/autoCaster';
 import { useAutoCasterConfig } from './hooks/useAutoCasterConfig';
 import { panelForKeyEvent } from './lib/panelShortcuts';
+import { isMapEditorKey } from './lib/townMapEdit';
 import type { CounterAutoToggle } from './hooks/useImproveCounters';
 import { AutoConc } from './lib/autoConc';
 import { AutoRefresh, sanitizeRefreshConfig } from './lib/autoRefresh';
@@ -2103,6 +2104,9 @@ function AppMain() {
     const handler = (e: KeyboardEvent) => {
       // Don't intercept if a modal/editor input is focused (except the command textarea)
       const target = e.target as HTMLElement | null;
+      // The town map editor's own keys (Esc, arrow nudges, Ctrl+Z) are its
+      // own: a macro on an arrow would walk the character instead
+      if (target?.closest?.('[data-map-editor]') && isMapEditorKey(e)) return;
       if (
         target &&
         target.tagName !== 'BODY' &&
