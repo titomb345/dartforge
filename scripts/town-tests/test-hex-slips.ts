@@ -676,6 +676,12 @@ const AROUND: Direction[] = [
     twelve.startsWith('new-island'),
     `search bits: twelve hexes of two even terrains place nothing (${twelve})`
   );
+  // 16 bits: log2(331) + 6 would take it, a coin toss in the fuzz
+  const sixteen = search(16);
+  check(
+    sixteen.startsWith('new-island'),
+    `search bits: sixteen hexes, under 8 bits to spare, place nothing (${sixteen})`
+  );
 }
 
 if (failed > 0) {

@@ -95,16 +95,19 @@ const MERGE_AGREE_PER_DIFFER = 4;
  * each counts as many bits as its terrain is rare on the map (-log2 of its
  * share: a hex of the plains that cover most of it says little, a rare one
  * a lot), and together they beat log2 of the places the match could fall
- * by chance by MATCH_SPARE_BITS (one chance match in 64). For a join, the
+ * by chance by MATCH_SPARE_BITS (one chance match in 256). For a join, the
  * hexes the two islands agree on, against the larger island's size: where
  * the pieces overlap only under the view, a dozen hexes of two terrains
  * matched by chance, and in the fuzz most joins in country of two terrains
  * were wrong. For a search, the hexes under the view, against the whole
  * map: there 12 to 18 hexes of two terrains matched with 3 bits or less to
  * spare, and in the fuzz 24 of 26 placements short of the bar were wrong.
- * In the old-log corpus every join has 9 bits to spare and every search 10.
+ * Joins with 6 to 8 bits to spare were still a coin toss in the fuzz (7
+ * right, 6 wrong), and a wrong join cannot be undone, while a piece kept
+ * apart waits for Room.Info's addresses to join it. In the old-log corpus
+ * every join has 9.4 bits to spare and every search 10.
  */
-const MATCH_SPARE_BITS = 6;
+const MATCH_SPARE_BITS = 8;
 /**
  * Room.Info comes on a 4-second beat while the player moves. A wait for one
  * this long with none coming means the game stopped sending them (a
