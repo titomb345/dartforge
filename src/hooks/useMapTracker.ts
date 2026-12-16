@@ -530,7 +530,15 @@ export function useMapTracker(
       parserRef.current?.flushPending();
       if (townEnabledRef.current) townParserRef.current?.flushPending();
       let changed = false;
+      const wasLost = localizerRef.current.lost;
       const hex = localizerRef.current.onRoomInfo(info, now());
+      if (!wasLost && localizerRef.current.lost) {
+        // The message proved the position wrong and dropped it (with any
+        // addresses learned on a terrain guess): the panel must stop showing
+        // it, and a walk's route from it is void
+        hexWalk().cancel('position lost');
+        changed = true;
+      }
       if (hex.survey) {
         // A survey that waited for this message is placed now
         townLocalizerRef.current.noteOutdoorPosition(currentAnchor());
