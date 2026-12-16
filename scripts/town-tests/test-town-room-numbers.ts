@@ -47,6 +47,9 @@
  * 24. a message re-points the link that led in at once only when a message
  *     settled the room the move left; from any other room, once messages
  *     have shown it leading to the same room on two visits
+ * 25. a room's text again with no move to explain it undoes the settle for
+ *     that (the player may have stepped unseen into a look-alike), until a
+ *     message settles the room again
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -1615,6 +1618,59 @@ function walker(loc: TownLocalizer, start = 5000) {
       r[0].links.n === r[1].id,
       'unsettled re-point: shown leading to two rooms, once each: the link stays'
     );
+  }
+}
+
+// 25. A room's text again with no move to explain it, after a message
+//     settled the room: the player may have stepped unseen into a
+//     look-alike, so the next move's exit is re-pointed only as from a
+//     room no message settled (until a message settles it again)
+{
+  const setup = (opts: { reprint: boolean; settleAgain?: boolean }) => {
+    const store = new TownMapStore();
+    const town = store.createTown('Gate');
+    const r = build(
+      store,
+      town,
+      [
+        ['Gate', 0, 1, 0, ['e', 'n']],
+        ['Onyx Street', 1, 0, 0, ['e', 'w']],
+        ['Onyx Street', 2, 0, 0, ['e', 'w']],
+        ['Onyx Street', 3, 0, 0, ['w']],
+      ],
+      [
+        [1, 'e', 2],
+        [2, 'e', 3],
+      ]
+    );
+    r[0].links.n = r[1].id; // a wrong link
+    r[0].num = 'g';
+    r[2].num = 'o2';
+    r[0].numFirm = r[2].numFirm = true;
+    const loc = standIn(store, town, r[0]);
+    loc.onRoomInfo(info('Gate', ['e', 'n'], 'g'));
+    const again = opts.reprint ? loc.onRoomBlock(block('Gate', ['e', 'n']), null, 2500) : null;
+    if (opts.settleAgain) loc.onRoomInfo(info('Gate', ['e', 'n'], 'g'));
+    walker(loc)('n', block('Onyx Street', ['e', 'w']));
+    const res = loc.onRoomInfo(info('Onyx Street', ['e', 'w'], 'o2'));
+    return { store, r, again, res };
+  };
+  {
+    const { store, r, again, res } = setup({ reprint: true });
+    check(again?.kind === 'stationary', `reprint: (setup) a re-print (${again?.kind})`);
+    check(
+      res.kind === 'moved' && store.pos?.roomId === r[2].id,
+      `reprint: the number moves the position (${res.kind})`
+    );
+    check(r[0].links.n === r[1].id, 'reprint: the settle is doubted, the link stays');
+  }
+  {
+    const { r } = setup({ reprint: true, settleAgain: true });
+    check(r[0].links.n === r[2].id, 'reprint: a message settles the room again: re-pointed');
+  }
+  {
+    const { r } = setup({ reprint: false });
+    check(r[0].links.n === r[2].id, 'reprint: (control) no re-print: re-pointed');
   }
 }
 

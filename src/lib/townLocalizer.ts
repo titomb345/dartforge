@@ -423,6 +423,13 @@ export class TownLocalizer {
    *  another number on the same visit means the player has moved on */
   private settledIn: VisitMark | null = null;
   /**
+   * The room's text came again since settledIn, with no move to explain it:
+   * the player may have stepped unseen into a look-alike, so the settle no
+   * longer vouches for the room the next move leaves (Arrival.fromSettled).
+   * The next settle clears it.
+   */
+  private settleDoubted = false;
+  /**
    * What the game's messages said of each room's number while the engine
    * stood in the room, since the map was loaded: the visits that confirmed
    * it and the visits that contradicted it (see doubtNumber). Kept over
@@ -1086,6 +1093,7 @@ export class TownLocalizer {
     this.loginVisit = true;
     this.stampedIn = saved ? this.mark(saved) : null;
     this.settledIn = null;
+    this.settleDoubted = false;
   }
 
   /**
@@ -1127,12 +1135,15 @@ export class TownLocalizer {
       // A re-print no look asked for can be a step the engine did not see
       // into a look-alike: the way in is no longer known, and the link that
       // led into the room before must not be re-pointed on its account
-      if (!res.moved) this.arrival = null;
+      if (!res.moved) {
+        this.arrival = null;
+        this.settleDoubted = true;
+      }
     } else {
       const from = res.merged ? null : prev;
       const created = !res.merged && (res.kind === 'new-room' || res.kind === 'jumped');
       // (Asked before `visit` moves on to the room just entered)
-      const fromSettled = !!from && this.thisVisit(this.settledIn, from);
+      const fromSettled = !!from && this.thisVisit(this.settledIn, from) && !this.settleDoubted;
       this.arrival = { from, move: res.moved, to: res.pos, created, fromSettled };
     }
     // Another room than the last one: a new visit (see `visit`)
@@ -1213,7 +1224,7 @@ export class TownLocalizer {
       // Lost, or stepped into an unmapped dark room: the number places it
       if (!known) return { kind: 'mismatch', pos };
       this.moveTo(posOf(known), null);
-      this.settledIn = this.mark(posOf(known));
+      this.settle(posOf(known));
       return { kind: 'relocalized', pos: this.map.pos };
     }
     const hereRef: Holder = { town: this.map.get(herePos.townId)!, room: here };
@@ -1229,7 +1240,7 @@ export class TownLocalizer {
       this.moveTo(posOf(known), sameName ? here : null);
       if (!sameName) this.arrival = null;
       this.spendWalkedMove(hereRef, posOf(known));
-      this.settledIn = this.mark(posOf(known));
+      this.settle(posOf(known));
       return { kind: 'moved', pos: this.map.pos };
     }
 
@@ -1239,7 +1250,7 @@ export class TownLocalizer {
         here.numFirm = true;
       }
       this.verdictsOf(here).confirmed.add(this.visit);
-      this.settledIn = this.mark(herePos);
+      this.settle(herePos);
       // Any other room with the number was stamped in the wrong place or
       // is a copy of this one
       for (const o of others) {
@@ -1270,7 +1281,7 @@ export class TownLocalizer {
       }
       this.moveTo(posOf(known), here);
       this.spendWalkedMove(hereRef, posOf(known));
-      this.settledIn = this.mark(posOf(known));
+      this.settle(posOf(known));
       return { kind: 'moved', pos: this.map.pos };
     }
 
@@ -1285,7 +1296,7 @@ export class TownLocalizer {
       if (this.isCopyOf(hereRef, known)) return this.fold(hereRef, [known], num);
       this.moveTo(posOf(known), here);
       this.spendWalkedMove(hereRef, posOf(known));
-      this.settledIn = this.mark(posOf(known));
+      this.settle(posOf(known));
       return { kind: 'moved', pos: this.map.pos };
     }
 
@@ -1377,13 +1388,19 @@ export class TownLocalizer {
     return !!room.numFirm && !this.stale(room);
   }
 
+  /** A message put or kept the position in `at`, this visit (settledIn) */
+  private settle(at: TownPos): void {
+    this.settledIn = this.mark(at);
+    this.settleDoubted = false;
+  }
+
   /** The room takes a number fresh: not firm, and stamped this visit */
   private stamp(room: TownRoom, at: TownPos, num: string): void {
     room.num = num;
     delete room.numFirm;
     this.numSent(room);
     this.stampedIn = this.mark(at);
-    this.settledIn = this.mark(at);
+    this.settle(at);
   }
 
   /** `p` as of the current visit */
@@ -1525,7 +1542,7 @@ export class TownLocalizer {
     if (firm) {
       const to = posOf(firm);
       this.moveTo(to, here.room, false);
-      this.settledIn = this.mark(to);
+      this.settle(to);
       return { kind: 'moved', pos: this.map.pos };
     }
 
@@ -1538,7 +1555,7 @@ export class TownLocalizer {
     if (!p || p.townId !== at.townId || p.roomId !== at.roomId) this.moveTo(at, null);
     if (this.arrival) this.arrival = { ...this.arrival, to: at };
     this.visitAt = at;
-    this.settledIn = this.mark(at);
+    this.settle(at);
     if (folded === 0) return { kind: 'refused', pos: this.map.pos };
     return {
       kind: 'fused',
