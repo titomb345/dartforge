@@ -10,6 +10,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Added
+
+- `/autostudy <spell>` studies a spellbook over and over: it sends `study <spell>`, then studies again each time the game says you finished. Add a number of seconds to wait between studies: `/autostudy lg 5` waits 5 seconds after each one, and `/autostudy delay <seconds>` changes the wait while it runs (0 for none). It stops on its own when the book vanishes (a teacher's book does once it has taught you the spell) or falls apart, when the book is too simple to teach you anything (after that study finishes), when a study is interrupted, or when no study starts at all (not holding the book, say). `/autostudy off` stops it and lets the study under way finish; `/autostudy status` shows how many studies so far and the wait. A green Autostudy badge beside the command box counts studies and has a stop button. If something else is in progress when a study ends, such as a spell a trigger cast, the next study waits for it (needs Action Blocking on). Each study shows in the session log like a typed command
+
 ## [1.29.1] - 2026-12-16
 
 ### Fixed
