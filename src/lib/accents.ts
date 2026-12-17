@@ -45,6 +45,7 @@ export const CHIP_ACCENT = {
   caster: '#34d399',
   casterWeight: '#fbbf24',
   conc: '#c084fc',
+  study: PANEL_ACCENT.skills,
   refresh: '#22d3ee',
   powercast: '#f472b6',
   announce: '#fb923c',

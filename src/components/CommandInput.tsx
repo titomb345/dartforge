@@ -11,6 +11,7 @@ import {
 import { cn } from '../lib/cn';
 import { formatCountdown } from '../lib/panelUtils';
 import { auraPhrase } from '../lib/autoPowercast';
+import { formatDelay } from '../lib/autoStudy';
 import { TimerIcon, AlignmentIcon, WhoIcon, LoadoutIcon } from './icons';
 import { StatusBadge } from './StatusBadge';
 import { CHIP_ACCENT } from '../lib/accents';
@@ -133,6 +134,11 @@ export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
       concAction,
       concCycleCount,
       onStopConc,
+      studyActive,
+      studyLabel,
+      studyCycleCount,
+      studyDelaySeconds,
+      onStopStudy,
       refreshActive,
       refreshTargets,
       refreshCurrentTarget,
@@ -549,6 +555,23 @@ export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
           >
             <span>Autoconc</span>
             {concCycleCount > 0 && <span className="opacity-70">x{concCycleCount}</span>}
+          </StatusBadge>
+        )}
+
+        {studyActive && (
+          <StatusBadge
+            color={CHIP_ACCENT.study}
+            title={
+              studyDelaySeconds > 0
+                ? `Autostudy: ${studyLabel ?? '?'}, ${formatDelay(studyDelaySeconds)} between studies`
+                : `Autostudy: ${studyLabel ?? '?'}`
+            }
+            onStop={onStopStudy}
+            stopTitle="Stop autostudy"
+            animate
+          >
+            <span>Autostudy</span>
+            {studyCycleCount > 0 && <span className="opacity-70">x{studyCycleCount}</span>}
           </StatusBadge>
         )}
 

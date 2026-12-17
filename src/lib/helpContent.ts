@@ -547,6 +547,11 @@ export const HELP_CATEGORIES: HelpCategory[] = [
           'Auto-execute any command(s) on full concentration (BEBT). "/autoconc <action>" saves the action (does not start). "/autoconc on" starts with the saved action — fires once on BEBT, then waits for conc to drop and recover before firing again. The action supports aliases, /spam, /delay, /echo, /var, and the command separator for multi-command chains. "/autoconc off" stops. "/autoconc status" shows current state. The action persists across sessions. A purple badge appears while active.',
       },
       {
+        title: '/autostudy',
+        description:
+          'Study a spellbook over and over. "/autostudy <spell>" sends "study <spell>", then studies again each time you finish. Hold the book first. Add a number of seconds to wait between studies: "/autostudy lg 5" waits 5 seconds after each one. "/autostudy delay <seconds>" changes the wait while it runs (0 for none). It stops on its own when the book vanishes (a teacher\'s book does once it has taught you the spell) or falls apart, when the book is too simple to teach you anything (after that study finishes), when a study is interrupted, or when no study starts at all. "/autostudy off" stops (the study under way still finishes). "/autostudy status" shows how many studies so far and the wait. If something else is in progress when a study ends, such as a spell a trigger cast, the next study waits for it (needs Action Blocking on). A green badge counts studies while active; click its stop button to stop.',
+      },
+      {
         title: '/announce',
         description:
           'Auto-broadcast skill improvements via OOC. "/announce on" sends "skillname+", "/announce brief" sends just "+", "/announce verbose" sends "skillname+ (count)". "/announce pet on|brief|verbose" controls pet announcements separately. "/announce off" disables. An orange badge shows when active.',

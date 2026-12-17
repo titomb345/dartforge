@@ -88,6 +88,7 @@ import { useAutoCasterConfig } from './hooks/useAutoCasterConfig';
 import { panelForKeyEvent } from './lib/panelShortcuts';
 import type { CounterAutoToggle } from './hooks/useImproveCounters';
 import { AutoConc } from './lib/autoConc';
+import { AutoStudy } from './lib/autoStudy';
 import { AutoRefresh, sanitizeRefreshConfig } from './lib/autoRefresh';
 import { AutoPowercast, sanitizePowercastConfig } from './lib/autoPowercast';
 import { useEngineConfig } from './hooks/useEngineConfig';
@@ -694,6 +695,9 @@ function AppMain() {
         // Auto-conc — watch for BEBT to execute action
         autoConcRef.current.processServerLine(stripped);
 
+        // Auto-study — study again each time a study finishes
+        autoStudyRef.current.processServerLine(stripped);
+
         // Auto-refresh — watch for BEBT, then cast refresh_other down the list
         autoRefreshRef.current.processServerLine(stripped);
 
@@ -856,6 +860,9 @@ function AppMain() {
 
   // Auto-conc — auto-execute on full concentration
   const [autoConcRef, concState] = useEngineRef(() => new AutoConc());
+
+  // Auto-study — study a spellbook over and over
+  const [autoStudyRef, studyState] = useEngineRef(() => new AutoStudy());
 
   // Auto-refresh — refresh_other a list of targets on full concentration
   const [autoRefreshRef, refreshState] = useEngineRef(() => new AutoRefresh());
@@ -1692,6 +1699,7 @@ function AppMain() {
     autoInscriber: autoInscriberRef.current,
     autoCaster: autoCasterRef.current,
     autoConc: autoConcRef.current,
+    autoStudy: autoStudyRef.current,
     autoRefresh: autoRefreshRef.current,
     autoPowercast: autoPowercastRef.current,
     cycleMovementMode,
@@ -1862,6 +1870,7 @@ function AppMain() {
       autoInscriberRef.current.reset();
       autoCasterRef.current.reset();
       autoConcRef.current.reset();
+      autoStudyRef.current.reset();
       autoRefreshRef.current.reset();
       autoPowercastRef.current.reset();
       npcGagTrackerRef.current.reset();
@@ -1874,6 +1883,7 @@ function AppMain() {
     autoInscriberRef,
     autoCasterRef,
     autoConcRef,
+    autoStudyRef,
     autoRefreshRef,
     autoPowercastRef,
   ]);
@@ -2630,6 +2640,12 @@ function AppMain() {
       concAction: concState.action,
       concCycleCount: concState.cycleCount,
       onStopConc: () => autoConcRef.current.stop((msg) => writeToTerm(`\x1b[36m${msg}\x1b[0m\r\n`)),
+      studyActive: studyState.active,
+      studyLabel: studyState.label,
+      studyCycleCount: studyState.cycleCount,
+      studyDelaySeconds: studyState.delaySeconds,
+      onStopStudy: () =>
+        autoStudyRef.current.stop((msg) => writeToTerm(`\x1b[36m${msg}\x1b[0m\r\n`)),
       refreshActive: refreshState.active,
       refreshTargets: refreshState.targets.map((t) => t.name),
       refreshCurrentTarget: refreshState.currentTarget,
@@ -2656,6 +2672,7 @@ function AppMain() {
       autoInscriberRef,
       autoCasterRef,
       autoConcRef,
+      autoStudyRef,
       autoRefreshRef,
       autoPowercastRef,
       connected,
@@ -2694,6 +2711,7 @@ function AppMain() {
       inscriberState,
       casterState,
       concState,
+      studyState,
       refreshState,
       powercastState,
       appSettings.announceMode,
