@@ -10,6 +10,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-patch]
+
+### Changed
+
+- Release builds: the release description now goes up with whichever build finishes first (Windows or Mac), instead of waiting for both
+
 ## [1.30.0] - 2026-12-17
 
 ### Added
