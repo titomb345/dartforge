@@ -28,7 +28,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Connection',
         description:
-          'DartForge is built exclusively for DartMUD. Press Enter or click the power button to connect. Green means connected, red means disconnected. The connection is encrypted, so your password is not sent in the clear; hover the power button to see the connection.',
+          'DartForge is built exclusively for DartMUD. Press Enter or click the power button to connect. Green means connected, red means disconnected. The connection is encrypted, so your password is not sent in the clear; hover the power button to see the connection. DartMUD sometimes holds every login back for about 30 seconds while it says it is starting up. The bottom bar then counts the seconds, and the login goes ahead by itself, so stay connected: reconnecting starts the wait over.',
         helpId: 'toolbar-power',
       },
       {

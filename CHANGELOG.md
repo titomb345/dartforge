@@ -12,9 +12,19 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ## [Unreleased-patch]
 
+### Added
+
+- While you wait to log in, the bottom bar says what DartForge is waiting for and counts the seconds: reaching the server, waiting for the login prompt, or DartMUD still starting up
+
 ### Changed
 
 - Release builds: the release description now goes up with whichever build finishes first (Windows or Mac), instead of waiting for both
+
+### Fixed
+
+- Connecting no longer sits on a blank screen while DartMUD holds logins back. Its "Ferdarchi is finishing startup, please wait a moment..." message was being hidden as if it were part of the old welcome banner. It now shows, with a note that the wait is about 30 seconds and that reconnecting starts it over, and the dots appear as they arrive
+- The "Character Name or Email:" and "Password:" prompts show when you log in by hand, instead of staying hidden until after you had typed
+- When the server can't be reached, the game screen says so instead of staying on "Connecting..."
 
 ## [1.30.0] - 2026-12-17
 

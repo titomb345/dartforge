@@ -7,6 +7,7 @@ import { rawWrite, screenTextWidth, smartWrite } from '../lib/terminalUtils';
 import { stripAnsi } from '../lib/ansiUtils';
 import type { OutputFilter } from '../lib/outputFilter';
 import { formatGmcpLine, isGmcpShown, recordGmcp } from '../lib/gmcp';
+import { LoginWaitTracker, startupNoticeLines, type LoginWait } from '../lib/loginWait';
 
 /** ANSI SGR foreground color names (indexed 0-7 → 30-37 / 90-97). */
 const SGR_FG_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'];
@@ -38,16 +39,6 @@ function writeSessionLoggedIn(loggedIn: boolean): void {
   }
 }
 
-/** End marker for the DartMUD ASCII banner */
-const BANNER_END_MARKER = 'Ferdarchi';
-/** Max bytes to buffer before giving up on banner detection */
-const BANNER_MAX_BUFFER = 5000;
-/**
- * A login prompt waiting for input ("Character Name or Email: ", or the old
- * "Name: "). Since the Dec 2026 upgrade the game sends no ASCII banner, so a
- * prompt with no marker before it means there is no banner to hide.
- */
-const LOGIN_PROMPT_RE = /(?:name|email|password)[^\n:]*:\s*$/i;
 /** The name prompt: "Character Name or Email:", or the old "Name:" */
 const NAME_PROMPT_RE = /name:|name or email:/i;
 
@@ -154,6 +145,8 @@ export function useMudConnection(
   const [statusMessage, setStatusMessage] = useState('Connecting...');
   const [passwordMode, setPasswordMode] = useState(false);
   const [skipHistory, setSkipHistory] = useState(false);
+  /** What a connection that isn't at the login prompt yet is waiting for */
+  const [loginWait, setLoginWait] = useState<LoginWait | null>(null);
   const unlistenRefs = useRef<(() => void)[]>([]);
   const wasConnectedRef = useRef(false);
   const passwordModeRef = useRef(false);
@@ -175,16 +168,21 @@ export function useMudConnection(
   const onGmcpRef = useRef(onGmcp);
   onGmcpRef.current = onGmcp;
 
-  // Banner filtering state
-  const filteringBannerRef = useRef(false);
-  const bannerBufferRef = useRef('');
-
   // Keep transport ref stable for callbacks
   const transportRef = useRef(transport);
   transportRef.current = transport;
 
   useEffect(() => {
     let cancelled = false;
+    const waitTracker = new LoginWaitTracker((wait) => {
+      if (!cancelled) setLoginWait(wait);
+    });
+
+    /** Before a character is in, unfinished lines go to the screen as they
+     *  come: the login prompts and the startup dots have no newline */
+    const setLoginScreen = (on: boolean) => {
+      if (outputFilterRef?.current) outputFilterRef.current.loginScreen = on;
+    };
 
     async function setup() {
       const cleanup = await transportRef.current.connect({
@@ -232,6 +230,8 @@ export function useMudConnection(
               (/Running under version/i.test(data) || /reconnecting to old object/i.test(data))
             ) {
               loginFiredRef.current = true;
+              waitTracker.finish();
+              setLoginScreen(false);
               writeSessionLoggedIn(true);
               // GMCP: greet again now the character is in, in case
               // the game kept what the login screen was told apart
@@ -247,7 +247,8 @@ export function useMudConnection(
 
           /** Shared pipeline: detect prompts → filter → annotate → strip → write. */
           const processData = (data: string) => {
-            detectPrompts(data);
+            const { promptText, startupNotice } = waitTracker.output(data);
+            detectPrompts(promptText ?? data);
             onOutputChunkRef.current?.(data);
             const filtered = outputFilterRef?.current ? outputFilterRef.current.filter(data) : data;
             if (filtered) {
@@ -262,39 +263,18 @@ export function useMudConnection(
               } else if (endsWithPrompt(filtered)) {
                 out += '\n';
               }
+              // "please wait a moment...> ": a prompt that takes no input
+              if (startupNotice) out = out.replace(/> ?$/, '');
               if (out) smartWrite(term, out);
             }
-          };
-
-          // Banner filtering: suppress the server's ASCII splash on connect
-          if (filteringBannerRef.current) {
-            bannerBufferRef.current += payload.data;
-
-            const markerIdx = bannerBufferRef.current.indexOf(BANNER_END_MARKER);
-            if (markerIdx >= 0) {
-              // Found end of banner — pass through anything after the marker line
-              filteringBannerRef.current = false;
-              const lineEnd = bannerBufferRef.current.indexOf('\n', markerIdx);
-              const afterBanner =
-                lineEnd >= 0 ? bannerBufferRef.current.substring(lineEnd + 1) : '';
-              bannerBufferRef.current = '';
-              if (afterBanner.length > 0) processData(afterBanner);
-            } else if (LOGIN_PROMPT_RE.test(stripAnsi(bannerBufferRef.current))) {
-              // The server is asking for a login with no banner before it:
-              // show everything
-              filteringBannerRef.current = false;
-              const rawBuffer = bannerBufferRef.current;
-              bannerBufferRef.current = '';
-              processData(rawBuffer);
-            } else if (bannerBufferRef.current.length > BANNER_MAX_BUFFER) {
-              // Safety: too much data without finding banner, flush it all
-              filteringBannerRef.current = false;
-              const rawBuffer = bannerBufferRef.current;
-              bannerBufferRef.current = '';
-              processData(rawBuffer);
+            if (startupNotice) {
+              const al = autoLoginRef?.current;
+              const lines = startupNoticeLines(!!(al?.enabled && al.name && al.password));
+              const notice = `\r\n${lines.map((l) => `\x1b[36m[${l}]\x1b[0m\r\n`).join('')}`;
+              onFilteredOutputRef.current?.(notice);
+              smartWrite(term, notice);
             }
-            return;
-          }
+          };
 
           processData(payload.data);
         },
@@ -302,19 +282,17 @@ export function useMudConnection(
         onStatus: (payload: ConnectionStatusPayload) => {
           if (cancelled) return;
           const term = terminalRef.current;
+          const connectFailed = waitTracker.status(payload.connected, payload.message);
 
           if (payload.connected && !wasConnectedRef.current && term) {
-            // Just connected — clear terminal, show our splash, start filtering banner
+            // Just connected — clear terminal, show our splash
             term.clear();
             rawWrite(term, getConnectedSplash(screenTextWidth(term)));
-            filteringBannerRef.current = true;
-            bannerBufferRef.current = '';
             loginFiredRef.current = false;
             outputFilterRef?.current?.reset();
+            setLoginScreen(true);
           } else if (!payload.connected && wasConnectedRef.current && term) {
-            // Connection dropped — stop any active filtering, show disconnect splash
-            filteringBannerRef.current = false;
-            bannerBufferRef.current = '';
+            // Connection dropped — show disconnect splash
             pendingNameRef.current = null;
             autoLoginAttemptedRef.current = false;
             passwordModeRef.current = false;
@@ -323,6 +301,12 @@ export function useMudConnection(
             setSkipHistory(false);
             outputFilterRef?.current?.reset();
             smartWrite(term, getDisconnectSplash(screenTextWidth(term)));
+          } else if (connectFailed && term) {
+            // The splash still says "Connecting..."
+            smartWrite(
+              term,
+              `\x1b[31m[${payload.message}]\x1b[0m\r\n\x1b[32m[Press Enter to try again.]\x1b[0m\r\n`
+            );
           }
 
           if (!payload.connected) writeSessionLoggedIn(false);
@@ -367,6 +351,8 @@ export function useMudConnection(
               );
             }
             onLoginRef.current?.(true);
+          } else {
+            setLoginScreen(true);
           }
         } else if (!status.connected) {
           writeSessionLoggedIn(false);
@@ -435,6 +421,7 @@ export function useMudConnection(
     passwordMode,
     skipHistory,
     statusMessage,
+    loginWait,
     sendCommand,
     reconnect,
     disconnect,
