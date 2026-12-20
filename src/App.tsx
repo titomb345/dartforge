@@ -31,6 +31,7 @@ import {
   AlignmentIcon,
 } from './components/icons';
 import { useMudConnection } from './hooks/useMudConnection';
+import { LoginWaitNotice } from './components/LoginWaitNotice';
 import { useTransport } from './contexts/TransportContext';
 import { useThemeColors } from './hooks/useThemeColors';
 import { useSkillTracker } from './hooks/useSkillTracker';
@@ -1375,6 +1376,7 @@ function AppMain() {
     reconnect,
     disconnect,
     statusMessage,
+    loginWait,
   } = useMudConnection(
     terminalRef,
     debugModeRef,
@@ -2934,6 +2936,12 @@ function AppMain() {
                                                         filterFlags={filterFlags}
                                                         toggleFilter={toggleFilter}
                                                         toggleCompactReadout={toggleCompactReadout}
+                                                      />
+                                                    )}
+                                                    {loginWait && (
+                                                      <LoginWaitNotice
+                                                        wait={loginWait}
+                                                        statusMessage={statusMessage}
                                                       />
                                                     )}
                                                     <div className="ml-auto">

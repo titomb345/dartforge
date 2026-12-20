@@ -49,6 +49,22 @@ jobs:
 
       - run: npm ci
 
+      # Both builds carry the notes, so whichever finishes first creates the release
+      # with its description, even if the other one never gets a runner. awk rather
+      # than sed because macOS ships BSD sed; tr drops the CRs of a Windows checkout.
+      - name: Extract changelog
+        id: notes
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          {
+            echo "body<<RELEASE_NOTES_EOF"
+            tr -d '\r' < CHANGELOG.md |
+              awk -v h="## [${TAG#v}]" 'index($0, h) == 1 { on = 1; next } /^## \[/ { on = 0 } on'
+            echo "RELEASE_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0.6
         env:
@@ -56,36 +72,6 @@ jobs:
         with:
           tagName: ${{ steps.tag.outputs.tag }}
           releaseName: 'DartForge ${{ steps.tag.outputs.tag }}'
-          releaseBody: ''
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
-
-  release-notes:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Resolve tag
-        id: tag
-        shell: bash
-        run: echo "tag=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.tag.outputs.tag }}
-
-      - name: Extract changelog
-        shell: bash
-        run: |
-          VERSION="${{ steps.tag.outputs.tag }}"
-          VERSION="${VERSION#v}"
-          BODY=$(sed -n "/^## \[${VERSION}\]/,/^## \[/{/^## \[${VERSION}\]/d;/^## \[/d;p}" CHANGELOG.md)
-          echo "$BODY" > release-notes.md
-
-      - name: Update release notes
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          gh release edit "${{ steps.tag.outputs.tag }}" --notes-file release-notes.md
