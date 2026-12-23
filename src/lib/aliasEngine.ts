@@ -6,9 +6,6 @@ import { splitCommands, parseDirective } from './commandUtils';
 /** Maximum nesting depth to prevent infinite alias recursion */
 const MAX_EXPANSION_DEPTH = 10;
 
-/** Cache compiled regex patterns to avoid re-compiling on every input */
-const regexCache = new Map<string, RegExp | null>();
-
 /** Build regex alternation from directions list (already sorted longest-first) */
 const DIR_PATTERN = DIRECTIONS.join('|');
 
@@ -96,6 +93,37 @@ const MATCH_MODE_PRIORITY: Record<AliasMatchMode, number> = {
   regex: 2,
 };
 
+/** An alias with what matching needs worked out once instead of per command */
+interface PreparedAlias {
+  alias: Alias;
+  /** Lower-cased pattern (exact and prefix modes) */
+  lower: string;
+  /** Compiled on first use; null: not a valid regex */
+  re?: RegExp | null;
+}
+
+/**
+ * The enabled aliases of each list, by specificity. The app never changes a
+ * list or an alias in place (useAliases replaces them on every edit), so the
+ * array itself is the key, and a replaced list takes its regexes along.
+ */
+const preparedLists = new WeakMap<Alias[], PreparedAlias[]>();
+
+function prepare(aliases: Alias[]): PreparedAlias[] {
+  let prepared = preparedLists.get(aliases);
+  if (!prepared) {
+    prepared = aliases
+      .filter((a) => a.enabled)
+      .sort((a, b) => MATCH_MODE_PRIORITY[a.matchMode] - MATCH_MODE_PRIORITY[b.matchMode])
+      .map((alias) => ({
+        alias,
+        lower: alias.matchMode === 'regex' ? '' : alias.pattern.toLowerCase(),
+      }));
+    preparedLists.set(aliases, prepared);
+  }
+  return prepared;
+}
+
 /**
  * Try to match a single command segment against the alias list.
  * Aliases are checked in specificity order (exact → prefix → regex)
@@ -110,30 +138,21 @@ export function matchAlias(
   const trimmed = segment.trim();
   if (!trimmed) return null;
 
-  const parts = trimmed.split(/\s+/);
-  const restParts = parts.slice(1);
+  const lower = trimmed.toLowerCase();
 
-  // Sort by specificity so exact matches always win over prefix over regex
-  const sorted = [...aliases].sort(
-    (a, b) => MATCH_MODE_PRIORITY[a.matchMode] - MATCH_MODE_PRIORITY[b.matchMode]
-  );
-
-  for (const alias of sorted) {
-    if (!alias.enabled) continue;
+  // In order of specificity, so exact matches always win over prefix over regex
+  for (const prepared of prepare(aliases)) {
+    const { alias, lower: pat } = prepared;
     if (excludeIds?.has(alias.id)) continue;
 
     switch (alias.matchMode) {
       case 'exact': {
-        const lower = trimmed.toLowerCase();
-        const pat = alias.pattern.toLowerCase();
         if (lower === pat) {
           return { alias, args: [] };
         }
         break;
       }
       case 'prefix': {
-        const lower = trimmed.toLowerCase();
-        const pat = alias.pattern.toLowerCase();
         if (lower === pat) {
           return { alias, args: [] };
         }
@@ -144,22 +163,19 @@ export function matchAlias(
         break;
       }
       case 'regex': {
-        let re = regexCache.get(alias.pattern);
-        if (re === undefined) {
+        if (prepared.re === undefined) {
           try {
-            re = new RegExp(alias.pattern, 'i');
+            prepared.re = new RegExp(alias.pattern, 'i');
           } catch (e) {
             console.warn(`[Alias] Invalid regex pattern "${alias.pattern}":`, e);
-            re = null;
+            prepared.re = null;
           }
-          regexCache.set(alias.pattern, re);
         }
-        if (re) {
-          const match = re.exec(trimmed);
-          if (match) {
-            const args = match.length > 1 ? match.slice(1).map((g) => g ?? '') : restParts;
-            return { alias, args };
-          }
+        const match = prepared.re?.exec(trimmed);
+        if (match) {
+          const args =
+            match.length > 1 ? match.slice(1).map((g) => g ?? '') : trimmed.split(/\s+/).slice(1);
+          return { alias, args };
         }
         break;
       }
