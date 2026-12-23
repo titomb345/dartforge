@@ -22,9 +22,20 @@
  *    to drop it only before: a map save in the window read the old dir's
  *    map file, and its write put that whole file, with the change, over the
  *    new dir's.
+ *  - Each change is counted until a write that carried it lands (unsaved /
+ *    markSaved), so a flush writes the files that need it and no others.
  */
 
 export type FileCache = Record<string, unknown>;
+
+/**
+ * A write_data_file request: the file name, a newline, the file's JSON (read
+ * by split_data_file_write in storage.rs). Sent as bytes, which Tauri passes
+ * on as they are; an object argument is parsed into a tree on the main thread.
+ */
+export function encodeDataFileWrite(filename: string, data: FileCache): Uint8Array {
+  return new TextEncoder().encode(`${filename}\n${JSON.stringify(data)}`);
+}
 
 export class DataFileCache {
   private readonly files = new Map<string, FileCache>();
@@ -34,6 +45,9 @@ export class DataFileCache {
   private readonly inflight = new Map<string, Promise<FileCache>>();
   /** Bumped by reset: a read started before it is the old dir's */
   private gen = 0;
+  /** Files with changes no write has carried yet: their latest change */
+  private readonly changed = new Map<string, number>();
+  private changes = 0;
 
   /** `read`: a data file's contents, null when it does not exist */
   constructor(private readonly read: (filename: string) => Promise<FileCache | null>) {}
@@ -88,6 +102,24 @@ export class DataFileCache {
   /** Make `cache` the file's object (a change went into it) */
   set(filename: string, cache: FileCache): void {
     this.files.set(filename, cache);
+    this.changed.set(filename, ++this.changes);
+  }
+
+  /** The file's latest change not yet on disk (undefined: none) */
+  unsaved(filename: string): number | undefined {
+    return this.changed.get(filename);
+  }
+
+  /** Every file with changes not yet on disk */
+  unsavedFiles(): string[] {
+    return [...this.changed.keys()];
+  }
+
+  /** A write landed. `change`: what unsaved() said when the write was made;
+   *  a change since then is still unsaved */
+  markSaved(filename: string, change: number | undefined): void {
+    if (change !== undefined && this.changed.get(filename) === change)
+      this.changed.delete(filename);
   }
 
   /** The data dir moved: drop every file (reads in flight are the old dir's) */
@@ -95,6 +127,7 @@ export class DataFileCache {
     this.files.clear();
     this.loaded.clear();
     this.inflight.clear();
+    this.changed.clear();
     this.gen++;
   }
 

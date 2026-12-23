@@ -2,7 +2,7 @@ import { useRef, useState, useEffect, useCallback, useMemo, type ReactNode } fro
 import { invoke } from '@tauri-apps/api/core';
 import { load } from '@tauri-apps/plugin-store';
 import { message } from '@tauri-apps/plugin-dialog';
-import { DataFileCache } from '../lib/dataFileCache';
+import { DataFileCache, encodeDataFileWrite } from '../lib/dataFileCache';
 import { DataStoreContext, type DataStore } from './DataStoreContext';
 
 const LOCAL_CONFIG_FILE = 'local-config.json';
@@ -135,24 +135,34 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(interval);
   }, [ready]);
 
-  /** Schedule a debounced write for a file. */
-  const scheduleDebouncedWrite = useCallback((filename: string) => {
-    const existing = dirtyRef.current.get(filename);
-    if (existing) clearTimeout(existing);
-
-    const timer = setTimeout(async () => {
-      dirtyRef.current.delete(filename);
-      const cache = cacheRef.current.peek(filename);
-      if (cache) {
-        try {
-          await invoke('write_data_file', { filename, data: cache });
-        } catch (e) {
-          console.error(`Failed to write ${filename}:`, e);
-        }
-      }
-    }, DEBOUNCE_MS);
-    dirtyRef.current.set(filename, timer);
+  /** Write a file as it is now. A failed write leaves it unsaved. */
+  const writeFile = useCallback(async (filename: string): Promise<void> => {
+    const files = cacheRef.current;
+    const cache = files.peek(filename);
+    if (!cache) return;
+    const change = files.unsaved(filename);
+    try {
+      await invoke('write_data_file', encodeDataFileWrite(filename, cache));
+      files.markSaved(filename, change);
+    } catch (e) {
+      console.error(`Failed to write ${filename}:`, e);
+    }
   }, []);
+
+  /** Schedule a debounced write for a file. */
+  const scheduleDebouncedWrite = useCallback(
+    (filename: string) => {
+      const existing = dirtyRef.current.get(filename);
+      if (existing) clearTimeout(existing);
+
+      const timer = setTimeout(() => {
+        dirtyRef.current.delete(filename);
+        void writeFile(filename);
+      }, DEBOUNCE_MS);
+      dirtyRef.current.set(filename, timer);
+    },
+    [writeFile]
+  );
 
   // A failed read hands back nothing (as before) but blocks writes to the file
   const get = useCallback(
@@ -186,24 +196,19 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     [scheduleDebouncedWrite, markUnreadable, writeBlocked]
   );
 
-  const save = useCallback(async (filename: string): Promise<void> => {
-    // Cancel any pending debounced write
-    const existing = dirtyRef.current.get(filename);
-    if (existing) {
-      clearTimeout(existing);
-      dirtyRef.current.delete(filename);
-    }
-    if (unreadableRef.current.has(filename)) return;
-
-    const cache = cacheRef.current.peek(filename);
-    if (cache) {
-      try {
-        await invoke('write_data_file', { filename, data: cache });
-      } catch (e) {
-        console.error(`Failed to save ${filename}:`, e);
+  const save = useCallback(
+    async (filename: string): Promise<void> => {
+      // Cancel any pending debounced write
+      const existing = dirtyRef.current.get(filename);
+      if (existing) {
+        clearTimeout(existing);
+        dirtyRef.current.delete(filename);
       }
-    }
-  }, []);
+      if (unreadableRef.current.has(filename)) return;
+      await writeFile(filename);
+    },
+    [writeFile]
+  );
 
   const del = useCallback(
     async (filename: string, key: string): Promise<void> => {
@@ -277,26 +282,15 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     for (const timer of dirtyRef.current.values()) {
       clearTimeout(timer);
     }
-    const filenames = [...dirtyRef.current.keys()];
     dirtyRef.current.clear();
 
-    // Also flush any loaded files that might have unsaved changes
-    const allLoaded = cacheRef.current.loadedFiles();
-    const toFlush = new Set([...filenames, ...allLoaded]);
-    for (const filename of unreadableRef.current) toFlush.delete(filename);
-
-    const promises = [...toFlush].map(async (filename) => {
-      const cache = cacheRef.current.peek(filename);
-      if (cache) {
-        try {
-          await invoke('write_data_file', { filename, data: cache });
-        } catch (e) {
-          console.error(`Failed to flush ${filename}:`, e);
-        }
-      }
-    });
-    await Promise.all(promises);
-  }, []);
+    // Only files with unsaved changes (one whose write failed is tried
+    // again). Rewriting every loaded file here undid a restored backup.
+    const toFlush = cacheRef.current
+      .unsavedFiles()
+      .filter((filename) => !unreadableRef.current.has(filename));
+    await Promise.all(toFlush.map(writeFile));
+  }, [writeFile]);
 
   const reloadFromDir = useCallback(
     async (candidates: string[]): Promise<string> => {

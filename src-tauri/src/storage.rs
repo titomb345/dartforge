@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine as _;
 use regex::Regex;
@@ -10,12 +10,33 @@ use tauri::Manager;
 
 pub struct StorageState {
     data_dir: Mutex<PathBuf>,
+    locks: Arc<DiskLocks>,
+    /// One log search at a time, in the order asked: the viewer shows
+    /// whichever answer comes last
+    search: tokio::sync::Mutex<()>,
+}
+
+/// Backups run beside the main thread, which writes the data files. Take
+/// `backup` before `files` when both are needed.
+#[derive(Default)]
+struct DiskLocks {
+    /// Held while a backup is made: two in the same second share a file name
+    backup: Mutex<()>,
+    /// Held while data files are written, or read for a backup, so a backup
+    /// never has a file open that a save is replacing
+    files: Mutex<()>,
+}
+
+fn lock(m: &Mutex<()>) -> MutexGuard<'_, ()> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl StorageState {
     pub fn new(default_dir: PathBuf) -> Self {
         Self {
             data_dir: Mutex::new(default_dir),
+            locks: Arc::default(),
+            search: tokio::sync::Mutex::default(),
         }
     }
 
@@ -182,25 +203,128 @@ pub async fn read_data_file(
     .await
 }
 
+/// Replace a file's contents by writing a temp file and renaming it over the
+/// old one. A file that already holds exactly `bytes` is left alone: saves
+/// often repeat what is there (everything loaded is saved once at login), and
+/// each rewrite makes Dropbox upload the file again. The comparison is with
+/// the file itself, so a file changed from outside is still written.
+fn replace_file(path: &Path, tmp_path: &Path, filename: &str, bytes: &[u8]) -> Result<(), String> {
+    let same_size = fs::metadata(path).is_ok_and(|m| m.len() == bytes.len() as u64);
+    if same_size && fs::read(path).is_ok_and(|old| old == bytes) {
+        return Ok(());
+    }
+    fs::write(tmp_path, bytes).map_err(|e| format!("Failed to write {filename}: {e}"))?;
+    fs::rename(tmp_path, path).map_err(|e| format!("Failed to rename {filename}: {e}"))
+}
+
+/// Accepts exactly the JSON that `serde_json::Value` accepts, keeping
+/// nothing. (`IgnoredAny` is laxer: it lets through string escapes the
+/// next read of the file would reject as damaged.)
+struct ValidJson;
+
+impl<'de> Deserialize<'de> for ValidJson {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{MapAccess, SeqAccess, Visitor};
+
+        struct Check;
+        impl<'de> Visitor<'de> for Check {
+            type Value = ValidJson;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<ValidJson, E> {
+                Ok(ValidJson)
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<ValidJson, E> {
+                Ok(ValidJson)
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<ValidJson, E> {
+                Ok(ValidJson)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<ValidJson, E> {
+                Ok(ValidJson)
+            }
+            fn visit_str<E>(self, _: &str) -> Result<ValidJson, E> {
+                Ok(ValidJson)
+            }
+            fn visit_unit<E>(self) -> Result<ValidJson, E> {
+                Ok(ValidJson)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<ValidJson, A::Error> {
+                while seq.next_element::<ValidJson>()?.is_some() {}
+                Ok(ValidJson)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ValidJson, A::Error> {
+                while map.next_entry::<ValidJson, ValidJson>()?.is_some() {}
+                Ok(ValidJson)
+            }
+        }
+        deserializer.deserialize_any(Check)
+    }
+}
+
+/// The big files only the program reads, rewritten every few seconds in play:
+/// saved without indentation (40% of a map file was spaces)
+fn is_compact_file(filename: &str) -> bool {
+    filename == "chat-history.json" || (filename.starts_with("map-") && filename.ends_with(".json"))
+}
+
+/// The bytes to store for a data file sent as `json`. Files people may open
+/// (settings, aliases, ...) are indented with sorted keys.
+fn data_file_bytes<'a>(
+    filename: &str,
+    json: &'a [u8],
+) -> Result<std::borrow::Cow<'a, [u8]>, String> {
+    let bad = |e: serde_json::Error| format!("Not saving {filename}: bad JSON: {e}");
+    if is_compact_file(filename) {
+        serde_json::from_slice::<ValidJson>(json).map_err(bad)?;
+        return Ok(json.into());
+    }
+    let data: serde_json::Value = serde_json::from_slice(json).map_err(bad)?;
+    Ok(serde_json::to_vec_pretty(&data).map_err(bad)?.into())
+}
+
+/// A write_data_file request: the file name, a newline, then the file's JSON
+/// (encodeDataFileWrite in src/lib/dataFileCache.ts)
+fn split_data_file_write(body: &[u8]) -> Result<(&str, &[u8]), String> {
+    let end = body
+        .iter()
+        .position(|&b| b == b'\n')
+        .ok_or("Bad write request: no filename")?;
+    let filename = std::str::from_utf8(&body[..end]).map_err(|e| e.to_string())?;
+    validate_filename(filename)?;
+    Ok((filename, &body[end + 1..]))
+}
+
+/// Save a data file. The request is raw bytes (see `split_data_file_write`):
+/// as an ordinary JSON argument a 2 MB map was built into a tree of values
+/// twice before being written out again.
+///
+/// Not async on purpose: commands on the main thread run in the order they
+/// were sent and finish before the app can exit.
 #[tauri::command]
 pub fn write_data_file(
-    filename: String,
-    data: serde_json::Value,
+    request: tauri::ipc::Request<'_>,
     state: tauri::State<'_, StorageState>,
 ) -> Result<(), String> {
-    validate_filename(&filename)?;
+    let from_json: Vec<u8>;
+    let body: &[u8] = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes,
+        // Tauri's fallback transport turns the bytes into an array of numbers
+        tauri::ipc::InvokeBody::Json(value) => {
+            from_json = Vec::<u8>::deserialize(value).map_err(|e| e.to_string())?;
+            &from_json
+        }
+    };
+    let (filename, json) = split_data_file_write(body)?;
+    let bytes = data_file_bytes(filename, json)?;
+
+    let _files = lock(&state.locks.files);
     let dir = state.get_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create data dir: {e}"))?;
-    let path = dir.join(&filename);
-
-    // Atomic write: write to temp file then rename
-    let tmp_path = path.with_extension("json.tmp");
-    let json = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-    fs::write(&tmp_path, json.as_bytes())
-        .map_err(|e| format!("Failed to write {filename}: {e}"))?;
-    fs::rename(&tmp_path, &path).map_err(|e| format!("Failed to rename {filename}: {e}"))?;
-
-    Ok(())
+    let path = dir.join(filename);
+    replace_file(&path, &path.with_extension("json.tmp"), filename, &bytes)
 }
 
 #[tauri::command]
@@ -224,13 +348,13 @@ pub fn write_text_file(
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create data dir: {e}"))?;
     let path = dir.join(&filename);
 
-    // Atomic write: write to temp file then rename
-    let tmp_path = path.with_extension("txt.tmp");
-    fs::write(&tmp_path, content.as_bytes())
-        .map_err(|e| format!("Failed to write {filename}: {e}"))?;
-    fs::rename(&tmp_path, &path).map_err(|e| format!("Failed to rename {filename}: {e}"))?;
-
-    Ok(())
+    let _files = lock(&state.locks.files);
+    replace_file(
+        &path,
+        &path.with_extension("txt.tmp"),
+        &filename,
+        content.as_bytes(),
+    )
 }
 
 #[tauri::command]
@@ -240,6 +364,7 @@ pub fn delete_text_file(
 ) -> Result<(), String> {
     validate_filename(&filename)?;
     let path = state.get_dir().join(&filename);
+    let _files = lock(&state.locks.files);
     if path.exists() {
         fs::remove_file(&path).map_err(|e| format!("Failed to delete {filename}: {e}"))?;
     }
@@ -287,17 +412,43 @@ fn parse_backup_filename(filename: &str) -> Option<(String, String)> {
     Some((timestamp.to_string(), tag.to_string()))
 }
 
+/// Runs beside the main thread: compressing takes long enough to feel, and
+/// it happens every hour of play
 #[tauri::command]
-pub fn create_backup(tag: String, state: tauri::State<'_, StorageState>) -> Result<String, String> {
-    let tag = sanitize_tag(&tag);
+pub async fn create_backup(
+    tag: String,
+    state: tauri::State<'_, StorageState>,
+) -> Result<String, String> {
+    let data_dir = state.get_dir();
+    let locks = state.locks.clone();
+    tauri::async_runtime::spawn_blocking(move || back_up(&tag, &data_dir, &locks))
+        .await
+        .map_err(|e| format!("Backup stopped: {e}"))?
+}
+
+fn back_up(tag: &str, data_dir: &Path, locks: &DiskLocks) -> Result<String, String> {
+    let _backup = lock(&locks.backup);
+    let tag = sanitize_tag(tag);
     if tag.is_empty() {
         return Err("Backup tag must contain at least one alphanumeric character".to_string());
     }
-    let data_dir = state.get_dir();
     let backup_dir = data_dir.join("backups");
     fs::create_dir_all(&backup_dir).map_err(|e| format!("Failed to create backup dir: {e}"))?;
 
-    let files = list_data_files(&data_dir);
+    // Read everything first, so a save waits only for the reading
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    {
+        let _files = lock(&locks.files);
+        for file in list_data_files(data_dir) {
+            let name = file
+                .file_name()
+                .ok_or("Invalid filename")?
+                .to_string_lossy()
+                .into_owned();
+            let contents = fs::read(&file).map_err(|e| format!("Failed to read {name}: {e}"))?;
+            files.push((name, contents));
+        }
+    }
     if files.is_empty() {
         return Ok(String::new());
     }
@@ -313,17 +464,12 @@ pub fn create_backup(tag: String, state: tauri::State<'_, StorageState>) -> Resu
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
 
-    for file in &files {
-        let name = file
-            .file_name()
-            .ok_or("Invalid filename")?
-            .to_string_lossy();
-        let contents = fs::read(file).map_err(|e| format!("Failed to read {name}: {e}"))?;
+    for (name, contents) in &files {
         zip_writer
-            .start_file(name.as_ref(), options)
+            .start_file(name.as_str(), options)
             .map_err(|e| format!("Failed to add {name} to zip: {e}"))?;
         zip_writer
-            .write_all(&contents)
+            .write_all(contents)
             .map_err(|e| format!("Failed to write {name} to zip: {e}"))?;
     }
 
@@ -398,10 +544,11 @@ pub fn restore_backup(
     }
 
     // Create a pre-restore backup first
-    create_backup("pre-restore".to_string(), state.clone())?;
+    let data_dir = state.get_dir();
+    back_up("pre-restore", &data_dir, &state.locks)?;
 
     // Extract zip contents to data dir
-    let data_dir = state.get_dir();
+    let _files = lock(&state.locks.files);
     let zip_file = fs::File::open(&backup).map_err(|e| format!("Failed to open backup: {e}"))?;
     let mut archive =
         zip::ZipArchive::new(zip_file).map_err(|e| format!("Invalid backup zip: {e}"))?;
@@ -699,13 +846,30 @@ pub fn read_session_log(
     })
 }
 
+/// Runs beside the main thread: it reads every session log there is
 #[tauri::command]
-pub fn search_session_logs(
+pub async fn search_session_logs(
     query: String,
     is_regex: bool,
     context_lines: usize,
     max_results: usize,
     state: tauri::State<'_, StorageState>,
+) -> Result<SearchResult, String> {
+    let _turn = state.search.lock().await;
+    let sessions_dir = state.get_dir().join("sessions");
+    tauri::async_runtime::spawn_blocking(move || {
+        search_logs(&sessions_dir, &query, is_regex, context_lines, max_results)
+    })
+    .await
+    .map_err(|e| format!("Search stopped: {e}"))?
+}
+
+fn search_logs(
+    sessions_dir: &Path,
+    query: &str,
+    is_regex: bool,
+    context_lines: usize,
+    max_results: usize,
 ) -> Result<SearchResult, String> {
     if query.is_empty() {
         return Ok(SearchResult {
@@ -720,13 +884,12 @@ pub fn search_session_logs(
     let query_lower = query.to_lowercase();
 
     let re = if is_regex {
-        Some(Regex::new(&query).map_err(|e| format!("Invalid regex: {e}"))?)
+        Some(Regex::new(query).map_err(|e| format!("Invalid regex: {e}"))?)
     } else {
         None
     };
 
-    let sessions_dir = state.get_dir().join("sessions");
-    let Ok(dir_entries) = fs::read_dir(&sessions_dir) else {
+    let Ok(dir_entries) = fs::read_dir(sessions_dir) else {
         return Ok(SearchResult {
             matches: vec![],
             total_matches: 0,
@@ -935,6 +1098,123 @@ mod tests {
             .is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dartforge-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn valid_json_is_what_the_reader_accepts() {
+        let cases = [
+            r#"{"a":[1,-2,3.5,1e3,true,false,null,"x\n\u00e9\ud83d\ude00"],"b":{"":{}}}"#,
+            "{}",
+            "[]",
+            " 1 ",
+            "",
+            "{",
+            r#"{"a":1,}"#,
+            r#"{"a":1} x"#,
+            r#"{"a":"half"#,
+            // Half of a surrogate pair, as a value and as a key
+            r#"{"a":"\ud83d"}"#,
+            r#"{"\ud83d":1}"#,
+            r#"{"a":1e999}"#,
+            "{\"a\":\"\u{1}\"}",
+            "{1:2}",
+        ];
+        for json in cases {
+            assert_eq!(
+                serde_json::from_str::<ValidJson>(json).is_ok(),
+                serde_json::from_str::<serde_json::Value>(json).is_ok(),
+                "{json}"
+            );
+        }
+        // Not UTF-8
+        assert!(serde_json::from_slice::<ValidJson>(b"{\"a\":\"\xff\"}").is_err());
+    }
+
+    #[test]
+    fn big_files_are_compact_and_the_rest_indented() {
+        let json = br#"{"b":1,"a":["x"]}"#;
+        for name in ["map-mazorn.json", "chat-history.json"] {
+            assert_eq!(&*data_file_bytes(name, json).unwrap(), json, "{name}");
+        }
+        for name in ["settings.json", "map-notes.txt", "aliases.json"] {
+            assert_eq!(
+                &*data_file_bytes(name, json).unwrap(),
+                b"{\n  \"a\": [\n    \"x\"\n  ],\n  \"b\": 1\n}",
+                "{name}"
+            );
+        }
+        for name in ["map-mazorn.json", "settings.json"] {
+            assert!(data_file_bytes(name, br#"{"b":1"#).is_err(), "{name}");
+            assert!(data_file_bytes(name, b"").is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_write_request_is_a_name_then_the_json() {
+        assert_eq!(
+            split_data_file_write(b"a.json\n{\"x\":\n1}").unwrap(),
+            ("a.json", &b"{\"x\":\n1}"[..])
+        );
+        assert!(split_data_file_write(b"a.json").is_err());
+        assert!(split_data_file_write(b"\n{}").is_err());
+        assert!(split_data_file_write(b"../a.json\n{}").is_err());
+    }
+
+    #[test]
+    fn replace_file_skips_only_an_identical_file() {
+        let dir = temp_dir("replace");
+        let (path, tmp) = (dir.join("a.json"), dir.join("a.json.tmp"));
+        let modified = |p: &Path| fs::metadata(p).unwrap().modified().unwrap();
+
+        replace_file(&path, &tmp, "a.json", b"one").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"one");
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_modified(long_ago).unwrap();
+        drop(file);
+        let before = modified(&path);
+
+        replace_file(&path, &tmp, "a.json", b"one").unwrap();
+        assert_eq!(modified(&path), before, "identical: not written");
+        // Same length, other contents
+        replace_file(&path, &tmp, "a.json", b"two").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"two");
+        assert_ne!(modified(&path), before);
+        // Changed from outside: written again
+        fs::write(&path, b"xxx").unwrap();
+        replace_file(&path, &tmp, "a.json", b"two").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"two");
+        assert!(!tmp.exists());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_backup_holds_every_data_file() {
+        let dir = temp_dir("backup");
+        fs::write(dir.join("map-x.json"), b"{\"a\":1}").unwrap();
+        fs::write(dir.join("notes.txt"), b"hello").unwrap();
+        fs::write(dir.join("local-config.json"), b"{}").unwrap();
+
+        let name = back_up("auto", &dir, &DiskLocks::default()).unwrap();
+        let zip = fs::File::open(dir.join("backups").join(&name)).unwrap();
+        let mut zip = zip::ZipArchive::new(zip).unwrap();
+        assert_eq!(zip.len(), 2);
+        for (file, contents) in [("map-x.json", "{\"a\":1}"), ("notes.txt", "hello")] {
+            let mut text = String::new();
+            let mut entry = zip.by_name(file).unwrap();
+            entry.read_to_string(&mut text).unwrap();
+            assert_eq!(text, contents);
+        }
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn backup_name(at: chrono::NaiveDateTime, tag: &str) -> String {
