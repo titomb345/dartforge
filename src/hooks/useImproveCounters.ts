@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useDataStore } from '../contexts/DataStoreContext';
 import type { ImproveCounter, CounterStatus } from '../types/counter';
 import type { SkillMatchResult } from '../types/skills';
@@ -13,7 +13,7 @@ const LEGACY_BACKUP_KEY = 'countersLegacyBackup';
 const countersKey = (char: string) => `counters:${char}`;
 const activeIdKey = (char: string) => `activeCounterId:${char}`;
 const SAVE_INTERVAL_MS = 30_000; // periodic save for running counters
-const HEARTBEAT_MS = 1_000; // liveness tick / suspension detector
+const HEARTBEAT_MS = 1_000; // period rollover / suspension detector
 // A gap between heartbeats larger than this means the app or machine was
 // suspended (sleep, tab throttling, etc.) — that span is NOT counted as
 // active time.
@@ -142,7 +142,6 @@ export function useImproveCounters(
   const [counters, setCounters] = useState<ImproveCounter[]>([]);
   const [activeCounterId, setActiveCounterId] = useState<string | null>(null);
   const [periodLengthMinutes, setPeriodLengthMinutesState] = useState(10);
-  const [tick, setTick] = useState(0);
   /** True once the active character's counters have finished loading. */
   const loaded = useRef(false);
   /** Character key the in-memory counters belong to. */
@@ -333,7 +332,9 @@ export function useImproveCounters(
   // Derive a stable boolean for whether any counter is running
   const hasRunning = counters.some((c) => c.status === 'running');
 
-  // Heartbeat: drives the live elapsed display and detects suspension gaps.
+  // Heartbeat: detects suspension gaps and rolls the period window over. The
+  // panel ticks its own live readouts (useSecondTick), so a beat that changes
+  // nothing re-renders nothing.
   // If the interval fires much later than expected (machine slept, tab was
   // throttled), the missed span is treated as inactive: we credit only the
   // awake time up to the last beat and resume timing from now, so the gap is
@@ -386,7 +387,6 @@ export function useImproveCounters(
         // effect doesn't fire every heartbeat.
         return changed ? next : prev;
       });
-      setTick((t) => t + 1);
     }, HEARTBEAT_MS);
     return () => clearInterval(id);
   }, [hasRunning, periodLengthMinutes]);
@@ -641,13 +641,9 @@ export function useImproveCounters(
   );
 
   // --- Computed helpers ---
-  const getElapsedMs = useCallback(
-    (counter: ImproveCounter): number => {
-      void tick;
-      return activeElapsed(counter, Date.now());
-    },
-    [tick]
-  );
+  const getElapsedMs = useCallback((counter: ImproveCounter): number => {
+    return activeElapsed(counter, Date.now());
+  }, []);
 
   const getPerMinuteRate = useCallback(
     (counter: ImproveCounter): number => {
@@ -678,7 +674,6 @@ export function useImproveCounters(
 
   const getPeriodProgress = useCallback(
     (counter: ImproveCounter): PeriodProgress => {
-      void tick;
       const periodMs = periodLengthMinutes * 60_000;
       // No live window when stopped (or never started). Paused counters keep a
       // live window so the readout stays visible and frozen.
@@ -703,7 +698,7 @@ export function useImproveCounters(
         active: true,
       };
     },
-    [tick, periodLengthMinutes]
+    [periodLengthMinutes]
   );
 
   const getSkillsSorted = useCallback((counter: ImproveCounter): SkillTally[] => {
@@ -734,30 +729,58 @@ export function useImproveCounters(
     }
   }, []);
 
-  return {
-    counters,
-    activeCounterId,
-    periodLengthMinutes,
-    setActiveCounterId,
-    createCounter,
-    deleteCounter,
-    renameCounter,
-    startCounter,
-    pauseCounter,
-    resumeCounter,
-    stopCounter,
-    clearCounter,
-    archiveCounter,
-    unarchiveCounter,
-    reorderCounters,
-    handleCounterMatch,
-    setPeriodLength,
-    getElapsedMs,
-    getPerMinuteRate,
-    getPerPeriodRate,
-    getPerHourRate,
-    getPeriodProgress,
-    getSkillsSorted,
-    getSkillPeriodRate,
-  };
+  return useMemo(
+    () => ({
+      counters,
+      activeCounterId,
+      periodLengthMinutes,
+      setActiveCounterId,
+      createCounter,
+      deleteCounter,
+      renameCounter,
+      startCounter,
+      pauseCounter,
+      resumeCounter,
+      stopCounter,
+      clearCounter,
+      archiveCounter,
+      unarchiveCounter,
+      reorderCounters,
+      handleCounterMatch,
+      setPeriodLength,
+      getElapsedMs,
+      getPerMinuteRate,
+      getPerPeriodRate,
+      getPerHourRate,
+      getPeriodProgress,
+      getSkillsSorted,
+      getSkillPeriodRate,
+    }),
+    [
+      counters,
+      activeCounterId,
+      periodLengthMinutes,
+      setActiveCounterId,
+      createCounter,
+      deleteCounter,
+      renameCounter,
+      startCounter,
+      pauseCounter,
+      resumeCounter,
+      stopCounter,
+      clearCounter,
+      archiveCounter,
+      unarchiveCounter,
+      reorderCounters,
+      handleCounterMatch,
+      setPeriodLength,
+      getElapsedMs,
+      getPerMinuteRate,
+      getPerPeriodRate,
+      getPerHourRate,
+      getPeriodProgress,
+      getSkillsSorted,
+      getSkillPeriodRate,
+    ]
+  );
 }

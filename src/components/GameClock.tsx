@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { useGameClock } from '../hooks/useGameClock';
 import { cn } from '../lib/cn';
 import { SunIcon, MoonIcon, SunriseIcon, SunsetIcon } from './icons';
@@ -24,7 +25,7 @@ interface GameClockProps {
   onToggleCompact?: () => void;
 }
 
-export function GameClock({ compact, onToggleCompact }: GameClockProps) {
+export const GameClock = memo(function GameClock({ compact, onToggleCompact }: GameClockProps) {
   const {
     formattedDate,
     hour,
@@ -90,7 +91,12 @@ export function GameClock({ compact, onToggleCompact }: GameClockProps) {
         >
           <span className="text-[11px] text-text-disabled leading-none">&middot;</span>
           <span
-            className="game-clock-holiday text-[10px] leading-none px-1.5 py-[2px] rounded-[2px] tracking-wide whitespace-nowrap"
+            className={cn(
+              'text-[10px] leading-none px-1.5 py-[2px] rounded-[2px] tracking-wide whitespace-nowrap',
+              // Only while there is one: an endless animation keeps the
+              // window redrawing even when nobody can see it
+              holiday && 'game-clock-holiday'
+            )}
             style={{
               color: accent,
               background: `color-mix(in srgb, ${accent} 8%, transparent)`,
@@ -110,4 +116,4 @@ export function GameClock({ compact, onToggleCompact }: GameClockProps) {
       </span>
     </button>
   );
-}
+});

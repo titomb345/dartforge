@@ -23,12 +23,9 @@ import {
 } from '../lib/hexUtils';
 import type { HexCell } from '../lib/hexMap';
 import { TERRAIN_LABELS, type HexTerrainType } from '../lib/hexTerrainPatterns';
-import {
-  paintMarkerGlyph,
-  HEX_MARKER_TYPES,
-  MARKER_COLOR,
-  type HexMarkerType,
-} from '../lib/mapMarkers';
+import { HEX_MARKER_TYPES, MARKER_COLOR, type HexMarkerType } from '../lib/mapMarkers';
+import { clampZoom, mapViews } from '../lib/mapViews';
+import { glyphColor, paintMarkerGlyph } from '../lib/mapGlyphs';
 import { MarkerPicker } from './MarkerPicker';
 
 // ---------------------------------------------------------------------------
@@ -107,6 +104,7 @@ export function MapCanvas({
     currentPos,
     walking,
     centerVersion,
+    mapOwner,
     getCells,
     getCellAt,
     clearBlockedAt,
@@ -156,13 +154,41 @@ export function MapCanvas({
   const [, setRedraw] = useState(0);
   const requestRedraw = useCallback(() => setRedraw((v) => v + 1), []);
 
+  // The zoom and position this map was left at (lib/mapViews.ts)
+  const viewKey = `${mapOwner}:hex`;
+  const playerAt = currentPos ? `${currentPos.q},${currentPos.r}` : null;
+  const playerAtRef = useRef(playerAt);
+  playerAtRef.current = playerAt;
+  /** The map this canvas last showed (null: just built) */
+  const shownRef = useRef<string | null>(null);
+  const rememberPan = useCallback(() => {
+    mapViews.setPan(viewKey, panRef.current, playerAtRef.current);
+  }, [viewKey]);
+  useEffect(() => {
+    zoomRef.current = mapViews.zoom('hex', viewKey);
+    requestRedraw();
+  }, [viewKey, requestRedraw]);
+
   // Center on current position
   useEffect(() => {
     if (!currentPos) return;
+    // Just opened: where the player left it, if they haven't moved since.
+    // After that the map follows them.
+    if (shownRef.current !== viewKey) {
+      shownRef.current = viewKey;
+      const saved = mapViews.pan(viewKey, `${currentPos.q},${currentPos.r}`);
+      if (saved) {
+        panRef.current = saved;
+        requestRedraw();
+        return;
+      }
+    } else {
+      mapViews.clearPan(viewKey);
+    }
     const px = hexToPixel(currentPos.q, currentPos.r, HEX_SIZE);
     panRef.current = { x: -px.x, y: -px.y };
     requestRedraw();
-  }, [currentPos, centerVersion, requestRedraw]);
+  }, [currentPos, centerVersion, viewKey, requestRedraw]);
 
   // Draw
   useEffect(() => {
@@ -285,24 +311,30 @@ export function MapCanvas({
     [cancelHover]
   );
 
-  const handleMouseUp = useCallback(() => {
+  /** End a drag, remembering where it left the map */
+  const endPan = useCallback(() => {
+    const pan = dragRef.current;
     dragRef.current = null;
-  }, []);
+    if (pan && (pan.panX !== panRef.current.x || pan.panY !== panRef.current.y)) rememberPan();
+  }, [rememberPan]);
+
+  const handleMouseUp = endPan;
 
   const handleMouseLeave = useCallback(() => {
-    dragRef.current = null;
+    endPan();
     cancelHover(true);
-  }, [cancelHover]);
+  }, [endPan, cancelHover]);
 
   const handleWheel = useCallback(
     (e: React.WheelEvent) => {
       e.preventDefault();
       const delta = e.deltaY > 0 ? 0.9 : 1.1;
-      zoomRef.current = Math.max(0.2, Math.min(4, zoomRef.current * delta));
+      zoomRef.current = clampZoom(zoomRef.current * delta);
+      mapViews.setZoom('hex', viewKey, zoomRef.current);
       cancelHover(true); // tooltip position would go stale under the new zoom
       requestRedraw();
     },
-    [requestRedraw, cancelHover]
+    [requestRedraw, cancelHover, viewKey]
   );
 
   const hexAtMouse = useCallback((e: React.MouseEvent): { q: number; r: number } | null => {
@@ -633,7 +665,7 @@ function drawBlockedEdges(ctx: CanvasRenderingContext2D, cell: HexCell) {
 /** Landmark marker glyph (house, castle, cave, ...) in landmark gold */
 function drawCellMarker(ctx: CanvasRenderingContext2D, cell: HexCell, marker: HexMarkerType) {
   const { x, y } = hexToPixel(cell.q, cell.r, HEX_SIZE);
-  paintMarkerGlyph(ctx, marker, x, y, HEX_SIZE * 0.22, LANDMARK_COLOR, BG_COLOR);
+  paintMarkerGlyph(ctx, marker, x, y, HEX_SIZE * 0.32, BG_COLOR);
 }
 
 function drawLandmarkMarker(ctx: CanvasRenderingContext2D, cell: HexCell) {
@@ -716,7 +748,7 @@ function CellTooltip({
       >
         {terrainLabel}
         {cell.marker && cell.marker !== 'none' && (
-          <span style={{ color: LANDMARK_COLOR }}>
+          <span style={{ color: glyphColor(cell.marker) }}>
             {' '}
             · {HEX_MARKER_TYPES.find((m) => m.type === cell.marker)?.label ?? cell.marker}
           </span>

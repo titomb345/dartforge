@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDataStore } from '../contexts/DataStoreContext';
-import { useSkillTrackerContext } from '../contexts/SkillTrackerContext';
+import { useSkillTrackerContext, type SkillTrackerState } from '../contexts/SkillTrackerContext';
 import type { SkillRecord, SkillCategory } from '../types/skills';
 import type { PinnablePanelProps } from '../types';
 import { panelRootClass, charDisplayName } from '../lib/panelUtils';
@@ -43,16 +43,19 @@ function sortSkills(skills: SkillRecord[], mode: SortMode): SkillRecord[] {
   );
 }
 
-function SkillRow({
+const SkillRow = memo(function SkillRow({
   record,
   displayName,
   petName,
+  updateSkillCount,
+  deleteSkill,
 }: {
   record: SkillRecord;
   displayName?: string;
   petName?: string;
+  updateSkillCount: SkillTrackerState['updateSkillCount'];
+  deleteSkill: SkillTrackerState['deleteSkill'];
 }) {
-  const { updateSkillCount, deleteSkill } = useSkillTrackerContext();
   const tier = getTierForCount(record.count);
   const toNext = getImprovesToNextTier(record.count);
 
@@ -119,7 +122,7 @@ function SkillRow({
       </span>
     </div>
   );
-}
+});
 
 function ColumnHeaders() {
   return (
@@ -177,6 +180,7 @@ function SkillSection({
   displayContext?: 'all' | SkillCategory;
   subGroupColor?: string;
 }) {
+  const { updateSkillCount, deleteSkill } = useSkillTrackerContext();
   if (skills.length === 0) return null;
 
   return (
@@ -213,6 +217,8 @@ function SkillSection({
                       displayContext ? getSkillDisplayName(record.skill, displayContext) : undefined
                     }
                     petName={group.key}
+                    updateSkillCount={updateSkillCount}
+                    deleteSkill={deleteSkill}
                   />
                 ))}
               </div>
@@ -225,6 +231,8 @@ function SkillSection({
               displayName={
                 displayContext ? getSkillDisplayName(record.skill, displayContext) : undefined
               }
+              updateSkillCount={updateSkillCount}
+              deleteSkill={deleteSkill}
             />
           ))}
     </div>
@@ -256,7 +264,7 @@ function buildSubGroups(
     }));
 }
 
-export function SkillPanel({ mode = 'slideout' }: SkillPanelProps) {
+export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: SkillPanelProps) {
   const { activeCharacter, skillData, addSkill } = useSkillTrackerContext();
   const dataStore = useDataStore();
   const { panelFontSize } = useAppSettingsContext();
@@ -587,4 +595,4 @@ export function SkillPanel({ mode = 'slideout' }: SkillPanelProps) {
       )}
     </div>
   );
-}
+});

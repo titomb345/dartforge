@@ -40,6 +40,12 @@ function computeState(reckoning: Reckoning): GameClockState {
   };
 }
 
+/** The same object when the game date did not move, so nothing re-renders */
+const keepIfSame =
+  (next: GameClockState) =>
+  (prev: GameClockState): GameClockState =>
+    (Object.keys(next) as (keyof GameClockState)[]).every((k) => next[k] === prev[k]) ? prev : next;
+
 export function useGameClock() {
   const [reckoning, setReckoning] = useState(Reckoning.Common);
   const [state, setState] = useState(() => computeState(Reckoning.Common));
@@ -50,13 +56,13 @@ export function useGameClock() {
 
   // Recompute whenever reckoning changes
   useEffect(() => {
-    setState(computeState(reckoning));
+    setState(keepIfSame(computeState(reckoning)));
   }, [reckoning]);
 
   // Tick every 10s
   useEffect(() => {
     const id = setInterval(() => {
-      setState(computeState(reckoningRef.current));
+      setState(keepIfSame(computeState(reckoningRef.current)));
     }, TICK_INTERVAL);
     return () => clearInterval(id);
   }, []);

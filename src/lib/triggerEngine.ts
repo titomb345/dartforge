@@ -16,8 +16,59 @@ const cooldownMap = new Map<string, number>();
 let recentFires: number[] = [];
 const MAX_FIRES_PER_SECOND = 50;
 
-/** Cache compiled regex patterns to avoid re-compiling on every match */
-const regexCache = new Map<string, RegExp | null>();
+/** A trigger with what matching needs worked out once instead of per line */
+interface PreparedTrigger {
+  trigger: Trigger;
+  /** Lower-cased pattern (substring mode) */
+  lower: string;
+  /** Compiled on first use; null: not a valid regex */
+  re?: RegExp | null;
+  endRe?: RegExp | null;
+}
+
+interface PreparedTriggers {
+  /** Every trigger's id, disabled ones included */
+  ids: Set<string>;
+  /** Enabled triggers by specificity, single-line and multi-line apart */
+  single: PreparedTrigger[];
+  multiLine: PreparedTrigger[];
+}
+
+/**
+ * Prepared form of each trigger list. The app never changes a list or a
+ * trigger in place (useTriggers replaces them on every edit), so the array
+ * itself is the key, and a replaced list takes its regexes along.
+ */
+const preparedLists = new WeakMap<Trigger[], PreparedTriggers>();
+
+function prepare(triggers: Trigger[]): PreparedTriggers {
+  let prepared = preparedLists.get(triggers);
+  if (!prepared) {
+    const enabled = triggers
+      .filter((t) => t.enabled)
+      .sort((a, b) => MATCH_MODE_PRIORITY[a.matchMode] - MATCH_MODE_PRIORITY[b.matchMode])
+      .map((trigger) => ({
+        trigger,
+        lower: trigger.matchMode === 'substring' ? trigger.pattern.toLowerCase() : '',
+      }));
+    prepared = {
+      ids: new Set(triggers.map((t) => t.id)),
+      single: enabled.filter(({ trigger }) => !(trigger.multiLine && trigger.endPattern)),
+      multiLine: enabled.filter(({ trigger }) => trigger.multiLine && trigger.endPattern),
+    };
+    preparedLists.set(triggers, prepared);
+  }
+  return prepared;
+}
+
+function compile(pattern: string): RegExp | null {
+  try {
+    return new RegExp(pattern, 'i');
+  } catch (e) {
+    console.warn(`[Trigger] Invalid regex pattern "${pattern}":`, e);
+    return null;
+  }
+}
 
 /** Active multi-line buffers: triggerId → accumulated lines */
 const mlBuffers = new Map<string, { stripped: string[]; raw: string[] }>();
@@ -50,30 +101,25 @@ export function matchTriggers(
   const now = Date.now();
 
   // Prune old entries from global rate limiter
-  recentFires = recentFires.filter((t) => now - t < 1000);
+  if (recentFires.length > 0) recentFires = recentFires.filter((t) => now - t < 1000);
+
+  const { ids, single, multiLine } = prepare(triggers);
 
   // Periodically prune cooldownMap of deleted trigger IDs
   if (++pruneCounter >= 100) {
     pruneCounter = 0;
-    const activeIds = new Set(triggers.map((t) => t.id));
     for (const id of cooldownMap.keys()) {
-      if (!activeIds.has(id)) cooldownMap.delete(id);
+      if (!ids.has(id)) cooldownMap.delete(id);
     }
   }
 
   const matches: TriggerMatch[] = [];
   let blockGag = false;
 
-  // Sort by specificity
-  const sorted = [...triggers].sort(
-    (a, b) => MATCH_MODE_PRIORITY[a.matchMode] - MATCH_MODE_PRIORITY[b.matchMode]
-  );
+  const lowerLine = strippedLine.toLowerCase();
 
-  for (const trigger of sorted) {
-    if (!trigger.enabled) continue;
-    // Skip multi-line triggers in the single-line loop
-    if (trigger.multiLine && trigger.endPattern) continue;
-
+  for (const prepared of single) {
+    const { trigger } = prepared;
     // Global rate limit check
     if (recentFires.length >= MAX_FIRES_PER_SECOND) break;
 
@@ -81,7 +127,7 @@ export function matchTriggers(
     const lastFired = cooldownMap.get(trigger.id) ?? 0;
     if (trigger.cooldownMs > 0 && now - lastFired < trigger.cooldownMs) continue;
 
-    const result = matchSingle(strippedLine, rawLine, trigger);
+    const result = matchSingle(strippedLine, lowerLine, rawLine, prepared);
     if (result) {
       matches.push(result);
       cooldownMap.set(trigger.id, now);
@@ -92,8 +138,8 @@ export function matchTriggers(
   // --- Multi-line trigger processing ---
 
   // Phase 1: Check active buffers — append line and test end pattern
-  for (const trigger of sorted) {
-    if (!trigger.enabled || !trigger.multiLine || !trigger.endPattern) continue;
+  for (const prepared of multiLine) {
+    const { trigger } = prepared;
     const buf = mlBuffers.get(trigger.id);
     if (!buf) continue;
 
@@ -103,10 +149,10 @@ export function matchTriggers(
     buf.raw.push(rawLine);
     if (trigger.gag) blockGag = true;
 
-    const endMatched = testEndPattern(trigger.endPattern, strippedLine);
+    const endMatched = testEndPattern(prepared, strippedLine);
     if (endMatched || buf.stripped.length >= ML_MAX_LINES) {
       // Buffer complete — join and match full pattern
-      const result = fireMultiLineBuffer(trigger, buf, now);
+      const result = fireMultiLineBuffer(prepared, buf);
       mlBuffers.delete(trigger.id);
       if (result) {
         matches.push(result);
@@ -117,24 +163,24 @@ export function matchTriggers(
   }
 
   // Phase 2: Check multi-line triggers not currently buffering — test start pattern
-  for (const trigger of sorted) {
-    if (!trigger.enabled || !trigger.multiLine || !trigger.endPattern) continue;
+  for (const prepared of multiLine) {
+    const { trigger } = prepared;
     if (mlBuffers.has(trigger.id)) continue;
 
     if (recentFires.length >= MAX_FIRES_PER_SECOND) break;
 
-    const startResult = matchSingle(strippedLine, rawLine, trigger);
+    const startResult = matchSingle(strippedLine, lowerLine, rawLine, prepared);
     if (startResult) {
       // Start buffering
       const buf = { stripped: [strippedLine], raw: [rawLine] };
 
       // Check if end pattern also matches on the same line (single-line case)
-      const endMatched = testEndPattern(trigger.endPattern, strippedLine);
+      const endMatched = testEndPattern(prepared, strippedLine);
       if (endMatched) {
         // Fire immediately with this single line
         const lastFired = cooldownMap.get(trigger.id) ?? 0;
         if (trigger.cooldownMs > 0 && now - lastFired < trigger.cooldownMs) continue;
-        const result = fireMultiLineBuffer(trigger, buf, now);
+        const result = fireMultiLineBuffer(prepared, buf);
         if (result) {
           matches.push(result);
           cooldownMap.set(trigger.id, now);
@@ -151,54 +197,40 @@ export function matchTriggers(
 }
 
 /** Test an end pattern (regex) against a stripped line */
-function testEndPattern(endPattern: string, strippedLine: string): boolean {
-  const cacheKey = `end:${endPattern}`;
-  let re = regexCache.get(cacheKey);
-  if (re === undefined) {
-    try {
-      re = new RegExp(endPattern, 'i');
-    } catch {
-      re = null;
-    }
-    regexCache.set(cacheKey, re);
-  }
-  return re ? re.test(strippedLine) : false;
+function testEndPattern(prepared: PreparedTrigger, strippedLine: string): boolean {
+  if (prepared.endRe === undefined) prepared.endRe = compile(prepared.trigger.endPattern!);
+  return prepared.endRe?.test(strippedLine) ?? false;
 }
 
 /** Join a multi-line buffer and run the trigger's pattern against it for captures */
 function fireMultiLineBuffer(
-  trigger: Trigger,
-  buf: { stripped: string[]; raw: string[] },
-  _now: number
+  prepared: PreparedTrigger,
+  buf: { stripped: string[]; raw: string[] }
 ): TriggerMatch | null {
+  const { trigger } = prepared;
   const joinedStripped = buf.stripped.join(' ');
   const joinedRaw = buf.raw.join(' ');
 
   // Run trigger's pattern as regex against joined text for captures
-  const cacheKey = `ml:${trigger.pattern}`;
-  let re = regexCache.get(cacheKey);
-  if (re === undefined) {
-    try {
-      re = new RegExp(trigger.pattern, 'i');
-    } catch {
-      re = null;
-    }
-    regexCache.set(cacheKey, re);
-  }
-
-  if (re) {
-    const match = re.exec(joinedStripped);
-    if (match) {
-      const captures = match.slice(0).map((g) => g ?? '');
-      return { trigger, line: joinedStripped, rawLine: joinedRaw, captures };
-    }
+  if (prepared.re === undefined) prepared.re = compile(trigger.pattern);
+  const match = prepared.re?.exec(joinedStripped);
+  if (match) {
+    const captures = match.slice(0).map((g) => g ?? '');
+    return { trigger, line: joinedStripped, rawLine: joinedRaw, captures };
   }
 
   // Pattern didn't match joined text — still fire with basic captures
   return { trigger, line: joinedStripped, rawLine: joinedRaw, captures: [joinedStripped] };
 }
 
-function matchSingle(stripped: string, raw: string, trigger: Trigger): TriggerMatch | null {
+function matchSingle(
+  stripped: string,
+  /** `stripped` in lower case */
+  lowerLine: string,
+  raw: string,
+  prepared: PreparedTrigger
+): TriggerMatch | null {
+  const { trigger } = prepared;
   switch (trigger.matchMode) {
     case 'exact':
       if (stripped === trigger.pattern) {
@@ -207,7 +239,7 @@ function matchSingle(stripped: string, raw: string, trigger: Trigger): TriggerMa
       return null;
 
     case 'substring': {
-      const idx = stripped.toLowerCase().indexOf(trigger.pattern.toLowerCase());
+      const idx = lowerLine.indexOf(prepared.lower);
       if (idx >= 0) {
         const matched = stripped.substring(idx, idx + trigger.pattern.length);
         return { trigger, line: stripped, rawLine: raw, captures: [matched] };
@@ -216,22 +248,11 @@ function matchSingle(stripped: string, raw: string, trigger: Trigger): TriggerMa
     }
 
     case 'regex': {
-      let re = regexCache.get(trigger.pattern);
-      if (re === undefined) {
-        try {
-          re = new RegExp(trigger.pattern, 'i');
-        } catch (e) {
-          console.warn(`[Trigger] Invalid regex pattern "${trigger.pattern}":`, e);
-          re = null;
-        }
-        regexCache.set(trigger.pattern, re);
-      }
-      if (re) {
-        const match = re.exec(stripped);
-        if (match) {
-          const captures = match.slice(0).map((g) => g ?? '');
-          return { trigger, line: stripped, rawLine: raw, captures };
-        }
+      if (prepared.re === undefined) prepared.re = compile(trigger.pattern);
+      const match = prepared.re?.exec(stripped);
+      if (match) {
+        const captures = match.slice(0).map((g) => g ?? '');
+        return { trigger, line: stripped, rawLine: raw, captures };
       }
       return null;
     }
@@ -290,10 +311,9 @@ export function expandTriggerBody(
   return commands;
 }
 
-/** Reset all cooldown state, caches, and multi-line buffers (call on disconnect) */
+/** Reset all cooldown state and multi-line buffers (call on disconnect) */
 export function resetTriggerCooldowns(): void {
   cooldownMap.clear();
   recentFires = [];
-  regexCache.clear();
   mlBuffers.clear();
 }

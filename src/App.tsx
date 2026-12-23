@@ -38,6 +38,7 @@ import { useSkillTracker } from './hooks/useSkillTracker';
 import { useChatMessages } from './hooks/useChatMessages';
 import { useImproveCounters, awakeMs } from './hooks/useImproveCounters';
 import { useGameClock } from './hooks/useGameClock';
+import { useCompanionServer } from './hooks/useCompanionServer';
 import { useAliases } from './hooks/useAliases';
 import { useVariables } from './hooks/useVariables';
 import { useConcentration } from './hooks/useConcentration';
@@ -1028,6 +1029,10 @@ function AppMain() {
 
   // In-game clock (also pushed to the Mobile Companion header)
   const companionGameClock = useGameClock();
+  const companionServer = useCompanionServer(
+    appSettings.companionEnabled,
+    appSettings.companionPort
+  );
   const handleCounterMatchRef = useLatestRef(handleCounterMatch);
   const improveCountersRef = useLatestRef(improveCounters);
 
@@ -1954,6 +1959,11 @@ function AppMain() {
     debugModeRef.current = next;
     setDebugMode(next);
   };
+
+  const toggleCompactClock = useCallback(
+    () => toggleCompactReadout('clock'),
+    [toggleCompactReadout]
+  );
 
   const toggleFilter = useCallback((key: keyof FilterFlags) => {
     setFilterFlags((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -3012,9 +3022,7 @@ function AppMain() {
                                                         compact={
                                                           autoCompact || !!compactReadouts.clock
                                                         }
-                                                        onToggleCompact={() =>
-                                                          toggleCompactReadout('clock')
-                                                        }
+                                                        onToggleCompact={toggleCompactClock}
                                                       />
                                                     </div>
                                                   </div>
@@ -3093,7 +3101,10 @@ function AppMain() {
                                               />
                                             </SlideOut>
                                             <SlideOut panel="settings">
-                                              <SettingsPanel onClose={closePanel} />
+                                              <SettingsPanel
+                                                companionServer={companionServer}
+                                                onClose={closePanel}
+                                              />
                                             </SlideOut>
                                             <SlideOut panel="skills" pinnable="skills">
                                               <SkillPanel mode="slideout" />
@@ -3104,7 +3115,7 @@ function AppMain() {
                                             <SlideOut panel="counter" pinnable="counter">
                                               <CounterPanel mode="slideout" />
                                             </SlideOut>
-                                            <SlideOut panel="notes" pinnable="notes">
+                                            <SlideOut panel="notes" pinnable="notes" alwaysLive>
                                               <NotesPanel mode="slideout" />
                                             </SlideOut>
                                             <SlideOut panel="aliases">

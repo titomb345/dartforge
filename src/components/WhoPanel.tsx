@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { memo, useState, useEffect, useRef } from 'react';
 import type { PinnablePanelProps } from '../types';
 import type { ThemeColorKey } from '../lib/defaultTheme';
 import type { WhoPlayer } from '../lib/whoPatterns';
@@ -300,7 +300,7 @@ function PlayerRow({
 // Main panel
 // ---------------------------------------------------------------------------
 
-export function WhoPanel({ mode = 'slideout' }: PinnablePanelProps) {
+export const WhoPanel = memo(function WhoPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const isPinned = mode === 'pinned';
   const { snapshot, refresh } = useWhoContext();
   const { mappings, resolveTitle, createMapping, updateMapping, deleteMapping } =
@@ -409,4 +409,4 @@ export function WhoPanel({ mode = 'slideout' }: PinnablePanelProps) {
       </div>
     </div>
   );
-}
+});

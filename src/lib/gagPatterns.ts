@@ -452,6 +452,13 @@ export class NpcGagTracker {
 
 const PROMPT_PREFIX_RE = /^(?:> )+/;
 
+/** Each group's patterns as one regex: a line is tested once per group, not
+ *  once per pattern (none of them reads its captures) */
+const GROUP_REGEXES = GAG_GROUPS.map(({ id, patterns }) => ({
+  id,
+  re: new RegExp(patterns.map((p) => p.source.replace(/\((?!\?)/g, '(?:')).join('|')),
+}));
+
 /** Test a stripped line against all enabled gag groups and NPC gags. */
 export function shouldGagLine(
   stripped: string,
@@ -467,11 +474,8 @@ export function shouldGagLine(
     return true;
   }
 
-  for (const group of GAG_GROUPS) {
-    if (!enabled[group.id]) continue;
-    for (const pattern of group.patterns) {
-      if (pattern.test(cleaned)) return true;
-    }
+  for (const { id, re } of GROUP_REGEXES) {
+    if (enabled[id] && re.test(cleaned)) return true;
   }
   return false;
 }

@@ -157,6 +157,9 @@ export class HexMapStore {
    * comes last in a scan too (its one cell is the newest).
    */
   private islandCounts: Map<number, number> | null = null;
+  /** visitedCount as a scan would give it, kept the same way (null: not
+   *  computed since the last join or clear) */
+  private visited: number | null = null;
 
   get size(): number {
     return this.cells.size;
@@ -198,6 +201,21 @@ export class HexMapStore {
       this.islandCounts = sizes;
     }
     return this.islandCounts;
+  }
+
+  /** How many islands the map has: islandSizes().size */
+  get islandCount(): number {
+    return this.islandCountsNow().size;
+  }
+
+  /** How many hexes the player has stood in */
+  get visitedCount(): number {
+    if (this.visited === null) {
+      let visited = 0;
+      for (const c of this.cells.values()) if (c.visited) visited++;
+      this.visited = visited;
+    }
+    return this.visited;
   }
 
   /** The island with the most cells (the "main" map). Defaults to 0. */
@@ -427,6 +445,7 @@ export class HexMapStore {
   markVisited(island: number, q: number, r: number, description: string, now: number): HexCell {
     this.paint(island, q, r, 'unknown', now);
     const cell = this.cells.get(cellKey(island, q, r))!;
+    if (!cell.visited && this.visited !== null) this.visited++;
     cell.visited = true;
     cell.visitCount += 1;
     cell.lastSeen = now;
@@ -526,6 +545,7 @@ export class HexMapStore {
   clear(): void {
     this.cells.clear();
     this.islandCounts = null;
+    this.visited = null;
     this.terrainIndex.clear();
     this.addrIndex.clear();
     this.pos = null;
@@ -567,6 +587,7 @@ export class HexMapStore {
     const dr = intoAnchor.r - fromAnchor.r;
     // (Moved cells go to the end of the cells' order: counted afresh)
     this.islandCounts = null;
+    this.visited = null;
 
     const moving = this.cellsOfIsland(from);
     for (const cell of moving) {

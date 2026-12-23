@@ -36,6 +36,8 @@ function getVariablePattern(safeNames: string[]): RegExp {
  * Call this AFTER positional/built-in substitution has already run.
  */
 export function expandVariables(text: string, variables: Variable[]): string {
+  if (!text.includes('$')) return text;
+
   // Build lookup of enabled variables (first match wins — character vars come first in merged list)
   const varMap = new Map<string, string>();
   for (const v of variables) {

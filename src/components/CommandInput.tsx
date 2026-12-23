@@ -7,13 +7,14 @@ import {
   useRef,
   KeyboardEvent,
   forwardRef,
+  memo,
 } from 'react';
 import { cn } from '../lib/cn';
-import { formatCountdown } from '../lib/panelUtils';
 import { auraPhrase } from '../lib/autoPowercast';
 import { formatDelay } from '../lib/autoStudy';
 import { TimerIcon, AlignmentIcon, WhoIcon, LoadoutIcon } from './icons';
 import { StatusBadge } from './StatusBadge';
+import { Countdown } from './Countdown';
 import { CHIP_ACCENT } from '../lib/accents';
 import { PopoverMenu } from './PopoverMenu';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
@@ -80,7 +81,7 @@ function findTabMatches(lines: string[], prefix: string): string[] {
   return matches;
 }
 
-export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
+const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
   ({ onSend, onReconnect, promptChar = '>', promptColor = '#00ff00' }, ref) => {
     const {
       connected,
@@ -199,15 +200,7 @@ export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
       prevPasswordMode.current = passwordMode;
     }, [passwordMode]);
 
-    // Anti-idle / alignment / custom timer countdown tick
     const hasActiveTimers = activeTimers && activeTimers.length > 0;
-    const [, setCountdownTick] = useState(0);
-    useEffect(() => {
-      if (!antiIdleNextAt && !alignmentNextAt && !whoNextAt && !equipNextAt && !hasActiveTimers)
-        return;
-      const id = setInterval(() => setCountdownTick((t) => t + 1), 1000);
-      return () => clearInterval(id);
-    }, [antiIdleNextAt, alignmentNextAt, whoNextAt, equipNextAt, hasActiveTimers]);
 
     // Timer overflow dropdown state
     const [timerMenu, setTimerMenu] = useState<{ x: number; y: number } | null>(null);
@@ -510,7 +503,9 @@ export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
           >
             <span>Babel</span>
             {babelNextAt && (
-              <span className="opacity-70">{formatCountdown(babelNextAt - Date.now())}</span>
+              <span className="opacity-70">
+                <Countdown at={babelNextAt} />
+              </span>
             )}
           </StatusBadge>
         )}
@@ -628,9 +623,11 @@ export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
             <AlignmentIcon size={9} />
             <span>align</span>
             <span className="opacity-80">
-              {alignmentNextAt
-                ? formatCountdown(alignmentNextAt - Date.now())
-                : `${alignmentTrackingMinutes}m`}
+              {alignmentNextAt ? (
+                <Countdown at={alignmentNextAt} />
+              ) : (
+                `${alignmentTrackingMinutes}m`
+              )}
             </span>
           </StatusBadge>
         )}
@@ -646,7 +643,7 @@ export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
             <WhoIcon size={9} />
             <span>who</span>
             <span className="opacity-80">
-              {whoNextAt ? formatCountdown(whoNextAt - Date.now()) : `${whoRefreshMinutes}m`}
+              {whoNextAt ? <Countdown at={whoNextAt} /> : `${whoRefreshMinutes}m`}
             </span>
           </StatusBadge>
         )}
@@ -662,7 +659,7 @@ export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
             <LoadoutIcon size={9} />
             <span>equip</span>
             <span className="opacity-80">
-              {equipNextAt ? formatCountdown(equipNextAt - Date.now()) : `${equipRefreshMinutes}m`}
+              {equipNextAt ? <Countdown at={equipNextAt} /> : `${equipRefreshMinutes}m`}
             </span>
           </StatusBadge>
         )}
@@ -678,9 +675,7 @@ export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
             <TimerIcon size={9} />
             <span>idle</span>
             <span className="opacity-80">
-              {antiIdleNextAt
-                ? formatCountdown(antiIdleNextAt - Date.now())
-                : `${antiIdleMinutes}m`}
+              {antiIdleNextAt ? <Countdown at={antiIdleNextAt} /> : `${antiIdleMinutes}m`}
             </span>
           </StatusBadge>
         )}
@@ -707,7 +702,9 @@ export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
                   >
                     <TimerIcon size={8} />
                     <span className="max-w-[60px] truncate">{t.name}</span>
-                    <span className="opacity-80">{formatCountdown(t.nextAt - Date.now())}</span>
+                    <span className="opacity-80">
+                      <Countdown at={t.nextAt} />
+                    </span>
                   </StatusBadge>
                 ))}
                 {overflow.length > 0 && (
@@ -740,7 +737,7 @@ export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
                             <TimerIcon size={8} />
                             <span className="flex-1 truncate">{t.name}</span>
                             <span className="shrink-0 opacity-80">
-                              {formatCountdown(t.nextAt - Date.now())}
+                              <Countdown at={t.nextAt} />
                             </span>
                             <button
                               type="button"
@@ -778,3 +775,5 @@ export const CommandInput = forwardRef<HTMLTextAreaElement, CommandInputProps>(
     );
   }
 );
+
+export const CommandInput = memo(CommandInputBase);

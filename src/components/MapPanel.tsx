@@ -15,7 +15,7 @@
  * LOST badge bottom-left, and the current location top-left.
  */
 
-import { useRef, useState, useEffect } from 'react';
+import { memo, useRef, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import type { PinnablePanelProps } from '../types';
 import { panelRootClass } from '../lib/panelUtils';
@@ -35,6 +35,7 @@ import { TownMapCanvas } from './TownMapCanvas';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { ToggleSwitch } from './shared';
 import { useMapContext } from '../contexts/MapContext';
+import { useKeepPanelLive } from '../contexts/PanelLiveContext';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { TERRAIN_LABELS } from '../lib/hexTerrainPatterns';
 import { MARKER_COLOR } from '../lib/mapMarkers';
@@ -44,7 +45,7 @@ type ViewMode = 'auto' | 'hex' | 'town';
 
 const ACCENT = '#e8a849';
 
-export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
+export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const isPinned = mode === 'pinned';
   const {
     currentPos,
@@ -91,6 +92,8 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const [fullscreen, setFullscreen] = useState(false);
   /** The town map editor (TownMapCanvas edit mode) */
   const [editing, setEditing] = useState(false);
+
+  useKeepPanelLive(fullscreen);
 
   // Esc leaves full screen, unless an open menu or popover takes it (it
   // closes on the same key) or the town map editor used it
@@ -215,6 +218,17 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
     observer.observe(el);
     return () => observer.disconnect();
   }, [fullscreen]);
+
+  // The canvases draw at the screen's pixel ratio: redraw when it changes (the
+  // window moved to another monitor), or the map stays blurry until you move
+  const [pixelRatio, setPixelRatio] = useState(() => window.devicePixelRatio);
+  useEffect(() => {
+    const query = window.matchMedia?.(`(resolution: ${pixelRatio}dppx)`);
+    if (!query) return;
+    const update = () => setPixelRatio(window.devicePixelRatio);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, [pixelRatio]);
 
   const currentCell = currentPos ? getCellAt(currentPos.q, currentPos.r) : undefined;
 
@@ -494,8 +508,8 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
                     {'  '}
                     <span style={{ color: 'rgba(160, 120, 200, 0.9)' }}>∩</span> portal
                     <br />
-                    <span style={{ color: MARKER_COLOR }}>◆</span> room icon (bank, shop, inn, …) —
-                    Shift+click a room to set
+                    <span style={{ color: MARKER_COLOR }}>◆</span> Shift+click a room to set its
+                    icon
                   </div>
                 </>
               )}
@@ -690,4 +704,4 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
       {content}
     </div>
   );
-}
+});

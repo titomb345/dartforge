@@ -177,6 +177,9 @@ export interface TownRoomInfoResolution {
   folded?: number;
   /** A component or town was merged ('fused' across components or towns) */
   merged?: { from: number; into: number } & TownMergeResult;
+  /** Nothing the map shows changed, only what is saved about the numbers
+   *  (kind 'confirmed'): worth a save, not a redraw */
+  unseen?: boolean;
 }
 
 /** How the player reached the room they are in (see TownLocalizer.onRoomInfo) */
@@ -1223,8 +1226,8 @@ export class TownLocalizer {
 
     // A room carrying the number under another name had it put on it
     // wrongly (an earlier message taken for the wrong room): it loses it
-    for (const h of holders) if (!roomInfoNames(info, h.room.name)) clearNum(h.room);
     const named = holders.filter((h) => roomInfoNames(info, h.room.name));
+    for (const h of holders) if (!named.includes(h)) clearNum(h.room);
     // A saved number the game sent again: the map's numbers are current
     if (named.length > 0 && !this.numsSeen.has(num)) {
       this.numberEra = 'same';
@@ -1276,7 +1279,8 @@ export class TownLocalizer {
       }
       const copies = others.filter((o) => o.room.num === num);
       if (copies.length > 0) return this.fold(hereRef, copies, num);
-      return { kind: 'confirmed', pos };
+      // (Every other holder had its number cleared above)
+      return { kind: 'confirmed', pos, unseen: holders.length === 1 };
     }
 
     // A number never confirmed (or not sent since the game last
@@ -2651,6 +2655,9 @@ export class TownLocalizer {
     reprint: boolean
   ): boolean {
     const hasNamed = block.exits.named.length > 0;
+    if (current.links[head.dir] === undefined && this.explainedByLaterMove(town, current, block)) {
+      return true;
+    }
     if (hasNamed ? !reprint : block.exits.dirs.length === 0) return false;
     if (block.exits.dirs.includes(TOWN_REVERSE[head.dir])) return false;
     const linked = current.links[head.dir];
@@ -2660,6 +2667,30 @@ export class TownLocalizer {
     return this.queue.some(
       (m, i) => i > 0 && m.kind === 'dir' && block.exits.dirs.includes(TOWN_REVERSE[m.dir])
     );
+  }
+
+  /**
+   * Does the block show the room the next queued move leads to from here,
+   * over a link already walked? Then an unmapped exit ahead of it went
+   * nowhere, with a reply no pattern knows ("w" into the petshop's back
+   * room: "You aren't allowed back there."): taken for the unmapped exit's
+   * room, the block was filed as a second Northwest Corner and the map ran
+   * one step behind from there on. Only on a readable description that
+   * agrees, and only a room with no look-alike: the unmapped exit may well
+   * lead to the twin of a mapped neighbor.
+   */
+  private explainedByLaterMove(town: Town, current: TownRoom, block: TownRoomBlock): boolean {
+    const next = this.queue[1];
+    if (!next || next.kind === 'look' || !descUsable(block.desc)) return false;
+    const id = next.kind === 'dir' ? current.links[next.dir] : current.namedLinks[next.cmd];
+    const dest = id !== undefined ? town.rooms.get(id) : undefined;
+    if (!dest || dest.id === current.id || !descUsable(dest.desc)) return false;
+    if (!this.map.matchesStrict(dest, block) || !this.map.descAgrees(dest, block)) return false;
+    for (const r of town.rooms.values()) {
+      if (r.id !== dest.id && r.name === dest.name && this.map.matchesStrict(r, block))
+        return false;
+    }
+    return true;
   }
 
   /**
@@ -2706,6 +2737,7 @@ export class TownLocalizer {
     const dest = linked !== undefined ? town.rooms.get(linked) : undefined;
     if (dest && dest.id !== current.id && this.map.matches(dest, block)) return false;
     if (reprint) return true;
+    if (!dest && this.explainedByLaterMove(town, current, block)) return true;
     if (block.exits.named.length > 0) return false;
     return this.queue.some(
       (m, i) =>

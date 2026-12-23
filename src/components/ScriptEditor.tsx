@@ -9,6 +9,7 @@ import { oneDark } from '@codemirror/theme-one-dark';
 import { ExpandIcon, CollapseIcon, ChevronDownIcon, ChevronUpIcon } from './icons';
 import { SyntaxHelpTable, SCRIPT_API_HELP_ROWS, SCRIPT_ACCENT } from './SyntaxHelpTable';
 import type { HelpRow } from './SyntaxHelpTable';
+import { useKeepPanelLive } from '../contexts/PanelLiveContext';
 
 const cyanTheme = EditorView.theme({
   '&': {
@@ -177,6 +178,7 @@ function PopoutModal({
   onClose,
   extraHelpRows,
 }: Omit<ScriptEditorProps, 'popout' | 'className'> & { onClose: () => void }) {
+  useKeepPanelLive();
   const modalRef = useRef<HTMLDivElement>(null);
   const [showHelp, setShowHelp] = useState(false);
 

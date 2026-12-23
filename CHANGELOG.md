@@ -10,6 +10,33 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Added
+
+- Many more map icons. Rooms can now be marked as a market, food, post office, healer, armor, weapons, clothes, jeweler, locksmith, magic, potions, library, training, guild or town hall, OOC room, pets, dock, house, bedroom, garden, water, mine, jail or graveyard, and hexes as a house, lighthouse, ruins, mine, mountain or oasis/island. Portal, danger, treasure, favorite and flag work on both maps. Shift+click a room or hex to choose one. Most of them also appear by themselves when a room's name says what it is
+- The map remembers how far you zoomed, separately for the world map and for every town, also after a restart. A town you haven't zoomed yet opens at the zoom you last used in a town. If you drag the map somewhere, it is still there when you come back to it, until you move and it follows you again
+
+### Changed
+
+- DartForge uses far less of your processor and memory, most of all while nothing happens. Closed panels no longer redraw behind the scenes (they catch up the moment you open them), countdowns and running counters redraw only their own text, and nothing ticks while the window is minimized
+- Each line of game text takes about a third of the work it did: triggers, aliases, gags, word wrap and the maps no longer redo their setup for every line
+- Saving the map and the chat history is much lighter, and their files are 25 to 40 percent smaller. A save that changes nothing no longer rewrites the file, so Dropbox has less to upload. Backups and searching the session logs no longer freeze the window
+- Town maps you have not arranged by hand (and "Reset layout") are drawn much better: from how the rooms connect, instead of from the mapper's working grid. Rooms are no longer flung far from their neighbors, and far fewer links are bent or cross other rooms. Towns you arranged keep your arrangement
+- In the town map editor, dragging across empty space now draws a box that selects the rooms inside it, lighting them up as you go; then drag any of them to move them all. (It used to need Ctrl.) Drag with the right or middle mouse button to move the map while editing
+- "Auto layout" in the town map editor is now called "Reset layout" and asks before it throws your arrangement away
+- Map icons are easier to tell apart: each has its own color and shape instead of all being gold, and on the town map they are twice as big and sit in the middle of the room. A room with a portal shows the portal icon
+- Removed "Select linked rooms" from the town map editor: in a town where everything is connected, it just selected everything. Drag a box instead
+- Streets and roofs no longer get the icon of the building they are named after ("Temple Road", "Tannery Roof"), and a stream bank is not a bank. Icons you chose yourself stay as they are
+- The town map editor lets you merge any two rooms with the same name. It used to refuse when the map itself said they were two rooms, but the mistake that makes a copy also gives it wrong links, so real copies (Gilmore's market corners) could not be merged. Now it tells you what speaks against the merge, asks, and merges just those two. A wrong exit left behind by the mistake goes with the copy
+
+### Fixed
+
+- Restoring a backup works: DartForge used to save its old data over the restored files right away. It now reloads itself from the backup, and you stay connected
+- Mapping Gilmore no longer fills the map with copies. Trying the back room of a shop there ("You aren't allowed back there.") was not recognized as a move that failed, so the map ran one room behind from then on. That message and a few others like it are now known ("You are too large to go that way.", the portcullis you can't squeeze under, back rooms with a smell that repels you), and when a message is still unknown, the map notices if the next room is the one your next move leads to
+- After "You are already playing, reconnecting to old object", the game often sends no room numbers or health updates for the rest of the session. DartForge now asks for them again in two different ways, and tells you if neither works
+- The game's own DARTMUD logo no longer shows under DartForge's when you connect
+
 ## [1.31.0] - 2026-12-23
 
 ### Added

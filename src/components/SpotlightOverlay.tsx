@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { memo, useEffect, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useSpotlight } from '../contexts/SpotlightContext';
 
@@ -56,7 +56,7 @@ function calculateTooltipStyle(
   };
 }
 
-export function SpotlightOverlay() {
+export const SpotlightOverlay = memo(function SpotlightOverlay() {
   const { active, tourQueue, advanceTour, clear } = useSpotlight();
   const [rect, setRect] = useState<Rect | null>(null);
   const [visible, setVisible] = useState(false);
@@ -202,4 +202,4 @@ export function SpotlightOverlay() {
     </div>,
     document.body
   );
-}
+});

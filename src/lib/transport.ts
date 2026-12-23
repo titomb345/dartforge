@@ -28,6 +28,8 @@ export interface MudTransport {
   sendGmcp?(message: string): Promise<void>;
   /** Greet the GMCP server again, if GMCP is on (after login) */
   gmcpHello?(): Promise<void>;
+  /** Turn GMCP off and on again and greet anew (see lib/gmcpRestart.ts) */
+  gmcpRestart?(): Promise<void>;
   /** Did the server agree to GMCP on this connection? */
   gmcpStatus?(): Promise<boolean>;
 }

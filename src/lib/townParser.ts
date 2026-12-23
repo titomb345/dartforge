@@ -23,6 +23,8 @@
  * parser is a parallel module: it never touches the hex engine.
  */
 
+import { trimLineEnd } from './lineUtils';
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -524,7 +526,7 @@ export class TownParser {
 
   /** Feed an ANSI-stripped line (leading whitespace is fine either way). */
   feedLine(rawLine: string): void {
-    const line = rawLine.replace(/[\r\n]+$/, '');
+    const line = trimLineEnd(rawLine);
     const t = line.replace(PROMPT_PREFIX, '').trim();
     // Blank lines and bare prompts are transparent. The live feed keeps
     // them (OutputFilter hands every line to onMapLine) while the session

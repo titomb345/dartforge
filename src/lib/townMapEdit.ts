@@ -5,7 +5,7 @@
  * arrangement can make the mapping worse.
  */
 
-import type { Town, TownMapStore, TownRoom } from './townMap';
+import type { FuseOptions, Town, TownMapStore, TownRoom } from './townMap';
 import type { DisplayCell, LayoutRoom, ManualLayout, TownDisplayLayout } from './townDisplayLayout';
 
 export interface MovePlan {
@@ -82,53 +82,69 @@ export function linkedDirectly(
   return leads(a, b) || leads(b, a);
 }
 
+/**
+ * Why the map disagrees that two rooms are one (planHandMerge):
+ * `neighbors`: they lead into each other;
+ * `differ`: their exits, headlines or numbers do not agree;
+ * `mapped`: folding their neighbors along would fold together two other
+ * rooms the map reaches.
+ */
+export type MergeDoubt = 'neighbors' | 'differ' | 'mapped';
+
 /** What merging one room into another by hand would do (planHandMerge) */
-export type HandMerge =
-  | {
-      ok: true;
-      /** copy id → keeper id, the chosen pair first (TownMapStore.fusePlan) */
-      plan: Map<number, number>;
-    }
-  | {
-      ok: false;
-      /** `neighbors`: they lead into each other (two real rooms);
-       *  `differ`: their names, exits, headlines or numbers say two rooms;
-       *  `mapped`: it would also fold together two other rooms the map
-       *  reaches, so this is not the room the copy copies */
-      why: 'neighbors' | 'differ' | 'mapped';
-    };
+export interface HandMerge {
+  /** copy id → keeper id, the chosen pair first (TownMapStore.fusePlan) */
+  plan: Map<number, number>;
+  /** Something says otherwise: the pair is merged alone, and the player is
+   *  told why before they confirm */
+  doubt: MergeDoubt | null;
+}
 
 /**
  * Merge room `dupId` into `keepId` by hand (the editor's drop onto a twin)?
+ * Null only when their names differ: otherwise the player, who has walked
+ * the town, decides.
+ *
  * A merge folds the copy's copied neighbors along with it (fuseRooms walks
  * both rooms' links in lockstep). That is right for a copied street, but
  * on a street of identical rooms a copy dropped onto the wrong twin lines
  * the two streets up a room or more apart, and the lockstep then folds
  * real rooms into each other (copy onto Onyx Street 4 instead of 2: real
  * Onyx Street 3 into 5), which no undo brings back. So beside the chosen
- * pair, a fold must involve a room the map does not reach (a copy):
- * two rooms the map reaches are never folded together.
+ * pair, a fold must involve a room the map does not reach (a copy). Where
+ * it would not, or the map holds the pair for two rooms, only the pair is
+ * merged. (This used to be refused. But the slip that makes a copy also
+ * links it to real rooms, so the map reaches it and contradicts the merge
+ * by that same mistake: none of Gilmore's copied market corners merged.)
  */
 export function planHandMerge(
   store: Pick<TownMapStore, 'fusePlan' | 'reachableRooms'>,
   town: Town,
   dupId: number,
   keepId: number
-): HandMerge {
+): HandMerge | null {
   const dup = town.rooms.get(dupId);
   const keep = town.rooms.get(keepId);
-  if (!dup || !keep) return { ok: false, why: 'differ' };
-  if (linkedDirectly(dup, keep)) return { ok: false, why: 'neighbors' };
+  const pair = store.fusePlan(town, dupId, keepId, HAND_ALONE);
+  if (!dup || !keep || !pair) return null;
+  if (linkedDirectly(dup, keep)) return { plan: pair, doubt: 'neighbors' };
   const plan = store.fusePlan(town, dupId, keepId);
-  if (!plan) return { ok: false, why: 'differ' };
+  if (!plan) return { plan: pair, doubt: 'differ' };
   if (plan.size > 1) {
     const reached = store.reachableRooms(town);
     for (const [a, b] of plan) {
-      if (a !== dupId && reached.has(a) && reached.has(b)) return { ok: false, why: 'mapped' };
+      if (a !== dupId && reached.has(a) && reached.has(b)) return { plan: pair, doubt: 'mapped' };
     }
   }
-  return { ok: true, plan };
+  return { plan, doubt: null };
 }
+
+/** The options fuseRooms takes to carry out a planHandMerge */
+export function handFuseOptions(merge: HandMerge): FuseOptions {
+  return merge.doubt ? HAND_ALONE : { byHand: true };
+}
+
+const HAND_ALONE: FuseOptions = { alone: true, byHand: true };
 
 /** Keys the editing canvas keeps for itself (never a macro's): Escape, the
  *  arrows (nudge; Shift allowed) and Ctrl+Z / Cmd+Z (undo) */
@@ -145,14 +161,14 @@ export function isMapEditorKey(e: {
 }
 
 // ---------------------------------------------------------------------------
-// Undo (Ctrl+Z): moves and Auto layout only; merges and deletes are final
+// Undo (Ctrl+Z): moves and Reset layout only; merges and deletes are final
 // ---------------------------------------------------------------------------
 
 /** A town's arrangement before one change */
 export interface LayoutUndo {
   /** The hand-made layout before it (null: drawn automatically) */
   layout: ManualLayout | null;
-  /** What the change was, for the notice: "moving 3 rooms", "Auto layout" */
+  /** What the change was, for the notice: "moving 3 rooms", "Reset layout" */
   what: string;
   /** The floor it happened on (null: the whole town) */
   floor: number | null;
@@ -214,42 +230,6 @@ export function restoredLayout(
 export function peekUndo(stacks: LayoutUndoStacks, town: object | null): LayoutUndo | null {
   const stack = town ? stacks.get(town) : undefined;
   return stack?.[stack.length - 1] ?? null;
-}
-
-/**
- * The rooms joined to `startId` by street and diagonal links on its own
- * floor, followed either way (stairs and named exits left out): the piece
- * of map that moves as one when it sits in the wrong place.
- */
-export function linkedOnFloor(rooms: readonly LayoutRoom[], startId: number): Set<number> {
-  const byId = new Map(rooms.map((r) => [r.id, r]));
-  const start = byId.get(startId);
-  if (!start) return new Set();
-  const adjacent = new Map<number, number[]>();
-  const join = (a: number, b: number) => {
-    let list = adjacent.get(a);
-    if (!list) adjacent.set(a, (list = []));
-    list.push(b);
-  };
-  for (const r of rooms) {
-    if (r.z !== start.z) continue;
-    for (const [dir, id] of Object.entries(r.links)) {
-      if (dir === 'u' || dir === 'd' || id === undefined || id === r.id) continue;
-      if (byId.get(id)?.z !== r.z) continue;
-      join(r.id, id);
-      join(id, r.id);
-    }
-  }
-  const seen = new Set<number>([startId]);
-  const queue = [startId];
-  while (queue.length > 0) {
-    for (const n of adjacent.get(queue.pop()!) ?? []) {
-      if (seen.has(n)) continue;
-      seen.add(n);
-      queue.push(n);
-    }
-  }
-  return seen;
 }
 
 /** The rooms of floor `z` whose display cells lie inside the cell-space

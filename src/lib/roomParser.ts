@@ -21,6 +21,7 @@
 
 import { isHexArtLine, parseHexArt, type ParsedHexArt } from './hexArtParser';
 import { parseDirection, type Direction } from './hexUtils';
+import { trimLineEnd } from './lineUtils';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -117,9 +118,16 @@ const MOVE_FAIL_HARD_RE =
  *    water every candidate fits, so the map followed the dead rows and was
  *    8 hexes off when land came into view, which started a fresh island.
  *    Soft, not hard: the ground a rowboat can't cross is ground a walk can.
+ *  - "You aren't allowed back there." (Dec 2026, the back rooms of Gilmore's
+ *    shops; other towns say "are not"): the dead `w` in the petshop took the
+ *    next street corner, and the map ran one step behind from there on;
+ *  - "You are too large to go that way.", "You try to squeeze under the
+ *    portcullis but you are too large.", "You try to enter the backroom, but
+ *    a powerful odor repels you." (and the ship's hold), and the Blue Pearl's
+ *    cook, "A very large eunuch, ... glares at you".
  */
 const MOVE_FAIL_SOFT_RE =
-  /^(?:> )*(?:The .{1,40} is closed\.|You can't see to move!|You'll have to dismount first\.|You cannot ride (?:indoors|a hitched mount)|Invalid direction to lead to\.|You are not allowed back there|The portcullis is lowered!|[^'"]{1,60} (?:moves to block your (?:way|path)|steps out of the back room and blocks your way)|You have no free hands with which to climb\.|You (?:have to stand|'ll have to get) up first|You are too (?:exhausted|tired)|You're too injured to move\.|You're unconscious!|You \w+ around, but get nowhere\.|You try, but you cannot move in your current condition\.|Sparks flare up from the shimmering field as try to push through it\.|As you enter this room, a powerful force sends shivers of fear through your body\.|You examine the tree, but its broad base|You made a little progress\.|You catch a crab and make no progress\.|You just play around near the shore\.|Try as you might, the .{1,40} doesn't seem to want to be rowed)/;
+  /^(?:> )*(?:The .{1,40} is closed\.|You can't see to move!|You'll have to dismount first\.|You cannot ride (?:indoors|a hitched mount)|Invalid direction to lead to\.|You (?:are not|aren't) allowed back there|You are too large to go that way\.|You try to squeeze under the portcullis but you are too large\.|You try to (?:enter|descend into) the .{1,40}, but an? .{1,40} repels you\.|A very large eunuch, apparently the cook, glares at you|The portcullis is lowered!|[^'"]{1,60} (?:moves to block your (?:way|path)|steps out of the back room and blocks your way)|You have no free hands with which to climb\.|You (?:have to stand|'ll have to get) up first|You are too (?:exhausted|tired)|You're too injured to move\.|You're unconscious!|You \w+ around, but get nowhere\.|You try, but you cannot move in your current condition\.|Sparks flare up from the shimmering field as try to push through it\.|As you enter this room, a powerful force sends shivers of fear through your body\.|You examine the tree, but its broad base|You made a little progress\.|You catch a crab and make no progress\.|You just play around near the shore\.|Try as you might, the .{1,40} doesn't seem to want to be rowed)/;
 
 /** Forced movement: a group leader moves the player */
 const FORCED_MOVE_RE = /^(?:> )*\w+ leads you (north(?:east|west)?|south(?:east|west)?)\b/;
@@ -208,9 +216,9 @@ export class RoomParser {
    */
   feedLine(rawLine: string, ansiLine?: string): void {
     // Strip trailing CR/LF only — leading whitespace is meaningful in hex art
-    const line = rawLine.replace(/[\r\n]+$/, '');
+    const line = trimLineEnd(rawLine);
     const trimmed = line.trim();
-    this.currentAnsi = (ansiLine ?? rawLine).replace(/[\r\n]+$/, '');
+    this.currentAnsi = trimLineEnd(ansiLine ?? rawLine);
 
     switch (this.state) {
       case 'idle':

@@ -38,7 +38,12 @@ import {
   type TownDir,
   type TownRoomBlock,
 } from './townParser';
-import { classifyRoomIcon, type RoomIconType } from './mapMarkers';
+import {
+  ROOM_ICON_RULES,
+  classifyRoomIcon,
+  upgradeRoomIcon,
+  type RoomIconType,
+} from './mapMarkers';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -165,6 +170,9 @@ export interface FuseOptions {
   strict?: boolean;
   /** Fold the pair alone, none of their neighbors (see fusePlan) */
   alone?: boolean;
+  /** The player says the two are one room: only their names must agree, and
+   *  links the merge shows to be slips go (see fuseByHand) */
+  byHand?: boolean;
 }
 
 const gridKey = (x: number, y: number, z: number) => `${x},${y},${z}`;
@@ -1240,7 +1248,8 @@ export class TownMapStore {
   fuseRooms(town: Town, dupId: number, keepId: number, opts: FuseOptions = {}): number {
     const fused = this.fusePlan(town, dupId, keepId, opts);
     if (!fused) return 0;
-    this.applyFuse(town, fused);
+    if (opts.byHand) this.fuseByHand(town, fused);
+    else this.applyFuse(town, fused);
     return fused.size;
   }
 
@@ -1268,7 +1277,8 @@ export class TownMapStore {
   ): Map<number, number> | null {
     const dup = town.rooms.get(dupId);
     const keep = town.rooms.get(keepId);
-    if (!dup || !keep || dup === keep || !this.mayBeOneRoom(dup, keep)) return null;
+    if (!dup || !keep || dup === keep) return null;
+    if (opts.byHand ? dup.name !== keep.name : !this.mayBeOneRoom(dup, keep)) return null;
     const fused = new Map<number, number>([[dupId, keepId]]); // copy → keeper
     if (opts.alone) return fused;
     const keepers = new Set<number>([keepId]);
@@ -1302,6 +1312,50 @@ export class TownMapStore {
       }
     }
     return fused;
+  }
+
+  /**
+   * applyFuse for a merge the player asked for. A copy is made when the
+   * mapper runs a step behind, which also leaves a false link: a dead `w`
+   * in the petshop linked it west to the copy of the corner that lies
+   * south of it. Merged, both exits would lead to the corner. So where a
+   * link into (or out of) a copy now doubles another exit to the same room,
+   * and the way back does not agree with it, it goes. Two rooms whose
+   * numbers disagree keep neither: the game's next message says which.
+   */
+  private fuseByHand(town: Town, fused: ReadonlyMap<number, number>): void {
+    const viaCopy: { from: number; dir: TownDir }[] = [];
+    const taken: { from: number; dir: TownDir }[] = [];
+    for (const r of town.rooms.values()) {
+      for (const [dir, id] of Object.entries(r.links) as [TownDir, number][]) {
+        if (fused.has(id) && !fused.has(r.id)) viaCopy.push({ from: r.id, dir });
+      }
+    }
+    for (const [aId, bId] of fused) {
+      const a = town.rooms.get(aId)!;
+      const b = town.rooms.get(bId)!;
+      if (a.num && b.num && a.num !== b.num) {
+        for (const r of [a, b]) {
+          delete r.num;
+          delete r.numFirm;
+          delete r.numEra;
+        }
+      }
+      for (const dir of Object.keys(a.links) as TownDir[]) {
+        if (b.links[dir] === undefined) taken.push({ from: bId, dir });
+      }
+    }
+    this.applyFuse(town, fused);
+    for (const { from, dir } of [...viaCopy, ...taken]) {
+      const room = town.rooms.get(from)!;
+      const to = room.links[dir];
+      const dest = to !== undefined ? town.rooms.get(to) : undefined;
+      if (!dest || dest.links[TOWN_REVERSE[dir]] === from) continue;
+      const doubled = (Object.entries(room.links) as [TownDir, number][]).some(
+        ([d, id]) => d !== dir && id === to && dest.links[TOWN_REVERSE[d]] === from
+      );
+      if (doubled) delete room.links[dir];
+    }
   }
 
   private applyFuse(town: Town, fused: ReadonlyMap<number, number>): void {
@@ -2344,6 +2398,7 @@ export class TownMapStore {
   serialize(): unknown {
     return {
       v: 2,
+      iconRules: ROOM_ICON_RULES,
       nextTownId: this.nextTownId,
       pos: this.pos,
       portalDests: Object.fromEntries(this.portalDests),
@@ -2389,6 +2444,7 @@ export class TownMapStore {
     };
     if (!Array.isArray(d.towns)) return store;
     store.nextTownId = d.nextTownId ?? 0;
+    const oldIcons = ((d as { iconRules?: number }).iconRules ?? 1) < ROOM_ICON_RULES;
     const renumbered = (d as { renumbered?: unknown }).renumbered;
     if (typeof renumbered === 'number' && Number.isInteger(renumbered) && renumbered > 0) {
       store.renumbered = renumbered;
@@ -2411,7 +2467,10 @@ export class TownMapStore {
           openDoorDirs: r.openDoorDirs ?? [],
           portal: r.portal ?? false,
           // Classify pre-existing rooms on load; explicit choices persist
-          icon: r.icon !== undefined ? r.icon : classifyRoomIcon(r.name ?? '', r.desc ?? ''),
+          icon:
+            oldIcons || r.icon === undefined
+              ? upgradeRoomIcon(r.icon ?? null, r.name ?? '', r.desc ?? '')
+              : r.icon,
           links: r.links ?? {},
           namedLinks: r.namedLinks ?? {},
           notes: r.notes ?? '',

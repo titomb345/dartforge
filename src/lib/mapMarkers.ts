@@ -1,7 +1,7 @@
 /**
  * Map marker/icon vocabulary shared by the hex map and the town map:
- * auto-classification rules (corpus-derived) and the canvas glyph painters
- * used both on the maps and in the Shift+click marker picker.
+ * the types the Shift+click picker offers and the auto-classification rules
+ * (corpus-derived). The drawings are in mapGlyphs.ts.
  *
  * Hex landmarks: DartMUD's hex art annotates cells with landmark text
  * ("O) a jagged cave in the side of a mountain"). Mining 5 years of logs
@@ -11,12 +11,13 @@
  * else keeps the generic landmark diamond. Users can override any hex
  * from the picker; an explicit choice is never re-classified.
  *
- * Town rooms: classified from the room name (banks, shops, inns, temples,
- * smithies, stables) plus the description for bulletin boards.
+ * Town rooms: classified from the room name, plus the description for
+ * bulletin boards.
  */
+import type { MarkerGlyph } from './mapGlyphs';
 
-/** Landmark/POI gold — one source for the map glyphs, the picker swatches,
- *  and the legend, so retuning it can't leave them mismatched. */
+/** Landmark gold: the generic diamond, and picker and tooltip text (icons
+ *  have colors of their own, see mapGlyphs.ts) */
 export const MARKER_COLOR = '#e8c97a';
 
 // ---------------------------------------------------------------------------
@@ -25,25 +26,55 @@ export const MARKER_COLOR = '#e8c97a';
 
 export type HexMarkerType =
   | 'town'
+  | 'house'
   | 'castle'
   | 'tower'
+  | 'lighthouse'
   | 'cave'
   | 'temple'
+  | 'ruins'
   | 'grave'
   | 'camp'
   | 'farm'
-  | 'boat';
+  | 'mine'
+  | 'mountain'
+  | 'palm'
+  | 'boat'
+  | PersonalMark;
 
-export const HEX_MARKER_TYPES: { type: HexMarkerType; label: string }[] = [
+/** Marks for the player's own use, offered on both maps */
+type PersonalMark = 'portal' | 'danger' | 'treasure' | 'star' | 'flag';
+
+export interface IconOption<T extends MarkerGlyph> {
+  type: T;
+  label: string;
+}
+
+const PERSONAL_MARKS: IconOption<PersonalMark>[] = [
+  { type: 'portal', label: 'Portal' },
+  { type: 'danger', label: 'Danger' },
+  { type: 'treasure', label: 'Treasure' },
+  { type: 'star', label: 'Favorite' },
+  { type: 'flag', label: 'Flag' },
+];
+
+export const HEX_MARKER_TYPES: IconOption<HexMarkerType>[] = [
   { type: 'town', label: 'Town' },
+  { type: 'house', label: 'House' },
   { type: 'castle', label: 'Castle' },
   { type: 'tower', label: 'Tower' },
-  { type: 'cave', label: 'Cave' },
+  { type: 'lighthouse', label: 'Lighthouse' },
   { type: 'temple', label: 'Temple' },
+  { type: 'ruins', label: 'Ruins' },
   { type: 'grave', label: 'Graveyard' },
+  { type: 'cave', label: 'Cave' },
+  { type: 'mine', label: 'Mine' },
+  { type: 'mountain', label: 'Mountain' },
   { type: 'camp', label: 'Camp' },
   { type: 'farm', label: 'Farm' },
+  { type: 'palm', label: 'Oasis/Island' },
   { type: 'boat', label: 'Boat/Dock' },
+  ...PERSONAL_MARKS,
 ];
 
 /** Ordered — first match wins ("a path leading to a fortress" is a castle,
@@ -51,7 +82,8 @@ export const HEX_MARKER_TYPES: { type: HexMarkerType; label: string }[] = [
 const HEX_MARKER_RULES: [HexMarkerType, RegExp][] = [
   ['town', /\b(?:town|village|city|hamlet)\b/i],
   ['castle', /\b(?:castle|fortress|keep|citadel|palace)\b/i],
-  ['tower', /\b(?:tower|windmill|lighthouse)\b/i],
+  ['lighthouse', /\blighthouse\b/i],
+  ['tower', /\b(?:tower|windmill)\b/i],
   ['temple', /\b(?:temple|shrine|abbey|monastery|church|cathedral)\b/i],
   ['grave', /\b(?:graveyard|cemetery|crypt|tombs?|barrow)\b/i],
   [
@@ -61,6 +93,10 @@ const HEX_MARKER_RULES: [HexMarkerType, RegExp][] = [
   ['camp', /\b(?:tents?|pavilions?|campfire|encampment|camp)\b/i],
   ['farm', /\b(?:farms?|plantation|orchard|vineyard)\b/i],
   ['boat', /\b(?:rowboat|barge|dhow|ferry|dock|ship|galley|sloop)\b/i],
+  ['ruins', /\b(?:ruins?|rubble)\b/i],
+  ['palm', /\b(?:oasis|palm trees?|island)\b/i],
+  ['mountain', /\bvolcano\b/i],
+  ['house', /\b(?:cabin|cottage|shack|house in the woods)\b/i],
 ];
 
 /**
@@ -98,19 +134,136 @@ export function classifyLandmarks(texts: string[]): HexMarkerType | null {
 // Town room icons
 // ---------------------------------------------------------------------------
 
-export type RoomIconType = 'bank' | 'shop' | 'inn' | 'temple' | 'smithy' | 'stable' | 'board';
+export type RoomIconType =
+  | 'bank'
+  | 'shop'
+  | 'market'
+  | 'inn'
+  | 'food'
+  | 'post'
+  | 'board'
+  | 'temple'
+  | 'healer'
+  | 'smithy'
+  | 'armor'
+  | 'weapons'
+  | 'clothes'
+  | 'jeweler'
+  | 'key'
+  | 'magic'
+  | 'potion'
+  | 'library'
+  | 'training'
+  | 'hall'
+  | 'ooc'
+  | 'stable'
+  | 'pets'
+  | 'dock'
+  | 'house'
+  | 'bed'
+  | 'garden'
+  | 'water'
+  | 'mine'
+  | 'jail'
+  | 'grave'
+  | PersonalMark;
 
-export const ROOM_ICON_TYPES: { type: RoomIconType; label: string }[] = [
+export const ROOM_ICON_TYPES: IconOption<RoomIconType>[] = [
   { type: 'bank', label: 'Bank' },
   { type: 'shop', label: 'Shop' },
+  { type: 'market', label: 'Market' },
   { type: 'inn', label: 'Inn/Tavern' },
-  { type: 'temple', label: 'Temple' },
-  { type: 'smithy', label: 'Smithy' },
-  { type: 'stable', label: 'Stable' },
+  { type: 'food', label: 'Food/Kitchen' },
+  { type: 'post', label: 'Post Office' },
   { type: 'board', label: 'Bulletin Board' },
+  { type: 'temple', label: 'Temple' },
+  { type: 'healer', label: 'Healer' },
+  { type: 'smithy', label: 'Smithy' },
+  { type: 'armor', label: 'Armor' },
+  { type: 'weapons', label: 'Weapons' },
+  { type: 'clothes', label: 'Clothes' },
+  { type: 'jeweler', label: 'Jeweler' },
+  { type: 'key', label: 'Locksmith' },
+  { type: 'magic', label: 'Magic' },
+  { type: 'potion', label: 'Potions/Herbs' },
+  { type: 'library', label: 'Library/Study' },
+  { type: 'training', label: 'Training' },
+  { type: 'hall', label: 'Guild/Town Hall' },
+  { type: 'ooc', label: 'OOC Room' },
+  { type: 'stable', label: 'Stable' },
+  { type: 'pets', label: 'Pets' },
+  { type: 'dock', label: 'Dock' },
+  { type: 'house', label: 'House' },
+  { type: 'bed', label: 'Bedroom' },
+  { type: 'garden', label: 'Garden' },
+  { type: 'water', label: 'Water' },
+  { type: 'mine', label: 'Mine' },
+  { type: 'jail', label: 'Jail' },
+  { type: 'grave', label: 'Graveyard' },
+  ...PERSONAL_MARKS,
 ];
 
+/** Names of ways and outsides: "Temple Road" is no temple, "Tannery Roof"
+ *  no tannery, and an inn's hallway is not where the beer is */
+const PASSAGE_RE =
+  /\b(?:roads?|streets?|avenue|lane|alley(?:way)?|way|path|intersection|outskirts|outside|under|hallway|corridor|roof)\b/i;
+
+/** Ordered, first match wins: what a shop sells before the plain shop */
 const ROOM_ICON_NAME_RULES: [RoomIconType, RegExp][] = [
+  ['portal', /\bportal\b/i],
+  ['ooc', /\b(?:OOC|chat room)\b/i],
+  ['post', /\b(?:post office|messenger|pigeon service)\b/i],
+  ['bank', /(?<!\b(?:stream|river|creek|sand|mud|lake)\s?)\bbank\b|\bforeign exchange\b/i],
+  ['inn', /\b(?:inn|tavern|taproom|pub|alehouse|common room)\b/i],
+  ['temple', /\b(?:temple|church|shrine|chapel|abbey|cathedral|basilica|sanctuary)\b/i],
+  ['smithy', /\b(?:smithy|forge|blacksmith|smith's|metalworks|farrier)\b/i],
+  ['key', /\b(?:locksmith|keysmith)\b/i],
+  ['stable', /\b(?:stables?|stableyard)\b/i],
+  ['pets', /\b(?:pet ?shop|kennel)\b/i],
+  ['armor', /\b(?:armou?r|armou?ry|armou?rer|barding)\b/i],
+  ['weapons', /\b(?:weapons?|weaponsmith|fletcher|bowyer|swordsmith)\b/i],
+  ['clothes', /\b(?:tailor|clothier|outfitter|tannery|leathers|fibers|weaver)\b/i],
+  ['jeweler', /\b(?:jewell?er|jewell?ery|jewels)\b/i],
+  ['potion', /\b(?:alchemist|apothecary|herbalist|laboratory)\b/i],
+  ['magic', /\b(?:sorcery|magic shop)\b/i],
+  ['healer', /\b(?:healer(?!'s garden)|infirmary|hospital)\b/i],
+  ['library', /\b(?:library|study|classroom|bookshop)\b/i],
+  ['training', /\b(?:training|gym|gymnasium|practice room|arena|archery range|dojo)\b/i],
+  ['food', /\b(?:kitchen(?! garden)|bakery|butcher|messhall|dining (?:room|hall)|restaurant)\b/i],
+  [
+    'shop',
+    /\b(?:shop|store|grocer|trading post|emporium|mercantile|pottery|trinkets|curiosities)\b/i,
+  ],
+  ['market', /\b(?:market|souk|bazaar|fairground)\b/i],
+  ['dock', /\b(?:docks?|pier|wharf|marina|shipyard|boathouse|jetty|ferry landing)\b/i],
+  ['jail', /\b(?:jail|prison|dungeon|a cell)\b/i],
+  ['treasure', /\b(?:treasure|vault)\b/i],
+  ['grave', /\b(?:graveyard|cemetery|crypt|tomb|sepulch(?:er|re)|necropolis|mausoleum)\b/i],
+  ['hall', /\b(?:town hall|council chamber)\b/i],
+  ['water', /\b(?:fountain|well|hot spring|mountain spring|bathhouse)\b/i],
+  ['garden', /\b(?:garden|greenhouse|grove)\b/i],
+];
+
+/** Classify a room by name (and description, for bulletin boards). */
+export function classifyRoomIcon(name: string, desc: string): RoomIconType | null {
+  if (!PASSAGE_RE.test(name)) {
+    for (const [type, re] of ROOM_ICON_NAME_RULES) {
+      if (re.test(name)) return type;
+    }
+  }
+  if (/\bbulletin board\b/i.test(name) || /\bbulletin board\b/i.test(desc)) return 'board';
+  return null;
+}
+
+/**
+ * The generation of the room rules, saved with a town map. The map keeps an
+ * icon without how it got there, so a save from before these rules is
+ * brought up to date once (upgradeRoomIcon).
+ */
+export const ROOM_ICON_RULES = 2;
+
+/** The room rules of v1.31 and before, only to tell their icons from chosen ones */
+const OLD_ROOM_RULES: [RoomIconType, RegExp][] = [
   ['bank', /\bbank\b/i],
   ['inn', /\b(?:inn|tavern|taproom|pub|alehouse|common room)\b/i],
   ['temple', /\b(?:temple|church|shrine|chapel|abbey|cathedral|sanctuary)\b/i],
@@ -122,250 +275,15 @@ const ROOM_ICON_NAME_RULES: [RoomIconType, RegExp][] = [
   ],
 ];
 
-/** Classify a room by name (and description, for bulletin boards). */
-export function classifyRoomIcon(name: string, desc: string): RoomIconType | null {
-  for (const [type, re] of ROOM_ICON_NAME_RULES) {
-    if (re.test(name)) return type;
-  }
-  if (/\bbulletin board\b/i.test(name) || /\bbulletin board\b/i.test(desc)) return 'board';
-  return null;
-}
-
-// ---------------------------------------------------------------------------
-// Glyph painters
-// ---------------------------------------------------------------------------
-
-export type MarkerGlyph = HexMarkerType | RoomIconType;
-
-/**
- * Paint a marker glyph centered at (x, y). `s` is the half-extent (the
- * hex map's town house uses ~HEX_SIZE*0.22). `color` is the icon color,
- * `bg` the map background (used to punch out doors/openings).
- */
-export function paintMarkerGlyph(
-  ctx: CanvasRenderingContext2D,
-  glyph: MarkerGlyph,
-  x: number,
-  y: number,
-  s: number,
-  color: string,
-  bg: string
-): void {
-  ctx.save();
-  ctx.fillStyle = color;
-  ctx.strokeStyle = color;
-  switch (glyph) {
-    case 'town': {
-      // House: roof + walls + punched door
-      const baseY = y + s * 0.9;
-      const wallTop = y - s * 0.1;
-      ctx.fillRect(x - s * 0.8, wallTop, s * 1.6, baseY - wallTop);
-      ctx.beginPath();
-      ctx.moveTo(x - s * 1.1, wallTop);
-      ctx.lineTo(x, y - s * 1.1);
-      ctx.lineTo(x + s * 1.1, wallTop);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = bg;
-      ctx.fillRect(x - s * 0.22, baseY - s * 0.8, s * 0.44, s * 0.8);
-      break;
-    }
-    case 'castle': {
-      // Curtain wall with battlements and two flanking towers
-      const baseY = y + s * 0.9;
-      ctx.fillRect(x - s * 0.55, y - s * 0.4, s * 1.1, baseY - (y - s * 0.4));
-      ctx.fillRect(x - s * 1.05, y - s * 0.75, s * 0.5, baseY - (y - s * 0.75));
-      ctx.fillRect(x + s * 0.55, y - s * 0.75, s * 0.5, baseY - (y - s * 0.75));
-      // Battlement notches (punched)
-      ctx.fillStyle = bg;
-      ctx.fillRect(x - s * 0.2, y - s * 0.4, s * 0.16, s * 0.22);
-      ctx.fillRect(x + s * 0.06, y - s * 0.4, s * 0.16, s * 0.22);
-      ctx.fillRect(x - s * 0.88, y - s * 0.75, s * 0.16, s * 0.22);
-      ctx.fillRect(x + s * 0.72, y - s * 0.75, s * 0.16, s * 0.22);
-      // Gate
-      ctx.fillRect(x - s * 0.18, baseY - s * 0.6, s * 0.36, s * 0.6);
-      break;
-    }
-    case 'tower': {
-      // Single tall tower with battlements
-      const baseY = y + s * 0.95;
-      ctx.fillRect(x - s * 0.35, y - s * 0.85, s * 0.7, baseY - (y - s * 0.85));
-      ctx.fillRect(x - s * 0.5, y - s * 1.05, s, s * 0.3);
-      ctx.fillStyle = bg;
-      ctx.fillRect(x - s * 0.12, y - s * 1.05, s * 0.24, s * 0.18);
-      ctx.fillRect(x - s * 0.12, baseY - s * 0.45, s * 0.24, s * 0.45);
-      break;
-    }
-    case 'cave': {
-      // Hill arch with a punched dark mouth
-      ctx.beginPath();
-      ctx.moveTo(x - s * 1.05, y + s * 0.9);
-      ctx.quadraticCurveTo(x, y - s * 1.25, x + s * 1.05, y + s * 0.9);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = bg;
-      ctx.beginPath();
-      ctx.moveTo(x - s * 0.42, y + s * 0.9);
-      ctx.quadraticCurveTo(x, y - s * 0.25, x + s * 0.42, y + s * 0.9);
-      ctx.closePath();
-      ctx.fill();
-      break;
-    }
-    case 'temple': {
-      // Pediment over columns
-      const colTop = y - s * 0.25;
-      const baseY = y + s * 0.9;
-      ctx.beginPath();
-      ctx.moveTo(x - s * 1.05, colTop);
-      ctx.lineTo(x, y - s * 1.05);
-      ctx.lineTo(x + s * 1.05, colTop);
-      ctx.closePath();
-      ctx.fill();
-      for (const cx of [-0.75, -0.25, 0.25, 0.75]) {
-        ctx.fillRect(x + s * cx - s * 0.11, colTop + s * 0.12, s * 0.22, baseY - colTop - s * 0.12);
-      }
-      ctx.fillRect(x - s * 0.95, baseY - s * 0.12, s * 1.9, s * 0.16);
-      break;
-    }
-    case 'grave': {
-      // Tombstone with a punched cross
-      const baseY = y + s * 0.9;
-      ctx.beginPath();
-      ctx.moveTo(x - s * 0.55, baseY);
-      ctx.lineTo(x - s * 0.55, y - s * 0.35);
-      ctx.arc(x, y - s * 0.35, s * 0.55, Math.PI, 0);
-      ctx.lineTo(x + s * 0.55, baseY);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillRect(x - s * 0.95, baseY - s * 0.1, s * 1.9, s * 0.14);
-      ctx.fillStyle = bg;
-      ctx.fillRect(x - s * 0.08, y - s * 0.62, s * 0.16, s * 0.75);
-      ctx.fillRect(x - s * 0.3, y - s * 0.42, s * 0.6, s * 0.16);
-      break;
-    }
-    case 'camp': {
-      // Tent with a punched door flap
-      ctx.beginPath();
-      ctx.moveTo(x - s * 1.05, y + s * 0.9);
-      ctx.lineTo(x, y - s * 0.95);
-      ctx.lineTo(x + s * 1.05, y + s * 0.9);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = bg;
-      ctx.beginPath();
-      ctx.moveTo(x - s * 0.28, y + s * 0.9);
-      ctx.lineTo(x, y + s * 0.05);
-      ctx.lineTo(x + s * 0.28, y + s * 0.9);
-      ctx.closePath();
-      ctx.fill();
-      break;
-    }
-    case 'farm': {
-      // Barn with a silo
-      const baseY = y + s * 0.9;
-      const wallTop = y + s * 0.05;
-      ctx.fillRect(x - s * 0.95, wallTop, s * 1.3, baseY - wallTop);
-      ctx.beginPath();
-      ctx.moveTo(x - s * 1.1, wallTop);
-      ctx.lineTo(x - s * 0.3, y - s * 0.65);
-      ctx.lineTo(x + s * 0.5, wallTop);
-      ctx.closePath();
-      ctx.fill();
-      // Silo
-      ctx.fillRect(x + s * 0.55, y - s * 0.55, s * 0.5, baseY - (y - s * 0.55));
-      ctx.beginPath();
-      ctx.arc(x + s * 0.8, y - s * 0.55, s * 0.25, Math.PI, 0);
-      ctx.fill();
-      break;
-    }
-    case 'boat': {
-      // Hull + mast + sail
-      ctx.beginPath();
-      ctx.moveTo(x - s * 1.0, y + s * 0.25);
-      ctx.lineTo(x + s * 1.0, y + s * 0.25);
-      ctx.lineTo(x + s * 0.55, y + s * 0.85);
-      ctx.lineTo(x - s * 0.55, y + s * 0.85);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillRect(x - s * 0.06, y - s * 1.0, s * 0.12, s * 1.25);
-      ctx.beginPath();
-      ctx.moveTo(x + s * 0.1, y - s * 0.95);
-      ctx.lineTo(x + s * 0.85, y + s * 0.05);
-      ctx.lineTo(x + s * 0.1, y + s * 0.05);
-      ctx.closePath();
-      ctx.fill();
-      break;
-    }
-    case 'bank': {
-      // Coin: disc with a punched slot
-      ctx.beginPath();
-      ctx.arc(x, y, s * 0.95, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = bg;
-      ctx.beginPath();
-      ctx.arc(x, y, s * 0.62, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = color;
-      ctx.fillRect(x - s * 0.12, y - s * 0.45, s * 0.24, s * 0.9);
-      break;
-    }
-    case 'shop': {
-      // Storefront with a scalloped awning
-      const baseY = y + s * 0.9;
-      ctx.fillRect(x - s * 0.8, y - s * 0.1, s * 1.6, baseY - (y - s * 0.1));
-      ctx.fillRect(x - s * 1.0, y - s * 0.5, s * 2.0, s * 0.42);
-      ctx.beginPath();
-      for (const cx of [-0.67, 0, 0.67]) {
-        ctx.moveTo(x + s * cx + s * 0.33, y - s * 0.08);
-        ctx.arc(x + s * cx, y - s * 0.08, s * 0.33, 0, Math.PI);
-      }
-      ctx.fill();
-      ctx.fillStyle = bg;
-      ctx.fillRect(x - s * 0.5, y + s * 0.15, s * 1.0, s * 0.45);
-      break;
-    }
-    case 'inn': {
-      // Tankard: mug with a handle and a foam line
-      ctx.fillRect(x - s * 0.7, y - s * 0.65, s * 1.15, s * 1.55);
-      ctx.lineWidth = Math.max(1, s * 0.22);
-      ctx.beginPath();
-      ctx.arc(x + s * 0.62, y + s * 0.1, s * 0.42, -Math.PI / 2, Math.PI / 2);
-      ctx.stroke();
-      ctx.fillStyle = bg;
-      ctx.fillRect(x - s * 0.7, y - s * 0.38, s * 1.15, s * 0.14);
-      break;
-    }
-    case 'smithy': {
-      // Anvil
-      ctx.fillRect(x - s * 0.85, y - s * 0.55, s * 1.7, s * 0.5);
-      ctx.beginPath();
-      ctx.moveTo(x - s * 0.85, y - s * 0.55);
-      ctx.quadraticCurveTo(x - s * 1.15, y - s * 0.15, x - s * 0.55, y - s * 0.05);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillRect(x - s * 0.28, y - s * 0.05, s * 0.56, s * 0.55);
-      ctx.fillRect(x - s * 0.6, y + s * 0.5, s * 1.2, s * 0.3);
-      break;
-    }
-    case 'stable': {
-      // Horseshoe
-      ctx.lineWidth = Math.max(1, s * 0.34);
-      ctx.beginPath();
-      ctx.arc(x, y - s * 0.05, s * 0.62, Math.PI * 0.85, Math.PI * 0.15, false);
-      ctx.stroke();
-      ctx.fillRect(x - s * 0.85, y + s * 0.32, s * 0.36, s * 0.32);
-      ctx.fillRect(x + s * 0.49, y + s * 0.32, s * 0.36, s * 0.32);
-      break;
-    }
-    case 'board': {
-      // Bulletin board with punched notes
-      ctx.fillRect(x - s * 0.95, y - s * 0.8, s * 1.9, s * 1.3);
-      ctx.fillRect(x - s * 0.1, y + s * 0.5, s * 0.2, s * 0.45);
-      ctx.fillStyle = bg;
-      ctx.fillRect(x - s * 0.65, y - s * 0.5, s * 0.5, s * 0.45);
-      ctx.fillRect(x + s * 0.1, y - s * 0.45, s * 0.45, s * 0.6);
-      break;
-    }
-  }
-  ctx.restore();
+/** The icon of a room saved under the old rules: classified anew when it is
+ *  the one they gave (or none), kept when the player chose it */
+export function upgradeRoomIcon(
+  icon: RoomIconType | 'none' | null,
+  name: string,
+  desc: string
+): RoomIconType | 'none' | null {
+  const old =
+    OLD_ROOM_RULES.find(([, re]) => re.test(name))?.[0] ??
+    (/\bbulletin board\b/i.test(`${name}\n${desc}`) ? 'board' : null);
+  return icon === null || icon === old ? classifyRoomIcon(name, desc) : icon;
 }

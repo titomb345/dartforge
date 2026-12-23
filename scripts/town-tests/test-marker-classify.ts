@@ -3,7 +3,7 @@
  * Inputs are real landmark strings from the 5-year corpus and real DartMUD
  * room names — the rules must keep classifying them the same way.
  */
-import { classifyLandmark, classifyRoomIcon } from '../../src/lib/mapMarkers';
+import { classifyLandmark, classifyRoomIcon, upgradeRoomIcon } from '../../src/lib/mapMarkers';
 
 let fail = false;
 const check = (got: string | null, expected: string | null, input: string) => {
@@ -23,7 +23,7 @@ const hex: [string, string | null][] = [
   ['a small shimmering black castle of the', 'castle'],
   ['a single tower rises slightly above the', 'tower'],
   ['a single windmill rises above the', 'tower'],
-  ['the beacon of a lighthouse marks the', 'tower'],
+  ['the beacon of a lighthouse marks the', 'lighthouse'],
   ['a jagged cave in the side of a mountain', 'cave'],
   ['a dark opening in the hills', 'cave'],
   ['a ragged chasm in the ground', 'cave'],
@@ -38,6 +38,10 @@ const hex: [string, string | null][] = [
   ['a pine rowboat', 'boat'],
   ['a ferry landing', 'boat'],
   ['a barge with a dock floating next to it', 'boat'],
+  ['you see some ancient ruins half-buried', 'ruins'],
+  ['a green oasis', 'palm'],
+  ['a small cottage in a clearing', 'house'],
+  ['a town of ruins', 'town'],
   ['a large pile of boulders', null], // generic → diamond
   ['a strange rock formation on the horizon', null],
   ['a clearing in the forest', null],
@@ -54,13 +58,37 @@ const rooms: [string, string, string | null][] = [
   ['Luminarian Church', '', 'temple'],
   ['Smithy', '', 'smithy'],
   ['Stables', '', 'stable'],
-  ['Market', 'This is a spacious market square in the heart of Eris.', 'shop'],
+  ['Market', 'This is a spacious market square in the heart of Eris.', 'market'],
+  ['Northwest Corner of the Gilmore Market', '', 'market'],
+  ['Gilmore Bank', '', 'bank'],
+  ['Stream Bank', '', null],
+  ['Temple Road', '', null],
+  ['Tannery Roof', '', null],
+  ['The Inn at Gilmore Hallway', '', null],
+  ['The Inn at Gilmore', '', 'inn'],
+  ["Shaudra's petshop", '', 'pets'],
+  ['Gilmore Docks', '', 'dock'],
+  ['Eris Post Office', '', 'post'],
+  ['Portal Chamber', '', 'portal'],
+  ['Arena Armory', '', 'armor'],
+  ["Marja's Bakery", '', 'food'],
+  ["Healer's Hall", '', 'healer'],
+  ["Healer's Garden", 'A bulletin board stands here.', 'garden'],
+  ['Guild Road', 'A bulletin board stands here.', 'board'],
+  ['OOC Area', '', 'ooc'],
   ['Common Room', 'A bulletin board is mounted by the door.', 'inn'],
   ['Guild Hall', 'There is a bulletin board here covered in notices.', 'board'],
   ['Waterfront street', 'A quiet street along the water.', null],
   ['Vestibule', '', null],
 ];
 for (const [name, desc, expected] of rooms) check(classifyRoomIcon(name, desc), expected, name);
+
+// A map saved under the old rules: their icons move on, chosen ones stay
+check(upgradeRoomIcon('shop', 'Market', ''), 'market', 'upgrade: Market');
+check(upgradeRoomIcon('temple', 'Temple Road', ''), null, 'upgrade: Temple Road');
+check(upgradeRoomIcon(null, 'Post Office', ''), 'post', 'upgrade: Post Office');
+check(upgradeRoomIcon('smithy', 'Armory', ''), 'smithy', 'upgrade: a chosen icon');
+check(upgradeRoomIcon('none', 'Market', ''), 'none', 'upgrade: a removed icon');
 
 if (fail) process.exit(1);
 console.log('PASS — landmark and room icon classification stable');

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { memo, useState, useRef, useEffect } from 'react';
 import type { DockSide, PinnablePanel } from '../types';
 import { PANEL_META } from './PinnedRegion';
 import { PinnedControlsProvider } from '../contexts/PinnedControlsContext';
@@ -20,7 +20,7 @@ interface CollapsedPanelStripProps {
   onExpand?: () => void;
 }
 
-export function CollapsedPanelStrip({
+export const CollapsedPanelStrip = memo(function CollapsedPanelStrip({
   side,
   panels,
   panelSize,
@@ -220,4 +220,4 @@ export function CollapsedPanelStrip({
       </div>
     </div>
   );
-}
+});

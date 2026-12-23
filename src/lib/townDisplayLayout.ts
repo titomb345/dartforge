@@ -14,14 +14,16 @@
  */
 
 import { TOWN_REVERSE, type TownDir } from './townParser';
+import { LayoutSolver, LinkKind, type SolverLink } from './townLayoutSolver';
 import type { TownRoom } from './townMap';
 
 // ---------------------------------------------------------------------------
-// Display layout (gap compaction)
+// Display layout
 // ---------------------------------------------------------------------------
 
 /** The room fields the display layout reads (TownRoom satisfies it) */
-export type LayoutRoom = Pick<TownRoom, 'id' | 'x' | 'y' | 'z' | 'links'>;
+export type LayoutRoom = Pick<TownRoom, 'id' | 'x' | 'y' | 'z' | 'links'> &
+  Partial<Pick<TownRoom, 'namedLinks'>>;
 
 export interface DisplayCell {
   readonly x: number;
@@ -36,8 +38,6 @@ export interface TownDisplayLayout {
   pos(roomId: number): DisplayCell | undefined;
   /** The room drawn on display cell (x,y) of floor z */
   roomAt(x: number, y: number, z: number): number | undefined;
-  /** Gap-closing pulls applied (0 = the display matches the store) */
-  readonly pulls: number;
 }
 
 /** Unit grid step of every direction (u/d have no lateral component) */
@@ -62,45 +62,21 @@ const isCardinal = (dir: TownDir) => dir === 'n' || dir === 'e' || dir === 's' |
 const cellKey = (x: number, y: number, z: number) => `${x},${y},${z}`;
 
 /**
- * Close the gaps that collision stretches leave behind — for display only.
+ * The display cells of a town. The store's grid is no drawing: it is grown a
+ * room at a time while exploring, every collision there shifts what was in
+ * the way (townMap.ts stretchToVacate) and nothing moves back. Closing its
+ * gaps afterwards (the layout until Dec 2026) could shorten straight streets
+ * only: a stable once shifted past the town stayed there, on a link through
+ * a dozen rooms, and bent links stayed bent.
  *
- * A stretch (townMap.ts stretchToVacate) shifts the occupant's structure
- * one cell, and nothing ever shortens a link again: every link from a
- * shifted room back across the cut grows a cell, and repeated collisions
- * widen the gaps. Maps grown under the half-plane stretch that came before
- * it (which shifted EVERY room beyond the cut, on every floor) keep far
- * more: in Bill's live save 58 of Eris's n/s/e/w links span two cells
- * (Garrison Road's row, the 3x3 market on columns -4,-2,0); in replay
- * under that stretch, Garrison Road grew a 14-cell "street" (Ash Street to
- * the Intersection), the sum of 13 north stretches whose cuts fell between.
- * Measured here (links counted per direction): live Eris 58 → 30 long
- * links (the rest are real geometry, or gaps held open by duplicate rooms
- * sitting in them — the market's duplicate south row); the frozen-corpus
- * replay's maps under the bounded stretch, Mazorn 81 → 69 (Weathered
- * Gate's 5-cell Main Street → 3). At most 2 ms per real town (6 ms for a
- * 472-room one), and only when the layout signature changes.
+ * So the layout is worked out afresh from the links alone (LayoutSolver); the
+ * store's cells only place parts no link joins (placeIslands) and the whole.
+ * Checked with scripts/town-layout.ts on the owner's maps: it scores
+ * better than the towns arranged by hand there do.
  *
- * This is the inverse of a stretch. For each long, straight cardinal link
- * A→B, the structure behind B — rooms reachable from B over directional
- * links (u/d included, so stairs stay aligned across floors) without
- * crossing back over the cut through B — is pulled one cell toward A,
- * provided that
- *  - every pulled room lands on a free cell (or one a pulled room vacates);
- *  - no lateral link between a pulled and an unpulled room ends up less
- *    than one full cell along its own direction. That keeps every exact
- *    link exact (an exact east link would collide or turn vertical), an
- *    off-axis east exit still leaving eastward, and an exact diagonal from
- *    being bent into a straight line.
- * Pulls repeat until none applies. A pull shortens every link crossing its
- * cut by one cell and changes no other link, so the total link length
- * strictly falls (termination) and no link ever gets longer. Named links
- * are non-spatial and ignored; unlinked rooms never move but still block.
- * Rooms sharing a store cell (a corrupt save — none in the live save or any
- * replay map) never move either: the cell index holds one room per cell, so
- * pulling the indexed one away would leave the other unseen by roomAt (no
- * hover, no right-click walk) and free for a later pull to land on.
- * (Also carrying along near-side rooms that hang only off the pulled
- * structure was tried: no better overall, and worse on the live save.)
+ * A growing town keeps its shape: rooms join in the order they were mapped,
+ * so most new rooms move nothing, and one that lands on another opens a
+ * street up by a cell or two rather than redrawing the town.
  */
 export function computeTownDisplayLayout(
   rooms: readonly LayoutRoom[],
@@ -114,121 +90,219 @@ export function computeTownDisplayLayout(
 
 function computeAutoLayout(rooms: readonly LayoutRoom[]): TownDisplayLayout {
   const sorted = [...rooms].sort((a, b) => a.id - b.id);
+  const n = sorted.length;
   const index = new Map<number, number>();
   sorted.forEach((r, i) => index.set(r.id, i));
-  const xs = sorted.map((r) => r.x);
-  const ys = sorted.map((r) => r.y);
-  const zs = sorted.map((r) => r.z);
-  const cells = new Map<string, number>();
-  /** Rooms on a store cell another room also occupies (pinned, see above) */
-  const stacked = new Uint8Array(sorted.length);
-  sorted.forEach((r, i) => {
-    const key = cellKey(r.x, r.y, r.z);
-    const first = cells.get(key);
-    if (first === undefined) cells.set(key, i);
-    else stacked[first] = stacked[i] = 1;
-  });
+  const zs = Int32Array.from(sorted, (r) => r.z);
 
-  /** Undirected directional-link adjacency — what a pull drags along */
-  const adj: number[][] = sorted.map(() => []);
-  /** Lateral links [from, to, dx, dy] and, per room, the ones touching it */
-  const lateral: [number, number, number, number][] = [];
-  const touching: number[][] = sorted.map(() => []);
-  /** Cardinal links — the only ones a pull shortens on purpose */
-  const cardinal: [number, number, number, number][] = [];
+  const xs = new Int32Array(n);
+  const ys = new Int32Array(n);
+  const links = solverLinks(sorted, index);
+  const solver = new LayoutSolver(xs, ys, zs, links);
+  solver.buildBlocks(joinOrder(n, links));
+  solver.refine();
+  placeIslands(sorted, xs, ys, links);
+
+  const byId = new Map<number, DisplayCell>();
+  const byCell = new Map<string, number>();
+  sorted.forEach((r, i) => {
+    byId.set(r.id, { x: xs[i], y: ys[i] });
+    byCell.set(cellKey(xs[i], ys[i], r.z), r.id);
+  });
+  return {
+    pos: (roomId) => byId.get(roomId),
+    roomAt: (x, y, z) => byCell.get(cellKey(x, y, z)),
+  };
+}
+
+/** Every passage of the town once, by room index (see SolverLink) */
+function solverLinks(
+  sorted: readonly LayoutRoom[],
+  index: ReadonlyMap<number, number>
+): SolverLink[] {
+  const found = new Map<string, { -readonly [K in keyof SolverLink]: SolverLink[K] }>();
+  const add = (from: number, to: number, dx: number, dy: number, kind: LinkKind) => {
+    const back = to < from;
+    const [a, b] = back ? [to, from] : [from, to];
+    const vx = back && dx !== 0 ? -dx : dx;
+    const vy = back && dy !== 0 ? -dy : dy;
+    const key = `${a},${b},${vx},${vy},${kind}`;
+    const seen = found.get(key);
+    if (seen) seen.mutual = true;
+    else found.set(key, { a, b, vx, vy, kind, mutual: false });
+  };
   sorted.forEach((r, i) => {
     for (const dir of DIR_ORDER) {
       const id = r.links[dir];
       const j = id === undefined ? undefined : index.get(id);
       if (j === undefined || j === i) continue;
-      adj[i].push(j);
-      adj[j].push(i);
+      const stair = dir === 'u' || dir === 'd';
+      // A street between floors, or stairs on one, is no real passage
+      if (stair === (sorted[j].z === r.z)) continue;
       const [dx, dy] = DIR_VEC[dir];
-      if (dx === 0 && dy === 0) continue; // u/d: no lateral direction to keep
-      touching[i].push(lateral.length);
-      touching[j].push(lateral.length);
-      lateral.push([i, j, dx, dy]);
-      if (isCardinal(dir)) cardinal.push([i, j, dx, dy]);
+      const kind = stair ? LinkKind.Stair : isCardinal(dir) ? LinkKind.Cardinal : LinkKind.Diagonal;
+      add(i, j, dx, dy, kind);
+    }
+    for (const id of Object.values(r.namedLinks ?? {}).sort((a, b) => a - b)) {
+      const j = index.get(id);
+      if (j !== undefined && j !== i) add(i, j, 0, 0, LinkKind.Named);
     }
   });
+  return [...found.values()];
+}
 
-  /** A→B runs straight along (vx,vy) for 2+ cells on one floor */
-  const isLong = (a: number, b: number, vx: number, vy: number) => {
-    if (zs[a] !== zs[b]) return false;
-    const dx = xs[b] - xs[a];
-    const dy = ys[b] - ys[a];
-    const along = dx * vx + dy * vy;
-    return along >= 2 && dx === along * vx && dy === along * vy;
+/**
+ * The order rooms are joined in: links that agree with their surroundings
+ * first (see LayoutSolver), then streets, one-way and diagonal links, stairs
+ * and named exits; among equals, the one walked first. A room mapped later
+ * has the higher id, so it joins after the rooms it was found from, and a
+ * growing town keeps its shape.
+ */
+function joinOrder(n: number, links: readonly SolverLink[]): number[] {
+  /** Neighbor of a room by step, both ways */
+  const step = (vx: number, vy: number) => (vy + 1) * 3 + vx + 1;
+  const next = Array.from({ length: n }, () => new Int32Array(9).fill(-1));
+  for (const l of links) {
+    if (l.kind > LinkKind.Diagonal) continue;
+    next[l.a][step(l.vx, l.vy)] = l.b;
+    next[l.b][step(-l.vx, -l.vy)] = l.a;
+  }
+  const agrees = (l: SolverLink): boolean => {
+    if (l.kind === LinkKind.Diagonal) {
+      const h = next[l.a][step(l.vx, 0)];
+      const v = next[l.a][step(0, l.vy)];
+      return (
+        (h >= 0 && next[h][step(0, l.vy)] === l.b) || (v >= 0 && next[v][step(l.vx, 0)] === l.b)
+      );
+    }
+    for (const side of [1, -1]) {
+      const s = step(l.vy * side, l.vx * side);
+      const p = next[l.a][s];
+      const q = next[l.b][s];
+      if (p >= 0 && q >= 0 && next[p][step(l.vx, l.vy)] === q) return true;
+    }
+    return false;
   };
+  const rank = links.map((l) => {
+    if (l.kind === LinkKind.Named) return 5;
+    if (l.kind === LinkKind.Stair) return 4;
+    if (agrees(l)) return 0;
+    if (l.kind === LinkKind.Diagonal) return l.mutual ? 2 : 3;
+    return l.mutual ? 1 : 2;
+  });
+  const late = (l: SolverLink) => Math.max(l.a, l.b);
+  return links
+    .map((_, i) => i)
+    .sort((i, j) => rank[i] - rank[j] || late(links[i]) - late(links[j]) || i - j);
+}
 
-  // Per-attempt membership stamps (no per-attempt Set allocation)
-  const pulled = new Int32Array(sorted.length);
-  let stamp = 0;
-
-  /** Pull B's structure one cell back along (vx,vy) toward A, if legal */
-  const tryPull = (b: number, vx: number, vy: number): boolean => {
-    const cut = xs[b] * vx + ys[b] * vy;
-    stamp++;
-    pulled[b] = stamp;
-    const group = [b];
-    for (let g = 0; g < group.length; g++) {
-      for (const n of adj[group[g]]) {
-        if (pulled[n] === stamp || xs[n] * vx + ys[n] * vy < cut) continue;
-        pulled[n] = stamp;
-        group.push(n);
-      }
-    }
-    // (A sits strictly before the cut, so it is never part of the group.)
-    for (const m of group) {
-      if (stacked[m]) return false;
-      const occupant = cells.get(cellKey(xs[m] - vx, ys[m] - vy, zs[m]));
-      if (occupant !== undefined && pulled[occupant] !== stamp) return false;
-    }
-    for (const m of group) {
-      for (const k of touching[m]) {
-        const [from, to, dx, dy] = lateral[k];
-        const other = from === m ? to : from;
-        if (pulled[other] === stamp) continue;
-        // `other` is before the cut (else the flood would have taken it),
-        // so the pulled end is 1+ cells ahead of it along the pull axis.
-        // A link heading that way must still span a full cell afterwards.
-        const heading = (to === m ? 1 : -1) * (dx * vx + dy * vy);
-        const ahead = (xs[m] - xs[other]) * vx + (ys[m] - ys[other]) * vy;
-        if (heading > 0 && ahead < 2) return false;
-      }
-    }
-    for (const m of group) {
-      const key = cellKey(xs[m], ys[m], zs[m]);
-      if (cells.get(key) === m) cells.delete(key);
-    }
-    for (const m of group) {
-      xs[m] -= vx;
-      ys[m] -= vy;
-      cells.set(cellKey(xs[m], ys[m], zs[m]), m);
-    }
-    return true;
+/**
+ * Parts of a town no walked link joins (rooms reached by a portal, or in the
+ * dark) are laid out each for itself. Put them together: each where the
+ * store has it, seen from the nearest room placed before it; when that is
+ * taken, or a street runs there, as near to it as it goes with a free cell
+ * around its rooms.
+ */
+function placeIslands(
+  sorted: readonly LayoutRoom[],
+  xs: Int32Array,
+  ys: Int32Array,
+  links: readonly SolverLink[]
+) {
+  const n = sorted.length;
+  const root = Int32Array.from({ length: n }, (_, i) => i);
+  const find = (i: number): number => {
+    while (root[i] !== i) i = root[i] = root[root[i]];
+    return i;
   };
-
-  let pulls = 0;
-  for (let progressed = true; progressed; ) {
-    progressed = false;
-    for (const [a, b, vx, vy] of cardinal) {
-      while (isLong(a, b, vx, vy) && tryPull(b, vx, vy)) {
-        pulls++;
-        progressed = true;
+  for (const l of links) {
+    const a = find(l.a);
+    const b = find(l.b);
+    // The lowest room speaks for its island
+    if (a !== b) root[Math.max(a, b)] = Math.min(a, b);
+  }
+  const islands = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) {
+    const list = islands.get(find(i));
+    if (list) list.push(i);
+    else islands.set(i, [i]);
+  }
+  /** Cells straight streets run through, by island */
+  const streets = new Map<number, [number, number, number][]>();
+  if (islands.size > 1) {
+    for (const l of links) {
+      if (l.kind > LinkKind.Diagonal) continue;
+      const steps = Math.max(Math.abs(xs[l.b] - xs[l.a]), Math.abs(ys[l.b] - ys[l.a]));
+      if (xs[l.b] - xs[l.a] !== steps * l.vx || ys[l.b] - ys[l.a] !== steps * l.vy) continue;
+      const first = find(l.a);
+      let cells = streets.get(first);
+      if (!cells) streets.set(first, (cells = []));
+      for (let k = 1; k < steps; k++) {
+        cells.push([xs[l.a] + l.vx * k, ys[l.a] + l.vy * k, sorted[l.a].z]);
       }
     }
   }
+  const taken = new Set<string>();
+  const crossed = new Set<string>();
+  const placed: number[] = [];
+  for (const [first, members] of islands) {
+    const paths = streets.get(first) ?? [];
+    // Its first room where the store has it, or where the rooms around it went
+    const home = sorted[first];
+    let sx = home.x - xs[first];
+    let sy = home.y - ys[first];
+    let nearest = Infinity;
+    for (const p of placed) {
+      const o = sorted[p];
+      if (home.z !== o.z) continue;
+      const d = (home.x - o.x) ** 2 + (home.y - o.y) ** 2;
+      if (d >= nearest) continue;
+      nearest = d;
+      sx = xs[p] + home.x - o.x - xs[first];
+      sy = ys[p] + home.y - o.y - ys[first];
+    }
+    const fits = (dx: number, dy: number, gap: number) =>
+      members.every((m) => {
+        const x = xs[m] + dx;
+        const y = ys[m] + dy;
+        const z = sorted[m].z;
+        if (crossed.has(cellKey(x, y, z))) return false;
+        for (let i = -gap; i <= gap; i++) {
+          for (let j = -gap; j <= gap; j++) if (taken.has(cellKey(x + i, y + j, z))) return false;
+        }
+        return true;
+      }) && paths.every(([x, y, z]) => !taken.has(cellKey(x + dx, y + dy, z)));
+    const [dx, dy] = fits(sx, sy, 0) ? [sx, sy] : nearestFit(sx, sy, (x, y) => fits(x, y, 1));
+    for (const m of members) {
+      xs[m] += dx;
+      ys[m] += dy;
+      taken.add(cellKey(xs[m], ys[m], sorted[m].z));
+      placed.push(m);
+    }
+    for (const [x, y, z] of paths) crossed.add(cellKey(x + dx, y + dy, z));
+  }
+}
 
-  const byId = new Map<number, DisplayCell>();
-  sorted.forEach((r, i) => byId.set(r.id, { x: xs[i], y: ys[i] }));
-  const byCell = new Map<string, number>();
-  for (const [key, i] of cells) byCell.set(key, sorted[i].id);
-  return {
-    pos: (roomId) => byId.get(roomId),
-    roomAt: (x, y, z) => byCell.get(cellKey(x, y, z)),
-    pulls,
-  };
+/** The offset nearest (x,y), but not it, that `fits`: ring by ring */
+function nearestFit(
+  x: number,
+  y: number,
+  fits: (x: number, y: number) => boolean
+): [number, number] {
+  for (let ring = 1; ; ring++) {
+    let best: [number, number] | null = null;
+    let bestD = Infinity;
+    for (let dx = -ring; dx <= ring; dx++) {
+      for (let dy = -ring; dy <= ring; dy++) {
+        const d = dx * dx + dy * dy;
+        if (d >= bestD || Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+        if (!fits(x + dx, y + dy)) continue;
+        bestD = d;
+        best = [x + dx, y + dy];
+      }
+    }
+    if (best) return best;
+  }
 }
 
 /** Link directions in the order a new room looks for a placed neighbor:
@@ -335,13 +409,12 @@ export function applyManualLayout(
   return {
     pos: (roomId) => pos.get(roomId),
     roomAt: (x, y, z) => taken.get(cellKey(x, y, z)),
-    pulls: 0,
   };
 }
 
 /**
  * Cheap fingerprint of everything computeTownDisplayLayout reads (ids,
- * coordinates, directional links). Visits, descriptions, exits, icons and
+ * coordinates, links). Visits, descriptions, exits, icons and
  * renames don't change it, so the layout is NOT recomputed on every
  * syncState (two per room block, plus every survey) — only when a room is
  * added or deleted, a stretch/merge/relayout moves rooms, or a link
@@ -364,6 +437,13 @@ export function townLayoutSignature(
       if (id === undefined) continue;
       a = fnv(fnv(a, d + 1), id);
       b = mur(mur(b, d + 1), id);
+    }
+    // (Where they lead, not what they are called; summed, for any key order)
+    let named = 0;
+    for (const id of Object.values(r.namedLinks ?? {})) named = (named + mur(31, id)) | 0;
+    if (named !== 0) {
+      a = fnv(a, named);
+      b = mur(b, named);
     }
     sumA = (sumA + a) | 0;
     sumB = (sumB + b) | 0;

@@ -222,21 +222,21 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Landmark Icons on the Hex Map',
         description:
-          'Hexes whose landmarks name a known kind of place get a matching icon instead of the generic landmark diamond — towns (house), castles and fortresses, towers/windmills/lighthouses, caves and chasms, temples, graveyards, camps, farms, and boats/ferry landings. Shift+click any hex to pick an icon yourself, remove one ("No icon"), or hand it back to auto-detection — an explicit choice is never overwritten.',
+          'Hexes whose landmarks name a known kind of place get a matching icon instead of the generic landmark diamond — towns, houses, castles and fortresses, towers, lighthouses, caves and chasms, temples, ruins, graveyards, camps, farms, oases and islands, and boats/ferry landings. Shift+click any hex to pick an icon yourself (portal, mine, danger, treasure, favorite and flag are there too), remove one ("No icon"), or hand it back to auto-detection — an explicit choice is never overwritten.',
         helpId: 'toolbar-map',
         interaction: 'click',
       },
       {
         title: 'Edit the Town Map',
         description:
-          'In the town view, click the four-arrow button beside the gear to edit the map. Drag a room to another square, or select several (Ctrl+click them, or Ctrl+drag a box on empty space) and drag them together; right-click a room for "Select linked rooms" to grab a whole street at once. Arrow keys nudge the selection, Ctrl+Z undoes a move (each town keeps its own history while the app is open), and "Auto layout" goes back to the automatic arrangement. Rooms that nothing on the map leads into, named like rooms it does reach, are outlined in red: almost always copies the mapper made when it lost track (the Copies button selects the ones on this floor). Drop a copy onto the room it copies to merge them, links and visits included; with several selected, the room you hold merges alone. A merge that would also merge other rooms of the map into each other is refused: on a street of look-alike rooms, that means you picked the wrong one. Two rooms that lead into each other are two real rooms and never merge. Right-click a room to delete it (never the room you are in). Moving rooms only changes the drawing, never how the mapper finds its way; merges and deletes change the map itself and cannot be undone.',
+          'In the town view, click the four-arrow button beside the gear to edit the map. Drag a room to another square. To move several, drag a box around them on empty space, then drag any one of them (hold Ctrl to add to a selection, or Ctrl+click single rooms). While editing, drag with the right or middle mouse button to move the map. Arrow keys nudge the selection, Ctrl+Z undoes a move (each town keeps its own history while the app is open), and "Reset layout" throws your arrangement away and goes back to the automatic drawing (it asks first, and Ctrl+Z brings it back). Rooms that nothing on the map leads into, named like rooms it does reach, are outlined in red: almost always copies the mapper made when it lost track (the Copies button selects the ones on this floor). Drop a copy onto the room it copies to merge them, links and visits included; with several selected, the room you hold merges alone. If the map has reasons to think they are two rooms (they lead into each other, their exits differ, or the rooms around them do not line up), it says so before you confirm, and then merges only those two. Only rooms with different names never merge. Right-click a room to delete it (never the room you are in). Moving rooms only changes the drawing, never how the mapper finds its way; merges and deletes change the map itself and cannot be undone.',
         helpId: 'map-town-edit',
         interaction: 'drag',
       },
       {
         title: 'Room Icons on the Town Map',
         description:
-          "Rooms whose names give them away are tagged automatically: banks (coin), shops and stores (awning), inns and taverns (tankard), temples, smithies (anvil), stables (horseshoe), and rooms whose descriptions mention a bulletin board. Shift+click any room to set or clear its icon manually, or return it to auto-detection. Hover the room to see the icon's meaning.",
+          "Rooms whose names give them away get an icon by themselves: banks (coin), shops (bag), markets (stall), inns (mug), post offices (envelope), healers (red cross), smithies (anvil), stables (horseshoe), docks (anchor), pet shops (paw), OOC rooms (speech bubble), portals (purple ring) and more, each in its own color. Shift+click any room to choose from all of them, including ones that are only yours to set, like danger, favorite and flag; you can also clear an icon or return it to auto-detection. Hover the room to see the icon's meaning.",
         helpId: 'toolbar-map',
         interaction: 'click',
       },

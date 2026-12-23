@@ -18,6 +18,8 @@ export interface DataStore {
   completeSetup(dir: string): Promise<void>;
   /** Re-resolve data dir and reload all cached files. */
   reloadFromDir(candidates: string[]): Promise<string>;
+  /** Restore a backup and reload the app from it (desktop only). */
+  restoreBackup?(backupPath: string): Promise<void>;
 }
 
 export const DataStoreContext = createContext<DataStore | null>(null);

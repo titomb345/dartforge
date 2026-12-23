@@ -40,6 +40,7 @@ import { useDataStore } from '../contexts/DataStoreContext';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { formatCountdown } from '../lib/panelUtils';
 import { getPlatform } from '../lib/platform';
+import type { CompanionServer } from '../hooks/useCompanionServer';
 import { loadStorageMode } from '../lib/dropbox';
 
 /* ── Tauri imports (lazy) ─────────────────────────────────── */
@@ -329,16 +330,22 @@ interface BackupEntry {
 
 /* ── Main Panel ───────────────────────────────────────────── */
 
-export function SettingsPanel({ onClose }: { onClose: () => void }) {
+export function SettingsPanel({
+  companionServer,
+  onClose,
+}: {
+  companionServer: CompanionServer;
+  onClose: () => void;
+}) {
   const [openSection, setOpenSection] = useState<string | null>(null);
 
   // Search: filters sections by their labels/descriptions and forces matches open.
   const [query, setQuery] = useState('');
   const { activePanel } = usePanelContext();
   const searchRef = useRef<HTMLInputElement>(null);
-  // Focus the search box when the panel slides open. Never on mount: the
-  // panel is mounted (parked off the right edge) from launch, and autofocus
-  // there scrolled the whole layout row over to reveal it.
+  // Focus the search box once the panel has slid open. Not with autoFocus:
+  // the panel still sits off the right edge when it mounts, and focus there
+  // scrolled the whole layout row over to reveal it.
   useEffect(() => {
     if (activePanel !== 'settings') return;
     const id = setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 300);
@@ -1137,6 +1144,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
           {/* Mobile Companion — Tauri only */}
           {isTauri && (
             <CompanionSection
+              server={companionServer}
               open={openSection === 'companion'}
               onToggle={() => toggle('companion')}
             />
@@ -1785,22 +1793,7 @@ function BackupsSection({ open, onToggle }: { open: boolean; onToggle: () => voi
   const [backups, setBackups] = useState<BackupEntry[]>([]);
   const [status, showStatus] = useFlashStatus();
   const loadedRef = useRef(false);
-  const [candidates, setCandidates] = useState<string[]>([]);
   const [confirmingPath, setConfirmingPath] = useState<string | null>(null);
-
-  // Load candidates for restore
-  useEffect(() => {
-    (async () => {
-      if (!loadStore) return;
-      try {
-        const localStore = await loadStore(LOCAL_CONFIG_FILE);
-        const dirs = (await localStore.get<string[]>(DATA_DIRS_KEY)) ?? [];
-        setCandidates(dirs);
-      } catch {
-        // ignore
-      }
-    })();
-  }, []);
 
   function refreshBackups() {
     if (!invoke) return;
@@ -1820,13 +1813,10 @@ function BackupsSection({ open, onToggle }: { open: boolean; onToggle: () => voi
   }, []);
 
   async function restoreBackup(backupPath: string) {
-    if (!invoke) return;
+    if (!dataStore.restoreBackup) return;
     setConfirmingPath(null);
     try {
-      await invoke('restore_backup', { backupPath });
-      await dataStore.reloadFromDir(candidates);
-      showStatus('Restored');
-      refreshBackups();
+      await dataStore.restoreBackup(backupPath); // reloads the app
     } catch (e) {
       console.error('Failed to restore:', e);
       showStatus('Failed');
@@ -1872,7 +1862,7 @@ function BackupsSection({ open, onToggle }: { open: boolean; onToggle: () => voi
       {status && <div className="text-[10px] text-cyan font-mono mb-1">{status}</div>}
 
       <div className="text-[9px] text-text-dim font-mono">
-        Restoring creates a safety backup first.
+        Restoring creates a safety backup first, then reloads DartForge. You stay connected.
       </div>
 
       {backups.length === 0 ? (
@@ -1932,53 +1922,19 @@ function BackupsSection({ open, onToggle }: { open: boolean; onToggle: () => voi
 
 /* ── Mobile Companion Section ──────────────────────────────── */
 
-function CompanionSection({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+function CompanionSection({
+  server,
+  open,
+  onToggle,
+}: {
+  server: CompanionServer;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const { companionEnabled, companionPort, updateCompanionEnabled, updateCompanionPort } =
     useAppSettingsContext();
 
-  const [companionInfo, setCompanionInfo] = useState<{
-    running: boolean;
-    url: string;
-    name_url: string | null;
-    qr_svg: string;
-    local_ip: string;
-  } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  // Start/stop companion server when toggle changes
-  useEffect(() => {
-    if (!invoke) return;
-    let cancelled = false;
-
-    async function syncServer() {
-      try {
-        setError(null);
-        if (companionEnabled) {
-          const info = (await invoke!('start_companion', { port: companionPort })) as {
-            running: boolean;
-            url: string;
-            name_url: string | null;
-            qr_svg: string;
-            local_ip: string;
-          };
-          if (!cancelled) setCompanionInfo(info);
-        } else {
-          await invoke!('stop_companion');
-          if (!cancelled) setCompanionInfo(null);
-        }
-      } catch (e) {
-        if (!cancelled) {
-          setError(String(e));
-          setCompanionInfo(null);
-        }
-      }
-    }
-
-    syncServer();
-    return () => {
-      cancelled = true;
-    };
-  }, [companionEnabled, companionPort]);
+  const { info: companionInfo, error } = server;
 
   return (
     <SettingsSection
