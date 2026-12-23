@@ -24,8 +24,13 @@
  *     its write put that whole file, with the change, over the new dir's
  *     (reproduced with the real provider on a fake backend, HEAD and this
  *     stage alike, before this fix).
+ *  E. A change is unsaved until a write that carried it lands: not when the
+ *     write fails, nor when another change came while it was out. A flush
+ *     writes those files only (it used to rewrite every loaded one, which
+ *     put the old contents back over a backup just restored).
+ *  F. The write request: the file name, a newline, the JSON, as UTF-8.
  */
-import { DataFileCache, type FileCache } from '../../src/lib/dataFileCache';
+import { DataFileCache, encodeDataFileWrite, type FileCache } from '../../src/lib/dataFileCache';
 
 let failures = 0;
 const check = (cond: boolean, msg: string) => {
@@ -120,7 +125,7 @@ function fakeDisk() {
   );
   check(
     JSON.stringify(cache.loadedFiles()) === '["map-mazorn.json"]',
-    `B: it is a loaded file (flushAll writes it) (${cache.loadedFiles()})`
+    `B: it is a loaded file (${cache.loadedFiles()})`
   );
 }
 {
@@ -284,8 +289,56 @@ function fakeDisk() {
   check((await after).mapData === 'NEW', "D: the next get reads the new dir's file");
 }
 
+// --- E. What is still to be written ------------------------------------------
+{
+  const cache = new DataFileCache(async () => ({ a: 1 }));
+  const change = async (file: string, value: number) => {
+    const c = await cache.forChange(file);
+    c.a = value;
+    cache.set(file, c);
+  };
+  await cache.load('settings.json');
+  check(cache.unsavedFiles().length === 0, 'E: a file only read has nothing to save');
+
+  await change('map-x.json', 2);
+  await change('chat.json', 2);
+  check(cache.unsavedFiles().join() === 'map-x.json,chat.json', 'E: changed files are unsaved');
+
+  // (A write that failed: markSaved is not called)
+  const sent = cache.unsaved('map-x.json');
+  await change('map-x.json', 3);
+  cache.markSaved('map-x.json', sent);
+  check(
+    cache.unsaved('map-x.json') !== undefined,
+    'E: a change made while a write was out is still unsaved'
+  );
+  cache.markSaved('map-x.json', cache.unsaved('map-x.json'));
+  check(cache.unsavedFiles().join() === 'chat.json', 'E: saved once its own write lands');
+
+  // A write to the old dir that lands after the move says nothing about the new one
+  const old = cache.unsaved('chat.json');
+  cache.reset();
+  check(cache.unsavedFiles().length === 0, 'E: a move drops what was unsaved');
+  await change('chat.json', 4);
+  cache.markSaved('chat.json', old);
+  check(cache.unsaved('chat.json') !== undefined, "E: the old dir's write is not the new dir's");
+  cache.markSaved('settings.json', undefined);
+}
+
+// --- F. The write request ----------------------------------------------------
+{
+  const data = { b: 'line\nbreak é 😀 \ud83d', a: [1.5, null, { x: true }] };
+  const text = new TextDecoder().decode(encodeDataFileWrite('map-x.json', data));
+  const cut = text.indexOf('\n');
+  check(text.slice(0, cut) === 'map-x.json', 'F: the name comes first');
+  check(
+    JSON.stringify(JSON.parse(text.slice(cut + 1))) === JSON.stringify(data),
+    'F: the JSON follows, whole'
+  );
+}
+
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed`);
   process.exit(1);
 }
-console.log('PASS — data file cache (shared first reads, data-dir moves)');
+console.log('PASS — data file cache (shared first reads, data-dir moves, unsaved changes)');
