@@ -1,7 +1,7 @@
 /**
  * Regression test: the town map COMPONENTS — the real TownMapCanvas and
  * MapPanel, rendered by React into a linkedom DOM with a recording canvas
- * context. test-display-compaction.ts covers the display geometry as pure
+ * context. test-display-layout.ts covers the display geometry as pure
  * functions; this covers what only the components decide: which cells they
  * draw, hit-test and center on, WHEN the view re-centers, and which map the
  * panel shows.

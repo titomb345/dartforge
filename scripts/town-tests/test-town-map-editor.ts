@@ -664,7 +664,10 @@ function build(
 
   // Dropping onto a twin
   const rooms = [...town.rooms.values()];
-  const lay = computeTownDisplayLayout(rooms);
+  // (Drawn on the store's cells: this is about drops, not the layout)
+  const lay = applyManualLayout(rooms, new Map(rooms.map((x) => [x.id, x])), () =>
+    computeTownDisplayLayout(rooms)
+  );
   const one = new Set([r[5].id]);
   check(
     dropTarget(lay, r[5], one, 0, 3) === r[2].id,

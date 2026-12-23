@@ -2,24 +2,25 @@
  * Regression test: town map DISPLAY geometry (src/lib/townDisplayLayout.ts),
  * the presentation-only layer TownMapCanvas draws, hit-tests and centers on.
  *
- *  1. Gap compaction through the REAL engine: a collision stretch leaves a
- *     western spur's link two cells long; the display pulls it back exact
- *     while the genuinely non-Euclidean street (two different "Road" rooms
- *     at one net coordinate) stays long — and the store is never written.
- *  2. Stairs: a pull drags the stair-linked structure on the floor above
- *     along (stairs stay aligned); a room in the way up there blocks that
- *     pull, and the gap closes from the other side instead.
- *  3. Guards: a pull may not bend an exact diagonal or turn an off-axis
- *     exit sideways; parallel streets tied together compact together; a
- *     link between floors is no street; rooms sharing a store cell (a
- *     corrupt save) stay put and stay hit-testable.
- *  4. Properties on randomly stretched towns — both the half-plane stretch
- *     older saves were grown under and today's bounded stretch: no shared
- *     cells, no link longer, exact links stay exact, every exit keeps
- *     heading its way, deterministic, idempotent, store untouched — and
- *     gaps do close.
+ *  1. Through the REAL engine: a collision stretch leaves a western spur's
+ *     link two cells long; the display draws it exact while the genuinely
+ *     non-Euclidean street (two different "Road" rooms at one net
+ *     coordinate) stays long — and the store is never written.
+ *  2. Stairs: the room upstairs stays above its stair; an unlinked room in
+ *     the way gives way.
+ *  3. Small cases with one right answer: exact where every link can be,
+ *     a contradiction costs one link and no more, parallel streets, a link
+ *     between floors is no street, rooms sharing a store cell (a corrupt
+ *     save) come apart, a named exit's room sits beside it, blocks that
+ *     would collide get a longer street, not a room flung away.
+ *  4. Properties on random towns — grid-true ones stretched like the store
+ *     does (every link ends up exact), and ones with contradictory links:
+ *     no shared cells, deterministic, independent of the store's grid,
+ *     store untouched, far better than the store's cells, and steady: a
+ *     room added to a town changes few links' drawing.
  *  5. Memo: the layout signature ignores visits/descriptions/exits/icons
- *     (so syncs don't recompute) but sees moves and links; cache identity.
+ *     (so syncs don't recompute) but sees moves, links and named links; cache
+ *     identity.
  *  6. Link shapes: a diagonal whose ends drifted is 'displaced' (it used to
  *     draw as a plain straight shortcut); a displaced link's stroke and its
  *     door tick (square to the segment it crosses).
@@ -46,6 +47,7 @@ import {
   townLayoutSignature,
   type LayoutRoom,
 } from '../../src/lib/townDisplayLayout';
+import { scoreLayout } from '../lib/townLayoutScore';
 
 let fail = false;
 const check = (cond: boolean, msg: string) => {
@@ -120,9 +122,8 @@ check(
   wellCell.x === gate.x && wellCell.y === gate.y + 1,
   `display Well should sit exactly south of the West Gate (gate ${gate.x},${gate.y} well ${wellCell.x},${wellCell.y})`
 );
-check(layout.pulls === 1, `expected exactly 1 pull, got ${layout.pulls}`);
-// The non-Euclidean street can't close: pulling either side would land a
-// room on the other Road.
+// The non-Euclidean street can't close: that would land a room on the other
+// Road.
 const c = layout.pos(center)!;
 const s = layout.pos(southRoad)!;
 check(s.y - c.y === 2, `Center→South Road must stay 2 cells (non-Euclidean), got ${s.y - c.y}`);
@@ -162,36 +163,41 @@ const R = (
   check(up.x === b.x && up.y === b.y, 'stairs: the room upstairs lost its alignment with B');
   check(l.pos(4)!.x === 2, 'stairs: the upstairs street did not move with its stair');
 }
-// ... and a room in the way upstairs blocks that pull: the stair structure
-// stays put and the gap closes from the other side instead
+/** Cells of `to` seen from `from` */
+const offset = (l: ReturnType<typeof computeTownDisplayLayout>, from: number, to: number) => {
+  const p = l.pos(from)!;
+  const q = l.pos(to)!;
+  return `${q.x - p.x},${q.y - p.y}`;
+};
+// ... and an unlinked room upstairs, right where the stair lands, gives way
 {
   const rooms = [
     R(1, 0, 0, 0, { e: 2 }),
     R(2, 2, 0, 0, { w: 1, u: 3 }),
     R(3, 2, 0, 1, { d: 2 }),
-    R(9, 1, 0, 1), // unrelated room on floor 1, exactly where the stair would land
+    R(9, 1, 0, 1), // unrelated room on floor 1
   ];
   const l = computeTownDisplayLayout(rooms);
-  check(
-    l.pos(2)!.x === 2 && l.pos(3)!.x === 2,
-    'stairs: a pull landed the stair structure onto the room upstairs'
-  );
-  check(
-    l.pos(1)!.x === 1,
-    `stairs: the gap should close from the west side (room 1 at x=${l.pos(1)!.x})`
-  );
+  check(offset(l, 1, 2) === '1,0', `stairs: the gap should close, got ${offset(l, 1, 2)}`);
+  check(offset(l, 2, 3) === '0,0', 'stairs: the room upstairs lost its stair');
+  check(offset(l, 3, 9) !== '0,0', 'stairs: two rooms on one cell upstairs');
 }
-// An exact diagonal across the cut is never bent
+// A diagonal the store's cells would bend is drawn exact with the rest
 {
   const rooms = [R(1, 0, 0, 0, { e: 2 }), R(2, 2, 0, 0, { w: 1, sw: 3 }), R(3, 1, 1, 0, { ne: 2 })];
   const l = computeTownDisplayLayout(rooms);
-  check(l.pos(2)!.x === 2, 'diagonal guard: pulling B west would bend the exact ne/sw link');
+  check(
+    offset(l, 1, 2) === '1,0' && offset(l, 3, 2) === '1,-1',
+    `diagonal: both links can be exact, got ${offset(l, 1, 2)} and ${offset(l, 3, 2)}`
+  );
 }
-// An off-axis east exit must still leave eastward
+// Two rooms with the same room east: one is right beside it, the other's
+// exit still leaves eastward
 {
   const rooms = [R(1, 0, 0, 0, { e: 2 }), R(2, 2, 0, 0, { w: 1 }), R(3, 1, 1, 0, { e: 2 })];
   const l = computeTownDisplayLayout(rooms);
-  check(l.pos(2)!.x === 2, "heading guard: pulling B west would turn room 3's east exit north");
+  check(offset(l, 1, 2) === '1,0', "heading: the street walked both ways isn't exact");
+  check(l.pos(2)!.x > l.pos(3)!.x, "heading: room 3's east exit does not head east");
 }
 // Parallel streets tied together compact together
 {
@@ -203,35 +209,70 @@ const R = (
   ];
   const l = computeTownDisplayLayout(rooms);
   check(
-    l.pos(2)!.x === 1 && l.pos(4)!.x === 1,
-    `parallel streets: expected both pulled to x=1, got ${l.pos(2)!.x} and ${l.pos(4)!.x}`
+    offset(l, 1, 2) === '1,0' && offset(l, 3, 4) === '1,0',
+    `parallel streets: expected both one cell long, got ${offset(l, 1, 2)}, ${offset(l, 3, 4)}`
   );
 }
 // A cardinal link between floors (impossible in a loaded store: the load
-// cleanse severs it) is no street to compact
+// cleanse severs it) is no street
 {
   const l = computeTownDisplayLayout([R(1, 0, 0, 0, { e: 2 }), R(2, 2, 0, 1, { w: 1 })]);
-  check(l.pulls === 0 && l.pos(2)!.x === 2, 'floor guard: a link between floors pulled a room');
+  check(l.pos(2)!.x === 2, 'floor guard: a link between floors moved a room');
 }
-// Two rooms on one store cell (a corrupt save) stay put: pulling the one the
-// cell index holds would hide the other from roomAt (no hover, no walk). The
-// gap closes from the other side instead, and gaps elsewhere as usual.
+// Two rooms on one store cell (a corrupt save): each gets its own, so neither
+// hides the other from roomAt (no hover, no walk)
 {
   const rooms = [
     R(1, 0, 0, 0, { e: 2 }),
     R(2, 2, 0, 0, { w: 1 }),
-    R(3, 2, 0, 0), // stacked on room 2
-    R(4, 0, 3, 0, { e: 5 }),
-    R(5, 2, 3, 0, { w: 4 }),
+    R(3, 1, 0, 0), // unlinked, where the street's end is drawn
+    R(4, 1, 0, 0), // stacked on it
   ];
   const l = computeTownDisplayLayout(rooms);
+  for (const r of rooms) {
+    const p = l.pos(r.id)!;
+    check(l.roomAt(p.x, p.y, 0) === r.id, `stacked rooms: roomAt does not find room ${r.id}`);
+  }
+}
+// A room behind a named exit ("out", "tent") sits beside its door
+{
+  const rooms: LayoutRoom[] = [
+    { ...R(1, 0, 0, 0, { e: 2 }), namedLinks: { tent: 3 } },
+    R(2, 1, 0, 0, { w: 1 }),
+    { ...R(3, 7, 7, 0), namedLinks: { out: 1 } },
+  ];
+  const l = computeTownDisplayLayout(rooms);
+  const p = l.pos(1)!;
+  const q = l.pos(3)!;
   check(
-    l.pos(2)!.x === 2 && l.pos(3)!.x === 2,
-    `stacked rooms: a room sharing its store cell was pulled (to x=${l.pos(2)!.x})`
+    Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) === 1,
+    `named exit: its room is not beside it (${offset(l, 1, 3)})`
   );
-  check(l.roomAt(2, 0, 0) !== undefined, 'stacked rooms: their cell vanished from roomAt');
-  check(l.pos(1)!.x === 1, 'stacked rooms: the gap should close from the other side');
-  check(l.pos(5)!.x === 1, 'stacked rooms: an unrelated gap should still close');
+}
+// Gilmore's stables: a chain of stalls hanging south off a room beside a
+// street with shops. The store had shifted them far down the map; there is
+// room for them one short street away, every other link exact.
+{
+  const rooms = [
+    R(0, 0, 0, 0, { e: 1, s: 8 }),
+    R(1, 1, 0, 0, { w: 0, s: 5 }),
+    R(8, 0, 1, 0, { n: 0, e: 13, s: 15 }),
+    R(13, 1, 1, 0, { w: 8 }),
+    R(15, 0, 2, 0, { n: 8, e: 17 }),
+    R(17, 1, 2, 0, { w: 15 }),
+    R(5, 1, 11, 0, { n: 1, w: 6, e: 7, s: 10 }),
+    R(6, 0, 11, 0, { e: 5 }),
+    R(7, 2, 11, 0, { w: 5 }),
+    R(10, 1, 12, 0, { n: 5, w: 11, e: 12 }),
+    R(11, 0, 12, 0, { e: 10 }),
+    R(12, 2, 12, 0, { w: 10 }),
+  ];
+  const l = computeTownDisplayLayout(rooms);
+  const s = scoreLayout(rooms, (id) => l.pos(id)!);
+  check(
+    s.wrong + s.bent + s.through + s.crossings === 0 && s.stretch <= 2,
+    `stables: every link straight and one a little longer, got ${JSON.stringify(s)}`
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -363,13 +404,11 @@ for (const bounded of [false, true]) {
   const family = bounded ? 'bounded-stretch' : 'half-plane';
   let longBefore = 0;
   let longAfter = 0;
-  let totalPulls = 0;
   for (let seed = 1; seed <= 150; seed++) {
     const at = `${family} seed ${seed}`;
     const rooms = randomTown(seed, bounded);
     const snapshot = JSON.stringify(rooms);
     const l = computeTownDisplayLayout(rooms);
-    totalPulls += l.pulls;
     check(JSON.stringify(rooms) === snapshot, `${at}: input rooms were mutated`);
     const by = new Map(rooms.map((r) => [r.id, r]));
     const seen = new Set<string>();
@@ -412,19 +451,85 @@ for (const bounded of [false, true]) {
       rooms.every((r) => l2.pos(r.id)!.x === l.pos(r.id)!.x && l2.pos(r.id)!.y === l.pos(r.id)!.y),
       `${at}: layout depends on input order`
     );
-    // Idempotent: the display layout is already a fixpoint
+    // Idempotent: laid out from its own cells, nothing moves
     const again = computeTownDisplayLayout(
       rooms.map((r) => ({ ...r, x: l.pos(r.id)!.x, y: l.pos(r.id)!.y }))
     );
-    check(again.pulls === 0, `${at}: compacting the display again pulled ${again.pulls} more`);
+    check(
+      rooms.every(
+        (r) => again.pos(r.id)!.x === l.pos(r.id)!.x && again.pos(r.id)!.y === l.pos(r.id)!.y
+      ),
+      `${at}: laying the display out again moved rooms`
+    );
   }
-  check(totalPulls > 0, `${family} towns: compaction never pulled anything`);
   check(
-    longAfter < longBefore / 2,
-    `${family} towns: long links ${longBefore} -> ${longAfter}, expected at least half closed`
+    longAfter === 0 && longBefore > 0,
+    `${family} towns: long links ${longBefore} -> ${longAfter}, expected all closed`
   );
+  console.log(`${family} random towns: long cardinal links ${longBefore} -> ${longAfter}`);
+}
+
+// Towns that fit no grid: links between rooms that are nowhere near each
+// other, as DartMUD's geography (and a mapping slip) has them
+{
+  let before = 0;
+  let after = 0;
+  let steps = 0;
+  let disturbed = 0;
+  let worst = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const rooms = randomTown(seed, true);
+    const rand = rng(seed + 9000);
+    for (let i = 0; i < 2 + rooms.length / 12; i++) {
+      const a = rooms[Math.floor(rand() * rooms.length)];
+      const b = rooms[Math.floor(rand() * rooms.length)];
+      const dir = LATERAL[Math.floor(rand() * 8)];
+      if (a === b || a.z !== b.z || a.links[dir] !== undefined) continue;
+      a.links[dir] = b.id;
+      if (b.links[REV[dir]] === undefined) b.links[REV[dir]] = a.id;
+    }
+    const at = `contradictory seed ${seed}`;
+    const l = computeTownDisplayLayout(rooms);
+    const s = scoreLayout(rooms, (id) => l.pos(id)!);
+    check(s.overlaps === 0, `${at}: ${s.overlaps} rooms share a cell`);
+    before += scoreLayout(rooms, (id) => rooms[id]).total;
+    after += s.total;
+    const l2 = computeTownDisplayLayout([...rooms].reverse());
+    check(
+      rooms.every((r) => l2.pos(r.id)!.x === l.pos(r.id)!.x && l2.pos(r.id)!.y === l.pos(r.id)!.y),
+      `${at}: layout depends on input order`
+    );
+    // Mapping the last ten rooms one by one
+    let prev: typeof l | null = null;
+    for (let n = rooms.length - 10; n <= rooms.length; n++) {
+      const part = rooms.slice(0, n);
+      const now = computeTownDisplayLayout(part);
+      if (prev) {
+        let links = 0;
+        let changed = 0;
+        for (const r of part) {
+          for (const id of Object.values(r.links)) {
+            if (id >= n - 1 || r.id >= n - 1) continue;
+            links++;
+            if (offset(prev, r.id, id) !== offset(now, r.id, id)) changed++;
+          }
+        }
+        steps++;
+        if (changed > 0) disturbed++;
+        worst = Math.max(worst, changed / links);
+      }
+      prev = now;
+    }
+  }
+  check(after < before / 2, `contradictory towns: score ${before} -> ${after}, expected half`);
+  check(
+    disturbed < steps / 2,
+    `growing towns: ${disturbed} of ${steps} new rooms changed how other links are drawn`
+  );
+  check(worst < 0.5, `growing towns: one new room redrew ${Math.round(worst * 100)}% of the links`);
   console.log(
-    `${family} random towns: long cardinal links ${longBefore} -> ${longAfter}, ${totalPulls} pulls`
+    `contradictory towns: score ${Math.round(before)} -> ${Math.round(after)}; ` +
+      `${disturbed} of ${steps} new rooms moved others (at worst ${Math.round(worst * 100)}% of links)`
   );
 }
 
@@ -461,6 +566,9 @@ for (const bounded of [false, true]) {
   const relinked = cache(town.id, rooms());
   check(relinked !== back, 'cache kept a stale layout after a link change');
   delete room(well).links.e;
+  room(well).namedLinks.bucket = southRoad;
+  check(townLayoutSignature(rooms()) !== sig0, 'signature missed a named link');
+  delete room(well).namedLinks.bucket;
   // A move (stretch, merge, relayout) too
   room(lane).x += 5;
   check(townLayoutSignature(rooms()) !== sig0, 'signature missed a moved room');
@@ -703,4 +811,6 @@ for (const bounded of [false, true]) {
 }
 
 if (fail) process.exit(1);
-console.log('PASS — display layout compacts stretch gaps safely and drives the canvas rules');
+console.log(
+  'PASS — the display layout draws towns well, steadily and without overlaps and drives the canvas rules'
+);
