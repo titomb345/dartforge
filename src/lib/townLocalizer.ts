@@ -177,6 +177,9 @@ export interface TownRoomInfoResolution {
   folded?: number;
   /** A component or town was merged ('fused' across components or towns) */
   merged?: { from: number; into: number } & TownMergeResult;
+  /** Nothing the map shows changed, only what is saved about the numbers
+   *  (kind 'confirmed'): worth a save, not a redraw */
+  unseen?: boolean;
 }
 
 /** How the player reached the room they are in (see TownLocalizer.onRoomInfo) */
@@ -1223,8 +1226,8 @@ export class TownLocalizer {
 
     // A room carrying the number under another name had it put on it
     // wrongly (an earlier message taken for the wrong room): it loses it
-    for (const h of holders) if (!roomInfoNames(info, h.room.name)) clearNum(h.room);
     const named = holders.filter((h) => roomInfoNames(info, h.room.name));
+    for (const h of holders) if (!named.includes(h)) clearNum(h.room);
     // A saved number the game sent again: the map's numbers are current
     if (named.length > 0 && !this.numsSeen.has(num)) {
       this.numberEra = 'same';
@@ -1276,7 +1279,8 @@ export class TownLocalizer {
       }
       const copies = others.filter((o) => o.room.num === num);
       if (copies.length > 0) return this.fold(hereRef, copies, num);
-      return { kind: 'confirmed', pos };
+      // (Every other holder had its number cleared above)
+      return { kind: 'confirmed', pos, unseen: holders.length === 1 };
     }
 
     // A number never confirmed (or not sent since the game last

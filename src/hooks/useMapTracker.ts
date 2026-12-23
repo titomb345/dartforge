@@ -252,10 +252,6 @@ export function useMapTracker(
   // Sync summary state from refs to React state
   const syncState = useCallback(() => {
     const map = mapRef.current;
-    let visited = 0;
-    for (const c of map.allCells()) {
-      if (c.visited) visited++;
-    }
     const walk = hexWalkRef.current?.progress ?? null;
     let hexWalkPath: { q: number; r: number }[] = [];
     if (walk && map.pos) {
@@ -290,8 +286,8 @@ export function useMapTracker(
       version: prev.version + 1,
       currentPos: map.pos,
       cellCount: map.size,
-      visitedCount: visited,
-      islandCount: map.islandSizes().size,
+      visitedCount: map.visitedCount,
+      islandCount: map.islandCount,
       lost: localizerRef.current.lost,
       indoors: localizerRef.current.indoors,
       walking: walk
@@ -568,6 +564,9 @@ export function useMapTracker(
         if (town.kind === 'fused' || town.kind === 'moved' || town.kind === 'relocalized') {
           townWalk().onMapCorrected();
           changed = true;
+        } else if (town.unseen) {
+          // The usual reply in a known room: no render for it
+          scheduleSave();
         } else if (town.kind !== 'ignored') {
           // Saved state may have changed whatever the outcome: a number
           // stamped, made firm ('confirmed'), or taken off a room that held

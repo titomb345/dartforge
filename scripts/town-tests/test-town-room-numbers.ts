@@ -148,9 +148,13 @@ const at = (store: TownMapStore) => store.room(store.pos);
   go('e', block('Square', ['e', 'w']));
   loc.onRoomInfo(info('Square', ['e', 'w'], 's1'));
   go('w', block('Gate', ['e']));
+  const again = loc.onRoomInfo(info('Gate', ['e'], 'g1'));
+  check(again.kind === 'confirmed', 'stamp: a revisit confirms it');
+  check(again.unseen === true, 'stamp: and changes nothing the map shows');
+  store.addRoom(store.get(store.pos!.townId)!, block('Shop', ['n']), 5, 5, 0, 0).num = 'g1';
   check(
-    loc.onRoomInfo(info('Gate', ['e'], 'g1')).kind === 'confirmed',
-    'stamp: a revisit confirms it'
+    loc.onRoomInfo(info('Gate', ['e'], 'g1')).unseen === false,
+    'stamp: taking the number off another room is a change'
   );
   const hexRi = parseRoomInfo(
     JSON.stringify({ exits: { north: 'abc' }, area: '', name: 'farmland', num: 'h1' })
