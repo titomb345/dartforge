@@ -1793,22 +1793,7 @@ function BackupsSection({ open, onToggle }: { open: boolean; onToggle: () => voi
   const [backups, setBackups] = useState<BackupEntry[]>([]);
   const [status, showStatus] = useFlashStatus();
   const loadedRef = useRef(false);
-  const [candidates, setCandidates] = useState<string[]>([]);
   const [confirmingPath, setConfirmingPath] = useState<string | null>(null);
-
-  // Load candidates for restore
-  useEffect(() => {
-    (async () => {
-      if (!loadStore) return;
-      try {
-        const localStore = await loadStore(LOCAL_CONFIG_FILE);
-        const dirs = (await localStore.get<string[]>(DATA_DIRS_KEY)) ?? [];
-        setCandidates(dirs);
-      } catch {
-        // ignore
-      }
-    })();
-  }, []);
 
   function refreshBackups() {
     if (!invoke) return;
@@ -1828,13 +1813,10 @@ function BackupsSection({ open, onToggle }: { open: boolean; onToggle: () => voi
   }, []);
 
   async function restoreBackup(backupPath: string) {
-    if (!invoke) return;
+    if (!dataStore.restoreBackup) return;
     setConfirmingPath(null);
     try {
-      await invoke('restore_backup', { backupPath });
-      await dataStore.reloadFromDir(candidates);
-      showStatus('Restored');
-      refreshBackups();
+      await dataStore.restoreBackup(backupPath); // reloads the app
     } catch (e) {
       console.error('Failed to restore:', e);
       showStatus('Failed');
@@ -1880,7 +1862,7 @@ function BackupsSection({ open, onToggle }: { open: boolean; onToggle: () => voi
       {status && <div className="text-[10px] text-cyan font-mono mb-1">{status}</div>}
 
       <div className="text-[9px] text-text-dim font-mono">
-        Restoring creates a safety backup first.
+        Restoring creates a safety backup first, then reloads DartForge. You stay connected.
       </div>
 
       {backups.length === 0 ? (

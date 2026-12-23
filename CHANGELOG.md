@@ -19,6 +19,10 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Changed
 
+- DartForge uses far less of your processor and memory, most of all while nothing happens. Closed panels no longer redraw behind the scenes (they catch up the moment you open them), countdowns and running counters redraw only their own text, and nothing ticks while the window is minimized
+- Each line of game text takes about a third of the work it did: triggers, aliases, gags, word wrap and the maps no longer redo their setup for every line
+- Saving the map and the chat history is much lighter, and their files are 25 to 40 percent smaller. A save that changes nothing no longer rewrites the file, so Dropbox has less to upload. Backups and searching the session logs no longer freeze the window
+- Town maps you have not arranged by hand (and "Reset layout") are drawn much better: from how the rooms connect, instead of from the mapper's working grid. Rooms are no longer flung far from their neighbors, and far fewer links are bent or cross other rooms. Towns you arranged keep your arrangement
 - In the town map editor, dragging across empty space now draws a box that selects the rooms inside it, lighting them up as you go; then drag any of them to move them all. (It used to need Ctrl.) Drag with the right or middle mouse button to move the map while editing
 - "Auto layout" in the town map editor is now called "Reset layout" and asks before it throws your arrangement away
 - Map icons are easier to tell apart: each has its own color and shape instead of all being gold, and on the town map they are twice as big and sit in the middle of the room. A room with a portal shows the portal icon
@@ -28,6 +32,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Fixed
 
+- Restoring a backup works: DartForge used to save its old data over the restored files right away. It now reloads itself from the backup, and you stay connected
 - Mapping Gilmore no longer fills the map with copies. Trying the back room of a shop there ("You aren't allowed back there.") was not recognized as a move that failed, so the map ran one room behind from then on. That message and a few others like it are now known ("You are too large to go that way.", the portcullis you can't squeeze under, back rooms with a smell that repels you), and when a message is still unknown, the map notices if the next room is the one your next move leads to
 - After "You are already playing, reconnecting to old object", the game often sends no room numbers or health updates for the rest of the session. DartForge now asks for them again in two different ways, and tells you if neither works
 - The game's own DARTMUD logo no longer shows under DartForge's when you connect
