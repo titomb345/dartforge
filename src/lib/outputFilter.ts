@@ -774,7 +774,6 @@ export class OutputFilter {
         movementMatch = matchMovementLine(stripped);
         if (movementMatch) this.callbacks.onMovement?.(movementMatch);
 
-
         alignmentMatch = matchAlignmentLine(stripped);
         if (alignmentMatch) this.callbacks.onAlignment?.(alignmentMatch);
       }

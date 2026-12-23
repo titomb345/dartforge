@@ -193,7 +193,20 @@ export function MapCanvas({
     ctx.translate(centerX, centerY);
     ctx.scale(zoom, zoom);
 
-    const cells = getCells();
+    // Only the hexes on screen are drawn: a hex draws nothing past about
+    // HEX_SIZE from its center (outline, river/cliff/bridge/blocked edges,
+    // marker, label), so with twice that as margin a hex left out would put
+    // no pixel on the canvas. Drawing the whole island (thousands of hexes
+    // on a long-played map) cost every redraw: each survey, each drag frame.
+    const margin = 2 * HEX_SIZE;
+    const left = -centerX / zoom - margin;
+    const right = (width - centerX) / zoom + margin;
+    const top = -centerY / zoom - margin;
+    const bottom = (height - centerY) / zoom + margin;
+    const cells = getCells().filter((cell) => {
+      const { x, y } = hexToPixel(cell.q, cell.r, HEX_SIZE);
+      return x >= left && x <= right && y >= top && y <= bottom;
+    });
 
     // Terrain mosaic
     for (const cell of cells) {

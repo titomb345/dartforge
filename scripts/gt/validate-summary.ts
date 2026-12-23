@@ -28,6 +28,14 @@ interface ReplayJson {
   };
   stats: Record<string, number>;
   kinds: Record<string, number>;
+  hex?: {
+    kinds: Record<string, number>;
+    conflicts: number;
+    cells: number;
+    addrs: number;
+    strayPieces: number;
+    strayCells: number;
+  };
   totals: { linkMisses: number; linkHeals: number; nudges: number; stretches: number };
   quality: Record<string, number>;
   characters: Record<string, { quality: { totalRooms: number } }>;
@@ -90,5 +98,15 @@ const out = [
     `${q.layoutLong} long / ${q.layoutOffAxis} off-axis   stretches ${r.totals.stretches}  ` +
     `nudges ${r.totals.nudges}  shared cells ${q.sharedCells ?? '-'}  grid errors ${q.gridErrors ?? '-'}`,
 ];
+if (r.hex) {
+  // The world maps: a stray piece is a stretch the map could not place
+  const hk = r.hex.kinds;
+  out.push(
+    `hex      cells ${n(r.hex.cells)}  stray pieces ${r.hex.strayPieces} (${n(r.hex.strayCells)} cells)  ` +
+      `conflicts ${n(r.hex.conflicts)}  ids ${n(r.hex.addrs)}  ` +
+      `expected ${n(hk.expected)}  corrected ${n(hk.corrected)}  frontier ${n(hk.frontier)}  ` +
+      `relocalized ${n(hk.relocalized)}  new-island ${n(hk['new-island'])}  lost ${n(hk.lost)}`
+  );
+}
 if (testsTxt) out.push(`tests    ${lastLine(testsTxt, /town regression tests passed/)}`);
 console.log(out.join('\n'));

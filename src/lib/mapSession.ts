@@ -48,7 +48,11 @@ import { realTimers, type Timers } from './timers';
 export type HeldMapInput =
   | { kind: 'line'; line: string; raw?: string; at: number }
   | { kind: 'command'; command: string; at: number }
-  | { kind: 'login'; at: number };
+  /** A GMCP Room.Info's data (the JSON as sent) */
+  | { kind: 'room-info'; data: string; at: number }
+  /** `resumed`: "reconnecting to old object", the character never left the
+   *  game (it stands where it stood, and "back" still knows its last step) */
+  | { kind: 'login'; at: number; resumed?: boolean };
 
 export interface MapSessionIO<S> {
   /** Read a character's persisted stores. `stale()` turns true once a newer
