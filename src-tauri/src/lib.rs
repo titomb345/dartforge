@@ -236,6 +236,7 @@ pub fn run() {
             companion::broadcast_companion_vitals,
             companion::broadcast_companion_config,
             companion::broadcast_companion_state,
+            companion::broadcast_companion_sound,
             storage::resolve_data_dir,
             storage::get_active_data_dir,
             storage::read_data_file,

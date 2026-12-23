@@ -491,6 +491,20 @@ fn find_custom_sound(sounds_dir: &Path, sound_id: &str) -> Option<PathBuf> {
     None
 }
 
+/// A custom sound's bytes and content type, if there is one for this id.
+pub fn read_custom_sound(sounds_dir: &Path, sound_id: &str) -> Option<(Vec<u8>, &'static str)> {
+    validate_sound_id(sound_id).ok()?;
+    let path = find_custom_sound(sounds_dir, sound_id)?;
+    let bytes = fs::read(&path).ok()?;
+    let mime = match path.extension().and_then(|e| e.to_str()) {
+        Some("mp3") => "audio/mpeg",
+        Some("ogg") => "audio/ogg",
+        Some("webm") => "audio/webm",
+        _ => "audio/wav",
+    };
+    Some((bytes, mime))
+}
+
 #[tauri::command]
 pub fn import_sound_file(
     source_path: String,
@@ -549,21 +563,8 @@ pub fn import_sound_file(
 
 #[tauri::command]
 pub fn get_sound_base64(sound_id: String, state: tauri::State<'_, StorageState>) -> Option<String> {
-    validate_sound_id(&sound_id).ok()?;
-
-    let sounds_dir = state.get_dir().join("sounds");
-    let path = find_custom_sound(&sounds_dir, &sound_id)?;
-    let bytes = fs::read(&path).ok()?;
+    let (bytes, mime) = read_custom_sound(&state.get_dir().join("sounds"), &sound_id)?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("wav");
-    let mime = match ext {
-        "mp3" => "audio/mpeg",
-        "ogg" => "audio/ogg",
-        "webm" => "audio/webm",
-        _ => "audio/wav",
-    };
-
     Some(format!("data:{mime};base64,{b64}"))
 }
 

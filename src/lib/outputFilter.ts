@@ -466,6 +466,24 @@ export class OutputFilter {
     this.startSyncTimer(5000);
   }
 
+  /** Begin sync gagging for just the `show alignment` response. */
+  startAlignmentSync(): void {
+    this.syncActive = true;
+    this.syncGags.alignment = true;
+    this.startSyncTimer(5000);
+  }
+
+  /** Begin sync gagging for just the `hp` response, and `score`'s if sent. */
+  startVitalsSync({ score }: { score: boolean }): void {
+    this.syncActive = true;
+    this.syncGags.hp = true;
+    if (score) {
+      this.syncGags.score = true;
+      this.syncInScoreBlock = false;
+    }
+    this.startSyncTimer(5000);
+  }
+
   /**
    * Begin a silent `equip held` re-sync — the Loadout panel's background
    * timer, delta auto-verify, and re-sync button. The caller MUST send the

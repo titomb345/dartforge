@@ -4,6 +4,7 @@ import type { Timer } from '../types/timer';
 import type { TimerState } from '../contexts/TimerContext';
 import type { Alias } from '../types/alias';
 import type { OutputFilter } from '../lib/outputFilter';
+import type { BackgroundChecks } from '../lib/backgroundChecks';
 import type { CommandRunner } from '../lib/commandUtils';
 import { expandInput } from '../lib/aliasEngine';
 import { executeCommands } from '../lib/commandUtils';
@@ -59,6 +60,7 @@ interface TimerEnginesDeps {
   sendCommandRef: React.RefObject<((cmd: string) => Promise<void>) | null>;
   writeToTermRef: React.RefObject<(text: string) => void>;
   outputFilterRef: React.RefObject<OutputFilter | null>;
+  backgroundChecksRef: React.RefObject<BackgroundChecks>;
   mergedAliasesRef: React.RefObject<Alias[]>;
   enableSpeedwalkRef: React.RefObject<boolean>;
   activeCharacterRef: React.RefObject<string | null>;
@@ -88,6 +90,7 @@ export function useTimerEngines({
   sendCommandRef,
   writeToTermRef,
   outputFilterRef,
+  backgroundChecksRef,
   mergedAliasesRef,
   enableSpeedwalkRef,
   activeCharacterRef,
@@ -111,29 +114,30 @@ export function useTimerEngines({
     }
   );
 
-  // Alignment tracking timer — polls "show alignment" at interval when enabled
+  // Alignment tracking timer — polls "show alignment" at interval when enabled,
+  // gagged via OutputFilter
   const alignmentTrackingEnabledRef = useLatestRef(alignmentTrackingEnabled);
 
   const alignmentNextAt = usePollingTimer(
     connected && loggedIn && alignmentTrackingEnabled,
     alignmentTrackingMinutes * 60_000,
     () => {
-      if (sendCommandRef.current && alignmentTrackingEnabledRef.current) {
-        if (!outputFilterRef.current?.filterFlags.alignment) {
-          writeToTermRef.current?.(`\x1b[90m[alignment sync]\x1b[0m\r\n`);
-        }
+      backgroundChecksRef.current.request('show alignment', () => {
+        if (!sendCommandRef.current || !alignmentTrackingEnabledRef.current) return;
+        outputFilterRef.current?.startAlignmentSync();
         sendCommandRef.current('show alignment');
-      }
+      });
     }
   );
 
   // Shared who refresh: gag output via sync, then send `who`
   const refreshWho = useCallback(() => {
-    if (sendCommandRef.current && outputFilterRef.current) {
+    backgroundChecksRef.current.request('who', () => {
+      if (!sendCommandRef.current || !outputFilterRef.current) return;
       outputFilterRef.current.startWhoSync();
       sendCommandRef.current('who');
-    }
-  }, [outputFilterRef, sendCommandRef]);
+    });
+  }, [backgroundChecksRef, outputFilterRef, sendCommandRef]);
 
   // Who list auto-refresh — sends `who` at interval, gagged via OutputFilter
   const whoNextAt = usePollingTimer(
@@ -146,11 +150,12 @@ export function useTimerEngines({
   // Used by the Loadout panel's re-sync button AND the background timer, so
   // manual re-syncs are just as silent as automatic ones.
   const refreshEquip = useCallback(() => {
-    if (sendCommandRef.current && outputFilterRef.current) {
+    backgroundChecksRef.current.request('equip held', () => {
+      if (!sendCommandRef.current || !outputFilterRef.current) return;
       outputFilterRef.current.startEquipSync();
       sendCommandRef.current('equip held');
-    }
-  }, [outputFilterRef, sendCommandRef]);
+    });
+  }, [backgroundChecksRef, outputFilterRef, sendCommandRef]);
 
   // Held-equipment auto-refresh — keeps the Loadout panel's hands verified
   const equipNextAt = usePollingTimer(

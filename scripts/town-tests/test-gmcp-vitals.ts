@@ -7,6 +7,8 @@
  *   npx tsx scripts/town-tests/test-gmcp-vitals.ts
  */
 import { parseGmcpVitals } from '../../src/lib/gmcpVitals';
+import { matchHealthLine } from '../../src/lib/healthPatterns';
+import { stripAnsi } from '../../src/lib/ansiUtils';
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = '') {
@@ -35,11 +37,41 @@ check('a changed reading', changed?.concentration?.level.key === 'daob');
 check('in perfect health', changed?.health?.level.key === 'perfect');
 check('readings not sent stay unset', changed?.aura === undefined);
 
+// Health: every wording in the logs, best to worst, and the game's color
+const WORDS = [
+  ...['in perfect health', 'very healthy', 'healthy', 'fairly healthy', 'not too bad'],
+  ...['not feeling well', 'not in good shape', 'bad off', 'very bad off', 'near death'],
+];
+let worse = -1;
+for (const words of WORDS) {
+  const level = parseGmcpVitals(JSON.stringify({ health: words }))?.health?.level;
+  check(`health "${words}": the game's words`, level?.label === words && !level.mudColor);
+  check(`health "${words}": in order`, (level?.severity ?? -1) > worse);
+  worse = level?.severity ?? worse;
+  const now = matchHealthLine(`You are now ${words}.`);
+  check(`health "${words}": from text too`, now?.level.key === level?.key);
+}
 check(
-  'unknown wording is left out',
-  parseGmcpVitals('{ "health": "glowing" }')?.health === undefined
+  'health: unknown words are shown as they came',
+  parseGmcpVitals('{ "health": "glowing" }')?.health?.level.label === 'glowing'
+);
+const drawn = (raw: string) => matchHealthLine(stripAnsi(raw), raw)?.level;
+check(
+  "health: the game's color",
+  drawn('You are \x1b[1;33mnot too bad\x1b[0m.')?.mudColor === 'brightYellow'
+);
+check(
+  'health: a 256-color one',
+  drawn('\x1b[38;5;208mYou are now not feeling well.\x1b[0m')?.mudColor === '#ff8700'
+);
+check('health: drawn plain, shown plain', drawn('You are healthy.')?.mudColor === 'foreground');
+const two = drawn('You are \x1b[32mvery \x1b[1;32mhealthy\x1b[0m.');
+check(
+  'health: words in two colors',
+  two?.mudColors?.map((s) => s.text + s.color).join() === 'very green,healthybrightGreen',
+  JSON.stringify(two)
 );
 check('not JSON', parseGmcpVitals('hp 10') === null);
 
-if (failures === 0) console.log("PASS — GMCP vitals (Char.Vitals into status bar levels)");
+if (failures === 0) console.log('PASS — GMCP vitals (Char.Vitals into status bar levels)');
 else process.exit(1);

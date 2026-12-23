@@ -59,10 +59,23 @@ jobs:
       - name: TypeScript check
         run: npx tsc --noEmit
 
+      - name: Lint
+        run: npm run lint
+
+      # Every scripts/test-*.ts. In this job on purpose: `ci` is the check main
+      # requires, so a failing test blocks the merge. The companion page test
+      # uses the Chrome that comes with the runner.
+      - name: Tests
+        run: npm test
+
       - name: Cargo check
         working-directory: src-tauri
         run: cargo check
 
       - name: Cargo clippy
         working-directory: src-tauri
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Cargo test
+        working-directory: src-tauri
+        run: cargo test

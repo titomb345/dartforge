@@ -8,6 +8,11 @@ const invokePromise: Promise<
 const defaultChime1 = new Audio('/chime1.wav');
 const defaultChime2 = new Audio('/chime2.wav');
 
+/** Tell the Mobile Companion pages (no-op outside the desktop app). */
+function tellCompanion(cmd: string, args: Record<string, unknown>) {
+  invokePromise?.then((invoke) => invoke(cmd, args)).catch(console.error);
+}
+
 /** A custom sound entry persisted in settings. */
 export interface CustomSoundEntry {
   /** User-facing display name (e.g. "deathAlert") */
@@ -49,14 +54,10 @@ export function useSoundLibrary(
 
   const libraryRef = useRef<SoundLibrary>({
     play(id: number | string) {
-      let audio: HTMLAudioElement | undefined;
-      if (typeof id === 'number') {
-        const name = orderedNamesRef.current[id - 1]; // 1-based
-        if (name) audio = audioMapRef.current.get(name);
-      } else {
-        audio = audioMapRef.current.get(id);
-      }
+      const name = typeof id === 'number' ? orderedNamesRef.current[id - 1] : id; // 1-based
+      const audio = name ? audioMapRef.current.get(name) : undefined;
       if (audio) {
+        tellCompanion('broadcast_companion_sound', { name });
         // Play a fresh clone each time. A single HTMLAudioElement can only play
         // one instance at a time, so reusing the shared element made rapid or
         // overlapping notifications (a burst of tells/shouts/zephyrs that share
@@ -134,6 +135,11 @@ export function useSoundLibrary(
 
       audioMapRef.current = newMap;
       orderedNamesRef.current = newNames;
+      // The phones load these up front; a new `rev` makes them load again
+      tellCompanion('broadcast_companion_state', {
+        key: 'sounds',
+        data: { names: newNames, rev: Date.now() },
+      });
     })();
 
     return () => {

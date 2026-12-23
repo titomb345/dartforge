@@ -1,21 +1,24 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{State, WebSocketUpgrade};
-use axum::http::header;
+use axum::extract::{Path as UrlPath, State, WebSocketUpgrade};
+use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse};
 use axum::routing::get;
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
 use log::{error, info, warn};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{broadcast, oneshot, Mutex};
 use tokio::time::{Instant, MissedTickBehavior};
+
+use crate::storage::{read_custom_sound, StorageState};
 
 // ── Events ──────────────────────────────────────────────────────────
 
@@ -85,6 +88,10 @@ pub enum CompanionMessage {
         key: String,
         data: serde_json::Value,
     },
+    /// The desktop just played this sound; phones play it too. Never replayed.
+    Sound {
+        name: String,
+    },
     /// The server is going away (stop or port change). Every socket forwards
     /// a `server/stopping` notice to its phone and closes itself.
     Shutdown,
@@ -120,6 +127,10 @@ impl CompanionMessage {
                 "type": "state",
                 "key": key,
                 "data": data
+            }),
+            CompanionMessage::Sound { name } => serde_json::json!({
+                "type": "sound",
+                "name": name
             }),
             CompanionMessage::Shutdown => serde_json::json!({
                 "type": "server",
@@ -386,6 +397,12 @@ pub async fn broadcast_companion_state(
     Ok(())
 }
 
+/// Called by the frontend whenever it plays a notification sound.
+#[tauri::command]
+pub fn broadcast_companion_sound(state: tauri::State<'_, CompanionState>, name: String) {
+    let _ = state.broadcast_tx.send(CompanionMessage::Sound { name });
+}
+
 /// Tear down the running server, if any: stop accepting, tell every phone the
 /// server is stopping so their sockets close, wait briefly for them to go, and
 /// wait for the serve task to actually finish so the port is free again.
@@ -449,6 +466,7 @@ pub async fn start_companion(
         .route("/manifest.webmanifest", get(serve_manifest))
         .route("/icon-256.png", get(serve_icon_256))
         .route("/icon-512.png", get(serve_icon_512))
+        .route("/sound/:name", get(serve_sound))
         .with_state(axum_state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -571,6 +589,42 @@ async fn serve_icon_256() -> impl IntoResponse {
 
 async fn serve_icon_512() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "image/png")], ICON_512)
+}
+
+const CHIME_1: &[u8] = include_bytes!("../../public/chime1.wav");
+const CHIME_2: &[u8] = include_bytes!("../../public/chime2.wav");
+
+/// The sound the desktop plays under this name: the user's own file, or a
+/// built-in chime they haven't replaced.
+fn load_sound(sounds_dir: &Path, name: &str) -> Option<(Vec<u8>, &'static str)> {
+    read_custom_sound(sounds_dir, name).or_else(|| match name {
+        "chime1" => Some((CHIME_1.to_vec(), "audio/wav")),
+        "chime2" => Some((CHIME_2.to_vec(), "audio/wav")),
+        _ => None,
+    })
+}
+
+async fn serve_sound(
+    UrlPath(name): UrlPath<String>,
+    State(state): State<Arc<AxumState>>,
+) -> impl IntoResponse {
+    let sounds_dir = state
+        .app_handle
+        .state::<StorageState>()
+        .get_dir()
+        .join("sounds");
+    // The page asks again whenever the desktop's sounds change
+    load_sound(&sounds_dir, &name)
+        .map(|(bytes, mime)| {
+            (
+                [
+                    (header::CONTENT_TYPE, mime),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                bytes,
+            )
+        })
+        .ok_or(StatusCode::NOT_FOUND)
 }
 
 async fn ws_upgrade(
@@ -772,5 +826,32 @@ async fn handle_ws(socket: WebSocket, state: Arc<AxumState>) {
                 send_task.abort();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sounds_are_the_custom_file_then_the_chime() {
+        let dir = std::env::temp_dir().join(format!("dartforge-sounds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("custom-Impsound.wav"), b"imp").unwrap();
+        std::fs::write(dir.join("custom-chime2.mp3"), b"mine").unwrap();
+
+        assert_eq!(
+            load_sound(&dir, "Impsound"),
+            Some((b"imp".to_vec(), "audio/wav"))
+        );
+        assert_eq!(
+            load_sound(&dir, "chime2"),
+            Some((b"mine".to_vec(), "audio/mpeg"))
+        );
+        assert_eq!(load_sound(&dir, "chime1").unwrap().0, CHIME_1);
+        assert_eq!(load_sound(&dir, "nope"), None);
+        assert_eq!(load_sound(&dir, "../custom-Impsound"), None);
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

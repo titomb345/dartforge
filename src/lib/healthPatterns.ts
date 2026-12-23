@@ -1,83 +1,66 @@
 import type { ThemeColorKey } from './defaultTheme';
-import { extractAnsiColor, withMudColor, type MudColor } from './ansiColorExtract';
+import {
+  extractAnsiColor,
+  extractAnsiColorSegments,
+  type AnsiColorSegment,
+  type MudColor,
+} from './ansiColorExtract';
 import { cleanLine } from './lineUtils';
 
 /** A single health state with display metadata */
 export interface HealthLevel {
   key: string;
+  /** The game's own words for it ("not too bad") */
   label: string;
   message: string;
-  /** Fallback color, used only when the line arrives without ANSI coloring */
+  /** Stand-in color, for a reading that came without the game's (GMCP) */
   themeColor: ThemeColorKey;
-  /** The color the MUD actually drew this message in, when the raw line is available */
+  /** The color the MUD draws this message in, once a line showed it */
   mudColor?: MudColor | null;
-  severity: number; // 0 = best, 8 = worst
+  /** Per-word colors, when the MUD draws the words in more than one */
+  mudColors?: AnsiColorSegment[] | null;
+  severity: number; // 0 = best
 }
 
+/** The game's words from best to worst, with a stand-in color */
+const HEALTH_WORDS: [key: string, words: string, themeColor: ThemeColorKey][] = [
+  ['perfect', 'in perfect health', 'green'],
+  ['very-healthy', 'very healthy', 'brightGreen'],
+  ['healthy', 'healthy', 'brightGreen'],
+  ['fairly', 'fairly healthy', 'brightYellow'],
+  ['not-too-bad', 'not too bad', 'brightYellow'],
+  ['not-feeling-well', 'not feeling well', 'brightYellow'],
+  ['not-in-good-shape', 'not in good shape', 'brightRed'],
+  ['bad-off', 'bad off', 'red'],
+  ['very-bad-off', 'very bad off', 'red'],
+  ['near-death', 'near death', 'red'],
+  ['almost-dead', 'almost dead', 'red'],
+  ['very-near-death', 'very near death', 'red'],
+];
+
 /**
- * All health states from best to worst.
- * Mined from 916 days of DartMUD logs.
+ * All health states from best to worst. Wording and order from the game's
+ * lines and `show health` in the 2021-2026 logs.
  */
 export const HEALTH_LEVELS: HealthLevel[] = [
+  ...HEALTH_WORDS.map(([key, words, themeColor], severity) => ({
+    key,
+    label: words,
+    message: `You are ${words}.`,
+    themeColor,
+    severity,
+  })),
   {
-    key: 'perfect',
-    label: 'Perfect Health',
-    message: 'You are in perfect health.',
-    themeColor: 'green',
-    severity: 0,
-  },
-  {
-    key: 'very-healthy',
-    label: 'Very Healthy',
-    message: 'You are very healthy.',
-    themeColor: 'brightGreen',
-    severity: 1,
-  },
-  {
-    key: 'healthy',
-    label: 'Healthy',
-    message: 'You are healthy.',
-    themeColor: 'brightGreen',
-    severity: 2,
-  },
-  {
-    key: 'fairly',
-    label: 'Fairly Healthy',
-    message: 'You are fairly healthy.',
-    themeColor: 'brightYellow',
-    severity: 3,
-  },
-  { key: 'bad-off', label: 'Bad Off', message: 'You are bad off.', themeColor: 'red', severity: 4 },
-  {
-    key: 'very-bad-off',
-    label: 'Very Bad Off',
-    message: 'You are very bad off.',
+    key: 'dead',
+    label: 'dead',
+    message: 'You have died!',
     themeColor: 'red',
-    severity: 5,
+    severity: HEALTH_WORDS.length,
   },
-  {
-    key: 'near-death',
-    label: 'Near Death',
-    message: 'You are near death.',
-    themeColor: 'red',
-    severity: 6,
-  },
-  {
-    key: 'almost-dead',
-    label: 'Almost Dead',
-    message: 'You are almost dead.',
-    themeColor: 'red',
-    severity: 7,
-  },
-  {
-    key: 'very-near-death',
-    label: 'Very Near Death',
-    message: 'You are very near death.',
-    themeColor: 'red',
-    severity: 8,
-  },
-  { key: 'dead', label: 'Dead', message: 'You have died!', themeColor: 'red', severity: 9 },
 ];
+
+/** Severity from which the status bar flashes: "very bad off" and worse */
+export const HEALTH_DANGER_SEVERITY = HEALTH_WORDS.findIndex(([key]) => key === 'very-bad-off');
 
 /**
  * Extract the health descriptor from a cleaned line, handling both
@@ -139,13 +122,38 @@ export function matchHealthLine(line: string, rawLine?: string): HealthMatch | n
   return colored(level, cleaned, rawLine, descriptor);
 }
 
-/** Attach the MUD's own color for `target`, falling back to the level's themeColor. */
+/**
+ * Attach the MUD's own color for `target`. A line it draws without one shows
+ * in the terminal's plain text color, so that is its color. Without the raw
+ * line there is none to attach (`mudColor` stays unset).
+ */
 function colored(
   level: HealthLevel,
   cleaned: string,
   rawLine: string | undefined,
   target: string
 ): HealthMatch {
-  const mudColor = rawLine ? extractAnsiColor(rawLine, target) : null;
-  return { level: withMudColor(level, mudColor), raw: cleaned };
+  if (!rawLine) return { level, raw: cleaned };
+  const mudColors = extractAnsiColorSegments(rawLine, target);
+  // (The last word's, as the aura readout does)
+  const mudColor = mudColors
+    ? mudColors[mudColors.length - 1].color
+    : (extractAnsiColor(rawLine, target) ?? 'foreground');
+  return { level: { ...level, mudColor, mudColors }, raw: cleaned };
+}
+
+/**
+ * The health the game names in a GMCP Char.Vitals ("not too bad"). Words not
+ * known here are shown as they came: the game always names a health there.
+ */
+export function healthFromWords(words: string): HealthMatch {
+  const message = `You are ${words}.`;
+  const level = HEALTH_LOOKUP.get(words) ?? {
+    key: words,
+    label: words,
+    message,
+    themeColor: 'foreground' as const,
+    severity: 2, // neither the best nor a danger
+  };
+  return { level, raw: message };
 }

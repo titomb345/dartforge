@@ -10,6 +10,23 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Added
+
+- The Mobile Companion plays DartForge's sounds: chat chimes, trigger and script sounds, and your own sound files. Tap the page once to start them (browsers keep a page silent until then). A speaker button turns them off or on for each device
+
+### Changed
+
+- The health readout shows the game's own words ("not too bad", "fairly healthy") in the color the game draws them in, like the aura readout, on the desktop and the Mobile Companion. If the game hasn't shown a level's color yet, DartForge asks for it with one hidden `hp`
+- The automatic alignment check no longer prints anything in the terminal, like the who and equipment checks. The status bar still updates, and `show alignment` typed by you still shows its reply
+
+### Fixed
+
+- The health readout got stuck on an old reading: it didn't know "not too bad", "not feeling well" and "not in good shape", and after login it missed changes the game doesn't print. It now also follows the health the game sends in the background (GMCP)
+- The automatic who, equipment and alignment checks no longer pile up behind a study, cast or other blocking action and then print their output when it ends. A check that comes due during the action waits for it to finish, then runs once with its output hidden. If you queued the same command yourself, yours runs and shows, and the automatic one is dropped
+- When the game doesn't send your vitals at login, the `hp` and `score` DartForge sends instead no longer show in the terminal
+
 ## [1.30.1] - 2026-12-20
 
 ### Added

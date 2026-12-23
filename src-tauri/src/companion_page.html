@@ -266,6 +266,8 @@
   .subbar-btn:active { background: var(--border); }
   .subbar-btn.active { color: var(--cyan); border-color: var(--cyan); }
   .subbar-btn.icon-only { width: 28px; padding: 0; justify-content: center; }
+  #sound-btn .sound-on, #sound-btn.on .sound-off { display: none; }
+  #sound-btn.on .sound-on { display: inline; }
 
   /* ── Aux panels (Who / Counters) ─────────────────── */
   .aux-panel {
@@ -658,6 +660,13 @@
     <button class="subbar-btn" id="ctr-btn">Counters</button>
     <button class="subbar-btn icon-only" id="font-dec" title="Smaller text">A&#x2212;</button>
     <button class="subbar-btn icon-only" id="font-inc" title="Larger text">A+</button>
+    <button class="subbar-btn icon-only" id="sound-btn" title="Sounds">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M11 5L6 9H2v6h4l5 4z"/>
+        <path class="sound-on" d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>
+        <path class="sound-off" d="M22 9l-6 6M16 9l6 6"/>
+      </svg>
+    </button>
     <button class="subbar-btn icon-only" id="notif-btn" title="Tell notifications">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>
@@ -1109,6 +1118,7 @@
     else if (key === 'quickbuttons') renderQuickButtons(data);
     else if (key === 'input') setPasswordMode(!!(data && data.passwordMode));
     else if (key === 'tell') handleTell(data);
+    else if (key === 'sounds') loadSounds(data);
   }
 
   // ── Password mode ─────────────────────────────────────────────
@@ -1291,6 +1301,108 @@
     haptic();
     ws.send(JSON.stringify({ type: 'quickbutton', id: id }));
   });
+
+  // ── Sounds (speaker toggle, persisted, on by default) ─────────
+  // The desktop says when it plays a sound; this plays the same file here.
+  // Browsers keep a page silent until it is tapped once, so the first tap or
+  // key anywhere starts the audio. The speaker lights up once it can play.
+  var soundBtn = document.getElementById('sound-btn');
+  var soundOn = true;
+  try { soundOn = localStorage.getItem('df-sound') !== '0'; } catch (e) {}
+  var AudioCtx = window.AudioContext || window.webkitAudioContext;
+  var audioCtx = null;
+  try { if (AudioCtx) audioCtx = new AudioCtx(); } catch (e) {}
+  var soundBuffers = {};  // name -> AudioBuffer
+  var soundLoads = {};    // name -> callbacks waiting on a load in progress
+  var soundRev = null;
+  var soundLastAt = {};
+
+  function audioReady() { return !!audioCtx && audioCtx.state === 'running'; }
+
+  function renderSoundBtn() {
+    soundBtn.classList.toggle('on', soundOn);
+    soundBtn.classList.toggle('active', soundOn && audioReady());
+    soundBtn.title = !soundOn ? 'Sounds off' : audioReady() ? 'Sounds on' : 'Tap to start sounds';
+  }
+
+  function startAudio() {
+    if (!audioCtx || !soundOn || audioReady()) return;
+    try {
+      var p = audioCtx.resume();
+      if (p && typeof p.catch === 'function') p.catch(function() {});
+    } catch (e) {}
+  }
+
+  function fetchSound(name, done) {
+    if (!audioCtx) return;
+    if (soundLoads[name]) { if (done) soundLoads[name].push(done); return; }
+    var waiting = soundLoads[name] = done ? [done] : [];
+    var rev = soundRev;
+    function finish(buffer) {
+      if (soundLoads[name] === waiting) delete soundLoads[name];
+      if (!buffer || rev !== soundRev) return;
+      soundBuffers[name] = buffer;
+      waiting.forEach(function(cb) { cb(); });
+    }
+    fetch('/sound/' + encodeURIComponent(name)).then(function(r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.arrayBuffer();
+    }).then(function(bytes) {
+      audioCtx.decodeAudioData(bytes, finish, function() { finish(null); });
+    }).catch(function() { finish(null); });
+  }
+
+  // The desktop's sound list. A new `rev` means a file may have changed.
+  function loadSounds(d) {
+    if (!d || !Array.isArray(d.names)) return;
+    if (d.rev !== soundRev) {
+      soundRev = d.rev;
+      soundBuffers = {};
+      soundLoads = {};
+    }
+    d.names.forEach(function(name) { if (!soundBuffers[name]) fetchSound(name); });
+  }
+
+  function playSound(name) {
+    // Not queued while the audio is stopped: a late alert is a wrong one.
+    if (!soundOn || !name || !audioReady()) return;
+    var now = Date.now();
+    var buffer = soundBuffers[name];
+    if (!buffer) {
+      fetchSound(name, function() { if (Date.now() - now < 2000) playSound(name); });
+      return;
+    }
+    // A page waking up gets its missed messages at once: one sound, not ten.
+    if (now - (soundLastAt[name] || 0) < 80) return;
+    soundLastAt[name] = now;
+    var src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(audioCtx.destination);
+    src.start();
+  }
+
+  if (audioCtx) audioCtx.onstatechange = renderSoundBtn;
+  else soundBtn.style.display = 'none';
+  ['touchend', 'click', 'keydown'].forEach(function(evt) {
+    document.addEventListener(evt, function(e) {
+      // The button starts the audio itself, so that tap doesn't also mute
+      if (!(e.target && e.target.closest && e.target.closest('#sound-btn'))) startAudio();
+    }, { capture: true, passive: true });
+  });
+  // A phone call or the lock screen stops the audio; pick it up again.
+  document.addEventListener('visibilitychange', function() {
+    if (document.visibilityState === 'visible') startAudio();
+  });
+  soundBtn.addEventListener('click', function() {
+    haptic(15);
+    if (!soundOn || audioReady()) {
+      soundOn = !soundOn;
+      try { localStorage.setItem('df-sound', soundOn ? '1' : '0'); } catch (e) {}
+    }
+    startAudio();
+    renderSoundBtn();
+  });
+  renderSoundBtn();
 
   // Clear the phone's output locally (the desktop scrollback is untouched).
   clearBtn.addEventListener('click', function() {
@@ -1588,6 +1700,8 @@
               applyTheme(msg.config.theme);
             }
           }
+        } else if (msg.type === 'sound') {
+          playSound(msg.name);
         } else if (msg.type === 'state') {
           handleState(msg.key, msg.data);
         }

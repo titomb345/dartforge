@@ -56,6 +56,7 @@ dartforge/
 - `npm run format` — Format TS/TSX/CSS with Prettier
 - `npm run format:check` — Verify formatting (enforced by CI)
 - `npm run lint` — Lint the frontend with ESLint
+- `npm test` — Every automated test (`scripts/test-*.ts`, the town suite, the companion page in headless Chrome). CI runs it on each PR along with lint and `cargo test`; a new `scripts/test-*.ts` is picked up by itself (exit non-zero on failure)
 - `cargo check` — Check Rust code (from src-tauri/)
 - `cargo clippy` — Lint Rust code
 - `cargo fmt` — Format Rust code
