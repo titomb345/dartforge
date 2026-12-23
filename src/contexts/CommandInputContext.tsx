@@ -66,6 +66,12 @@ export interface CommandInputState {
   concAction: string | null;
   concCycleCount: number;
   onStopConc: () => void;
+  // Auto-study
+  studyActive: boolean;
+  studyLabel: string | null;
+  studyCycleCount: number;
+  studyDelaySeconds: number;
+  onStopStudy: () => void;
   // Auto-refresh
   refreshActive: boolean;
   refreshTargets: string[];

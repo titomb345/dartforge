@@ -167,6 +167,13 @@ export class OutputFilter {
   boardDatesEnabled = true;
   /** When true, strip server prompt prefix ("> ") from terminal output. */
   stripPrompts = true;
+  /**
+   * No character is in yet: a line without its newline is shown as it comes
+   * instead of waiting for the rest. The login prompt ("Character Name or
+   * Email: "), the account menu's and the dots the game prints while it
+   * starts up all end without one, and nothing here reads login lines.
+   */
+  loginScreen = false;
   /** When true, collapse consecutive identical lines with a repeat count. */
   antiSpamEnabled = false;
   /**
@@ -907,10 +914,11 @@ export class OutputFilter {
     // only, or a line ending in a "<tag>") is the start of a line the next
     // chunk completes: flushed now, it would reach the screen but never
     // onMapLine, and the rest would arrive as a separate, mutilated line.
+    // (The login screen has no such lines to protect: see loginScreen.)
     if (this.buffer) {
       const plainRemaining = stripAnsi(this.buffer);
       const strippedRemaining = plainRemaining.trim();
-      if (isCompletePartial(plainRemaining)) {
+      if (this.loginScreen || isCompletePartial(plainRemaining)) {
         if ((this.stripPrompts || this.syncActive) && strippedRemaining === '>') {
           // Preserve ANSI codes (especially color resets) from the stripped prompt
           const ansiCodes = this.buffer.match(/\x1b\[[0-9;]*m/g);

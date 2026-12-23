@@ -9,6 +9,7 @@ import {
   type AutoCaster,
 } from './autoCaster';
 import type { AutoConc } from './autoConc';
+import { formatDelay, type AutoStudy } from './autoStudy';
 import { MAX_REFRESH_TARGETS, type AutoRefresh } from './autoRefresh';
 import { auraPhrase, formatModifier, type AutoPowercast, type Vitals } from './autoPowercast';
 import { AURA_LEVELS, findAuraLevel } from './auraPatterns';
@@ -38,6 +39,7 @@ export interface BuiltinContext {
   autoInscriber: AutoInscriber;
   autoCaster: AutoCaster;
   autoConc: AutoConc;
+  autoStudy: AutoStudy;
   autoRefresh: AutoRefresh;
   autoPowercast: AutoPowercast;
   cycleMovementMode: () => void;
@@ -516,6 +518,91 @@ const handleAutoconc: Handler = async (trimmed, ctx) => {
   ctx.appSettings.updateAutoConcAction(args);
   const verb = conc.active ? 'updated' : 'set';
   echo(ctx, `[Autoconc: action ${verb} to "${args}"]`);
+  return true;
+};
+
+const handleAutostudy: Handler = async (trimmed, ctx) => {
+  if (!/^\/autostudy\b/i.test(trimmed)) return false;
+  const args = trimmed.slice('/autostudy'.length).trim();
+  const argsLower = args.toLowerCase();
+  const study = ctx.autoStudy;
+
+  if (argsLower === 'off' || argsLower === 'stop') {
+    study.stop(echoFn(ctx));
+    return true;
+  }
+
+  if (argsLower === 'status') {
+    const s = study.getState();
+    if (!s.active) {
+      echo(ctx, '[Autostudy: OFF]');
+    } else {
+      const n = s.cycleCount;
+      const wait = s.delaySeconds > 0 ? `, ${formatDelay(s.delaySeconds)} between studies` : '';
+      echo(ctx, `[Autostudy: ${s.label}, ${n} ${n === 1 ? 'study' : 'studies'} so far${wait}]`);
+    }
+    return true;
+  }
+
+  const usage = () =>
+    error(
+      ctx,
+      '[Autostudy] Usage:\r\n' +
+        '  /autostudy <spell>             Study the spell in your book over and over\r\n' +
+        '  /autostudy <spell> <seconds>   Same, waiting that long between studies\r\n' +
+        '  /autostudy delay <seconds>     Change the wait while it runs (0 for none)\r\n' +
+        '  /autostudy off                 Stop (the study under way still finishes)\r\n' +
+        '  /autostudy status              Show current state'
+    );
+
+  if (!args) {
+    usage();
+    return true;
+  }
+
+  // "5", "5s", "1.5": seconds
+  const parseSeconds = (word: string): number | null => {
+    const m = /^(\d+(?:\.\d+)?)s?$/i.exec(word);
+    return m ? parseFloat(m[1]) : null;
+  };
+
+  const words = args.split(/\s+/);
+  if (words[0].toLowerCase() === 'delay') {
+    const seconds = words.length === 2 ? parseSeconds(words[1]) : null;
+    if (seconds === null) {
+      usage();
+    } else if (!study.active) {
+      error(ctx, '[Autostudy] Not running. Start it with /autostudy <spell> <seconds>.');
+    } else {
+      study.setDelay(seconds, echoFn(ctx));
+    }
+    return true;
+  }
+
+  // A number after the spell is the wait between studies
+  const trailing = words.length > 1 ? parseSeconds(words[words.length - 1]) : null;
+  const delaySeconds = trailing ?? 0;
+  const studyArgs = trailing === null ? args : words.slice(0, -1).join(' ');
+
+  const spellArg = words[0];
+  const spellLookup = getSpellByAbbr(spellArg) ?? findSpellFuzzy(spellArg);
+  const label = spellLookup ? spellLookup.name : studyArgs;
+
+  // Through the blocker like a typed command: it holds what you type while
+  // a study is under way, and the session log records each study
+  const sendViaRef = await ctx.sendCommandViaRef();
+  study.start(
+    studyArgs,
+    label,
+    delaySeconds,
+    async (cmd) => await sendViaRef(cmd),
+    echoFn(ctx),
+    () => {
+      const b = ctx.actionBlocker;
+      if (!ctx.actionBlockingEnabled() || !b.blocked) return null;
+      return b.blockLabel ?? 'another action';
+    }
+  );
   return true;
 };
 
@@ -1401,6 +1488,7 @@ const BUILTIN_HANDLERS: Handler[] = [
   handleAutoinscribe,
   handleAutocast,
   handleAutoconc,
+  handleAutostudy,
   handleAutorefresh,
   handleAutopowercast,
   handleAnnounce,

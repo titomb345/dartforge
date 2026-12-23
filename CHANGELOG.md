@@ -31,6 +31,28 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - With a one-hex view, the first wide view afterwards (a look from a hill, a spell) could leave the world map a hex behind for good: too little was mapped ahead to see the step, so it was taken for a failed move
 - With a one-hex view, arriving somewhere without walking (a portal, a boat, leaving a building another way) no longer paints the new place over the hex you left. When the hex underfoot says you are not there, the map waits for the game's hex ids to find you, and where it knows none of them yet it starts a new piece of map, which joins the rest once you walk back into country it knows. A one-hex view that lost its place used to stay lost and map nothing until you entered a town. "back" right after the map finds you again now counts as a step
 
+## [1.30.1] - 2026-12-20
+
+### Added
+
+- While you wait to log in, the bottom bar says what DartForge is waiting for and counts the seconds: reaching the server, waiting for the login prompt, or DartMUD still starting up
+
+### Changed
+
+- Release builds: the release description now goes up with whichever build finishes first (Windows or Mac), instead of waiting for both
+
+### Fixed
+
+- Connecting no longer sits on a blank screen while DartMUD holds logins back. Its "Ferdarchi is finishing startup, please wait a moment..." message was being hidden as if it were part of the old welcome banner. It now shows, with a note that the wait is about 30 seconds and that reconnecting starts it over, and the dots appear as they arrive
+- The "Character Name or Email:" and "Password:" prompts show when you log in by hand, instead of staying hidden until after you had typed
+- When the server can't be reached, the game screen says so instead of staying on "Connecting..."
+
+## [1.30.0] - 2026-12-17
+
+### Added
+
+- `/autostudy <spell>` studies a spellbook over and over: it sends `study <spell>`, then studies again each time the game says you finished. Add a number of seconds to wait between studies: `/autostudy lg 5` waits 5 seconds after each one, and `/autostudy delay <seconds>` changes the wait while it runs (0 for none). It stops on its own when the book vanishes (a teacher's book does once it has taught you the spell) or falls apart, when the book is too simple to teach you anything (after that study finishes), when a study is interrupted, or when no study starts at all (not holding the book, say). `/autostudy off` stops it and lets the study under way finish; `/autostudy status` shows how many studies so far and the wait. A green Autostudy badge beside the command box counts studies and has a stop button. If something else is in progress when a study ends, such as a spell a trigger cast, the next study waits for it (needs Action Blocking on). Each study shows in the session log like a typed command
+
 ## [1.29.1] - 2026-12-16
 
 ### Fixed
