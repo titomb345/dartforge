@@ -270,15 +270,31 @@ input[type='number'] {
   }
 }
 
+/* Slow pulses that can stay up for hours (this one, .skill-hot, .skill-cold)
+   move in small steps: a smooth one redraws the window 60 times a second to
+   show a handful of shades, which was most of what an idle client cost. The
+   keyframes spell out the ease-in-out curve; steps(4) divides each stretch. */
 /* Movement mode badge slow pulse */
 .animate-pulse-slow {
-  animation: pulse-slow 3s ease-in-out infinite;
+  animation: pulse-slow 3s steps(4) infinite;
 }
 
 @keyframes pulse-slow {
   0%,
   100% {
     opacity: 0.6;
+  }
+  12.5%,
+  87.5% {
+    opacity: 0.652;
+  }
+  25%,
+  75% {
+    opacity: 0.8;
+  }
+  37.5%,
+  62.5% {
+    opacity: 0.948;
   }
   50% {
     opacity: 1;
@@ -381,6 +397,21 @@ input[type='number'] {
     background: rgba(245, 158, 11, 0.04);
     border-left-color: rgba(245, 158, 11, 0.5);
   }
+  12.5%,
+  87.5% {
+    background: rgba(245, 158, 11, 0.045);
+    border-left-color: rgba(245, 158, 11, 0.539);
+  }
+  25%,
+  75% {
+    background: rgba(245, 158, 11, 0.06);
+    border-left-color: rgba(245, 158, 11, 0.65);
+  }
+  37.5%,
+  62.5% {
+    background: rgba(245, 158, 11, 0.075);
+    border-left-color: rgba(245, 158, 11, 0.761);
+  }
   50% {
     background: rgba(245, 158, 11, 0.08);
     border-left-color: rgba(245, 158, 11, 0.8);
@@ -389,7 +420,7 @@ input[type='number'] {
 
 .skill-hot {
   border-left: 2px solid rgba(245, 158, 11, 0.5);
-  animation: skill-hot-pulse 3s ease-in-out infinite;
+  animation: skill-hot-pulse 3s steps(4) infinite;
 }
 
 .skill-hot .skill-rate {
@@ -402,6 +433,21 @@ input[type='number'] {
     background: rgba(139, 233, 253, 0.03);
     border-left-color: rgba(139, 233, 253, 0.3);
   }
+  12.5%,
+  87.5% {
+    background: rgba(139, 233, 253, 0.034);
+    border-left-color: rgba(139, 233, 253, 0.332);
+  }
+  25%,
+  75% {
+    background: rgba(139, 233, 253, 0.045);
+    border-left-color: rgba(139, 233, 253, 0.425);
+  }
+  37.5%,
+  62.5% {
+    background: rgba(139, 233, 253, 0.056);
+    border-left-color: rgba(139, 233, 253, 0.518);
+  }
   50% {
     background: rgba(139, 233, 253, 0.06);
     border-left-color: rgba(139, 233, 253, 0.55);
@@ -410,7 +456,7 @@ input[type='number'] {
 
 .skill-cold {
   border-left: 2px solid rgba(139, 233, 253, 0.3);
-  animation: skill-cold-pulse 4s ease-in-out infinite;
+  animation: skill-cold-pulse 4s steps(4) infinite;
 }
 
 .skill-cold .skill-rate {
