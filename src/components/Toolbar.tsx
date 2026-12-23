@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { IconButton } from './IconButton';
 import { DropboxButton } from './DropboxButton';
 import {
@@ -60,7 +60,7 @@ function ToolbarRule() {
   return <div className="toolbar-rule w-px h-6 bg-border-dim mx-1.5 shrink-0" />;
 }
 
-export function Toolbar({
+export const Toolbar = memo(function Toolbar({
   connected,
   statusMessage,
   companionClients = 0,
@@ -213,4 +213,4 @@ export function Toolbar({
       </div>
     </div>
   );
-}
+});

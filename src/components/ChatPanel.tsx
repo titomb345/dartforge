@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import { memo, useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { useChatContext } from '../contexts/ChatContext';
 import { useSignatureContext } from '../contexts/SignatureContext';
 import { useSkillTrackerContext } from '../contexts/SkillTrackerContext';
@@ -10,6 +10,7 @@ import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { FilterPill } from './FilterPill';
 import { PanelHeader } from './PanelHeader';
 import { ChatMessageRow } from './ChatMessageRow';
+import { formatChatTime, formatFullTimestamp } from '../lib/chatTime';
 import { MutedSection } from './MutedPopover';
 import { SignaturesSection } from './SignaturesPopover';
 import { ChatLanguagesSection } from './ChatLanguagesSection';
@@ -65,47 +66,31 @@ function DaySeparator({ label }: { label: string }) {
   );
 }
 
-function OutgoingMessageRow({
+const OutgoingMessageRow = memo(function OutgoingMessageRow({
   msg,
-  now,
+  time,
+  hour12,
   fontSize,
   onDelete,
 }: {
   msg: OutgoingMessage;
-  now: number;
+  time: string;
+  hour12: boolean;
   fontSize?: number;
   onDelete?: (id: number) => void;
 }) {
-  const { timestampFormat } = useAppSettingsContext();
-  const hour12 = timestampFormat === '12h';
-  const diffMs = now - msg.timestamp.getTime();
-  let timeStr: string;
-  if (diffMs < 60_000) timeStr = 'now';
-  else if (diffMs < 3_600_000) timeStr = `${Math.floor(diffMs / 60_000)}m`;
-  else if (diffMs < 21_600_000) timeStr = `${Math.floor(diffMs / 3_600_000)}h`;
-  else
-    timeStr = msg.timestamp.toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12,
-    });
+  const [hovered, setHovered] = useState(false);
 
   return (
-    <div className="group relative flex items-start gap-1.5 px-2 py-0.5 hover:bg-bg-secondary/50 transition-colors duration-100 min-w-0">
+    <div
+      onMouseEnter={hovered ? undefined : () => setHovered(true)}
+      className="group relative flex items-start gap-1.5 px-2 py-0.5 hover:bg-bg-secondary/50 transition-colors duration-100 min-w-0"
+    >
       <span
         className="text-[10px] text-text-dim font-mono shrink-0 pt-px select-none"
-        title={msg.timestamp.toLocaleString([], {
-          weekday: 'long',
-          year: 'numeric',
-          month: 'long',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-          hour12,
-        })}
+        title={formatFullTimestamp(msg.timestamp, hour12)}
       >
-        {timeStr}
+        {time}
       </span>
       <div
         className="flex-1 min-w-0 text-text-primary break-words font-mono"
@@ -114,18 +99,18 @@ function OutgoingMessageRow({
         <span className="text-green font-semibold">{'> '}</span>
         <span className="text-text-label">{msg.command}</span>
       </div>
-      {onDelete && (
+      {hovered && onDelete && (
         <div className="absolute right-1 top-0.5 hidden group-hover:flex items-center">
           <ConfirmDeleteButton onDelete={() => onDelete(msg.id)} size={9} title="Delete message" />
         </div>
       )}
     </div>
   );
-}
+});
 
 type ChatTab = 'incoming' | 'outgoing';
 
-export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
+export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const {
     messages,
     filters,
@@ -164,6 +149,7 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
     gaggedNpcs,
   } = useAppSettingsContext();
   const effectiveChatFontSize = chatFontSize ?? panelFontSize;
+  const hour12 = timestampFormat === '12h';
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const isNearEdgeRef = useRef(true);
   const [exclusiveFilter, setExclusiveFilter] = useState<ChatType | null>(null);
@@ -632,7 +618,8 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                     <ChatMessageRow
                       key={msg.id}
                       msg={msg}
-                      now={now}
+                      time={formatChatTime(msg.timestamp, hour12, now)}
+                      hour12={hour12}
                       fontSize={effectiveChatFontSize}
                       onMute={muteSender}
                       onLanguageClick={openLanguageMenu}
@@ -660,7 +647,8 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                     <ChatMessageRow
                       key={msg.id}
                       msg={msg}
-                      now={now}
+                      time={formatChatTime(msg.timestamp, hour12, now)}
+                      hour12={hour12}
                       fontSize={effectiveChatFontSize}
                       onMute={muteSender}
                       onLanguageClick={openLanguageMenu}
@@ -692,7 +680,8 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                     <ChatMessageRow
                       key={msg.id}
                       msg={msg}
-                      now={now}
+                      time={formatChatTime(msg.timestamp, hour12, now)}
+                      hour12={hour12}
                       fontSize={effectiveChatFontSize}
                       onMute={muteSender}
                       onLanguageClick={openLanguageMenu}
@@ -720,7 +709,8 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                     <ChatMessageRow
                       key={msg.id}
                       msg={msg}
-                      now={now}
+                      time={formatChatTime(msg.timestamp, hour12, now)}
+                      hour12={hour12}
                       fontSize={effectiveChatFontSize}
                       onMute={muteSender}
                       onLanguageClick={openLanguageMenu}
@@ -750,7 +740,8 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                   <OutgoingMessageRow
                     key={msg.id}
                     msg={msg}
-                    now={now}
+                    time={formatChatTime(msg.timestamp, hour12, now)}
+                    hour12={hour12}
                     fontSize={effectiveChatFontSize}
                     onDelete={deleteOutgoingMessage}
                   />
@@ -775,7 +766,8 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                   <OutgoingMessageRow
                     key={msg.id}
                     msg={msg}
-                    now={now}
+                    time={formatChatTime(msg.timestamp, hour12, now)}
+                    hour12={hour12}
                     fontSize={effectiveChatFontSize}
                     onDelete={deleteOutgoingMessage}
                   />
@@ -804,7 +796,8 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                   <OutgoingMessageRow
                     key={msg.id}
                     msg={msg}
-                    now={now}
+                    time={formatChatTime(msg.timestamp, hour12, now)}
+                    hour12={hour12}
                     fontSize={effectiveChatFontSize}
                     onDelete={deleteOutgoingMessage}
                   />
@@ -827,7 +820,8 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
                   <OutgoingMessageRow
                     key={msg.id}
                     msg={msg}
-                    now={now}
+                    time={formatChatTime(msg.timestamp, hour12, now)}
+                    hour12={hour12}
                     fontSize={effectiveChatFontSize}
                     onDelete={deleteOutgoingMessage}
                   />
@@ -882,4 +876,4 @@ export function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
       )}
     </div>
   );
-}
+});

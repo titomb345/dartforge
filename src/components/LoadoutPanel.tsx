@@ -11,7 +11,7 @@
  * `view me` / `show health` tint each limb's dot.
  */
 
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { PinnablePanelProps } from '../types';
 import { panelRootClass } from '../lib/panelUtils';
 import { PanelHeader } from './PanelHeader';
@@ -49,7 +49,7 @@ function ageLabel(ts: number, now: number): string | null {
   return `${Math.floor(mins / 60)}h ago`;
 }
 
-export function LoadoutPanel({ mode = 'slideout' }: PinnablePanelProps) {
+export const LoadoutPanel = memo(function LoadoutPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const isPinned = mode === 'pinned';
   const { state, refreshHands, refreshFull } = useLoadoutContext();
   const { panelFontSize } = useAppSettingsContext();
@@ -230,4 +230,4 @@ export function LoadoutPanel({ mode = 'slideout' }: PinnablePanelProps) {
       </div>
     </div>
   );
-}
+});

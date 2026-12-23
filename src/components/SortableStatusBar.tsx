@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { memo, useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -415,7 +415,7 @@ function StatusBarGear({
   );
 }
 
-export function SortableStatusBar({
+export const SortableStatusBar = memo(function SortableStatusBar({
   items,
   order,
   onReorder,
@@ -557,4 +557,4 @@ export function SortableStatusBar({
       )}
     </DndContext>
   );
-}
+});

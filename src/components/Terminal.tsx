@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { memo, useEffect, useRef, useState, useCallback } from 'react';
 import { Terminal as XTerm, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -253,7 +253,7 @@ function TerminalContextMenu({
   );
 }
 
-export function Terminal({
+export const Terminal = memo(function Terminal({
   terminalRef,
   inputRef,
   theme,
@@ -766,4 +766,4 @@ export function Terminal({
       </button>
     </div>
   );
-}
+});

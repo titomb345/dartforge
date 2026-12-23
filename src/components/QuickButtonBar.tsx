@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { memo, useState, useRef, useCallback } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -121,7 +121,7 @@ function SortableQuickButton({
   );
 }
 
-export function QuickButtonBar({
+export const QuickButtonBar = memo(function QuickButtonBar({
   buttons,
   onFire,
   onAdd,
@@ -259,7 +259,7 @@ export function QuickButtonBar({
       )}
     </div>
   );
-}
+});
 
 /* ── Context Menu ─────────────────────────────────────────────── */
 

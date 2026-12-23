@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import type { AuraMatch, AuraLevel } from '../lib/auraPatterns';
 import type { AnsiColorSegment, MudColor } from '../lib/ansiColorExtract';
+import { keepIfEqual } from '../lib/keepIfEqual';
 
 export function useAura() {
   const [aura, setAura] = useState<AuraLevel | null>(null);
@@ -15,9 +16,9 @@ export function useAura() {
 
   const updateAura = useCallback((match: AuraMatch) => {
     auraRef.current = match.level;
-    setAura(match.level);
-    setAuraMudColor(match.mudColor);
-    setAuraMudColors(match.mudColors);
+    setAura(keepIfEqual(match.level));
+    setAuraMudColor(keepIfEqual(match.mudColor));
+    setAuraMudColors(keepIfEqual(match.mudColors));
   }, []);
 
   const clearAura = useCallback(() => {
