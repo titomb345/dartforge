@@ -565,7 +565,8 @@ export class OutputFilter {
     }
 
     // HP response — single health line
-    if (this.syncGags.hp && healthMatch) {
+    // (a heal's "You are now ..." isn't the reply to `hp`)
+    if (this.syncGags.hp && healthMatch && !stripped.includes('You are now ')) {
       this.syncGags.hp = false;
       this.checkSyncDone();
       return true;
@@ -773,11 +774,15 @@ export class OutputFilter {
         movementMatch = matchMovementLine(stripped);
         if (movementMatch) this.callbacks.onMovement?.(movementMatch);
 
-        healthMatch = matchHealthLine(stripped, seg);
-        if (healthMatch) this.callbacks.onHealth?.(healthMatch);
 
         alignmentMatch = matchAlignmentLine(stripped);
         if (alignmentMatch) this.callbacks.onAlignment?.(alignmentMatch);
+      }
+
+      // (A heal by someone else starts with their name)
+      if (maybeStatus || stripped.includes('You are now ')) {
+        healthMatch = matchHealthLine(stripped, seg);
+        if (healthMatch) this.callbacks.onHealth?.(healthMatch);
       }
 
       // --- Chat detection (observational — never strips) ---

@@ -33,14 +33,17 @@ const HEALTH_WORDS: [key: string, words: string, themeColor: ThemeColorKey][] = 
   ['not-in-good-shape', 'not in good shape', 'brightRed'],
   ['bad-off', 'bad off', 'red'],
   ['very-bad-off', 'very bad off', 'red'],
+  ['terribly-injured', 'terribly injured', 'red'],
   ['near-death', 'near death', 'red'],
   ['almost-dead', 'almost dead', 'red'],
   ['very-near-death', 'very near death', 'red'],
 ];
 
 /**
- * All health states from best to worst. Wording and order from the game's
- * lines and `show health` in the 2021-2026 logs.
+ * All health states from best to worst. Wording from the 2021-2026 logs, order
+ * from how heals and fights move through them there (yours, and creatures looked
+ * at over and over). Too rare to be sure of: "terribly injured" against "near
+ * death", and "almost dead" against the two "near death"s.
  */
 export const HEALTH_LEVELS: HealthLevel[] = [
   ...HEALTH_WORDS.map(([key, words, themeColor], severity) => ({
@@ -67,8 +70,9 @@ export const HEALTH_DANGER_SEVERITY = HEALTH_WORDS.findIndex(([key]) => key === 
  * "You are <state>." and "You are now <state>." formats.
  */
 function extractHealthText(cleaned: string): string | null {
-  // "You are now <state>." (healing transitions)
-  const nowMatch = cleaned.match(/^You are now (.+)\.$/);
+  // "You are now <state>.", alone or ending a heal's own line ("Your wounds
+  // close.  You are now <state>.")
+  const nowMatch = cleaned.match(/(?:^|\. +)You are now ([a-z ]+)\.$/);
   if (nowMatch) return nowMatch[1];
 
   // "You are <state>." (hp command response)

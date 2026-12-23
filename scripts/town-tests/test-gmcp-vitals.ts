@@ -8,6 +8,7 @@
  */
 import { parseGmcpVitals } from '../../src/lib/gmcpVitals';
 import { matchHealthLine } from '../../src/lib/healthPatterns';
+import { OutputFilter } from '../../src/lib/outputFilter';
 import { stripAnsi } from '../../src/lib/ansiUtils';
 
 let failures = 0;
@@ -40,7 +41,8 @@ check('readings not sent stay unset', changed?.aura === undefined);
 // Health: every wording in the logs, best to worst, and the game's color
 const WORDS = [
   ...['in perfect health', 'very healthy', 'healthy', 'fairly healthy', 'not too bad'],
-  ...['not feeling well', 'not in good shape', 'bad off', 'very bad off', 'near death'],
+  ...['not feeling well', 'not in good shape', 'bad off', 'very bad off', 'terribly injured'],
+  ...['near death', 'almost dead', 'very near death'],
 ];
 let worse = -1;
 for (const words of WORDS) {
@@ -55,6 +57,19 @@ check(
   'health: unknown words are shown as they came',
   parseGmcpVitals('{ "health": "glowing" }')?.health?.level.label === 'glowing'
 );
+const heal = 'You are surrounded in a tranquil mist and your wounds close.  You are now bad off.';
+check("health: at the end of a heal's line", matchHealthLine(heal)?.level.key === 'bad-off');
+check(
+  "health: not someone else's words",
+  matchHealthLine("Kate says in common, 'Good.  You are now healthy.'") === null
+);
+const shown: string[] = [];
+const filter = new OutputFilter({ onHealth: (m) => shown.push(m.level.key) });
+const out = filter.filter(`${heal}\r\n`);
+check('health: a heal line reaches the readout', shown.join() === 'bad-off', shown.join());
+filter.filter('Kate heals you.  You are now healthy.\r\n');
+check("health: someone else's heal", shown.at(-1) === 'healthy', shown.join());
+check('health: and still shows', out.includes('tranquil mist'));
 const drawn = (raw: string) => matchHealthLine(stripAnsi(raw), raw)?.level;
 check(
   "health: the game's color",

@@ -23,7 +23,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Fixed
 
-- The health readout got stuck on an old reading: it didn't know "not too bad", "not feeling well" and "not in good shape", and after login it missed changes the game doesn't print. It now also follows the health the game sends in the background (GMCP)
+- The health readout got stuck on an old reading: it didn't know "not too bad", "not feeling well", "not in good shape" and "terribly injured", it missed a heal's "Your wounds close. You are now healthy.", and after login it missed changes the game doesn't print. It now also follows the health the game sends in the background (GMCP)
 - The automatic who, equipment and alignment checks no longer pile up behind a study, cast or other blocking action and then print their output when it ends. A check that comes due during the action waits for it to finish, then runs once with its output hidden. If you queued the same command yourself, yours runs and shows, and the automatic one is dropped
 - When the game doesn't send your vitals at login, the `hp` and `score` DartForge sends instead no longer show in the terminal
 
