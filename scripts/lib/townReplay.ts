@@ -678,24 +678,32 @@ export class TownReplay {
           withPending(
             (info) => {
               if (!info.hex) return belongsAfter(false, null);
-              // The message's addresses place it on the hex the player was
-              // on: it came before this survey
-              const place = this.hexLocalizer.roomInfoPlace(info);
+              // The message's own terrain (its hex and the six around)
+              // against this survey's view and against the map where the
+              // player was. It goes first: addresses learned one hex off
+              // would put the message after the wrong survey, and be learned
+              // again there.
               const pos = this.hexMap.pos;
+              const fitsNew = event.art
+                ? roomInfoFits(info, (rel) => event.art!.hexes.get(rel))
+                : null;
+              const fitsCurrent =
+                pos && !this.hexLocalizer.lost
+                  ? roomInfoFits(info, (rel) => {
+                      const [dq, dr] = rel.split(',').map(Number);
+                      return this.hexMap.get(pos.island, pos.q + dq, pos.r + dr)?.terrain;
+                    })
+                  : null;
+              if (fitsNew !== null && fitsCurrent !== null && fitsNew !== fitsCurrent) {
+                return fitsNew ? 'after' : 'before';
+              }
+              // Both fit (or neither says): its addresses, when they place
+              // it on the hex the player was on, put it before this survey
+              const place = this.hexLocalizer.roomInfoPlace(info);
               if (!place || this.hexLocalizer.lost || !pos) {
-                // No address decides: the message's own terrain (its hex and
-                // the six around) against this survey's view and against the
-                // map where the player was. Defaulted to after, a message
-                // about the hex just left was learned one hex on.
-                return belongsAfter(
-                  event.art ? roomInfoFits(info, (rel) => event.art!.hexes.get(rel)) : null,
-                  pos && !this.hexLocalizer.lost
-                    ? roomInfoFits(info, (rel) => {
-                        const [dq, dr] = rel.split(',').map(Number);
-                        return this.hexMap.get(pos.island, pos.q + dq, pos.r + dr)?.terrain;
-                      })
-                    : null
-                );
+                // Defaulted to after, a message about the hex just left was
+                // learned one hex on
+                return belongsAfter(fitsNew, fitsCurrent);
               }
               const here = place.island === pos.island && place.q === pos.q && place.r === pos.r;
               return here ? 'before' : 'after';

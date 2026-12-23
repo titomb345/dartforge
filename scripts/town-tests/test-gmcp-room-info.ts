@@ -152,6 +152,19 @@ const show = (v: unknown) => JSON.stringify(v);
   check(info?.neighbors.s === 'e828263d84c6', 'ocean: the shore address is kept');
 }
 
+// 6. Markup left in a name (as the game sent it on Dec 19 2026)
+{
+  const info = parseRoomInfo(
+    JSON.stringify({
+      exits: { up: '', north: '', south: '' },
+      area: 'nonhex',
+      name: "{w}{c:bold:Healer's Hall}: & comfortable guest hall < n s u >",
+      num: 'd8fa628d19cd',
+    })
+  );
+  check(info?.name === "Healer's Hall", `markup: the name without it (${info?.name})`);
+}
+
 if (failed > 0) {
   console.error(`${failed} Room.Info assertion(s) failed`);
   process.exit(1);

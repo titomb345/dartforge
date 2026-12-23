@@ -91,6 +91,11 @@ const ADJACENT_CODE_TERRAIN: Record<string, HexTerrainType> = {
 
 const HEX_DIRS: readonly Direction[] = ['n', 'ne', 'se', 's', 'sw', 'nw'];
 
+/** Text markup the game once left in a name ("{w}{c:bold:Healer's Hall}",
+ *  Dec 19 2026): the text inside is kept, the codes go */
+const stripMarkup = (s: string): string =>
+  s.replace(/\{\w+(?::\w+)*:([^{}:]*)\}/g, '$1').replace(/\{\w+\}/g, '');
+
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /**
@@ -108,7 +113,7 @@ export function parseRoomInfo(data: string): GmcpRoomInfo | null {
   const o = j as Record<string, unknown>;
   // "Western Foregate: before the gates of Soriktos \n< w e sw >": the name
   // runs to the first colon on the first line; a hex's name has neither
-  const rawName = str(o.name);
+  const rawName = stripMarkup(str(o.name));
   const firstLine = rawName.split('\n')[0];
   const colon = firstLine.indexOf(':');
   const name = (colon >= 0 ? firstLine.slice(0, colon) : firstLine).trim();

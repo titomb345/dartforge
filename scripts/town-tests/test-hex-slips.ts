@@ -8,7 +8,8 @@
  *  2. none of the six addresses known and moves still queued: nothing is
  *     learned until the surveys catch up
  *  3. addresses learned a hex off, against a view the terrain singled out:
- *     forgotten, and the right ones learned (no correction onto them)
+ *     forgotten, and the right ones learned (no correction onto them), with
+ *     moves queued too, unless those lead over the addresses' spot
  *  4. islands are not joined by terrain where their addresses disagree
  *  5. a town exit in country of one terrain is unconfirmed
  *  6. a terrain search's placement that enough surveys fit is kept: a
@@ -267,6 +268,38 @@ const AROUND: Direction[] = [
     isAt(w.map.cellByAddr(addressAt(0, -1)) as HexPos, 0, 0, -1),
     'repair: the address is on its right cell'
   );
+}
+// The same while walking fast (the next move already sent), as in the Dec 17
+// and 20 logs: the player was pulled a hex off, and lost on the next view
+for (const [queued, kind] of [
+  ['n', 'repaired'],
+  ['se', 'corrected'], // leads onto the addresses' spot: a dark step
+] as [Direction, string][]) {
+  const w = mapped(AROUND);
+  w.look();
+  const t = w.tick();
+  const spot = step({ q: 0, r: 0 }, 'se');
+  for (const d of DIRS) {
+    const n = step({ q: 0, r: 0 }, d);
+    w.map.setAddr(0, n.q + spot.q, n.r + spot.r, addressAt(n.q, n.r), t);
+  }
+  const exits: Record<string, string> = {};
+  for (const d of DIRS) {
+    const n = step({ q: 0, r: 0 }, d);
+    exits[WORD[d]] = addressAt(n.q, n.r);
+  }
+  const blind = parseRoomInfo(
+    JSON.stringify({ adjacent_terrain: {}, exits, area: '', name: 'farmland' })
+  )!;
+  // (The message's terrain must not contradict the hex underfoot)
+  blind.terrain = terrainAt(0, 0);
+  w.loc.trackCommand(queued, w.tick(100));
+  const ri = w.loc.onRoomInfo(blind, w.tick(100));
+  check(ri.kind === kind, `repair: with ${queued} queued: ${kind} (${show(ri)})`);
+  if (kind === 'repaired') {
+    check(isAt(w.map.pos, 0, 0, 0), 'repair: stays put with a move queued');
+    check(w.move(queued).kind === 'expected', 'repair: the queued move is still taken');
+  }
 }
 
 // 4. Joins by terrain respect addresses

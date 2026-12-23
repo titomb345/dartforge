@@ -876,6 +876,12 @@ export class HexLocalizer {
     return { kind: 'lost', pos: null, moved: null, conflicts: 0 };
   }
 
+  /** Do the queued moves lead from `pos` over `to`? */
+  private queueReaches(pos: HexPos, to: HexPos): boolean {
+    let at = pos;
+    return this.queue.some((move) => samePos((at = applyDirectionPos(at, move.dir)), to));
+  }
+
   /**
    * A correction from `pos` to `best` spends the queued move (see
    * onRoomInfo): true when it was the step that led there (a dark step).
@@ -1249,12 +1255,15 @@ export class HexLocalizer {
     // addresses say: those addresses were learned one hex off (a step that
     // failed unseen in country of one terrain, before any address there was
     // known), and followed they would pull a right position onto them.
-    // Forget them and learn the right ones here.
+    // Forget them and learn the right ones here. (With moves queued, as when
+    // walking fast, the player may be further on than the last survey, so
+    // then the game's terrain must fit here too, and the addresses' spot
+    // must not be on the way the queued moves lead.)
     const view = this.lastView;
     if (
       view?.verified &&
       !this.unconfirmed &&
-      this.queue.length === 0 &&
+      (this.queue.length === 0 || (atPos.differ === 0 && !this.queueReaches(pos, best))) &&
       samePos(view.at, pos) &&
       best.island === pos.island
     ) {
