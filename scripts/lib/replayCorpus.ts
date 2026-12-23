@@ -189,6 +189,8 @@ export interface LoginInfo {
   /** The name was TYPED at the Name: prompt (a logged `>> name`), as
    *  opposed to auto-login / the character-switch button */
   typed: boolean;
+  /** "reconnecting to old object": the character never left the game */
+  resumed: boolean;
 }
 
 /**
@@ -248,7 +250,13 @@ export function loginInfos(
         break;
       }
     }
-    out.push({ index: i0, char, via, typed });
+    out.push({
+      index: i0,
+      char,
+      via,
+      typed,
+      resumed: /reconnecting to old object/.test(lines[i0]!.text),
+    });
   }
   return out;
 }

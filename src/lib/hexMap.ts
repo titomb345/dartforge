@@ -66,12 +66,21 @@ export interface HexCell {
   blocked: Direction[];
   /** Last room description seen while standing here */
   description: string;
+  /**
+   * The game's address for this hex: the id its neighbors' exits give it in
+   * GMCP Room.Info (see gmcpRoom.ts). It stays the same through reboots,
+   * so a later Room.Info naming it places the player exactly. Absent until
+   * learned (and on maps saved before GMCP).
+   */
+  addr?: string;
 }
 
 export interface SerializedHexMap {
   version: 2;
   cells: Record<string, HexCell>;
   pos: HexPos | null;
+  /** HexMapStore.lastStep (absent: unknown) */
+  lastStep?: Direction;
   nextIsland: number;
 }
 
@@ -123,8 +132,31 @@ export class HexMapStore {
   private cells = new Map<string, HexCell>();
   /** terrain → set of cell keys, for fast global relocalization */
   private terrainIndex = new Map<HexTerrainType, Set<string>>();
+  /** GMCP address → cell key (see HexCell.addr): one cell per address */
+  private addrIndex = new Map<string, string>();
   pos: HexPos | null = null;
+  /**
+   * The step that brought the player to `pos` (what "back" retraces), null
+   * when unknown. HexLocalizer keeps it; it is saved with the position so
+   * an app restart and a reconnect to the character still in the game
+   * keep it too (a fresh login forgets it: HexLocalizer.onLogin).
+   */
+  lastStep: Direction | null = null;
   nextIsland = 1;
+  /**
+   * Told when an island is joined into another (mergeIslands): its hexes
+   * moved by (dq, dr) into `into`'s frame. The owner moves what it keys by
+   * hex (town anchors) along. Not saved.
+   */
+  onIslandsMerged: ((from: number, into: number, dq: number, dr: number) => void) | null = null;
+  /**
+   * islandSizes() as a scan of the cells would give it (null: not computed
+   * since the last join or clear). Every survey and every redraw asks for
+   * it, so it is kept: a new cell counts in here (paint), while a join of
+   * islands, which moves cells, drops it for the next scan. A new island
+   * comes last in a scan too (its one cell is the newest).
+   */
+  private islandCounts: Map<number, number> | null = null;
 
   get size(): number {
     return this.cells.size;
@@ -150,20 +182,29 @@ export class HexMapStore {
     return out;
   }
 
-  /** Distinct island ids present in the map, with cell counts */
+  /** Distinct island ids present in the map, with cell counts (in the
+   *  order the cells first show each island) */
   islandSizes(): Map<number, number> {
-    const sizes = new Map<number, number>();
-    for (const c of this.cells.values()) {
-      sizes.set(c.island, (sizes.get(c.island) ?? 0) + 1);
+    return new Map(this.islandCountsNow());
+  }
+
+  /** islandSizes without the copy (callers only read it) */
+  private islandCountsNow(): ReadonlyMap<number, number> {
+    if (!this.islandCounts) {
+      const sizes = new Map<number, number>();
+      for (const c of this.cells.values()) {
+        sizes.set(c.island, (sizes.get(c.island) ?? 0) + 1);
+      }
+      this.islandCounts = sizes;
     }
-    return sizes;
+    return this.islandCounts;
   }
 
   /** The island with the most cells (the "main" map). Defaults to 0. */
   primaryIsland(): number {
     let best = 0;
     let bestCount = -1;
-    for (const [island, count] of this.islandSizes()) {
+    for (const [island, count] of this.islandCountsNow()) {
       if (count > bestCount) {
         best = island;
         bestCount = count;
@@ -175,6 +216,64 @@ export class HexMapStore {
   /** Cell keys whose terrain matches (for relocalization candidate seeds) */
   keysWithTerrain(terrain: HexTerrainType): Set<string> | undefined {
     return this.terrainIndex.get(terrain);
+  }
+
+  /** How many cells have a known terrain */
+  get knownCount(): number {
+    let known = 0;
+    for (const set of this.terrainIndex.values()) known += set.size;
+    return known;
+  }
+
+  /** The share of the map's known cells that have this terrain */
+  terrainShare(terrain: HexTerrainType): number {
+    const known = this.knownCount;
+    return known > 0 ? (this.terrainIndex.get(terrain)?.size ?? 0) / known : 0;
+  }
+
+  /** The cell the game's address names, if learned */
+  cellByAddr(addr: string): HexCell | undefined {
+    const key = this.addrIndex.get(addr);
+    return key === undefined ? undefined : this.cells.get(key);
+  }
+
+  /** How many cells have a learned address */
+  get addrCount(): number {
+    return this.addrIndex.size;
+  }
+
+  /**
+   * Give the cell at (island, q, r) the game's address for it, creating the
+   * cell (terrain unknown) if needed. An address names one hex, so it moves
+   * here from any cell that had it, and the cell's own old address (another
+   * one) is forgotten. Returns true when anything changed.
+   */
+  setAddr(island: number, q: number, r: number, addr: string, now: number): boolean {
+    const key = cellKey(island, q, r);
+    const cell = this.cells.get(key);
+    if (cell?.addr === addr && this.addrIndex.get(addr) === key) return false;
+    const holder = this.addrIndex.get(addr);
+    if (holder !== undefined && holder !== key) {
+      const other = this.cells.get(holder);
+      if (other) delete other.addr;
+    }
+    if (!cell) this.paint(island, q, r, 'unknown', now);
+    const target = this.cells.get(key)!;
+    if (target.addr && target.addr !== addr && this.addrIndex.get(target.addr) === key) {
+      this.addrIndex.delete(target.addr);
+    }
+    target.addr = addr;
+    this.addrIndex.set(addr, key);
+    return true;
+  }
+
+  /** Forget an address (it was learned in the wrong place) */
+  forgetAddr(addr: string): void {
+    const key = this.addrIndex.get(addr);
+    if (key === undefined) return;
+    this.addrIndex.delete(addr);
+    const cell = this.cells.get(key);
+    if (cell?.addr === addr) delete cell.addr;
   }
 
   parseKey(key: string): HexPos {
@@ -215,6 +314,8 @@ export class HexMapStore {
       };
       this.cells.set(key, cell);
       this.indexTerrain(key, terrain);
+      const counts = this.islandCounts;
+      if (counts) counts.set(island, (counts.get(island) ?? 0) + 1);
       return false;
     }
 
@@ -424,14 +525,36 @@ export class HexMapStore {
 
   clear(): void {
     this.cells.clear();
+    this.islandCounts = null;
     this.terrainIndex.clear();
+    this.addrIndex.clear();
     this.pos = null;
+    this.lastStep = null;
     this.nextIsland = 1;
   }
 
   // -------------------------------------------------------------------------
   // Island merging
   // -------------------------------------------------------------------------
+
+  /**
+   * Would joining island `from` into `into`, with `fromAnchor` on
+   * `intoAnchor`, keep every address on one cell? False when a cell of
+   * `from` lands on one of `into` holding another address: the game's ids
+   * say the two pieces do not line up there. (An address is on one cell at
+   * a time, setAddr, so it cannot be on both islands already.)
+   */
+  addressesAgree(from: number, fromAnchor: HexCoord, into: number, intoAnchor: HexCoord): boolean {
+    if (from === into) return true;
+    const dq = intoAnchor.q - fromAnchor.q;
+    const dr = intoAnchor.r - fromAnchor.r;
+    for (const cell of this.cellsOfIsland(from)) {
+      if (!cell.addr) continue;
+      const there = this.get(into, cell.q + dq, cell.r + dr)?.addr;
+      if (there && there !== cell.addr) return false;
+    }
+    return true;
+  }
 
   /**
    * Merge island `from` into island `into`, translating all cells so that
@@ -442,11 +565,16 @@ export class HexMapStore {
     if (from === into) return;
     const dq = intoAnchor.q - fromAnchor.q;
     const dr = intoAnchor.r - fromAnchor.r;
+    // (Moved cells go to the end of the cells' order: counted afresh)
+    this.islandCounts = null;
 
     const moving = this.cellsOfIsland(from);
     for (const cell of moving) {
       this.cells.delete(cellKey(from, cell.q, cell.r));
       this.deindexTerrain(cellKey(from, cell.q, cell.r), cell.terrain);
+      if (cell.addr && this.addrIndex.get(cell.addr) === cellKey(from, cell.q, cell.r)) {
+        this.addrIndex.delete(cell.addr);
+      }
       const nq = cell.q + dq;
       const nr = cell.r + dr;
       const targetKey = cellKey(into, nq, nr);
@@ -457,6 +585,7 @@ export class HexMapStore {
         cell.island = into;
         this.cells.set(targetKey, cell);
         this.indexTerrain(targetKey, cell.terrain);
+        this.reindexAddr(cell, targetKey);
       } else {
         // Merge: prefer the fresher terrain, keep visited status from either
         if (cell.lastSeen > existing.lastSeen && cell.terrain !== 'unknown') {
@@ -489,12 +618,19 @@ export class HexMapStore {
         for (const b of cell.blocked) {
           if (!existing.blocked.includes(b)) existing.blocked.push(b);
         }
+        // Two addresses for one hex: the one already here stays (the merge
+        // was decided on its frame); the moving one is forgotten
+        if (!existing.addr && cell.addr) {
+          existing.addr = cell.addr;
+          this.reindexAddr(existing, targetKey);
+        }
       }
     }
 
     if (this.pos && this.pos.island === from) {
       this.pos = { island: into, q: this.pos.q + dq, r: this.pos.r + dr };
     }
+    this.onIslandsMerged?.(from, into, dq, dr);
   }
 
   // -------------------------------------------------------------------------
@@ -618,7 +754,13 @@ export class HexMapStore {
     for (const [key, cell] of this.cells) {
       cells[key] = cell;
     }
-    return { version: 2, cells, pos: this.pos, nextIsland: this.nextIsland };
+    return {
+      version: 2,
+      cells,
+      pos: this.pos,
+      ...(this.lastStep ? { lastStep: this.lastStep } : {}),
+      nextIsland: this.nextIsland,
+    };
   }
 
   static deserialize(data: unknown): HexMapStore {
@@ -660,10 +802,19 @@ export class HexMapStore {
         blocked: Array.isArray(cell.blocked) ? cell.blocked : [],
         description: cell.description ?? '',
       };
+      // An address names one hex: a second cell claiming it keeps none
+      if (typeof cell.addr === 'string' && cell.addr && !store.addrIndex.has(cell.addr)) {
+        c.addr = cell.addr;
+        store.addrIndex.set(cell.addr, key);
+      }
       store.cells.set(key, c);
       store.indexTerrain(key, c.terrain);
     }
     store.pos = d.pos ?? null;
+    store.lastStep =
+      store.pos && (COMPASS_DIRECTIONS as readonly string[]).includes(d.lastStep ?? '')
+        ? (d.lastStep as Direction)
+        : null;
     store.nextIsland = d.nextIsland ?? 1;
     return store;
   }
@@ -684,5 +835,14 @@ export class HexMapStore {
 
   private deindexTerrain(key: string, terrain: HexTerrainType): void {
     this.terrainIndex.get(terrain)?.delete(key);
+  }
+
+  /** Index a moved cell's address at its new key (an address already held
+   *  by another cell there stays with that cell) */
+  private reindexAddr(cell: HexCell, key: string): void {
+    if (!cell.addr) return;
+    const holder = this.addrIndex.get(cell.addr);
+    if (holder === undefined || holder === key) this.addrIndex.set(cell.addr, key);
+    else delete cell.addr;
   }
 }

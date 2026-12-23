@@ -14,6 +14,8 @@
  *  - each output line goes to dispatchTownLine (the server lines the town
  *    engine reads directly), then the hex RoomParser, then the TownParser;
  *  - every sent command goes to both localizers (each gates itself);
+ *  - a GMCP Room.Info first completes what the parsers hold half-read (it
+ *    comes after its room's text), then goes to both localizers;
  *  - at every login line the town localizer that resolves the login burst
  *    starts a new session (onLogin) — after a character switch, the new
  *    character's: the stores switch at the login line, before the burst
@@ -32,8 +34,12 @@ import { dispatchTownLine } from '../lib/townLineEvents';
 import { TownWalkExecutor } from '../lib/townWalk';
 import { MapStoreSession, type HeldMapInput } from '../lib/mapSession';
 import { TownMapStore, hexAnchorKey, type TownRoom } from '../lib/townMap';
+import type { ManualLayout } from '../lib/townDisplayLayout';
+import { planHandMerge } from '../lib/townMapEdit';
 import type { HexMarkerType, RoomIconType } from '../lib/mapMarkers';
 import { type DataStore } from '../contexts/DataStoreContext';
+import { parseRoomInfo } from '../lib/gmcpRoom';
+import type { GmcpPayload } from '../types';
 
 function mapFilename(character: string): string {
   return `map-${character.toLowerCase()}.json`;
@@ -101,6 +107,9 @@ export interface MapTrackerActions {
   feedLine: (line: string, raw?: string) => void;
   /** Track an outgoing command (all sends — user, triggers, walk steps) */
   trackCommand: (command: string) => void;
+  /** A GMCP message arrived (only Room.Info is used), in stream order with
+   *  the lines: call it after the text that came before it */
+  feedGmcp: (payload: GmcpPayload) => void;
   /**
    * A login line named the character — call it synchronously, BEFORE the
    * rest of the login chunk is filtered: when it is not the character whose
@@ -111,7 +120,8 @@ export interface MapTrackerActions {
   beginCharacter: (name: string) => void;
   /** A login line arrived (a new server session) — call it right after
    *  beginCharacter, before the login chunk is filtered */
-  noteLogin: () => void;
+  /** A login line; `resumed`: "reconnecting to old object" */
+  noteLogin: (resumed: boolean) => void;
   /** Cells of the island currently being displayed (the player's island) */
   getCells: () => HexCell[];
   /** Cell lookup on the current island */
@@ -148,6 +158,24 @@ export interface MapTrackerActions {
   deleteTown: (townId?: number) => void;
   /** Set a room's icon ('none' = remove, null = back to auto) */
   setRoomIcon: (townId: number, roomId: number, icon: RoomIconType | 'none' | null) => void;
+  // --- Town map editor ---
+  /** The town's hand-arranged room cells (null: drawn automatically) */
+  getTownLayout: (townId: number) => ManualLayout | null;
+  /** The town itself, as a key for what must stay with it and not with
+   *  its id (the editor's Ctrl+Z history: another character's map reuses
+   *  the ids); null when there is no such town */
+  getTownKey: (townId: number) => object | null;
+  /** Save a hand-arranged layout (null: back to automatic) */
+  setTownLayout: (townId: number, cells: ManualLayout | null) => void;
+  /** Rooms nothing leads into that copy a room the map does reach */
+  getUnreachableCopies: (townId: number) => ReadonlySet<number>;
+  /** How many rooms merging `dupId` into `keepId` would fold (0: they can't be one room;
+   *  -1: it would also fold other rooms of the map together, see planHandMerge) */
+  planRoomMerge: (townId: number, dupId: number, keepId: number) => number;
+  /** Merge a copy into the room it copies; returns the rooms folded */
+  mergeRooms: (townId: number, dupId: number, keepId: number) => number;
+  /** Delete rooms (never the one the player stands in); returns the rooms deleted */
+  deleteRooms: (townId: number, roomIds: readonly number[]) => number;
 }
 
 const neverHeld = () => false;
@@ -362,13 +390,21 @@ export function useMapTracker(
             heldTownRoomRef.current = null;
             townLocalizerRef.current.onWilderness();
             townWalk().onWilderness();
+            const wasWaiting = localizer.waitingForRoomInfo;
             const res = localizer.onSurvey({
               art: event.art,
               description: event.description,
               now: now(),
+              // Out of a town: the hexes leaving that room led to before
+              exitHexes: townLocalizerRef.current.exitHexes(),
             });
-            // Learn "leaving room R puts you on hex H" for instant re-entry
-            townLocalizerRef.current.noteOutdoorPosition(currentAnchor());
+            // Learn "leaving room R puts you on hex H" for instant re-entry.
+            // A survey waiting for its Room.Info learns it when placed; one
+            // this survey replaced (placed by terrain) never learns it.
+            if (wasWaiting) townLocalizerRef.current.noteOutdoorPosition(null);
+            else if (!localizer.waitingForRoomInfo) {
+              townLocalizerRef.current.noteOutdoorPosition(currentAnchor());
+            }
             hexWalk().onResolution(res);
             syncState();
             scheduleSave();
@@ -479,13 +515,80 @@ export function useMapTracker(
     [now, hexWalk, townWalk]
   );
 
+  /**
+   * The game's Room.Info for the room the player stands in (it follows that
+   * room's text). Both localizers check it against what they decided and
+   * learn from it (hexLocalizer.ts and townLocalizer.ts, onRoomInfo).
+   */
+  const processRoomInfo = useCallback(
+    (data: string) => {
+      const info = parseRoomInfo(data);
+      if (!info) return;
+      // The text before the message is complete: a survey waiting for its
+      // end, or a wrapped exits line, is resolved first
+      clearIdleFlush();
+      parserRef.current?.flushPending();
+      if (townEnabledRef.current) townParserRef.current?.flushPending();
+      let changed = false;
+      const wasLost = localizerRef.current.lost;
+      const hex = localizerRef.current.onRoomInfo(info, now());
+      if (!wasLost && localizerRef.current.lost) {
+        // The message proved the position wrong and dropped it (with any
+        // addresses learned on a terrain guess): the panel must stop showing
+        // it, and a walk's route from it is void
+        hexWalk().cancel('position lost');
+        changed = true;
+      }
+      if (hex.survey) {
+        // A survey that waited for this message is placed now
+        townLocalizerRef.current.noteOutdoorPosition(currentAnchor());
+        hexWalk().onResolution(hex.survey);
+        changed = true;
+      }
+      if (hex.kind === 'corrected' || hex.kind === 'merged') {
+        hexWalk().cancel('map corrected');
+        // Right after a town exit placed wrong, that exit's hex moves with
+        // the position (not after a dark step: the exit's hex was right)
+        if (!hex.stepped) townLocalizerRef.current.onOutdoorCorrected(currentAnchor());
+        changed = true;
+      }
+      if (hex.kind === 'relocalized' && !hex.survey) {
+        // Lost, and placed by the message: the walk's route is void
+        hexWalk().cancel('position lost');
+      }
+      if (hex.learned > 0 || hex.kind === 'relocalized' || hex.kind === 'repaired') changed = true;
+      if (townEnabledRef.current) {
+        const town = townLocalizerRef.current.onRoomInfo(info);
+        if (town.kind === 'fused' || town.kind === 'moved' || town.kind === 'relocalized') {
+          townWalk().onMapCorrected();
+          changed = true;
+        } else if (town.kind !== 'ignored') {
+          // Saved state may have changed whatever the outcome: a number
+          // stamped, made firm ('confirmed'), or taken off a room that held
+          // it under another name or lost a refused fold
+          changed = true;
+        }
+      }
+      if (changed) {
+        syncState();
+        scheduleSave();
+      }
+    },
+    [now, clearIdleFlush, currentAnchor, hexWalk, townWalk, syncState, scheduleSave]
+  );
+
   /** A new server session: the town localizer that resolves its burst resets */
-  const applyLogin = useCallback(() => {
-    hexWalk().cancel();
-    townWalk().cancel();
-    townLocalizerRef.current.onLogin();
-    syncState();
-  }, [hexWalk, townWalk, syncState]);
+  const applyLogin = useCallback(
+    (resumed: boolean) => {
+      hexWalk().cancel();
+      townWalk().cancel();
+      townLocalizerRef.current.onLogin();
+      // Whether this session sends Room.Info is seen afresh
+      localizerRef.current.onLogin(resumed);
+      syncState();
+    },
+    [hexWalk, townWalk, syncState]
+  );
 
   if (!sessionRef.current) {
     sessionRef.current = new MapStoreSession<LoadedStores>({
@@ -507,6 +610,10 @@ export function useMapTracker(
         localizerRef.current = new HexLocalizer(mapRef.current);
         townMapRef.current = stores?.town ?? new TownMapStore();
         townLocalizerRef.current = new TownLocalizer(townMapRef.current);
+        // Town anchors follow world-map islands when they join
+        const town = townMapRef.current;
+        mapRef.current.onIslandsMerged = (from, into, dq, dr) =>
+          town.rekeyAnchors(from, into, dq, dr);
         parserRef.current = makeHexParser();
         townParserRef.current = makeTownParser();
         syncState();
@@ -522,7 +629,8 @@ export function useMapTracker(
         try {
           if (input.kind === 'line') processLine(input.line, input.raw);
           else if (input.kind === 'command') processCommand(input.command);
-          else applyLogin();
+          else if (input.kind === 'room-info') processRoomInfo(input.data);
+          else applyLogin(input.resumed ?? false);
         } finally {
           clockRef.current = null;
         }
@@ -583,12 +691,24 @@ export function useMapTracker(
     [session, processCommand]
   );
 
+  const feedGmcp = useCallback(
+    (payload: GmcpPayload) => {
+      if (payload.package !== 'Room.Info') return;
+      if (session().hold({ kind: 'room-info', data: payload.data, at: Date.now() })) return;
+      processRoomInfo(payload.data);
+    },
+    [session, processRoomInfo]
+  );
+
   const beginCharacter = useCallback((name: string) => void session().begin(name), [session]);
 
-  const noteLogin = useCallback(() => {
-    if (session().hold({ kind: 'login', at: Date.now() })) return;
-    applyLogin();
-  }, [session, applyLogin]);
+  const noteLogin = useCallback(
+    (resumed: boolean) => {
+      if (session().hold({ kind: 'login', at: Date.now(), resumed })) return;
+      applyLogin(resumed);
+    },
+    [session, applyLogin]
+  );
 
   const getCells = useCallback((): HexCell[] => {
     const map = mapRef.current;
@@ -762,11 +882,92 @@ export function useMapTracker(
 
   const cancelTownWalkAction = useCallback(() => townWalk().cancel('cancelled'), [townWalk]);
 
+  // ---------------------------------------------------------------------
+  // Town map editor
+  // ---------------------------------------------------------------------
+
+  const getTownLayout = useCallback((townId: number): ManualLayout | null => {
+    // Deletes and merges take rooms out of the layout in place: one left
+    // empty is no arrangement (no "Auto layout" button, nothing to restore)
+    const layout = townMapRef.current.get(townId)?.layout;
+    return layout && layout.size > 0 ? layout : null;
+  }, []);
+
+  const getTownKey = useCallback(
+    (townId: number): object | null => townMapRef.current.get(townId) ?? null,
+    []
+  );
+
+  const setTownLayout = useCallback(
+    (townId: number, cells: ManualLayout | null) => {
+      townMapRef.current.setLayout(townId, cells);
+      syncState();
+      scheduleSave();
+    },
+    [syncState, scheduleSave]
+  );
+
+  const getUnreachableCopies = useCallback((townId: number): ReadonlySet<number> => {
+    const map = townMapRef.current;
+    const town = map.get(townId);
+    return town ? map.unreachableCopies(town) : new Set();
+  }, []);
+
+  const planRoomMerge = useCallback((townId: number, dupId: number, keepId: number): number => {
+    const map = townMapRef.current;
+    const town = map.get(townId);
+    if (!town) return 0;
+    // Two rooms that lead into each other are two real rooms; a merge that
+    // would fold two rooms of the map together is the wrong twin
+    const merge = planHandMerge(map, town, dupId, keepId);
+    return merge.ok ? merge.plan.size : merge.why === 'mapped' ? -1 : 0;
+  }, []);
+
+  const mergeRooms = useCallback(
+    (townId: number, dupId: number, keepId: number): number => {
+      const map = townMapRef.current;
+      const town = map.get(townId);
+      if (!town) return 0;
+      const merge = planHandMerge(map, town, dupId, keepId);
+      if (!merge.ok) return 0;
+      const plan = merge.plan;
+      const folded = map.fuseRooms(town, dupId, keepId);
+      townLocalizerRef.current.onRoomsRemoved(townId, plan);
+      if (map.pos?.townId === townId) townWalk().onMapCorrected();
+      syncState();
+      scheduleSave();
+      return folded;
+    },
+    [townWalk, syncState, scheduleSave]
+  );
+
+  const deleteRooms = useCallback(
+    (townId: number, roomIds: readonly number[]): number => {
+      const map = townMapRef.current;
+      const town = map.get(townId);
+      if (!town) return 0;
+      // Never the player's room (or, while lost, the last one known): the
+      // localizer finds its way back from it, and without it the next room
+      // would read as a fresh town entry
+      const here = map.pos;
+      const ids = roomIds.filter((id) => !(here?.townId === townId && here.roomId === id));
+      const deleted = map.deleteRooms(town, ids);
+      if (deleted === 0) return 0;
+      townLocalizerRef.current.onRoomsRemoved(townId, new Map(ids.map((id) => [id, null])));
+      if (here?.townId === townId) townWalk().onMapCorrected();
+      syncState();
+      scheduleSave();
+      return deleted;
+    },
+    [townWalk, syncState, scheduleSave]
+  );
+
   return useMemo(
     () => ({
       ...state,
       feedLine,
       trackCommand,
+      feedGmcp,
       beginCharacter,
       noteLogin,
       getCells,
@@ -788,11 +989,19 @@ export function useMapTracker(
       renameTown,
       deleteTown,
       setRoomIcon,
+      getTownLayout,
+      getTownKey,
+      setTownLayout,
+      getUnreachableCopies,
+      planRoomMerge,
+      mergeRooms,
+      deleteRooms,
     }),
     [
       state,
       feedLine,
       trackCommand,
+      feedGmcp,
       beginCharacter,
       noteLogin,
       getCells,
@@ -814,6 +1023,13 @@ export function useMapTracker(
       renameTown,
       deleteTown,
       setRoomIcon,
+      getTownLayout,
+      getTownKey,
+      setTownLayout,
+      getUnreachableCopies,
+      planRoomMerge,
+      mergeRooms,
+      deleteRooms,
     ]
   );
 }

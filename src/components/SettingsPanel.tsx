@@ -680,7 +680,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
               dimmed={!alignmentTrackingEnabled}
             />
             <div className="text-[9px] text-text-dim font-mono leading-relaxed mt-1 mb-3">
-              Polls alignment at the configured interval. Also prevents idle disconnect.
+              Silently polls alignment at the configured interval. Also prevents idle disconnect.
             </div>
 
             {/* Who list refresh */}

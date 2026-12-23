@@ -42,6 +42,7 @@ import { useAliases } from './hooks/useAliases';
 import { useVariables } from './hooks/useVariables';
 import { useConcentration } from './hooks/useConcentration';
 import { useHealth } from './hooks/useHealth';
+import { HEALTH_DANGER_SEVERITY, type HealthMatch } from './lib/healthPatterns';
 import { useNeeds } from './hooks/useNeeds';
 import { useAura } from './hooks/useAura';
 import { useEncumbrance } from './hooks/useEncumbrance';
@@ -83,10 +84,12 @@ import { smartWrite } from './lib/terminalUtils';
 import { setWrapColumn } from './lib/wordWrap';
 import { captureTerminalScreenshot } from './lib/screenshotCapture';
 import { ActionBlocker } from './lib/actionBlocker';
+import { BackgroundChecks } from './lib/backgroundChecks';
 import { AutoInscriber } from './lib/autoInscriber';
 import { AutoCaster } from './lib/autoCaster';
 import { useAutoCasterConfig } from './hooks/useAutoCasterConfig';
 import { panelForKeyEvent } from './lib/panelShortcuts';
+import { isMapEditorKey } from './lib/townMapEdit';
 import type { CounterAutoToggle } from './hooks/useImproveCounters';
 import { AutoConc } from './lib/autoConc';
 import { AutoStudy } from './lib/autoStudy';
@@ -165,6 +168,7 @@ import { MacroPanel } from './components/MacroPanel';
 import type { QuickButton, Macro } from './types';
 import { hotkeyToString, hotkeyFromEvent, isNumpadKey } from './types';
 import { mudColorToCss } from './lib/ansiColorExtract';
+import { registerCommandFocus } from './lib/commandFocus';
 
 /* ── Lazy Tauri imports for companion integration ────────────── */
 let tauriInvoke: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
@@ -242,6 +246,10 @@ function App() {
 function AppMain() {
   const terminalRef = useRef<XTerm | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    registerCommandFocus(() => inputRef.current?.focus({ preventScroll: true }));
+    return () => registerCommandFocus(null);
+  }, []);
   const recentLinesRef = useRef<string[]>([]);
   const debugModeRef = useRef(false);
   const [debugMode, setDebugMode] = useState(false);
@@ -283,6 +291,7 @@ function AppMain() {
     ...DEFAULT_STATUS_BAR_ORDER,
   ]);
   const [loggedIn, setLoggedIn] = useState(false);
+  const loggedInRef = useLatestRef(loggedIn);
   const statusBarRef = useRef<HTMLDivElement | null>(null);
   const [autoCompact, setAutoCompact] = useState(false);
   const appSettings = useAppSettings();
@@ -680,11 +689,18 @@ function AppMain() {
             writeToTerm(`\x1b[32m${msg}\x1b[0m\r\n`);
           }
           // Flush queued commands past the blocker (tracked and logged as sent)
-          (async () => {
-            for (const cmd of toSend) {
-              await sendReleasedRef.current(cmd);
-            }
-          })();
+          if (toSend.length > 0) {
+            (async () => {
+              for (const cmd of toSend) {
+                await sendReleasedRef.current(cmd);
+              }
+              backgroundChecksRef.current.runDue();
+            })();
+          } else {
+            // In this same tick, before a practice loop reading this line
+            // starts its next action and blocks again
+            backgroundChecksRef.current.runDue();
+          }
         }
 
         // Auto-inscriber — watch for loop patterns
@@ -849,6 +865,14 @@ function AppMain() {
   // Action blocker — command queueing for channeled actions
   const [actionBlockerRef, blockerState] = useEngineRef(() => new ActionBlocker());
   const actionBlockingEnabledRef = useLatestRef(appSettings.actionBlockingEnabled);
+  // The app's own who/equip/alignment checks: they wait out a block here,
+  // never in the blocker's queue
+  const backgroundChecksRef = useRef<BackgroundChecks>(null!);
+  if (!backgroundChecksRef.current) {
+    backgroundChecksRef.current = new BackgroundChecks(
+      () => actionBlockingEnabledRef.current && actionBlockerRef.current.blocked
+    );
+  }
   const gagGroupsRef = useLatestRef(appSettings.gagGroups);
   const npcGagTrackerRef = useRef(new NpcGagTracker());
   const showSkillCountsRef = useLatestRef(appSettings.showSkillCounts);
@@ -1168,6 +1192,7 @@ function AppMain() {
   const mapTrackCommandRef = useLatestRef(mapTracker.trackCommand);
   const mapBeginCharacterRef = useLatestRef(mapTracker.beginCharacter);
   const mapNoteLoginRef = useLatestRef(mapTracker.noteLogin);
+  const mapFeedGmcpRef = useLatestRef(mapTracker.feedGmcp);
 
   // Loadout tracker — hands/worn state from output + outgoing commands.
   // refreshEquipRef is filled in after useTimerEngines mounts; the tracker
@@ -1225,11 +1250,29 @@ function AppMain() {
   // out after all.
   const gmcpVitalsWaitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastGmcpVitalsRef = useRef<{ data: string; at: number } | null>(null);
+  /** Health levels whose color `hp` was sent for, this connection */
+  const healthColorAskedRef = useRef(new Set<string>());
+  /**
+   * GMCP's health, in the game's words but without its color. When no line
+   * has shown the color yet, a hidden `hp` gets it (once per level).
+   */
+  const applyGmcpHealth = useCallback(
+    (match: HealthMatch) => {
+      const asked = healthColorAskedRef.current;
+      if (updateHealthRef.current(match) || asked.has(match.level.key)) return;
+      asked.add(match.level.key);
+      backgroundChecksRef.current.request('hp', () => {
+        outputFilterRef.current?.startVitalsSync({ score: false });
+        sendCommandRef.current?.('hp');
+      });
+    },
+    [updateHealthRef]
+  );
   const applyGmcpVitals = useCallback(
     (data: string): boolean => {
       const v = parseGmcpVitals(data);
       if (!v) return false;
-      if (v.health) updateHealthRef.current(v.health);
+      if (v.health) applyGmcpHealth(v.health);
       if (v.concentration) updateConcentrationRef.current(v.concentration);
       if (v.aura) updateAuraRef.current(v.aura);
       if (v.hunger) updateHungerRef.current(v.hunger);
@@ -1239,7 +1282,7 @@ function AppMain() {
       return true;
     },
     [
-      updateHealthRef,
+      applyGmcpHealth,
       updateConcentrationRef,
       updateAuraRef,
       updateHungerRef,
@@ -1260,7 +1303,11 @@ function AppMain() {
     }
     gmcpVitalsWaitRef.current = setTimeout(() => {
       gmcpVitalsWaitRef.current = null;
-      for (const cmd of LOGIN_VITALS_COMMANDS) sendCommandRef.current?.(cmd);
+      backgroundChecksRef.current.request('score', () => {
+        // The login sync's gag has run out by now
+        outputFilterRef.current?.startVitalsSync({ score: true });
+        for (const cmd of LOGIN_VITALS_COMMANDS) sendCommandRef.current?.(cmd);
+      });
     }, GMCP_LOGIN_VITALS_WAIT_MS);
   }, [stopGmcpVitalsWait, applyGmcpVitals]);
   useEffect(() => stopGmcpVitalsWait, [stopGmcpVitalsWait]);
@@ -1268,11 +1315,19 @@ function AppMain() {
   const onGmcp = useCallback(
     (p: GmcpPayload) => {
       logGmcpRef.current?.(p);
+      // Room.Info: both mappers (it follows its room's text in the stream)
+      mapFeedGmcpRef.current(p);
       if (p.package !== 'Char.Vitals') return;
       lastGmcpVitalsRef.current = { data: p.data, at: Date.now() };
-      if (gmcpVitalsWaitRef.current && applyGmcpVitals(p.data)) stopGmcpVitalsWait();
+      if (gmcpVitalsWaitRef.current) {
+        if (applyGmcpVitals(p.data)) stopGmcpVitalsWait();
+      } else if (loggedInRef.current) {
+        // Health keeps following it: the game doesn't print every change
+        const health = parseGmcpVitals(p.data)?.health;
+        if (health) applyGmcpHealth(health);
+      }
     },
-    [applyGmcpVitals, stopGmcpVitalsWait]
+    [applyGmcpVitals, applyGmcpHealth, loggedInRef, stopGmcpVitalsWait, mapFeedGmcpRef]
   );
   /**
    * Where a command goes out to the MUD past the action blocker: the direct
@@ -1330,10 +1385,10 @@ function AppMain() {
   const autoLoginActiveSlotRef = useLatestRef(autoLoginActiveSlot);
   const transport = useTransport();
   const onLogin = useCallback(
-    (restored: boolean) => {
+    (restored: boolean, resumed?: boolean) => {
       // A new server session: the town map's localizer starts over (a webview
       // reload that picked the live session back up is no new session)
-      if (!restored) mapNoteLoginRef.current();
+      if (!restored) mapNoteLoginRef.current(resumed ?? false);
       const sendLoginCommands = (gmcpVitals: boolean) => {
         outputFilterRef.current?.startSync({ vitals: !gmcpVitals });
         for (const cmd of LOGIN_COMMANDS) {
@@ -1403,6 +1458,7 @@ function AppMain() {
   logGmcpRef.current = logGmcp;
 
   sendReleasedRef.current = async (command: string) => {
+    backgroundChecksRef.current.noteSent(command);
     // Automapper — track outgoing movement commands (post movement-mode)
     mapTrackCommandRef.current(command);
     // Loadout — arm block captures / hold pairing for equipment commands
@@ -1696,6 +1752,7 @@ function AppMain() {
     gmcpTransport: transport,
     sendCommandViaRef: async () => sendCommandRef.current!,
     sendReleased: (cmd) => sendReleasedRef.current(cmd),
+    runBackgroundChecks: () => backgroundChecksRef.current.runDue(),
     actionBlocker: actionBlockerRef.current,
     actionBlockingEnabled: () => actionBlockingEnabledRef.current,
     autoInscriber: autoInscriberRef.current,
@@ -1869,6 +1926,8 @@ function AppMain() {
       setLoggedIn(false);
       resetTriggerCooldowns();
       actionBlockerRef.current.reset();
+      backgroundChecksRef.current.reset();
+      healthColorAskedRef.current.clear();
       autoInscriberRef.current.reset();
       autoCasterRef.current.reset();
       autoConcRef.current.reset();
@@ -2112,6 +2171,9 @@ function AppMain() {
     const handler = (e: KeyboardEvent) => {
       // Don't intercept if a modal/editor input is focused (except the command textarea)
       const target = e.target as HTMLElement | null;
+      // The town map editor's own keys (Esc, arrow nudges, Ctrl+Z) are its
+      // own: a macro on an arrow would walk the character instead
+      if (target?.closest?.('[data-map-editor]') && isMapEditorKey(e)) return;
       if (
         target &&
         target.tagName !== 'BODY' &&
@@ -2172,6 +2234,7 @@ function AppMain() {
     sendCommandRef,
     writeToTermRef,
     outputFilterRef,
+    backgroundChecksRef,
     mergedAliasesRef,
     enableSpeedwalkRef,
     activeCharacterRef,
@@ -2197,7 +2260,7 @@ function AppMain() {
         data: health,
         icon: <HeartIcon size={11} />,
         tooltip: (d) => d.message ?? '',
-        dangerThreshold: 5,
+        dangerThreshold: HEALTH_DANGER_SEVERITY,
       },
       {
         id: 'concentration',

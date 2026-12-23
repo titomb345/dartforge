@@ -182,7 +182,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Mobile Companion',
         description:
-          "Enable in Settings > Mobile Companion to start a local web server. Open the displayed URL or scan the QR code (same WiFi network) to see MUD output with colors and send commands remotely. It adapts to the device: phones get a directional d-pad and Prev/Next history buttons, while laptops/desktops get a wider layout where the numpad sends commands using your customizable DartForge numpad bindings and the arrow keys cycle history. Your character status bar — health, concentration, aura, hunger, thirst, encumbrance, movement and alignment — mirrors the desktop client just above the command input, collapsing to icon-only chips on phones (tap one to reveal its label). A sub-bar shows the in-game clock and lets you resize the output text, and your custom quick buttons (with live toggle state) appear above the input. Collapsible Who and Counters panels mirror the online-players list and your improve counters. The word next to the status dot says Live, Reconnecting, Desktop offline, or Companion off, and the phone reconnects on its own when it wakes or regains WiFi. The bell in the sub-bar turns on tell notifications, the clear button empties the output, the screen stays awake while connected, and the desktop toolbar shows a phone icon with a count while a phone is on. Add it to your home screen on iOS or Android to open it full screen. The QR code carries the numeric address, which works in every phone browser. A second link using your computer's name (something.local) is shown beside it for Chrome on Android and Safari on iPhone; it keeps working when your address changes, but Firefox cannot open it.",
+          "Enable in Settings > Mobile Companion to start a local web server. Open the displayed URL or scan the QR code (same WiFi network) to see MUD output with colors and send commands remotely. It adapts to the device: phones get a directional d-pad and Prev/Next history buttons, while laptops/desktops get a wider layout where the numpad sends commands using your customizable DartForge numpad bindings and the arrow keys cycle history. Your character status bar — health, concentration, aura, hunger, thirst, encumbrance, movement and alignment — mirrors the desktop client just above the command input, collapsing to icon-only chips on phones (tap one to reveal its label). A sub-bar shows the in-game clock and lets you resize the output text, and your custom quick buttons (with live toggle state) appear above the input. Collapsible Who and Counters panels mirror the online-players list and your improve counters. The word next to the status dot says Live, Reconnecting, Desktop offline, or Companion off, and the phone reconnects on its own when it wakes or regains WiFi. The sounds DartForge plays (chat chimes, trigger and script sounds, your own sound files) also play on the phone while the page is open: tap the page once to start them, and use the speaker in the sub-bar to turn them off or on for that device. The bell in the sub-bar turns on tell notifications, the clear button empties the output, the screen stays awake while connected, and the desktop toolbar shows a phone icon with a count while a phone is on. Add it to your home screen on iOS or Android to open it full screen. The QR code carries the numeric address, which works in every phone browser. A second link using your computer's name (something.local) is shown beside it for Chrome on Android and Safari on iPhone; it keeps working when your address changes, but Firefox cannot open it.",
       },
     ],
   },
@@ -225,6 +225,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
           'Hexes whose landmarks name a known kind of place get a matching icon instead of the generic landmark diamond — towns (house), castles and fortresses, towers/windmills/lighthouses, caves and chasms, temples, graveyards, camps, farms, and boats/ferry landings. Shift+click any hex to pick an icon yourself, remove one ("No icon"), or hand it back to auto-detection — an explicit choice is never overwritten.',
         helpId: 'toolbar-map',
         interaction: 'click',
+      },
+      {
+        title: 'Edit the Town Map',
+        description:
+          'In the town view, click the four-arrow button beside the gear to edit the map. Drag a room to another square, or select several (Ctrl+click them, or Ctrl+drag a box on empty space) and drag them together; right-click a room for "Select linked rooms" to grab a whole street at once. Arrow keys nudge the selection, Ctrl+Z undoes a move (each town keeps its own history while the app is open), and "Auto layout" goes back to the automatic arrangement. Rooms that nothing on the map leads into, named like rooms it does reach, are outlined in red: almost always copies the mapper made when it lost track (the Copies button selects the ones on this floor). Drop a copy onto the room it copies to merge them, links and visits included; with several selected, the room you hold merges alone. A merge that would also merge other rooms of the map into each other is refused: on a street of look-alike rooms, that means you picked the wrong one. Two rooms that lead into each other are two real rooms and never merge. Right-click a room to delete it (never the room you are in). Moving rooms only changes the drawing, never how the mapper finds its way; merges and deletes change the map itself and cannot be undone.',
+        helpId: 'map-town-edit',
+        interaction: 'drag',
       },
       {
         title: 'Room Icons on the Town Map',
@@ -736,7 +743,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Alignment Tracking',
         description:
-          'Automatically polls your alignment at a configurable interval. Displays alignment and conviction in the status bar. Also prevents idle disconnect. Enable in Settings > Alignment Tracking.',
+          'Automatically polls your alignment at a configurable interval, without showing the reply in the terminal. Displays alignment and conviction in the status bar. Also prevents idle disconnect. Enable in Settings > Alignment Tracking.',
       },
       {
         title: 'Allocation Tracking',
@@ -758,7 +765,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Action Blocking',
         description:
-          'Prevents interrupting channeled actions (cast, study, hunt, gather, search, etc.) by queueing commands until the action completes. An amber BLOCKED badge appears next to the input showing queue count. Enable in Settings.',
+          'Prevents interrupting channeled actions (cast, study, hunt, gather, search, etc.) by queueing commands until the action completes. An amber BLOCKED badge appears next to the input showing queue count. The automatic who, equipment and alignment checks are never queued: they wait for the action to end, then run once without showing their output. Enable in Settings.',
         helpId: 'command-input',
       },
       {

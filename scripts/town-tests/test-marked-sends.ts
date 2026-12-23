@@ -451,6 +451,7 @@ const DAY_ROOM = [
     sendReleased: async (cmd: string) => void released.push(cmd),
     actionBlocker: blocker,
     actionBlockingEnabled: () => true,
+    runBackgroundChecks: () => {},
   } as unknown as BuiltinContext;
   await dispatchBuiltinCommand('/unblock', ctx);
   check(

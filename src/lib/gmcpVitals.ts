@@ -11,15 +11,16 @@
  *     "movement": "Ready for anything!",
  *     "encumbrance": "You find it easy to move." }
  *
- * So each goes through the same matcher the game's text does: health and
- * the needs as "You are <words>.", the rest as they stand. The game's own
- * colors don't come with them, so the levels keep DartForge's.
+ * So each goes through the same matcher the game's text does: the needs as
+ * "You are <words>.", the rest as they stand (health by its words, unknown
+ * ones too). The game's own colors don't come with them, so the levels keep
+ * DartForge's; health takes the color the game's text last had (useHealth).
  */
 
 import { matchAuraLine, type AuraMatch } from './auraPatterns';
 import { matchConcentrationLine, type ConcentrationMatch } from './concentrationPatterns';
 import { matchEncumbranceLine, type EncumbranceMatch } from './encumbrancePatterns';
-import { matchHealthLine, type HealthMatch } from './healthPatterns';
+import { healthFromWords, type HealthMatch } from './healthPatterns';
 import { matchMovementLine, type MovementMatch } from './movementPatterns';
 import { matchNeedsLine, type NeedLevel } from './needsPatterns';
 
@@ -49,7 +50,7 @@ export function parseGmcpVitals(data: string): GmcpVitals | null {
 
   const out: GmcpVitals = {};
   const health = field('health');
-  if (health) out.health = matchHealthLine(`You are ${health}.`) ?? undefined;
+  if (health) out.health = healthFromWords(health);
   const concentration = field('concentration');
   if (concentration) out.concentration = matchConcentrationLine(concentration) ?? undefined;
   const aura = field('aura');

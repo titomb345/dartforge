@@ -34,6 +34,8 @@ export interface BuiltinContext {
   /** Send a command the action blocker held, now released: past the
    *  blocker, but tracked (mapper, loadout) and logged as sent like any */
   sendReleased: (cmd: string) => Promise<void>;
+  /** Run the app's own checks (who, equip, ...) that came due during a block. */
+  runBackgroundChecks: () => void;
   actionBlocker: ActionBlocker;
   actionBlockingEnabled: () => boolean;
   autoInscriber: AutoInscriber;
@@ -140,6 +142,7 @@ const handleUnblock: Handler = async (trimmed, ctx) => {
       // green — intentionally different from echo
       `\x1b[32m[UNBLOCKED — ${queued.length} queued command(s) cleared, nothing sent]\x1b[0m\r\n`
     );
+    ctx.runBackgroundChecks();
     return true;
   }
   ctx.writeToTerm(
@@ -151,6 +154,7 @@ const handleUnblock: Handler = async (trimmed, ctx) => {
   for (const cmd of queued) {
     await ctx.sendReleased(cmd);
   }
+  ctx.runBackgroundChecks();
   return true;
 };
 
