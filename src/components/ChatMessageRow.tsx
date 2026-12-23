@@ -1,8 +1,9 @@
+import { memo, useState } from 'react';
 import type { ChatMessage } from '../types/chat';
 import { isYell } from '../lib/chatPatterns';
 import { VolumeOffIcon } from './icons';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
-import { useAppSettingsContext } from '../contexts/AppSettingsContext';
+import { formatFullTimestamp } from '../lib/chatTime';
 
 /** Color-coded badges for non-common languages */
 const LANG_COLORS: Record<string, string> = {
@@ -33,45 +34,6 @@ const LANG_COLORS: Record<string, string> = {
 };
 
 const DEFAULT_LANG_COLOR = '#888';
-
-/**
- * Time-only timestamp — day separators in ChatPanel handle date context,
- * so we never need "Yest", day names, or month/date prefixes here.
- */
-function formatTime(date: Date, hour12: boolean, now: number): string {
-  const diffMs = now - date.getTime();
-
-  // Future or < 1 min → "now" (covers clock skew on self-sent messages)
-  if (diffMs < 60_000) return 'now';
-
-  // < 60 min → "{n}m"
-  const mins = Math.floor(diffMs / 60_000);
-  if (mins < 60) return `${mins}m`;
-
-  // < 6 hours → "{n}h"
-  const hours = Math.floor(mins / 60);
-  if (hours < 6) return `${hours}h`;
-
-  // >= 6h → time only
-  return date.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12,
-  });
-}
-
-function formatFullTimestamp(date: Date, hour12: boolean): string {
-  return date.toLocaleString([], {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12,
-  });
-}
 
 function LanguageBadge({
   language,
@@ -121,9 +83,14 @@ const TYPE_BADGES: Record<string, { label: string; color: string }> = {
 /** Yells share the shout filter but say what they were */
 const YELL_BADGE = { label: 'YELL', color: 'text-amber' };
 
-export function ChatMessageRow({
+/**
+ * Takes the time as text, not the clock it is worked out from: a full history
+ * is thousands of rows, and only those whose text changes should render again.
+ */
+export const ChatMessageRow = memo(function ChatMessageRow({
   msg,
-  now,
+  time,
+  hour12,
   fontSize,
   onMute,
   onIdentify,
@@ -131,25 +98,31 @@ export function ChatMessageRow({
   onLanguageClick,
 }: {
   msg: ChatMessage;
-  now: number;
+  /** What formatChatTime says for it now */
+  time: string;
+  hour12: boolean;
   fontSize?: number;
   onMute?: (sender: string) => void;
   onLanguageClick?: (lang: string, x: number, y: number) => void;
   onIdentify?: (msgId: number) => void;
   onDelete?: (msgId: number) => void;
 }) {
-  const { timestampFormat } = useAppSettingsContext();
+  // The hover buttons are only built for rows the mouse has been on
+  const [hovered, setHovered] = useState(false);
   const badge = isYell(msg) ? YELL_BADGE : TYPE_BADGES[msg.type];
   const knownSender = msg.sender !== 'Unknown';
 
   return (
-    <div className="group relative flex items-start gap-1.5 px-2 py-0.5 hover:bg-bg-secondary/50 transition-colors duration-100 min-w-0">
+    <div
+      onMouseEnter={hovered ? undefined : () => setHovered(true)}
+      className="group relative flex items-start gap-1.5 px-2 py-0.5 hover:bg-bg-secondary/50 transition-colors duration-100 min-w-0"
+    >
       {/* Timestamp — time only; day separators handle date context */}
       <span
         className="text-[10px] text-text-dim font-mono shrink-0 pt-px select-none"
-        title={formatFullTimestamp(msg.timestamp, timestampFormat === '12h')}
+        title={formatFullTimestamp(msg.timestamp, hour12)}
       >
-        {formatTime(msg.timestamp, timestampFormat === '12h', now)}
+        {time}
       </span>
 
       {/* Sender + badges + message — all inline for compact single-line flow */}
@@ -208,20 +181,26 @@ export function ChatMessageRow({
       </div>
 
       {/* Hover action buttons */}
-      <div className="absolute right-1 top-0.5 hidden group-hover:flex items-center gap-1">
-        {onDelete && (
-          <ConfirmDeleteButton onDelete={() => onDelete(msg.id)} size={9} title="Delete message" />
-        )}
-        {!msg.isOwn && knownSender && onMute && (
-          <button
-            onClick={() => onMute(msg.sender)}
-            className="cursor-pointer opacity-60 hover:opacity-100"
-            title={`Mute ${msg.sender}`}
-          >
-            <VolumeOffIcon size={9} />
-          </button>
-        )}
-      </div>
+      {hovered && (
+        <div className="absolute right-1 top-0.5 hidden group-hover:flex items-center gap-1">
+          {onDelete && (
+            <ConfirmDeleteButton
+              onDelete={() => onDelete(msg.id)}
+              size={9}
+              title="Delete message"
+            />
+          )}
+          {!msg.isOwn && knownSender && onMute && (
+            <button
+              onClick={() => onMute(msg.sender)}
+              className="cursor-pointer opacity-60 hover:opacity-100"
+              title={`Mute ${msg.sender}`}
+            >
+              <VolumeOffIcon size={9} />
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { memo, useState, useEffect, useRef, useCallback } from 'react';
 import type { PinnablePanelProps } from '../types';
 import { panelRootClass } from '../lib/panelUtils';
 import { PanelHeader } from './PanelHeader';
@@ -130,7 +130,7 @@ function InlineField({
 
 /* ── NotesPanel ─────────────────────────────────────────────── */
 
-export function NotesPanel({ mode = 'slideout' }: NotesPanelProps) {
+export const NotesPanel = memo(function NotesPanel({ mode = 'slideout' }: NotesPanelProps) {
   const isPinned = mode === 'pinned';
   const dataStore = useDataStore();
   const { activeCharacter } = useSkillTrackerContext();
@@ -501,4 +501,4 @@ export function NotesPanel({ mode = 'slideout' }: NotesPanelProps) {
       </div>
     </div>
   );
-}
+});

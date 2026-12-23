@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import type { ConcentrationMatch, ConcentrationLevel } from '../lib/concentrationPatterns';
+import { keepIfEqual } from '../lib/keepIfEqual';
 
 export function useConcentration() {
   const [concentration, setConcentration] = useState<ConcentrationLevel | null>(null);
@@ -8,7 +9,7 @@ export function useConcentration() {
 
   const updateConcentration = useCallback((match: ConcentrationMatch) => {
     concentrationRef.current = match.level;
-    setConcentration(match.level);
+    setConcentration(keepIfEqual(match.level));
   }, []);
 
   const clearConcentration = useCallback(() => {

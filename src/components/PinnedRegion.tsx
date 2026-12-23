@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { memo, useRef } from 'react';
 import type { DockSide, PinnablePanel } from '../types';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
 import { cn } from '../lib/cn';
@@ -117,7 +117,7 @@ interface PinnedRegionProps {
   onHeightRatiosChange?: (ratios: number[]) => void;
 }
 
-export function PinnedRegion({
+export const PinnedRegion = memo(function PinnedRegion({
   side,
   panels,
   size,
@@ -215,4 +215,4 @@ export function PinnedRegion({
       )}
     </div>
   );
-}
+});

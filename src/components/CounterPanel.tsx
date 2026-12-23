@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { memo, useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -21,6 +21,7 @@ import type { PeriodProgress } from '../hooks/useImproveCounters';
 import type { ImproveCounter } from '../types/counter';
 import type { PinnablePanelProps } from '../types';
 import { panelRootClass, charDisplayName } from '../lib/panelUtils';
+import { cn } from '../lib/cn';
 import {
   PlayIcon,
   PauseIcon,
@@ -37,8 +38,12 @@ import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { useSkillTrackerContext } from '../contexts/SkillTrackerContext';
 import { PanelHeader } from './PanelHeader';
+import { useSecondTick } from '../hooks/useSecondTick';
 
 type CounterPanelProps = PinnablePanelProps;
+
+/** Step (percent of the bar) worth a glide: a pixel and a half on a 600px bar */
+const MIN_GLIDE_PCT = 0.25;
 
 type SkillSortKey = 'name' | 'count' | 'rate';
 interface SkillSort {
@@ -165,7 +170,7 @@ function SortableCounterPill({
   );
 }
 
-export function CounterPanel({ mode = 'slideout' }: CounterPanelProps) {
+export const CounterPanel = memo(function CounterPanel({ mode = 'slideout' }: CounterPanelProps) {
   const {
     counters,
     activeCounterId,
@@ -183,13 +188,6 @@ export function CounterPanel({ mode = 'slideout' }: CounterPanelProps) {
     unarchiveCounter,
     reorderCounters,
     setPeriodLength,
-    getElapsedMs,
-    getPerMinuteRate,
-    getPerPeriodRate,
-    getPerHourRate,
-    getPeriodProgress,
-    getSkillsSorted,
-    getSkillPeriodRate,
   } = useImproveCounterContext();
 
   const [editingPeriod, setEditingPeriod] = useState(false);
@@ -461,27 +459,7 @@ export function CounterPanel({ mode = 'slideout' }: CounterPanelProps) {
             className="panel-content flex-1 overflow-y-auto"
             style={{ fontSize: panelFontSize + 'px' }}
           >
-            {/* Stats */}
-            <div className="px-2 py-1.5 border-b border-border-subtle">
-              <CounterStats
-                counter={activeCounter}
-                elapsed={getElapsedMs(activeCounter)}
-                perMinute={getPerMinuteRate(activeCounter)}
-                perPeriod={getPerPeriodRate(activeCounter)}
-                perHour={getPerHourRate(activeCounter)}
-                periodLabel={`${periodLengthMinutes}m`}
-                period={getPeriodProgress(activeCounter)}
-              />
-            </div>
-            {/* Skills */}
-            <SkillsTable
-              counter={activeCounter}
-              skills={getSkillsSorted(activeCounter)}
-              getRate={(skill) => getSkillPeriodRate(activeCounter, skill)}
-              periodLabel={`/${periodLengthMinutes}m`}
-              sort={skillSort}
-              onSort={handleSkillSort}
-            />
+            <CounterReadout counter={activeCounter} sort={skillSort} onSort={handleSkillSort} />
           </div>
         </div>
       ) : activeCounter && activeCounter.archived ? (
@@ -505,25 +483,7 @@ export function CounterPanel({ mode = 'slideout' }: CounterPanelProps) {
             className="panel-content flex-1 overflow-y-auto"
             style={{ fontSize: panelFontSize + 'px' }}
           >
-            <div className="px-2 py-1.5 border-b border-border-subtle">
-              <CounterStats
-                counter={activeCounter}
-                elapsed={getElapsedMs(activeCounter)}
-                perMinute={getPerMinuteRate(activeCounter)}
-                perPeriod={getPerPeriodRate(activeCounter)}
-                perHour={getPerHourRate(activeCounter)}
-                periodLabel={`${periodLengthMinutes}m`}
-                period={getPeriodProgress(activeCounter)}
-              />
-            </div>
-            <SkillsTable
-              counter={activeCounter}
-              skills={getSkillsSorted(activeCounter)}
-              getRate={(skill) => getSkillPeriodRate(activeCounter, skill)}
-              periodLabel={`/${periodLengthMinutes}m`}
-              sort={skillSort}
-              onSort={handleSkillSort}
-            />
+            <CounterReadout counter={activeCounter} sort={skillSort} onSort={handleSkillSort} />
           </div>
         </div>
       ) : (
@@ -548,6 +508,55 @@ export function CounterPanel({ mode = 'slideout' }: CounterPanelProps) {
         </div>
       )}
     </div>
+  );
+});
+
+/** A counter's stats and skills. Everything in here moves while it runs. */
+function CounterReadout({
+  counter,
+  sort,
+  onSort,
+}: {
+  counter: ImproveCounter;
+  sort: SkillSort;
+  onSort: (key: SkillSortKey) => void;
+}) {
+  const {
+    periodLengthMinutes,
+    getElapsedMs,
+    getPerMinuteRate,
+    getPerPeriodRate,
+    getPerHourRate,
+    getPeriodProgress,
+    getSkillsSorted,
+    getSkillPeriodRate,
+  } = useImproveCounterContext();
+  useSecondTick(counter.status === 'running');
+
+  return (
+    <>
+      {/* Stats */}
+      <div className="px-2 py-1.5 border-b border-border-subtle">
+        <CounterStats
+          counter={counter}
+          elapsed={getElapsedMs(counter)}
+          perMinute={getPerMinuteRate(counter)}
+          perPeriod={getPerPeriodRate(counter)}
+          perHour={getPerHourRate(counter)}
+          periodLabel={`${periodLengthMinutes}m`}
+          period={getPeriodProgress(counter)}
+        />
+      </div>
+      {/* Skills */}
+      <SkillsTable
+        counter={counter}
+        skills={getSkillsSorted(counter)}
+        getRate={(skill) => getSkillPeriodRate(counter, skill)}
+        periodLabel={`/${periodLengthMinutes}m`}
+        sort={sort}
+        onSort={onSort}
+      />
+    </>
   );
 }
 
@@ -597,6 +606,14 @@ function CounterStats({
   period: PeriodProgress;
 }) {
   const pct = period.periodMs > 0 ? (period.elapsedMs / period.periodMs) * 100 : 0;
+  // The bar glides between ticks. In a long period one tick moves it by less
+  // than a pixel or two, where a glide looks the same as a step but keeps the
+  // whole window redrawing at full rate for as long as the counter runs.
+  const lastPctRef = useRef(pct);
+  const glide = Math.abs(pct - lastPctRef.current) > MIN_GLIDE_PCT;
+  useEffect(() => {
+    lastPctRef.current = pct;
+  }, [pct]);
   return (
     <div className="space-y-1">
       <div className="flex items-baseline justify-between">
@@ -636,7 +653,10 @@ function CounterStats({
             title={`${formatClock(period.elapsedMs)} into this ${periodLabel} period`}
           >
             <div
-              className="h-full bg-amber/60 transition-[width] duration-1000 ease-linear"
+              className={cn(
+                'h-full bg-amber/60',
+                glide && 'transition-[width] duration-1000 ease-linear'
+              )}
               style={{ width: `${pct}%` }}
             />
           </div>

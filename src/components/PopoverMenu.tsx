@@ -19,6 +19,7 @@
 
 import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useKeepPanelLive } from '../contexts/PanelLiveContext';
 
 const MARGIN = 8;
 const CURSOR_GAP = 4;
@@ -47,6 +48,7 @@ export function PopoverMenu({
   style,
   children,
 }: PopoverMenuProps) {
+  useKeepPanelLive();
   const menuRef = useRef<HTMLDivElement>(null);
   const [clamped, setClamped] = useState<{ left: number; top: number } | null>(null);
 

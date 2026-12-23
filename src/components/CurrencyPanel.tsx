@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { memo, useState, useRef, useEffect, useCallback } from 'react';
 import type { PinnablePanelProps } from '../types';
 import { panelRootClass } from '../lib/panelUtils';
 import { PanelHeader } from './PanelHeader';
@@ -39,7 +39,9 @@ function BreakdownRow({ breakdown }: { breakdown: CoinBreakdown }) {
   );
 }
 
-export function CurrencyPanel({ mode = 'slideout' }: PinnablePanelProps) {
+export const CurrencyPanel = memo(function CurrencyPanel({
+  mode = 'slideout',
+}: PinnablePanelProps) {
   const isPinned = mode === 'pinned';
   const { panelFontSize } = useAppSettingsContext();
   const [input, setInput] = useState('1 Su');
@@ -166,4 +168,4 @@ export function CurrencyPanel({ mode = 'slideout' }: PinnablePanelProps) {
       </div>
     </div>
   );
-}
+});

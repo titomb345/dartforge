@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { memo, useState, useRef, useEffect } from 'react';
 import { useAllocContext } from '../contexts/AllocContext';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import type { PinnablePanelProps } from '../types';
@@ -1094,7 +1094,7 @@ function MagicProfileView() {
 /*  Main Panel                                                         */
 /* ------------------------------------------------------------------ */
 
-export function AllocPanel({ mode = 'slideout' }: AllocPanelProps) {
+export const AllocPanel = memo(function AllocPanel({ mode = 'slideout' }: AllocPanelProps) {
   const isPinned = mode === 'pinned';
   const { view, setView, allocTab, setAllocTab, magicView, setMagicView } = useAllocContext();
   const { panelFontSize, allocFontSize, updateAllocFontSize } = useAppSettingsContext();
@@ -1141,4 +1141,4 @@ export function AllocPanel({ mode = 'slideout' }: AllocPanelProps) {
       )}
     </div>
   );
-}
+});

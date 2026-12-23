@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, useCallback, useEffect } from 'react';
+import { memo, useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import type { PinnablePanelProps } from '../types';
 import { panelRootClass } from '../lib/panelUtils';
 import { PanelHeader } from './PanelHeader';
@@ -164,7 +164,7 @@ function AddPhraseRow({ onAdd }: { onAdd: (phrase: string) => void }) {
 
 /* ── Babel Panel ────────────────────────────────────────────── */
 
-export function BabelPanel({ mode = 'slideout' }: PinnablePanelProps) {
+export const BabelPanel = memo(function BabelPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const isPinned = mode === 'pinned';
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -434,4 +434,4 @@ export function BabelPanel({ mode = 'slideout' }: PinnablePanelProps) {
       </div>
     </div>
   );
-}
+});
