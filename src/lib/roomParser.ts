@@ -21,6 +21,7 @@
 
 import { isHexArtLine, parseHexArt, type ParsedHexArt } from './hexArtParser';
 import { parseDirection, type Direction } from './hexUtils';
+import { trimLineEnd } from './lineUtils';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -215,9 +216,9 @@ export class RoomParser {
    */
   feedLine(rawLine: string, ansiLine?: string): void {
     // Strip trailing CR/LF only — leading whitespace is meaningful in hex art
-    const line = rawLine.replace(/[\r\n]+$/, '');
+    const line = trimLineEnd(rawLine);
     const trimmed = line.trim();
-    this.currentAnsi = (ansiLine ?? rawLine).replace(/[\r\n]+$/, '');
+    this.currentAnsi = trimLineEnd(ansiLine ?? rawLine);
 
     switch (this.state) {
       case 'idle':

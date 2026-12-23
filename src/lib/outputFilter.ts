@@ -11,6 +11,7 @@ import { isWhoHeaderLine, isWhoFinalLine, buildWhoSnapshot, type WhoSnapshot } f
 import { isEquipHeldLine, isEquipNotHoldingLine } from './loadout';
 import type { ChatMessage } from '../types/chat';
 import { stripAnsi } from './ansiUtils';
+import { trimLineEnd } from './lineUtils';
 import { isCompletePartial } from './partialLine';
 
 /**
@@ -722,7 +723,7 @@ export class OutputFilter {
       const strippedFull = seg === segment ? rawStripped : stripAnsi(seg);
 
       // Automapper feed — untrimmed (leading whitespace is significant in hex art)
-      this.callbacks.onMapLine?.(strippedFull.replace(/[\r\n]+$/, ''), seg);
+      this.callbacks.onMapLine?.(trimLineEnd(strippedFull), seg);
 
       let stripped = strippedFull.trim();
       // Always strip server prompt prefix for parsing, even when display keeps it.

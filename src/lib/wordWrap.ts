@@ -88,69 +88,66 @@ function wordWidth(data: string, start: number): number {
  */
 export function wrapChunk(data: string, width: number, state: WrapState): string {
   const wrapping = width > 0;
+  // `data` is copied in runs, cut only where a break goes in or a space is
+  // dropped: `from` is the start of the run not copied yet
   let out = '';
+  let from = 0;
   for (let i = 0; i < data.length; i++) {
     const ch = data[i];
-    if (stepEscape(state, ch)) {
-      out += ch;
-      continue;
-    }
+    if (stepEscape(state, ch)) continue;
     if (ch === '\n' || ch === '\r') {
       state.col = 0;
       state.inWord = false;
       state.skipSpaces = false;
-      out += ch;
       continue;
     }
     if (ch === '\t') {
       state.col = (Math.floor(state.col / 8) + 1) * 8;
       state.inWord = false;
-      out += ch;
       continue;
     }
     if (ch === '\b') {
       state.col = Math.max(0, state.col - 1);
-      out += ch;
       continue;
     }
-    if (!isPrintable(ch)) {
-      out += ch;
-      continue;
-    }
+    if (!isPrintable(ch)) continue;
 
     if (ch === ' ') {
       state.inWord = false;
-      if (wrapping && state.skipSpaces) continue;
+      if (wrapping && state.skipSpaces) {
+        out += data.slice(from, i);
+        from = i + 1;
+        continue;
+      }
       if (wrapping && state.col >= width) {
         // A space at the wrap column ends the line rather than starting the next
-        out += '\r\n';
+        out += data.slice(from, i) + '\r\n';
+        from = i + 1;
         state.col = 0;
         state.skipSpaces = true;
         continue;
       }
-      out += ch;
       state.col++;
       continue;
     }
 
     // A printable, non-space character
     state.skipSpaces = false;
-    if (wrapping) {
-      if (!state.inWord && state.col > 0 && state.col + wordWidth(data, i) > width) {
+    if (
+      wrapping &&
+      // A word longer than the whole line, or one split across chunks
+      (state.col >= width ||
         // The word starting here won't fit: move it to the next line
-        out += '\r\n';
-        state.col = 0;
-      } else if (state.col >= width) {
-        // A word longer than the whole line, or one split across chunks
-        out += '\r\n';
-        state.col = 0;
-      }
+        (!state.inWord && state.col > 0 && state.col + wordWidth(data, i) > width))
+    ) {
+      out += data.slice(from, i) + '\r\n';
+      from = i;
+      state.col = 0;
     }
     state.inWord = true;
-    out += ch;
     state.col++;
   }
-  return out;
+  return out === '' && from === 0 ? data : out + data.slice(from);
 }
 
 /** The wrap column chosen in Appearance (0 = off): set by the app */
