@@ -114,6 +114,16 @@ async fn gmcp_hello(state: tauri::State<'_, ConnectionState>) -> Result<(), Stri
     send_out(&state, Outgoing::GmcpHello).await
 }
 
+/// Turn GMCP off and on again and greet anew, if GMCP is on: after a resumed
+/// login the game may send no updates (src/lib/gmcpRestart.ts)
+#[tauri::command]
+async fn gmcp_restart(state: tauri::State<'_, ConnectionState>) -> Result<(), String> {
+    if !state.gmcp_on.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    send_out(&state, Outgoing::GmcpRestart).await
+}
+
 /// Whether the server agreed to GMCP on the current connection
 #[tauri::command]
 fn gmcp_status(state: tauri::State<'_, ConnectionState>) -> bool {
@@ -223,6 +233,7 @@ pub fn run() {
             send_command,
             send_gmcp,
             gmcp_hello,
+            gmcp_restart,
             gmcp_status,
             reconnect,
             disconnect,

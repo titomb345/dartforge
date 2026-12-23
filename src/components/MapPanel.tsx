@@ -494,8 +494,8 @@ export function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
                     {'  '}
                     <span style={{ color: 'rgba(160, 120, 200, 0.9)' }}>∩</span> portal
                     <br />
-                    <span style={{ color: MARKER_COLOR }}>◆</span> room icon (bank, shop, inn, …) —
-                    Shift+click a room to set
+                    <span style={{ color: MARKER_COLOR }}>◆</span> Shift+click a room to set its
+                    icon
                   </div>
                 </>
               )}

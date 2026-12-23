@@ -104,6 +104,11 @@ pub fn gmcp_request() -> Vec<u8> {
     vec![IAC, DO, GMCP]
 }
 
+/// Telling the server to stop GMCP: IAC DONT GMCP
+pub fn gmcp_stop() -> Vec<u8> {
+    vec![IAC, DONT, GMCP]
+}
+
 /// A GMCP message framed for sending: IAC SB GMCP <message> IAC SE. UTF-8
 /// never contains a 0xFF byte, so nothing in the message needs doubling.
 pub fn gmcp_frame(message: &str) -> Vec<u8> {

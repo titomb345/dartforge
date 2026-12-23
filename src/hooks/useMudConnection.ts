@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import type { MudTransport } from '../lib/transport';
 import { MudOutputPayload, ConnectionStatusPayload, GmcpPayload } from '../types';
+import { LoginBannerFilter } from '../lib/loginBanner';
+import { GmcpRestart } from '../lib/gmcpRestart';
 import { getConnectingSplash, getConnectedSplash, getDisconnectSplash } from '../lib/splash';
 import { rawWrite, screenTextWidth, smartWrite } from '../lib/terminalUtils';
 import { stripAnsi } from '../lib/ansiUtils';
@@ -168,6 +170,9 @@ export function useMudConnection(
   const onGmcpRef = useRef(onGmcp);
   onGmcpRef.current = onGmcp;
 
+  /** Gets room numbers and vitals going again after a resumed login */
+  const gmcpRestartRef = useRef<GmcpRestart | null>(null);
+
   // Keep transport ref stable for callbacks
   const transportRef = useRef(transport);
   transportRef.current = transport;
@@ -177,6 +182,24 @@ export function useMudConnection(
     const waitTracker = new LoginWaitTracker((wait) => {
       if (!cancelled) setLoginWait(wait);
     });
+
+    const gmcpRestart = new GmcpRestart({
+      agreed: async () => (await transportRef.current.gmcpStatus?.()) ?? false,
+      send: async (message) => transportRef.current.sendGmcp?.(message),
+      hello: async () => transportRef.current.gmcpHello?.(),
+      renegotiate: async () => transportRef.current.gmcpRestart?.(),
+      log: (step) =>
+        onGmcpRef.current?.({ package: 'DartForge.Restart', data: JSON.stringify(step) }),
+      notify: (text) => {
+        const line = `\x1b[36m[${text}]\x1b[0m\r\n`;
+        onFilteredOutputRef.current?.(line);
+        if (terminalRef.current) smartWrite(terminalRef.current, line);
+      },
+    });
+    gmcpRestartRef.current = gmcpRestart;
+
+    /** The game's own logo: our splash is on screen in its place */
+    const banner = new LoginBannerFilter();
 
     /** Before a character is in, unfinished lines go to the screen as they
      *  come: the login prompts and the startup dots have no newline */
@@ -242,7 +265,9 @@ export function useMudConnection(
                 pendingNameRef.current = null;
               }
               // "reconnecting to old object": the character never left
-              onLoginRef.current?.(false, /reconnecting to old object/i.test(data));
+              const resumed = /reconnecting to old object/i.test(data);
+              onLoginRef.current?.(false, resumed);
+              if (resumed) gmcpRestart.start();
             }
           };
 
@@ -277,7 +302,8 @@ export function useMudConnection(
             }
           };
 
-          processData(payload.data);
+          const data = banner.filter(payload.data);
+          if (data) processData(data);
         },
 
         onStatus: (payload: ConnectionStatusPayload) => {
@@ -289,11 +315,14 @@ export function useMudConnection(
             // Just connected — clear terminal, show our splash
             term.clear();
             rawWrite(term, getConnectedSplash(screenTextWidth(term)));
+            banner.start();
             loginFiredRef.current = false;
             outputFilterRef?.current?.reset();
             setLoginScreen(true);
           } else if (!payload.connected && wasConnectedRef.current && term) {
             // Connection dropped — show disconnect splash
+            banner.stop();
+            gmcpRestart.stop();
             pendingNameRef.current = null;
             autoLoginAttemptedRef.current = false;
             passwordModeRef.current = false;
@@ -319,6 +348,7 @@ export function useMudConnection(
         onGmcp: (payload: GmcpPayload) => {
           if (cancelled) return;
           recordGmcp(payload);
+          gmcpRestart.received(payload.package);
           onGmcpRef.current?.(payload);
           const term = terminalRef.current;
           if (term && isGmcpShown()) {
@@ -367,6 +397,7 @@ export function useMudConnection(
 
     return () => {
       cancelled = true;
+      gmcpRestart.stop();
       unlistenRefs.current.forEach((fn) => fn());
     };
     // Every dependency is a ref (stable for the component's life): this still subscribes once
@@ -390,6 +421,7 @@ export function useMudConnection(
         skipHistoryRef.current = false;
         setSkipHistory(false);
       }
+      gmcpRestartRef.current?.sent(command);
       await transportRef.current.sendCommand(command);
     } catch (e) {
       console.error('Failed to send command:', e);

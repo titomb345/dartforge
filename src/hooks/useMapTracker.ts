@@ -35,7 +35,7 @@ import { TownWalkExecutor } from '../lib/townWalk';
 import { MapStoreSession, type HeldMapInput } from '../lib/mapSession';
 import { TownMapStore, hexAnchorKey, type TownRoom } from '../lib/townMap';
 import type { ManualLayout } from '../lib/townDisplayLayout';
-import { planHandMerge } from '../lib/townMapEdit';
+import { handFuseOptions, planHandMerge, type MergeDoubt } from '../lib/townMapEdit';
 import type { HexMarkerType, RoomIconType } from '../lib/mapMarkers';
 import { type DataStore } from '../contexts/DataStoreContext';
 import { parseRoomInfo } from '../lib/gmcpRoom';
@@ -143,6 +143,8 @@ export interface MapTrackerActions {
   /** Center request — bumps a counter to signal MapCanvas to re-center */
   centerOnPlayer: () => void;
   centerVersion: number;
+  /** Whose maps these are (keys the remembered views, see lib/mapViews.ts) */
+  mapOwner: string;
   // --- Town mapper ---
   /** All mapped towns (for the browse picker), biggest first */
   getTowns: () => { id: number; name: string; roomCount: number }[];
@@ -169,9 +171,13 @@ export interface MapTrackerActions {
   setTownLayout: (townId: number, cells: ManualLayout | null) => void;
   /** Rooms nothing leads into that copy a room the map does reach */
   getUnreachableCopies: (townId: number) => ReadonlySet<number>;
-  /** How many rooms merging `dupId` into `keepId` would fold (0: they can't be one room;
-   *  -1: it would also fold other rooms of the map together, see planHandMerge) */
-  planRoomMerge: (townId: number, dupId: number, keepId: number) => number;
+  /** What merging `dupId` into `keepId` would do: the rooms it folds, and why the map
+   *  doubts it, if it does (null: they can't be one room, see planHandMerge) */
+  planRoomMerge: (
+    townId: number,
+    dupId: number,
+    keepId: number
+  ) => { count: number; doubt: MergeDoubt | null } | null;
   /** Merge a copy into the room it copies; returns the rooms folded */
   mergeRooms: (townId: number, dupId: number, keepId: number) => number;
   /** Delete rooms (never the one the player stands in); returns the rooms deleted */
@@ -888,7 +894,7 @@ export function useMapTracker(
 
   const getTownLayout = useCallback((townId: number): ManualLayout | null => {
     // Deletes and merges take rooms out of the layout in place: one left
-    // empty is no arrangement (no "Auto layout" button, nothing to restore)
+    // empty is no arrangement (no "Reset layout" button, nothing to restore)
     const layout = townMapRef.current.get(townId)?.layout;
     return layout && layout.size > 0 ? layout : null;
   }, []);
@@ -913,14 +919,11 @@ export function useMapTracker(
     return town ? map.unreachableCopies(town) : new Set();
   }, []);
 
-  const planRoomMerge = useCallback((townId: number, dupId: number, keepId: number): number => {
+  const planRoomMerge = useCallback((townId: number, dupId: number, keepId: number) => {
     const map = townMapRef.current;
     const town = map.get(townId);
-    if (!town) return 0;
-    // Two rooms that lead into each other are two real rooms; a merge that
-    // would fold two rooms of the map together is the wrong twin
-    const merge = planHandMerge(map, town, dupId, keepId);
-    return merge.ok ? merge.plan.size : merge.why === 'mapped' ? -1 : 0;
+    const merge = town ? planHandMerge(map, town, dupId, keepId) : null;
+    return merge && { count: merge.plan.size, doubt: merge.doubt };
   }, []);
 
   const mergeRooms = useCallback(
@@ -929,10 +932,9 @@ export function useMapTracker(
       const town = map.get(townId);
       if (!town) return 0;
       const merge = planHandMerge(map, town, dupId, keepId);
-      if (!merge.ok) return 0;
-      const plan = merge.plan;
-      const folded = map.fuseRooms(town, dupId, keepId);
-      townLocalizerRef.current.onRoomsRemoved(townId, plan);
+      if (!merge) return 0;
+      const folded = map.fuseRooms(town, dupId, keepId, handFuseOptions(merge));
+      townLocalizerRef.current.onRoomsRemoved(townId, merge.plan);
       if (map.pos?.townId === townId) townWalk().onMapCorrected();
       syncState();
       scheduleSave();
@@ -980,6 +982,7 @@ export function useMapTracker(
       setMarkerAt,
       clearMap,
       centerOnPlayer,
+      mapOwner: activeCharacter ?? '',
       centerVersion,
       getTowns,
       getTownRooms,
@@ -1014,6 +1017,7 @@ export function useMapTracker(
       setMarkerAt,
       clearMap,
       centerOnPlayer,
+      activeCharacter,
       centerVersion,
       getTowns,
       getTownRooms,

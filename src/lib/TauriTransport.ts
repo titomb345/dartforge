@@ -47,6 +47,10 @@ export class TauriTransport implements MudTransport {
     await invoke('gmcp_hello');
   }
 
+  async gmcpRestart(): Promise<void> {
+    await invoke('gmcp_restart');
+  }
+
   async gmcpStatus(): Promise<boolean> {
     return invoke<boolean>('gmcp_status');
   }

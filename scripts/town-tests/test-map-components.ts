@@ -81,6 +81,7 @@ Object.assign(g, {
     observe() {}
     disconnect() {}
   },
+  Path2D: class {},
   IS_REACT_ACT_ENVIRONMENT: true,
 });
 
@@ -149,6 +150,7 @@ const { MapProvider } = await import('../../src/contexts/MapContext');
 const { AppSettingsProvider } = await import('../../src/contexts/AppSettingsContext');
 const { PanelProvider } = await import('../../src/contexts/PanelLayoutContext');
 const { TownMapCanvas } = await import('../../src/components/TownMapCanvas');
+const { mapViews } = await import('../../src/lib/mapViews');
 const { MapPanel } = await import('../../src/components/MapPanel');
 
 type MapValue = MapTrackerState & MapTrackerActions;
@@ -302,6 +304,7 @@ async function run(strict: boolean) {
       townActive: true,
       townWalking: null,
       centerVersion: 0,
+      mapOwner: 'tester',
       getCells: () => [],
       getCellAt: () => undefined,
       findPathTo: () => null,
@@ -555,9 +558,15 @@ async function run(strict: boolean) {
     `right-click on the Loft's empty store cell must walk nowhere (got [${walked}])`
   );
 
-  // 3. A stair jump the panel declines leaves no target behind
+  // 2. A floor the player isn't on comes back where it was dragged to
   await sync({ town: summary(lane) });
   await showFloor(0);
+  await showFloor(1);
+  check(samePan(pan(), kept), 'floor 1 should come back where it was left');
+
+  // 3. A stair jump the panel declines leaves no target behind
+  await showFloor(0);
+  mapViews.clearPan(`tester:t${town.id}:f1`);
   declineStairs = true;
   asked = await stairClick(well);
   declineStairs = false;

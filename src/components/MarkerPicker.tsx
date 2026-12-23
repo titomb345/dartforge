@@ -7,10 +7,13 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { paintMarkerGlyph, MARKER_COLOR, type MarkerGlyph } from '../lib/mapMarkers';
+import { MARKER_COLOR } from '../lib/mapMarkers';
+import { paintMarkerGlyph, type MarkerGlyph } from '../lib/mapGlyphs';
 import { PopoverMenu } from './PopoverMenu';
 
 const PICKER_BG = 'rgba(20, 18, 16, 0.97)';
+/** Swatch size (px): as large as the icon is on the map */
+const SWATCH = 20;
 const PICKER_BORDER = 'rgba(140, 125, 100, 0.5)';
 const PICKER_TEXT = '#c8b9a0';
 const GLYPH_COLOR = MARKER_COLOR;
@@ -23,16 +26,16 @@ function GlyphSwatch({ glyph }: { glyph: MarkerGlyph }) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = 16 * dpr;
-    canvas.height = 16 * dpr;
+    canvas.width = SWATCH * dpr;
+    canvas.height = SWATCH * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, 16, 16);
-    paintMarkerGlyph(ctx, glyph, 8, 8, 6, GLYPH_COLOR, PICKER_BG);
+    ctx.clearRect(0, 0, SWATCH, SWATCH);
+    paintMarkerGlyph(ctx, glyph, SWATCH / 2, SWATCH / 2, SWATCH / 2 - 1, PICKER_BG);
   }, [glyph]);
-  return <canvas ref={ref} style={{ width: 16, height: 16 }} />;
+  return <canvas ref={ref} style={{ width: SWATCH, height: SWATCH }} />;
 }
 
-export interface MarkerPickerProps<T extends string> {
+export interface MarkerPickerProps<T extends MarkerGlyph> {
   /** Viewport coords (portal, fixed positioning) */
   x: number;
   y: number;
@@ -45,7 +48,7 @@ export interface MarkerPickerProps<T extends string> {
   onClose: () => void;
 }
 
-export function MarkerPicker<T extends string>({
+export function MarkerPicker<T extends MarkerGlyph>({
   x,
   y,
   title,
@@ -65,10 +68,10 @@ export function MarkerPicker<T extends string>({
           onPick(value);
           onClose();
         }}
-        className="w-full flex items-center gap-2 px-2 py-[3px] text-[10px] font-mono text-left rounded hover:bg-white/10 cursor-pointer"
+        className="w-full min-w-0 flex items-center gap-2 px-1.5 py-[2px] text-[10px] font-mono text-left rounded hover:bg-white/10 cursor-pointer"
         style={{ color: selected ? GLYPH_COLOR : PICKER_TEXT }}
       >
-        <span className="w-4 h-4 flex items-center justify-center shrink-0">{swatch}</span>
+        <span className="w-5 h-5 flex items-center justify-center shrink-0">{swatch}</span>
         {label}
         {selected && <span className="ml-auto opacity-60">✓</span>}
       </button>
@@ -82,7 +85,10 @@ export function MarkerPicker<T extends string>({
       onClose={onClose}
       className="rounded px-1.5 py-1.5"
       style={{
-        width: 148,
+        width: 404,
+        maxWidth: 'calc(100vw - 16px)',
+        maxHeight: 'calc(100vh - 16px)',
+        overflowY: 'auto',
         background: PICKER_BG,
         border: `1px solid ${PICKER_BORDER}`,
         boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
@@ -94,10 +100,14 @@ export function MarkerPicker<T extends string>({
       >
         {title}
       </div>
-      {options.map((o) => row(o.label, o.type, <GlyphSwatch glyph={o.type as MarkerGlyph} />))}
+      <div className="grid grid-cols-3">
+        {options.map((o) => row(o.label, o.type, <GlyphSwatch glyph={o.type} />))}
+      </div>
       <div className="h-px my-1" style={{ background: PICKER_BORDER }} />
-      {row('Auto-detect', null, <span className="text-[9px] opacity-60">◈</span>)}
-      {row('No icon', 'none', <span className="text-[9px] opacity-60">✕</span>)}
+      <div className="grid grid-cols-3">
+        {row('Auto-detect', null, <span className="text-[9px] opacity-60">◈</span>)}
+        {row('No icon', 'none', <span className="text-[9px] opacity-60">✕</span>)}
+      </div>
     </PopoverMenu>
   );
 }

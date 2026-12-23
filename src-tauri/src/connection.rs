@@ -88,6 +88,8 @@ pub enum Outgoing {
     /// Say Core.Hello and Core.Supports.Set again (after login: the game may
     /// keep what the login screen was told apart from the character)
     GmcpHello,
+    /// Turn GMCP off and on again, then greet as if it were new
+    GmcpRestart,
 }
 
 /// What DartForge tells a GMCP server about itself once GMCP is on
@@ -383,7 +385,7 @@ pub async fn connect(
                     data.extend_from_slice(b"\r\n");
                     vec![data]
                 }
-                Outgoing::Gmcp(_) | Outgoing::GmcpHello
+                Outgoing::Gmcp(_) | Outgoing::GmcpHello | Outgoing::GmcpRestart
                     if !gmcp_on_for_cmds.load(Ordering::SeqCst) =>
                 {
                     warn!("GMCP is not on; not sending");
@@ -391,6 +393,11 @@ pub async fn connect(
                 }
                 Outgoing::Gmcp(message) => vec![ansi::gmcp_frame(&message)],
                 Outgoing::GmcpHello => gmcp_greeting().to_vec(),
+                Outgoing::GmcpRestart => {
+                    let mut frames = vec![ansi::gmcp_stop(), ansi::gmcp_request()];
+                    frames.extend(gmcp_greeting());
+                    frames
+                }
             };
             for data in frames {
                 if write_tx_for_cmds.send(data).await.is_err() {

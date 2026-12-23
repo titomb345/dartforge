@@ -36,8 +36,8 @@ import {
   dropTarget,
   isMapEditorKey,
   linkedDirectly,
-  linkedOnFloor,
   peekUndo,
+  handFuseOptions,
   planHandMerge,
   planMove,
   pushUndo,
@@ -296,11 +296,6 @@ function build(
     ]
   );
   const rooms = [...town.rooms.values()];
-  const linked = linkedOnFloor(rooms, r[2].id);
-  check(
-    linked.size === 3 && linked.has(r[0].id) && linked.has(r[1].id),
-    'linked: streets and diagonals on the floor, not the stairs up'
-  );
   const lay = computeTownDisplayLayout(rooms);
   const boxed = roomsInBox(rooms, lay, 0, { x: 2.4, y: 1.3 }, { x: 0.6, y: -0.5 });
   check(
@@ -844,39 +839,84 @@ function build(
   );
   const before = JSON.stringify(store.serialize());
   const right = planHandMerge(store, town, id(7), id(2));
-  check(right.ok && right.plan.size === 1, 'hand merge: a copy onto the room it copies');
-  const wrong = planHandMerge(store, town, id(7), id(4));
   check(
-    !wrong.ok && wrong.why === 'mapped',
-    `hand merge: onto the wrong twin it would fold real rooms 3 and 5: refused (${JSON.stringify(wrong)})`
+    right?.doubt === null && right.plan.size === 1,
+    'hand merge: a copy onto the room it copies'
   );
-  const reverse = planHandMerge(store, town, id(4), id(7));
-  check(
-    !reverse.ok && reverse.why === 'mapped',
-    `hand merge: the wrong twin dropped onto the copy: refused too (${JSON.stringify(reverse)})`
-  );
-  const real = planHandMerge(store, town, id(1), id(3));
-  check(
-    !real.ok && real.why === 'mapped',
-    `hand merge: two real rooms two apart would fold the street: refused (${JSON.stringify(real)})`
-  );
+  for (const [a, b, what] of [
+    [7, 4, 'onto the wrong twin'],
+    [4, 7, 'the wrong twin onto the copy'],
+    [1, 3, 'two real rooms two apart'],
+  ] as const) {
+    const m = planHandMerge(store, town, id(a), id(b));
+    check(
+      m?.doubt === 'mapped' && m.plan.size === 1,
+      `hand merge: ${what}: warned, and no other real room folds (${JSON.stringify(m)})`
+    );
+  }
   const chain = planHandMerge(store, town, id(8), id(2));
   check(
-    chain.ok && chain.plan.size === 2 && chain.plan.get(id(9)) === id(3),
+    chain?.doubt === null && chain.plan.size === 2 && chain.plan.get(id(9)) === id(3),
     'hand merge: a copied street folds along with its copy'
   );
   const chainBack = planHandMerge(store, town, id(2), id(8));
-  check(chainBack.ok && chainBack.plan.size === 2, 'hand merge: either way round');
+  check(chainBack?.doubt === null && chainBack.plan.size === 2, 'hand merge: either way round');
+  const next = planHandMerge(store, town, id(2), id(3));
   check(
-    planHandMerge(store, town, id(2), id(3)).ok === false &&
-      (planHandMerge(store, town, id(2), id(3)) as { why: string }).why === 'neighbors',
-    'hand merge: two rooms that lead into each other never merge'
+    next?.doubt === 'neighbors' && next.plan.size === 1,
+    'hand merge: two rooms that lead into each other: warned, merged alone'
   );
   check(
-    (planHandMerge(store, town, id(7), id(0)) as { why?: string }).why === 'differ',
-    'hand merge: different rooms never merge'
+    planHandMerge(store, town, id(7), id(0)) === null,
+    'hand merge: rooms of different names never merge'
   );
   check(JSON.stringify(store.serialize()) === before, 'hand merge: planning changes nothing');
+}
+
+// 11b. The copies a one-step slip makes (Gilmore, Dec 23 2026): the dead
+//      `w` in the petshop linked it west to a second corner. The copy is
+//      reached over that link and differs in its number, yet the player can
+//      merge it, and the false link goes with it.
+{
+  const store = new TownMapStore();
+  const town = store.createTown('Gilmore');
+  const g = build(
+    store,
+    town,
+    [
+      ['Market', 0, 0, 0, ['w']], // 0 entry
+      ['Corner', -1, 0, 0, ['e', 'n', 's', 'w']], // 1
+      ['Petshop', -1, -1, 0, ['s', 'w']], // 2
+      ['Corner', -2, -1, 0, ['e', 'n', 's', 'w']], // 3 the copy
+      ['Boardwalk', -1, 1, 0, ['n']], // 4
+      ['Boardwalk', -2, 0, 0, ['n']], // 5 its copy
+    ],
+    [
+      [0, 'w', 1],
+      [1, 'n', 2],
+      [1, 's', 4],
+      [2, 'w', 3],
+      [3, 's', 5],
+    ]
+  );
+  town.entryRoomId = g[0].id;
+  g[1].num = 'aaa';
+  g[3].num = 'bbb';
+  const m = planHandMerge(store, town, g[3].id, g[1].id);
+  check(m?.doubt === 'differ', 'slip copy: the numbers speak against it, the player decides');
+  if (m) store.fuseRooms(town, g[3].id, g[1].id, handFuseOptions(m));
+  check(!town.rooms.has(g[3].id) && town.rooms.size === 5, 'slip copy: merged alone');
+  check(
+    g[2].links.w === undefined && g[2].links.s === g[1].id && g[1].links.n === g[2].id,
+    'slip copy: the false exit goes, the real one stays'
+  );
+  check(g[1].num === undefined, 'slip copy: numbers that disagree wait for the next message');
+  const m2 = planHandMerge(store, town, g[5].id, g[4].id);
+  if (m2) store.fuseRooms(town, g[5].id, g[4].id, handFuseOptions(m2));
+  check(
+    town.rooms.size === 4 && g[4].links.n === g[1].id && g[1].links.s === g[4].id,
+    'slip copy: the next one merges after it'
+  );
 }
 
 // 12. Ctrl+Z after the mapper re-placed rooms: a same-town merge draws a
