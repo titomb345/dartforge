@@ -186,6 +186,7 @@ export const PinnedRegion = memo(function PinnedRegion({
               />
             )}
             <div
+              data-pinned-panel={panelId}
               className="flex flex-col overflow-hidden rounded-lg bg-bg-primary"
               style={style}
               onClick={(e) => {

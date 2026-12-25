@@ -18,7 +18,14 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import type { QuickButton } from '../types';
 import { cn } from '../lib/cn';
-import { nextStep, quickButtonFace, toggleSteps } from '../lib/quickButtons';
+import { focusCommandInput } from '../lib/commandFocus';
+import {
+  nextStep,
+  quickButtonFace,
+  sharedName,
+  splitLabel,
+  toggleSteps,
+} from '../lib/quickButtons';
 import { QuickButtonEditor } from './QuickButtonEditor';
 import { QuickButtonFace, quickButtonClass } from './QuickButtonFace';
 import { PopoverMenu } from './PopoverMenu';
@@ -42,6 +49,7 @@ interface QuickButtonBarProps {
   onDelete: (id: string) => void;
   onReorder: (newButtons: QuickButton[]) => void;
   getVariable: (name: string) => string;
+  onSetVariable: (name: string, value: string) => void;
   /** At the right end of the line */
   children?: React.ReactNode;
 }
@@ -82,8 +90,8 @@ function SortableQuickButton({
   const enabled = btn.enabled;
   const summary = enabled
     ? isToggle
-      ? `$${btn.toggle!.variable} is ${step}. Next: ${toggleSteps(btn.toggle!)[nextStep(btn.toggle!, String(step))].label}`
-      : btn.body.split('\n')[0]
+      ? `${displayLabel}. A click: ${toggleSteps(btn.toggle!)[nextStep(btn.toggle!, String(step))].label}`
+      : btn.body.trim().split('\n')[0] || 'Does nothing yet'
     : `${displayLabel} (disabled)`;
 
   return (
@@ -107,7 +115,11 @@ function SortableQuickButton({
         {enabled ? (
           <QuickButtonFace label={displayLabel} color={displayColor} isToggle={isToggle} />
         ) : (
-          <span className="line-through decoration-1">{displayLabel}</span>
+          (splitLabel(displayLabel) ?? [displayLabel]).map((part) => (
+            <span key={part} className="line-through decoration-1">
+              {part}
+            </span>
+          ))
         )}
       </button>
     </div>
@@ -122,6 +134,7 @@ export const QuickButtonBar = memo(function QuickButtonBar({
   onDelete,
   onReorder,
   getVariable,
+  onSetVariable,
   children,
 }: QuickButtonBarProps) {
   const [editorState, setEditorState] = useState<{
@@ -156,7 +169,10 @@ export const QuickButtonBar = memo(function QuickButtonBar({
     setContextMenu(null);
   }, []);
 
-  const closeEditor = useCallback(() => setEditorState(null), []);
+  const closeEditor = useCallback(() => {
+    setEditorState(null);
+    focusCommandInput();
+  }, []);
 
   const handleContextMenu = useCallback((e: React.MouseEvent, btn: QuickButton) => {
     e.preventDefault();
@@ -246,9 +262,13 @@ export const QuickButtonBar = memo(function QuickButtonBar({
           button={editorState.button}
           anchorRect={editorState.anchorRect}
           startStep={editorState.button && quickButtonFace(editorState.button, getVariable).step}
-          onSave={(data) => {
+          onSave={(data, stepNow) => {
             if (editorState.mode === 'edit' && editorState.button) {
               onUpdate(editorState.button.id, data);
+              // The step it is on may have a new number, or a new variable
+              const now = data.toggle && stepNow !== null && String(stepNow);
+              if (data.toggle && now && getVariable(data.toggle.variable) !== now)
+                onSetVariable(data.toggle.variable, now);
             } else {
               onAdd(data);
             }
@@ -293,6 +313,8 @@ function ContextMenuOverlay({
   const face = quickButtonFace(button, getVariable);
   // With two steps a click goes to the other one anyway
   const steps = button.toggle && button.enabled ? toggleSteps(button.toggle) : [];
+  // The title says the name all steps share, the rows what differs
+  const name = steps.length > 2 ? sharedName(steps) : null;
 
   const itemClass = 'w-full px-3 py-1.5 text-[11px] text-left transition-colors cursor-pointer';
   const activeClass = `${itemClass} text-text-label hover:bg-bg-secondary/60`;
@@ -309,9 +331,9 @@ function ContextMenuOverlay({
       {/* Header — button name */}
       <div
         className="px-3 py-1 text-[10px] font-mono font-semibold truncate border-b border-border-dim mb-0.5"
-        style={{ color: face.color }}
+        style={name ? undefined : { color: face.color }}
       >
-        {face.label}
+        {name ?? face.label}
       </div>
       {steps.length > 2 && (
         <>
@@ -326,7 +348,7 @@ function ContextMenuOverlay({
               title={`Go straight to ${s.label}`}
             >
               <span className="shrink-0 w-2 h-2 rounded-full" style={{ background: s.color }} />
-              <span className="flex-1">{s.label}</span>
+              <span className="flex-1">{(name && splitLabel(s.label)?.[1]) || s.label}</span>
               {i === face.step && <CheckIcon size={10} />}
             </button>
           ))}

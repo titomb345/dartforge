@@ -169,6 +169,12 @@ export interface CommandRunner {
     self: CommandRunner
   ) => Promise<void>;
   setVar: (name: string, value: string, scope: 'character' | 'global') => void;
+  /**
+   * Another number after every connect and disconnect. What was started on one
+   * connection sends nothing on the next: after a wait it would land in the
+   * login prompt. Left out: it does not matter
+   */
+  connection?: () => number;
   /** Between commands; left out: really wait */
   wait?: (ms: number) => Promise<void>;
   convert: (args: string) => void;
@@ -225,7 +231,11 @@ export async function executeCommands(
     return expandSkillFunctions(withVars, runner.getSkillCount);
   };
 
+  const startedOn = runner.connection?.();
+
   for (const cmd of commands) {
+    // (A wait may have outlived the connection)
+    if (runner.connection?.() !== startedOn) return;
     switch (cmd.type) {
       case 'send': {
         const expanded = ev(cmd.text);
@@ -254,6 +264,7 @@ export async function executeCommands(
         runner.echo(`[Spam: ${cmd.command} (x${cmd.count})]`);
         const expanded = runner.expand(ev(cmd.command));
         for (let i = 0; i < cmd.count; i++) {
+          if (runner.connection?.() !== startedOn) return;
           await executeCommands(expanded, runner, spamDepth + 1, overrides);
         }
         break;

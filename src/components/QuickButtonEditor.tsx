@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import type { QuickButton, QuickButtonStep } from '../types';
-import { toggleFromSteps, toggleSteps } from '../lib/quickButtons';
+import { toggleFromSteps, toggleSteps, variableFor } from '../lib/quickButtons';
 import { cn } from '../lib/cn';
 import { MudInput, ColorPicker, COLOR_PRESETS } from './shared';
 import { QuickButtonFace, quickButtonClass } from './QuickButtonFace';
@@ -14,7 +14,8 @@ interface QuickButtonEditorProps {
   anchorRect: DOMRect | null;
   /** The step of a toggle to open on */
   startStep?: number | null;
-  onSave: (data: Omit<QuickButton, 'id'>) => void;
+  /** `stepNow`: where the step it was on stands now (null: it was no toggle) */
+  onSave: (data: Omit<QuickButton, 'id'>, stepNow: number | null) => void;
   onCancel: () => void;
 }
 
@@ -97,7 +98,8 @@ function FaceFields({
         />
       </Field>
       <Field name="Color">
-        <div className="pt-[3px]">
+        {/* (The ring of the chosen one stands out to the left) */}
+        <div className="pt-[3px] pl-[3px]">
           <ColorPicker value={color} onChange={(hex) => onChange({ color: hex })} />
         </div>
       </Field>
@@ -205,7 +207,22 @@ export function QuickButtonEditor({
     showStep(step.key);
   };
 
+  /** The step the toggle is on, wherever it is moved */
+  const [onKey] = useState(() => (button?.toggle ? steps[startStep ?? 0]?.key : undefined));
+
+  // The first step of a button turned into a toggle is what the button was
+  const chooseKind = (toggle: boolean) => {
+    setIsToggle(toggle);
+    const untouched = steps.every((s) => !s.label && !s.body);
+    if (toggle && untouched && (label.trim() || body.trim()))
+      editStep(steps[0].key, { label, color, body, bodyMode });
+  };
+
   const popoverRef = useRef<HTMLDivElement>(null);
+  const contents = JSON.stringify([label, color, body, bodyMode, isToggle, variable, steps]);
+  const [contentsAtFirst] = useState(contents);
+  const changedRef = useRef(false);
+  changedRef.current = contents !== contentsAtFirst;
 
   useEffect(() => {
     setTimeout(() => labelRef.current?.focus(), 50);
@@ -213,6 +230,8 @@ export function QuickButtonEditor({
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
+      // (A click beside it must not cost what was typed: Cancel does that)
+      if (changedRef.current) return;
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         onCancel();
       }
@@ -223,14 +242,15 @@ export function QuickButtonEditor({
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
+      // (An open "Del?" takes the first one)
+      if (e.key === 'Escape' && !e.defaultPrevented) onCancel();
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [onCancel]);
 
   const canSave = isToggle
-    ? variable.trim().length > 0 && steps.every((s) => s.label.trim().length > 0)
+    ? steps.every((s) => s.label.trim().length > 0)
     : label.trim().length > 0;
   const editorWidth = 360;
 
@@ -244,38 +264,54 @@ export function QuickButtonEditor({
           when: s.when?.trim() || undefined,
         })
       );
+      const stands = steps.findIndex((s) => s.key === onKey);
       // The root label and color are the first step's
-      onSave({
-        label: saved[0].label,
-        color: saved[0].color,
-        body: '',
-        bodyMode: 'commands',
-        enabled: button?.enabled ?? true,
-        toggle: toggleFromSteps(variable.trim(), saved),
-      });
+      onSave(
+        {
+          label: saved[0].label,
+          color: saved[0].color,
+          body: '',
+          bodyMode: 'commands',
+          enabled: button?.enabled ?? true,
+          toggle: toggleFromSteps(variable.trim() || variableFor(saved[0].label), saved),
+        },
+        onKey === undefined ? null : Math.max(0, stands)
+      );
     } else {
       if (!label.trim()) return;
-      onSave({
-        label: label.trim(),
-        color,
-        body,
-        bodyMode,
-        enabled: button?.enabled ?? true,
-        toggle: undefined, // (it may have been one)
-      });
+      onSave(
+        {
+          label: label.trim(),
+          color,
+          body,
+          bodyMode,
+          enabled: button?.enabled ?? true,
+          toggle: undefined, // (it may have been one)
+        },
+        null
+      );
     }
   };
+
+  const [, resized] = useState(0);
+  useEffect(() => {
+    const again = () => resized((n) => n + 1);
+    window.addEventListener('resize', again);
+    return () => window.removeEventListener('resize', again);
+  }, []);
 
   // Position popover above the anchor (the button bar lives near the bottom)
   const style: React.CSSProperties = { position: 'fixed', zIndex: 9999 };
   if (anchorRect) {
+    // (In a window made smaller since, where the button was may be outside)
+    const anchorTop = Math.min(anchorRect.top, window.innerHeight - 90);
     const spaceBelow = window.innerHeight - anchorRect.bottom;
     if (spaceBelow > 380) {
       style.top = anchorRect.bottom + 4;
       style.maxHeight = spaceBelow - 12;
     } else {
-      style.bottom = window.innerHeight - anchorRect.top + 4;
-      style.maxHeight = anchorRect.top - 12;
+      style.bottom = window.innerHeight - anchorTop + 4;
+      style.maxHeight = anchorTop - 12;
     }
     style.left = Math.max(8, Math.min(anchorRect.left, window.innerWidth - editorWidth - 8));
   } else {
@@ -303,7 +339,7 @@ export function QuickButtonEditor({
             ] as const
           }
           value={isToggle}
-          onChange={setIsToggle}
+          onChange={chooseKind}
         />
       </div>
 
@@ -318,13 +354,13 @@ export function QuickButtonEditor({
                 type="button"
                 aria-pressed={i === shown}
                 onClick={() => showStep(s.key)}
-                title={`Step ${i}: sets $${variable || 'variable'} to ${i}`}
+                title={`Step ${i + 1} of ${steps.length}`}
                 className={cn(quickButtonClass, i === shown && 'ring-1 ring-text-muted')}
               >
                 {s.label.trim() ? (
                   <QuickButtonFace label={s.label.trim()} color={s.color} isToggle />
                 ) : (
-                  <span className="text-text-dim">step {i}</span>
+                  <span className="text-text-dim">step {i + 1}</span>
                 )}
               </button>
             ))}
@@ -360,7 +396,7 @@ export function QuickButtonEditor({
               color={current.color}
               body={current.body}
               bodyMode={current.bodyMode}
-              labelName={`Label of step ${shown}`}
+              labelName={`Label of step ${shown + 1}`}
               labelHint={['e.g. AFK: off', 'e.g. AFK: on'][shown] ?? 'Name: value'}
               labelRef={labelRef}
               bodyHint={current.bodyMode === 'script' ? "echo('AFK mode on');" : 'set who to on'}
@@ -372,7 +408,7 @@ export function QuickButtonEditor({
                 value={current.when ?? ''}
                 onChange={(e) => editStep(current.key, { when: e.target.value })}
                 placeholder="the game says this (optional)"
-                aria-label={`Text that means step ${shown}`}
+                aria-label={`Text that means step ${shown + 1}`}
                 title="When a line from the game contains this text, the button shows this step, without running it. * stands for any one word"
                 size="sm"
                 className="w-full"
@@ -385,7 +421,7 @@ export function QuickButtonEditor({
                 disabled={shown === 0}
                 onClick={() => moveStep(shown, -1)}
               >
-                Move left
+                Step left
               </button>
               <button
                 type="button"
@@ -393,7 +429,7 @@ export function QuickButtonEditor({
                 disabled={shown === steps.length - 1}
                 onClick={() => moveStep(shown, 1)}
               >
-                Move right
+                Step right
               </button>
               {steps.length > 2 && (
                 <span className="ml-auto">
@@ -415,7 +451,8 @@ export function QuickButtonEditor({
               <MudInput
                 value={variable}
                 onChange={(e) => setVariable(e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
-                placeholder="e.g. afk_mode"
+                placeholder={variableFor(steps[0].label)}
+                aria-label="Variable"
                 size="sm"
                 className="w-full"
                 maxLength={30}
@@ -424,8 +461,8 @@ export function QuickButtonEditor({
                 }}
               />
               <span className="block mt-1 text-[10px] leading-snug text-text-dim">
-                Each click goes to the next step, runs it, and sets ${variable || 'variable'} to its
-                number, 0 to {steps.length - 1}
+                Each click runs the next step and sets this to its number, 0 to {steps.length - 1},
+                for your scripts. Leave it empty for a name of its own
               </span>
             </Field>
           </div>
@@ -455,11 +492,7 @@ export function QuickButtonEditor({
       <div className="flex items-center justify-end gap-1.5 px-3 py-3">
         {!canSave && (
           <span className="mr-auto text-[10px] text-text-dim">
-            {!isToggle
-              ? 'Needs a label'
-              : steps.every((s) => s.label.trim())
-                ? 'Needs a variable'
-                : 'Every step needs a label'}
+            {isToggle ? 'Every step needs a label' : 'Needs a label'}
           </span>
         )}
         <button

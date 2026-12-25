@@ -3,6 +3,7 @@ import type { Terminal } from '@xterm/xterm';
 import type { MudTransport } from '../lib/transport';
 import { MudOutputPayload, ConnectionStatusPayload, GmcpPayload } from '../types';
 import { LoginBannerFilter } from '../lib/loginBanner';
+import { promptIn } from '../lib/loginPrompts';
 import { GmcpRestart } from '../lib/gmcpRestart';
 import { getConnectingSplash, getConnectedSplash, getDisconnectSplash } from '../lib/splash';
 import { rawWrite, screenTextWidth, smartWrite } from '../lib/terminalUtils';
@@ -41,8 +42,8 @@ function writeSessionLoggedIn(loggedIn: boolean): void {
   }
 }
 
-/** The name prompt: "Character Name or Email:", or the old "Name:" */
-const NAME_PROMPT_RE = /name:|name or email:/i;
+/** From `quit` or the Disconnect button to the end of the connection, at most */
+const LEAVING_MS = 10_000;
 
 /**
  * Detect if data ends with a MUD prompt ("> ") without a trailing newline.
@@ -157,6 +158,8 @@ export function useMudConnection(
   const loginFiredRef = useRef(false);
   const pendingNameRef = useRef<string | null>(null);
   const autoLoginAttemptedRef = useRef(false);
+  /** When the player last asked to leave: the end of that connection is no accident */
+  const leftAtRef = useRef(-Infinity);
 
   // Store latest callback refs to avoid re-subscribing on every change
   const onOutputChunkRef = useRef(onOutputChunk);
@@ -214,14 +217,20 @@ export function useMudConnection(
           const term = terminalRef.current;
 
           const detectPrompts = (data: string) => {
-            if (/password:/i.test(data)) {
+            const prompt = promptIn(data, loginFiredRef.current);
+            if (prompt === 'password') {
               passwordModeRef.current = true;
               skipHistoryRef.current = true;
               setPasswordMode(true);
               setSkipHistory(true);
               // Auto-login: auto-send password (no attemptedRef check — this always follows a name send)
               const al = autoLoginRef?.current;
-              if (al?.enabled && al.password && autoLoginAttemptedRef.current) {
+              if (
+                al?.enabled &&
+                al.password &&
+                autoLoginAttemptedRef.current &&
+                !loginFiredRef.current
+              ) {
                 setTimeout(() => {
                   transportRef.current.sendCommand(al.password);
                   passwordModeRef.current = false;
@@ -230,7 +239,7 @@ export function useMudConnection(
                   setSkipHistory(false);
                 }, 100);
               }
-            } else if (NAME_PROMPT_RE.test(data)) {
+            } else if (prompt === 'name') {
               captureNameRef.current = true;
               skipHistoryRef.current = true;
               setSkipHistory(true);
@@ -330,7 +339,9 @@ export function useMudConnection(
             skipHistoryRef.current = false;
             setSkipHistory(false);
             outputFilterRef?.current?.reset();
-            smartWrite(term, getDisconnectSplash(screenTextWidth(term)));
+            const onPurpose = Date.now() - leftAtRef.current < LEAVING_MS;
+            leftAtRef.current = -Infinity;
+            smartWrite(term, getDisconnectSplash(screenTextWidth(term), onPurpose));
           } else if (connectFailed && term) {
             // The splash still says "Connecting..."
             smartWrite(
@@ -422,6 +433,7 @@ export function useMudConnection(
         skipHistoryRef.current = false;
         setSkipHistory(false);
       }
+      if (/^quit$/i.test(command.trim())) leftAtRef.current = Date.now();
       gmcpRestartRef.current?.sent(command);
       await transportRef.current.sendCommand(command);
       return true;
@@ -445,6 +457,7 @@ export function useMudConnection(
   }, [terminalRef]);
 
   const disconnect = useCallback(async () => {
+    leftAtRef.current = Date.now();
     try {
       await transportRef.current.disconnect();
     } catch (e) {

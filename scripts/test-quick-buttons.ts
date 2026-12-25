@@ -6,11 +6,15 @@ import { parseHTML } from 'linkedom';
 import type { QuickButton, QuickButtonToggle } from '../src/types';
 import {
   currentStep,
+  droppedToggles,
+  goesToGame,
   nextStep,
   quickButtonFace,
+  sharedName,
   stepSaidBy,
   toggleFromSteps,
   toggleSteps,
+  variableFor,
 } from '../src/lib/quickButtons';
 
 const { window } = parseHTML('<!doctype html><html><body></body></html>');
@@ -166,6 +170,7 @@ const render = () =>
         onDelete: () => {},
         onReorder: () => {},
         getVariable: (n: string) => vars[n] ?? '',
+        onSetVariable: (n: string, v: string) => void (vars[n] = v),
       })
     )
   );
@@ -207,10 +212,10 @@ await click('Add step');
 await click('Save');
 same(saved().length, 2, 'a step without a label is not saved');
 const last = all('[data-step="2"]')[0];
-await type(last.querySelector('input[aria-label="Label of step 2"]') as HTMLElement, 'Who: desc');
+await type(last.querySelector('input[aria-label="Label of step 3"]') as HTMLElement, 'Who: desc');
 await type(last.querySelector('textarea') as HTMLElement, 'set who to desc');
 await type(
-  last.querySelector('input[aria-label="Text that means step 2"]') as HTMLElement,
+  last.querySelector('input[aria-label="Text that means step 3"]') as HTMLElement,
   ' as * '
 );
 await click('Save');
@@ -237,10 +242,11 @@ same(
   'every step as it stands on the bar'
 );
 same(all('[data-step]').length, 1, 'one step open at a time');
-await fire(all('[title^="Step 2:"]')[0], 'click', 'the third step');
-await click('Move left');
+await fire(all('[title="Step 3 of 3"]')[0], 'click', 'the third step');
+await click('Step left');
 await click('Save');
 same(saved(), ['Who: hidden', 'Who: desc', 'Who: visible'], 'moved');
+same(vars.whoDescMode, '1', 'and the step it was on is still the one it is on');
 
 await fire(pill(), 'contextmenu', 'pill');
 await click('Edit');
@@ -250,6 +256,53 @@ await click('Save');
 await render();
 same([pill().textContent, buttons[0].toggle], ['Plain', undefined], 'back to a plain button');
 same(quickButtonFace(buttons[0], () => '').step, null, 'which has no steps');
+
+await fire(pill(), 'contextmenu', 'pill');
+await click('Edit');
+await click('Toggle');
+same(
+  (all('[aria-label="Label of step 1"]')[0] as HTMLInputElement).value,
+  'Plain',
+  'turned into a toggle: the first step is what the button was'
+);
+await fire(window.document.body as never, 'mousedown', 'beside it');
+same(all('[data-step]').length, 1, 'a click beside it does not throw the change away');
+await click('Step 2 of 2');
+await type(all('[aria-label="Label of step 2"]')[0], 'Other');
+await click('Save');
+same(buttons[0].toggle?.variable, 'plain_step', 'no variable needed');
+
+same(variableFor('AFK mode: off'), 'afk_mode_step', 'a variable from the name');
+same(variableFor('+++'), 'button_step', 'or from nothing');
+same(sharedName(toggleSteps(who)), 'Who', 'the name all steps share');
+same(
+  sharedName([...toggleSteps(who), { ...toggleSteps(who)[0], label: 'Off' }]),
+  null,
+  'if all do'
+);
+same(
+  ['/block', 'look', '/echo a\n n', ' '].map(goesToGame),
+  [false, true, true, false],
+  'what goes to the game'
+);
+const held = (from: string, to: string, ...commands: string[]) => ({
+  variable: 'x',
+  from,
+  to,
+  commands,
+});
+const two = [held('0', '1', 'on'), held('1', '0', 'off')];
+same(
+  droppedToggles(two, ['on', 'off']).back,
+  [two[1], two[0]],
+  'dropped: the last one goes back first'
+);
+same(
+  droppedToggles(two, ['off']),
+  { back: [two[1]], left: [two[0]] },
+  'one dropped, one still waits'
+);
+same(droppedToggles(two, ['look']), { back: [], left: two }, 'not theirs');
 
 console.log(`${checks - failures}/${checks} quick button checks passed`);
 process.exit(failures ? 1 : 0);

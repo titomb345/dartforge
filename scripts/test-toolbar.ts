@@ -78,10 +78,10 @@ same(
 );
 same(
   buttons(false)
-    .filter((b) => b.disabled)
+    .filter((b) => b.hasAttribute('data-pinned'))
     .map((b) => b.textContent),
   ['Map'],
-  'a pinned panel has nothing to open'
+  'a pinned panel is marked'
 );
 await click(named('Mazorn'));
 same(did, [], 'one click on the name does not disconnect');
@@ -94,7 +94,8 @@ await click(buttons(true)[0]);
 same(did.splice(0), ['disconnect'], 'the second one does');
 same(buttons(true).length, 0, 'and the menu closes');
 
-for (const b of buttons(false).slice(1, -2)) if (!b.disabled) await click(b);
+// (Map is pinned: a click on it too is told, and points it out)
+for (const b of buttons(false).slice(1, -2)) await click(b);
 const opened = did.splice(0);
 const keys: Record<string, string> = {};
 for (const label of ['Automation', 'DartForge']) {
@@ -122,16 +123,12 @@ same(
   'one click stops all of them, and starts them again'
 );
 same(
-  [...opened, 'map', ...inMenus].sort(),
+  [...opened, ...inMenus].sort(),
   [...Object.keys(PANEL_ACCENT), 'screenshot'].sort(),
   'every panel can be reached, once'
 );
 const digits = PANEL_SHORTCUTS.filter((s) => s.mod === 'ctrl').map((s) => s.panel);
-same(
-  opened.slice(0, 8),
-  digits.filter((p) => p !== 'map'),
-  'in the order of Ctrl+1 to 9'
-);
+same(opened.slice(0, 9), digits, 'in the order of Ctrl+1 to 9');
 same(
   inMenus.filter((p) => p !== 'screenshot' && !/Alt\+[A-Z]$/.test(keys[p])),
   [],

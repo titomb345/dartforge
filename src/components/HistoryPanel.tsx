@@ -120,21 +120,32 @@ export function HistoryPanel({
     );
   };
 
+  // A click on a row's buttons leaves the cursor in the search
+  const keepCursor = (e: React.MouseEvent) => e.preventDefault();
+
   return (
     <PopoverMenu
       x={over.left}
       y={over.top}
       onClose={onClose}
-      className="flex flex-col w-[440px] max-w-[calc(100vw-16px)] bg-bg-primary border border-border rounded-lg shadow-lg overflow-hidden"
+      className="flex flex-col bg-bg-primary border border-border rounded-lg shadow-lg overflow-hidden"
       // Its foot stays on the line's top edge, however long the list is
-      style={{ left: over.left, top: 'auto', bottom: window.innerHeight - over.top + 4 }}
+      style={{
+        left: over.left,
+        top: 'auto',
+        bottom: window.innerHeight - over.top + 4,
+        width: Math.min(640, over.width),
+      }}
     >
       {top.length > 0 && (
-        <div className="shrink-0 max-h-[112px] overflow-y-auto py-1 border-b border-border-dim">
+        <div
+          onMouseDown={keepCursor}
+          className="shrink-0 max-h-[112px] overflow-y-auto py-1 border-b border-border-dim"
+        >
           {top.map((command, i) => row(command, i))}
         </div>
       )}
-      <div ref={listRef} className="max-h-[270px] overflow-y-auto py-1">
+      <div ref={listRef} onMouseDown={keepCursor} className="max-h-[270px] overflow-y-auto py-1">
         {rest.map((command, i) => row(command, top.length + i))}
         {rows.length === 0 && (
           <div className="px-2.5 py-1 text-[12px] text-text-dim">
@@ -148,6 +159,7 @@ export function HistoryPanel({
           autoFocus
           value={query}
           placeholder="Search your commands"
+          title="Enter puts the marked one on the command line, Ctrl+Enter sends it"
           spellCheck={false}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -159,7 +171,8 @@ export function HistoryPanel({
             else if (e.key === 'PageUp') move(-10);
             else if (e.key === 'PageDown') move(10);
             else if (e.key === 'Enter') {
-              if (rows[current] !== undefined) onPick(rows[current]);
+              const command = rows[current];
+              if (command !== undefined) (e.ctrlKey ? onSend : onPick)(command);
             } else return;
             e.preventDefault();
             e.stopPropagation();

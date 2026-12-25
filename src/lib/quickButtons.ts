@@ -78,13 +78,29 @@ export function stepSaidBy(t: QuickButtonToggle, line: string): number | null {
   return step < 0 ? null : step;
 }
 
-/** The label and color a button shows now, and the step it is on (null: no toggle) */
 /** "Announce: off" as its name and what it is set to; null without the two */
 export function splitLabel(label: string): [name: string, value: string] | null {
   const m = /^\s*(\S[^:]*?)\s*:\s*(\S.*)$/.exec(label);
   return m && [m[1], m[2]];
 }
 
+/** The name all steps share ("State: vibrant", "State: distant"), if they do */
+export function sharedName(steps: readonly QuickButtonStep[]): string | null {
+  const names = steps.map((s) => splitLabel(s.label)?.[0]);
+  return names[0] && names.every((n) => n === names[0]) ? names[0] : null;
+}
+
+/** The variable of a toggle whose maker did not care to name one: "AFK: off" is afk_step */
+export function variableFor(label: string): string {
+  const name = (splitLabel(label)?.[0] ?? label)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 24);
+  return `${name || 'button'}_step`;
+}
+
+/** The label and color a button shows now, and the step it is on (null: no toggle) */
 export function quickButtonFace(
   btn: QuickButton,
   getVariable: (name: string) => string
@@ -93,4 +109,41 @@ export function quickButtonFace(
   const step = currentStep(btn.toggle, getVariable(btn.toggle.variable));
   const { label, color } = toggleSteps(btn.toggle)[step];
   return { label, color, step };
+}
+
+/** Does any line of this go to the game? ("/block" and the like stay here) */
+export const goesToGame = (body: string): boolean =>
+  body.split('\n').some((line) => line.trim() !== '' && !line.trim().startsWith('/'));
+
+/** A toggle that went to its next step while its commands wait to go out */
+export interface HeldToggle {
+  variable: string;
+  /** The steps, as the variable holds them */
+  from: string;
+  to: string;
+  commands: readonly string[];
+}
+
+/**
+ * Which held toggles lose a command when these are dropped, last one first: a
+ * toggle clicked twice goes back twice.
+ */
+export function droppedToggles(
+  held: readonly HeldToggle[],
+  dropped: readonly string[]
+): { back: HeldToggle[]; left: HeldToggle[] } {
+  const back: HeldToggle[] = [];
+  const left: HeldToggle[] = [];
+  const gone = [...dropped];
+  for (const t of [...held].reverse()) {
+    const lost = t.commands.filter((c) => {
+      const at = gone.lastIndexOf(c);
+      if (at < 0) return false;
+      gone.splice(at, 1);
+      return true;
+    });
+    if (lost.length > 0) back.push(t);
+    else left.unshift(t);
+  }
+  return { back, left };
 }

@@ -1,4 +1,4 @@
-import { memo, useCallback, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { IconButton } from './IconButton';
 import { DropboxButton } from './DropboxButton';
 import {
@@ -34,6 +34,7 @@ import { getPlatform } from '../lib/platform';
 import type { Panel, PinnablePanel } from '../types';
 import { shortcutLabel } from '../lib/panelShortcuts';
 import { PANEL_ACCENT, ACTION_ACCENT } from '../lib/accents';
+import { keepCommandFocus } from '../lib/commandFocus';
 import { charDisplayName } from '../lib/panelUtils';
 import { cn } from '../lib/cn';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
@@ -123,11 +124,16 @@ const APP: MenuEntry[] = [
 ];
 
 const MENU_GAP = 6;
+/** With one menu open, a click on another button of the bar counts at once */
+const THROUGH = '.toolbar button:not([aria-expanded="true"])';
 
 /** A menu under the button that was clicked, lined up with its right edge */
 function useBarMenu() {
   const [at, setAt] = useState<{ top: number; right: number } | null>(null);
   const close = useCallback(() => setAt(null), []);
+  // A panel opened with its key: the menu must not lie over it
+  const { activePanel } = usePanelContext();
+  useEffect(() => close(), [activePanel, close]);
   const open = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
     setAt({ top: box.bottom + MENU_GAP, right: window.innerWidth - box.right });
@@ -163,12 +169,18 @@ function MenuOfPanels({
         title={title}
         accent={accent}
         menu
+        expanded={at !== null}
         toggled={at !== null || entries.some((e) => e.id === activePanel)}
         helpId={entries.map((e) => `toolbar-${e.id}`).join(' ')}
         onClick={open}
       />
       {at && (
-        <PopoverMenu {...at} onClose={close} className={cn(menuClass, 'min-w-[270px] max-w-none')}>
+        <PopoverMenu
+          {...at}
+          onClose={close}
+          through={THROUGH}
+          className={cn(menuClass, 'min-w-[270px] max-w-none')}
+        >
           {entries.map(({ id, label: name, about, icon: sign }) => (
             <button
               key={id}
@@ -246,6 +258,7 @@ function Connection({
         onClick={connected ? open : onReconnect}
         title={connected ? statusMessage || 'Connected' : 'Offline. Click to connect'}
         aria-haspopup={connected ? 'menu' : undefined}
+        aria-expanded={connected ? at !== null : undefined}
         data-help-id="toolbar-power"
         className={cn(
           // (One width for every name and for none: the panels beside it stay put)
@@ -266,7 +279,12 @@ function Connection({
         <span className="truncate">{label}</span>
       </button>
       {at && connected && (
-        <PopoverMenu {...at} onClose={close} className={cn(menuClass, 'max-w-[280px]')}>
+        <PopoverMenu
+          {...at}
+          onClose={close}
+          through={THROUGH}
+          className={cn(menuClass, 'max-w-[280px]')}
+        >
           {statusMessage && <div className="px-2.5 py-1 text-text-dim">{statusMessage}</div>}
           <button
             onClick={() => {
@@ -296,7 +314,7 @@ export const Toolbar = memo(function Toolbar({
   const { activePanel, togglePanel, isPinned, portrait } = usePanelContext();
 
   return (
-    <div className="toolbar shrink-0">
+    <div className="toolbar shrink-0" onMouseDown={keepCommandFocus}>
       <div
         className={cn(
           'toolbar-row flex items-center gap-x-0.5 px-1.5 py-1 bg-bg-primary rounded-lg',

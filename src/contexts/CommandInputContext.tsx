@@ -7,7 +7,8 @@ import type { AnnounceMode } from '../types';
 export interface CommandInputState {
   // Connection
   connected: boolean;
-  disabled: boolean;
+  /** A character is in */
+  loggedIn: boolean;
   passwordMode: boolean;
   skipHistory: boolean;
   // Refs

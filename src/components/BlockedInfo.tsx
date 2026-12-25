@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useCommandInputContext } from '../contexts/CommandInputContext';
 import { CHIP_ACCENT } from '../lib/accents';
+import { cn } from '../lib/cn';
 import { menuItemClass, menuLineClass } from './MenuButton';
 import { PopoverMenu } from './PopoverMenu';
 
@@ -21,7 +22,13 @@ export function BlockedInfo() {
     onClearQueue,
     onReleaseQueue,
   } = useCommandInputContext();
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  /** Open over the command line, whose place this is */
+  const [at, setAt] = useState<DOMRect | null>(null);
+  // Nothing left to list: the next wait must not open it again by itself
+  const empty = !actionBlocked || actionQueue.length === 0;
+  useEffect(() => {
+    if (empty) setAt(null);
+  }, [empty]);
   if (!actionBlocked) return null;
 
   const label = actionBlockLabel ?? 'Blocked';
@@ -34,7 +41,10 @@ export function BlockedInfo() {
         data-blocked-info
         // (The typing line keeps the cursor)
         onMouseDown={(e) => e.preventDefault()}
-        onClick={(e) => count > 0 && setAt({ x: e.clientX, y: e.clientY })}
+        onClick={(e) => {
+          const line = e.currentTarget.closest('[data-help-id="command-input"]');
+          if (count > 0 && line) setAt(line.getBoundingClientRect());
+        }}
         title={
           count > 0
             ? `${label}: ${count} waiting. Click for the list`
@@ -58,21 +68,30 @@ export function BlockedInfo() {
       </button>
       {at && count > 0 && (
         <PopoverMenu
-          x={at.x}
-          y={at.y}
+          x={at.right}
+          y={at.top}
           onClose={() => setAt(null)}
-          className="bg-bg-primary border border-border rounded-lg shadow-lg py-1 w-[260px] text-[11px]"
+          className="bg-bg-primary border border-border rounded-lg shadow-lg py-1 text-[11px]"
+          // At the right end of the line, over the words that were clicked
+          style={{
+            left: 'auto',
+            top: 'auto',
+            right: window.innerWidth - at.right,
+            bottom: window.innerHeight - at.top + 4,
+            width: Math.min(360, at.width),
+          }}
         >
-          <div className="px-3 py-1 text-text-muted">
+          <div className="px-3 py-1 text-text-muted" onMouseDown={(e) => e.preventDefault()}>
             {count} waiting: {label}
           </div>
-          <div className="max-h-[240px] overflow-y-auto">
+          {/* (The cursor stays on the command line) */}
+          <div className="max-h-[240px] overflow-y-auto" onMouseDown={(e) => e.preventDefault()}>
             {actionQueue.map((command, i) => (
               <div
                 key={i}
                 className="group flex items-center gap-2 px-3 py-0.5 text-[11px] font-mono hover:bg-bg-secondary/60"
               >
-                <span className="shrink-0 w-5 text-right text-text-dim tabular-nums">{i + 1}</span>
+                <span className="shrink-0 min-w-3 text-text-dim tabular-nums">{i + 1}</span>
                 <span className="flex-1 min-w-0 truncate text-text-primary" title={command}>
                   {command}
                 </span>
@@ -96,7 +115,7 @@ export function BlockedInfo() {
               setAt(null);
             }}
             title="Without waiting: this can interrupt what you are doing"
-            className={menuItemClass}
+            className={cn(menuItemClass, 'px-3')}
           >
             Send them all now
           </button>
@@ -106,7 +125,7 @@ export function BlockedInfo() {
               onClearQueue();
               setAt(null);
             }}
-            className={menuItemClass}
+            className={cn(menuItemClass, 'px-3')}
           >
             Drop them all
           </button>

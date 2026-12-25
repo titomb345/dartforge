@@ -50,14 +50,8 @@ export const GameClock = memo(function GameClock({ compact, onToggleCompact }: G
         <TimeIcon hour={hour} />
       </span>
 
-      {/* Collapsible content */}
-      <span
-        className="flex items-center gap-2.5 overflow-hidden whitespace-nowrap transition-all duration-300"
-        style={{
-          maxWidth: compact ? 0 : 500,
-          opacity: compact ? 0 : 1,
-        }}
-      >
+      {/* (Not laid out when compact: its gaps made the button lopsided) */}
+      <span className={cn('items-center gap-2.5 whitespace-nowrap', compact ? 'hidden' : 'flex')}>
         <span className="text-[11px] text-text-disabled leading-none">&middot;</span>
 
         {/* Date */}

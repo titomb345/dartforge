@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { auraPhrase } from '../lib/autoPowercast';
 import { formatDelay } from '../lib/autoStudy';
 import { CHIP_ACCENT } from '../lib/accents';
@@ -12,6 +12,9 @@ import { Countdown } from './Countdown';
 import { TimerIcon } from './icons';
 import { PopoverMenu } from './PopoverMenu';
 import { StatusBadge } from './StatusBadge';
+
+/** Your own timers with a chip each; the rest are behind "+N" */
+const SHOWN_TIMERS = 2;
 
 /**
  * What runs by itself, at the right end of the line with the quick buttons:
@@ -88,6 +91,10 @@ export function RunningChips() {
   const paused = useStopped();
   const hasActiveTimers = activeTimers && activeTimers.length > 0;
   const [timerMenu, setTimerMenu] = useState<{ x: number; y: number } | null>(null);
+  const noMoreTimers = (activeTimers?.length ?? 0) <= SHOWN_TIMERS;
+  useEffect(() => {
+    if (noMoreTimers) setTimerMenu(null);
+  }, [noMoreTimers]);
 
   // Autopowercast chip text — the loop spends most of its time either
   // channelling or waiting for concentration and aura to come back.
@@ -130,11 +137,11 @@ export function RunningChips() {
       {paused && (
         <StatusBadge
           color="#f5b041"
-          title="All your triggers and timers are stopped"
-          onStop={() => automationRuns.startAll()}
-          stopTitle="Start them again"
+          title="Your own triggers and timers are stopped. Click to start them again"
+          onClick={() => automationRuns.startAll()}
         >
-          <span>triggers and timers stopped</span>
+          <span>your triggers and timers are stopped</span>
+          <span className="underline underline-offset-2">start</span>
         </StatusBadge>
       )}
 
@@ -203,9 +210,8 @@ export function RunningChips() {
         activeTimers &&
         activeTimers.length > 0 &&
         (() => {
-          const MAX_VISIBLE = 2;
-          const visible = activeTimers.slice(0, MAX_VISIBLE);
-          const overflow = activeTimers.slice(MAX_VISIBLE);
+          const visible = activeTimers.slice(0, SHOWN_TIMERS);
+          const overflow = activeTimers.slice(SHOWN_TIMERS);
 
           return (
             <>

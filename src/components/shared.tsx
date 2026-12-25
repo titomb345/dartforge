@@ -324,6 +324,8 @@ export function ColorPicker({
       >
         <input
           type="color"
+          // (The system's color dialog is white otherwise)
+          style={{ colorScheme: 'dark' }}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"

@@ -76,15 +76,19 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - Clicking a vital shrinks it to its icon or brings its words back. Hiding its lines from the game screen, which a click did before, is now a right-click. The icon is filled while they are shown and an outline while they are hidden
 - New icons for the vitals, and one for each belief: an axe for war, a flame for passion, a sprout for renewal, a peace sign for peace, an hourglass for fatalism and a skull for destruction
 - Health lines can be hidden too, like those of the other vitals. A heal that says more than how you are stays on the screen, and so does dying
-- The quick button editor has the look of the new buttons. A toggle's steps stand at the top as they will on the bar: click one to edit it
-- While an action like casting or studying holds back your commands, the `>` turns into a pause sign and the right end of the command line says why and what waits: the next two commands and how many more. Click it for the whole list, to drop some, drop them all or send them now
+- The quick button editor has the look of the new buttons. A toggle's steps stand at the top as they will on the bar: click one to edit it. A toggle no longer needs a variable, a button made into a toggle keeps its label and commands as the first step, and a click beside the editor no longer throws away what you typed
+- While an action like casting or studying holds back your commands, the `>` turns into a pause sign and the right end of the command line says why and what waits: the next two commands and how many more. Click it for the whole list, to drop some, drop them all or send them now. What is dropped, or lost with the connection, is named in the game window
+- You can type right after clicking a button or a panel: the letters go to the command line. They used to go nowhere
+- With one menu of the top bar open, a click on another opens that one at once, and a menu no longer stays open over a panel you open with its key
+- Vitals in the game's darkest colors are bright enough to read. "near death" was dark red on dark red
+- When you disconnect yourself or `quit`, the game window says so in one line. The big red DROPPED is only for a lost connection
 - The Babel panel shows what is left to learn. Languages you are not fluent in come first, with how far each has come and a click to start; while Babel runs you see how often you improved and who answers you, or that nobody has for a while. It can repeat one line instead of picking any, and stops when the language is fluent (you can turn that off in its gear menu)
 - Up to five pinned panels a side instead of three, so all ten fit. Click a pinned panel's icon to fold it down to its title and leave the room to the others; click it again to open it. In Portrait Mode the top row holds three and the column seven. A panel keeps its height when you move it or pin another
 - Dragging the world map is smooth however much of it you have mapped, also zoomed all the way out
 - Cliffs on the world map are a light ledge with a shadow under it, so they stand out on every terrain, sand included. Each is drawn once, and zoomed far out they go when the lines between the hexes do
 - The world map zooms out until all of it fits in a pinned panel, and zooms toward the mouse: zoom out, point somewhere, and zoom back in to get there
 - New chat sounds: a soft drop for says, shouts and OOC, and two keys for tells and SZ. They are about as long as the old ones, on the phone page too. Sounds of your own are not touched
-- The bar at the top is one slim line and much shorter. The panels about the game stay in view with their names, and the rest is in two menus: Automation (aliases, triggers, timers, macros, variables, scripts) and DartForge (settings, appearance, session logs, screenshot, guide). Icons are gray until something is open, and a dot marks a pinned panel. All keys are the same
+- The bar at the top is one slim line and much shorter. The panels about the game stay in view with their names, and the rest is in two menus: Automation (aliases, triggers, timers, macros, variables, scripts) and DartForge (settings, appearance, session logs, screenshot, guide). Icons are gray until something is open, and a dot marks a pinned panel. Clicking the name of a pinned panel, or its key, opens it if it is folded and draws a line around it for a moment. All keys are the same
 - Your character's name is on the bar in place of the Online button. Disconnect is in its menu, so a stray click no longer takes you out of the game
 - The Currency panel names coins in full ("3 dirhams" instead of "3 dh") and shows what every coin is worth when nothing is typed. It also takes jumon and hyakumon, and the start of a coin's name ("3 gr")
 - The Notes panel is new. The names of your notes are its title, so there is more room to write. A line that starts with `[ ]` gets a box you can tick, and one that ends with a colon or starts with # is a heading. Right-click a name to rename or delete a note, or to show it for every character. There is no limit of 8 anymore
@@ -120,6 +124,20 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Fixed
 
+- With auto-login on, DartForge sent your password to the game as a command whenever a line had "password:" in it, even in what someone said. It is now sent only while logging in
+- A password you type is sent exactly as typed. One with `;;` in it, or like "3n2e", went out as several commands, and part of it could end up in the session log. The number pad types digits in it
+- Commands given while you are not logged in can no longer hold back your name and password at the next login
+- Enter connects again after a lost connection, also with something on the command line, which is kept until you are back in. It used to wipe the line and do nothing
+- Several lines sent at once go out in order. `look;;hp` with `who` on the next line sent the `who` before the `hp`
+- The down arrow no longer wipes what you are typing
+- What is left of a command with `/delay` in it is not sent after a reconnect. It landed in the login prompt
+- Coming back to the window no longer moves the cursor out of the field you were typing in
+- A toggle button stays on its step when its command could not be sent, and moving its steps around no longer changes the one it is on
+- Turning off "Commands wait while I am busy" during an action lets go of what was waiting
+- Another character no longer starts with the vitals of the one before
+- Hiding only hunger or only thirst no longer hides the line that tells both
+- A macro on Shift and a letter no longer goes off while you type in a note or another text box
+- The clock is no longer cut off when the vitals get longer
 - OOC lines with a plus in them ("anyone have 2+ ropes to spare?") show in chat. They were taken for improve announcements
 - A long chat message that the game broke right after an apostrophe came in cut off
 - Chat messages and improves that came in while your history or counters were loading were lost

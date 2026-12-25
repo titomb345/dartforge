@@ -57,7 +57,10 @@ const withShared = (body: string, globalScript: string) =>
 function buildApi(runner: CommandRunner) {
   const delay = (ms: number): Promise<void> => (runner.wait ?? wait)(Number(ms) || 0);
 
+  const startedOn = runner.connection?.();
   const send = async (text: string) => {
+    // (See `connection` on CommandRunner)
+    if (runner.connection?.() !== startedOn) throw new Stopped();
     const commands = runner.expand(String(text));
     await executeCommands(commands, runner);
   };

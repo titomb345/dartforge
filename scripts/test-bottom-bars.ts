@@ -5,6 +5,8 @@
  */
 import { parseHTML } from 'linkedom';
 import { ActionBlocker } from '../src/lib/actionBlocker';
+import { executeCommands, type CommandRunner } from '../src/lib/commandUtils';
+import { ON_DANGER, readable } from '../src/lib/readable';
 import { DEFAULT_FILTER_FLAGS, OutputFilter } from '../src/lib/outputFilter';
 import { beliefOf, matchAlignmentLine } from '../src/lib/alignmentPatterns';
 import { findCommands } from '../src/lib/commandSearch';
@@ -36,6 +38,34 @@ blocker.remove(9, 'x');
 same([blocker.queueLength, changes], [3, at], 'the queue moved on: nothing is taken out');
 blocker.clearQueue();
 same([blocker.blocked, blocker.queueLength], [true, 0], 'dropping them all keeps the block');
+const dropped: string[][] = [];
+blocker.onDropped = (c) => dropped.push(c);
+for (const c of ['a', 'b', 'c']) blocker.enqueue(c);
+blocker.remove(1, 'b');
+blocker.reset();
+blocker.reset();
+blocker.block({ key: 'manual', label: 'Manual', pattern: /^$/ });
+blocker.enqueue('d');
+blocker.forceUnblock();
+same(dropped, [['b'], ['a', 'c']], 'told of what will not go out, not of what does');
+
+// ── A wait that outlives the connection ─────────────────────
+{
+  let connection = 1;
+  const sent: string[] = [];
+  const runner = {
+    send: async (t: string) => void sent.push(t),
+    wait: async () => void connection++,
+    connection: () => connection,
+    expand: (t: string) => [{ type: 'send', text: t }],
+    getVariables: () => [],
+    getSkillCount: () => 0,
+    echo: () => {},
+  } as unknown as CommandRunner;
+  const command = (text: string) => ({ type: 'send', text }) as const;
+  await executeCommands([command('look'), { type: 'delay', ms: 9 }, command('say hi')], runner);
+  same(sent, ['look'], 'what was left does not land in the next login');
+}
 
 // ── Search and labels ───────────────────────────────────────
 const typed = ['cast heal @100', 'get all', 'Cast light', 'kill rat\nget all'];
@@ -73,6 +103,7 @@ for (const [key, value] of Object.entries({
   HTMLElement: window.HTMLElement,
   Node: window.Node,
   requestAnimationFrame: (f: () => void) => (f(), 0),
+  Element: window.Element,
   IS_REACT_ACT_ENVIRONMENT: true,
 }))
   Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
@@ -88,7 +119,7 @@ const { SpotlightProvider } = await import('../src/contexts/SpotlightContext');
 const did: string[] = [];
 const base = {
   connected: true,
-  disabled: false,
+  loggedIn: true,
   passwordMode: false,
   skipHistory: false,
   recentLinesRef: { current: [] },
@@ -134,8 +165,12 @@ const show = (state: object = {}) =>
               { value: { ...base, ...state } as never } as never,
               h(RunningChips),
               h(CommandInput, {
-                onSend: (c: string) => did.push(`send ${c}`),
-                onReconnect: () => {},
+                onSend: async (c: string) => {
+                  // (Each takes its time: the next must wait for it)
+                  if (c === 'slow') await new Promise((r) => setTimeout(r, 20));
+                  did.push(`send ${c}`);
+                },
+                onReconnect: () => did.push('connect'),
               })
             )
           )
@@ -152,6 +187,16 @@ const button = (title: string, within: ParentNode = window.document as never) =>
     (b) => b.getAttribute('title') === title || b.textContent === title
   )!;
 const took = () => did.splice(0);
+/** What React has on the command line's box */
+const lineBox = () =>
+  Object.entries(one('textarea')).find(([k]) => k.startsWith('__reactProps'))![1] as unknown as {
+    onChange: (e: unknown) => void;
+    onKeyDown: (e: unknown) => void;
+    placeholder: string;
+  };
+const typeLine = (value: string) => act(async () => lineBox().onChange({ target: { value } }));
+const key = (k: string, code = k) =>
+  act(async () => lineBox().onKeyDown({ key: k, code, preventDefault: () => {} }));
 const line = () => (one('textarea') as HTMLTextAreaElement).value;
 
 await show();
@@ -184,6 +229,33 @@ await click(one('[data-blocked-info]'));
 await click(button('Drop them all'));
 same(took(), ['clear'], 'all dropped');
 
+// ── The command line ───────────────────────────────────────
+await show();
+await typeLine('slow\nwho\n\n');
+await key('Enter');
+await act(async () => new Promise((r) => setTimeout(r, 40)));
+same(
+  took().filter((d) => d.startsWith('send')),
+  ['send slow', 'send who'],
+  'lines go out in turn, the empty end of a paste does not'
+);
+await typeLine('tell bob a long story');
+await key('ArrowDown');
+same(line(), 'tell bob a long story', 'Down with nothing looked up keeps what is typed');
+await show({ connected: false, loggedIn: false });
+same(lineBox().placeholder, 'Press Enter to connect', 'offline: it says what to do');
+await key('Enter');
+same([took(), line()], [['connect'], 'tell bob a long story'], 'Enter connects, nothing is lost');
+await show({ loggedIn: false, skipHistory: true });
+same(line(), '', 'at the login prompt it is out of the way');
+await key('7', 'Numpad7');
+same(took(), [], 'the number pad does not walk in a name');
+await show();
+same(line(), 'tell bob a long story', 'back in the game it is back');
+await key('Numpad7');
+same(took(), ['send nw'], 'and the number pad walks');
+await typeLine('');
+
 // ── What runs ───────────────────────────────────────────────
 const timer = (id: string) => ({ id, name: id, nextAt: Date.now() + 60_000 });
 await show({
@@ -205,7 +277,7 @@ const rows = () => all('[data-command]').map((r) => r.textContent);
 await open();
 same(
   rows(),
-  ['cast heal @100', 'north', 'look'],
+  ['cast heal @100', 'north', 'look', 'slow ↵ who'],
   'the pinned one on top, the newest at the bottom'
 );
 await click(all('[data-command]')[1]);
@@ -224,7 +296,11 @@ const realNow = Date.now;
 Date.now = () => later;
 await click(button('Del?'));
 Date.now = realNow;
-same([took(), rows()], [['history look|cast heal @100'], ['cast heal @100', 'look']], 'removed');
+same(
+  [took(), rows()],
+  [['history slow\nwho|look|cast heal @100'], ['cast heal @100', 'look', 'slow ↵ who']],
+  'removed'
+);
 
 // ── The vitals ──────────────────────────────────────────────
 const { SortableStatusBar } = await import('../src/components/SortableStatusBar');
@@ -293,6 +369,29 @@ same(
   'hidden: only lines that say nothing but how you are'
 );
 same(heard.length, 4, 'and all of them are still read');
+const needs = (hunger: boolean, thirst: boolean) => {
+  const f = new OutputFilter({} as never);
+  f.filterFlags = { ...DEFAULT_FILTER_FLAGS, hunger, thirst };
+  return f.filter('You are famished, and thirsty.\r\n').includes('famished');
+};
+same(
+  [needs(false, false), needs(false, true), needs(true, false), needs(true, true)],
+  [true, true, true, false],
+  'one line for hunger and thirst is hidden when both are'
+);
+
+// ── The worst states can be read ────────────────────────────
+const lightOf = (hex: string) =>
+  [1, 3, 5]
+    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a: string, b: string) => (lightOf(a) + 0.05) / (lightOf(b) + 0.05);
+same(
+  ['#8b0000', '#800000', '#ff0000'].map((c) => contrast(readable(c, ON_DANGER), ON_DANGER) >= 4.5),
+  [true, true, true],
+  'the dark reds on the red of danger'
+);
 
 await act(async () => root.unmount());
 console.log(`${checks - failures}/${checks} bottom bar checks passed`);

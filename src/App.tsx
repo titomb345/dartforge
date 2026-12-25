@@ -171,12 +171,22 @@ import { SessionLogs } from './components/SessionLogs';
 import { CompanionQRDialog } from './components/CompanionQRDialog';
 import { QuickButtonBar } from './components/QuickButtonBar';
 import { RunningChips } from './components/RunningChips';
-import { nextStep, quickButtonFace, stepSaidBy, toggleSteps } from './lib/quickButtons';
+import {
+  currentStep,
+  droppedToggles,
+  goesToGame,
+  nextStep,
+  quickButtonFace,
+  stepSaidBy,
+  toggleSteps,
+  type HeldToggle,
+} from './lib/quickButtons';
+import { pointOut } from './lib/pointOut';
 import { ToolsPanel, TOOLS_PANELS } from './components/ToolsPanel';
 import type { QuickButton, Macro } from './types';
 import { hotkeyToString, hotkeyFromEvent, isNumpadKey } from './types';
 import { mudColorToCss } from './lib/ansiColorExtract';
-import { registerCommandFocus } from './lib/commandFocus';
+import { keepCommandFocus, registerCommandFocus } from './lib/commandFocus';
 
 /* ── Lazy Tauri imports for companion integration ────────────── */
 let tauriInvoke: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
@@ -274,11 +284,21 @@ function AppMain() {
     []
   );
   const closePanel = useCallback(() => setActivePanel(null), []);
+  const showPanelRef = useRef<(panel: Panel) => void>(() => {});
+  /** From the bar or a key: a pinned one is on the screen already, so it is pointed out */
+  const showPanel = useCallback((panel: Panel) => showPanelRef.current(panel), []);
   const writeToTerm = useCallback((text: string) => {
     if (terminalRef.current) smartWrite(terminalRef.current, text);
     tauriInvoke?.('broadcast_companion_output', { data: text });
   }, []);
   const writeToTermRef = useLatestRef(writeToTerm);
+  /** Each was told as QUEUED, so its end is told too */
+  const sayNotSent = useCallback(
+    (commands: readonly string[]) => {
+      for (const c of commands) writeToTerm(`\x1b[90mNOT SENT: ${c}\x1b[0m\r\n`);
+    },
+    [writeToTerm]
+  );
   const [panelLayout, setPanelLayout] = useState<PanelLayout>({ left: [], right: [] });
   const [pinnedWidths, setPinnedWidths] = useState<{ left: number; right: number }>({
     left: 320,
@@ -645,26 +665,27 @@ function AppMain() {
   const handleChatMessageRef = useRef<((msg: ChatMessage) => void) | null>(null);
 
   // Status trackers
-  const { concentration, concentrationRef, updateConcentration } = useConcentration();
+  const { concentration, concentrationRef, updateConcentration, clearConcentration } =
+    useConcentration();
   const updateConcentrationRef = useLatestRef(updateConcentration);
 
-  const { health, healthColors, updateHealth } = useHealth();
+  const { health, healthColors, updateHealth, clearHealth } = useHealth();
   const updateHealthRef = useLatestRef(updateHealth);
 
-  const { hunger, thirst, updateHunger, updateThirst } = useNeeds();
+  const { hunger, thirst, updateHunger, updateThirst, clearNeeds } = useNeeds();
   const updateHungerRef = useLatestRef(updateHunger);
   const updateThirstRef = useLatestRef(updateThirst);
 
-  const { aura, auraRef, auraMudColor, auraMudColors, updateAura } = useAura();
+  const { aura, auraRef, auraMudColor, auraMudColors, updateAura, clearAura } = useAura();
   const updateAuraRef = useLatestRef(updateAura);
 
-  const { encumbrance, updateEncumbrance } = useEncumbrance();
+  const { encumbrance, updateEncumbrance, clearEncumbrance } = useEncumbrance();
   const updateEncumbranceRef = useLatestRef(updateEncumbrance);
 
-  const { movement, updateMovement } = useMovement();
+  const { movement, updateMovement, clearMovement } = useMovement();
   const updateMovementRef = useLatestRef(updateMovement);
 
-  const { alignment, updateAlignment } = useAlignment();
+  const { alignment, updateAlignment, clearAlignment } = useAlignment();
   const updateAlignmentRef = useLatestRef(updateAlignment);
 
   const [whoSnapshot, setWhoSnapshot] = useState<WhoSnapshot | null>(null);
@@ -883,21 +904,35 @@ function AppMain() {
 
   // Responsive status bar: auto-compact when overflowing.
   const autoCompactThresholdRef = useRef(0);
+  const fitStatusBarRef = useRef(() => {});
+  fitStatusBarRef.current = () => {
+    const el = statusBarRef.current;
+    if (!el) return;
+    const width = el.clientWidth;
+    if (!autoCompact && el.scrollWidth > width) {
+      autoCompactThresholdRef.current = el.scrollWidth;
+      setAutoCompact(true);
+    } else if (autoCompact && width >= autoCompactThresholdRef.current) {
+      setAutoCompact(false);
+    }
+  };
   useLayoutEffect(() => {
     const el = statusBarRef.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => {
-      const width = el.clientWidth;
-      if (!autoCompact && el.scrollWidth > width) {
-        autoCompactThresholdRef.current = el.scrollWidth;
-        setAutoCompact(true);
-      } else if (autoCompact && width >= autoCompactThresholdRef.current) {
-        setAutoCompact(false);
-      }
-    });
+    // (What stands in it too: its own size stays when a reading gets longer)
+    const observer = new ResizeObserver(() => fitStatusBarRef.current());
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [autoCompact]);
+    const watchChildren = () => {
+      for (const child of el.children) observer.observe(child);
+    };
+    watchChildren();
+    const added = new MutationObserver(watchChildren);
+    added.observe(el, { childList: true });
+    return () => {
+      observer.disconnect();
+      added.disconnect();
+    };
+  }, []);
 
   const toggleCompactReadout = useCallback((key: string) => {
     setCompactReadouts((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -1623,6 +1658,10 @@ function AppMain() {
   logSentRef.current = logSent;
   logGmcpRef.current = logGmcp;
 
+  const connectedRef = useLatestRef(connected);
+  /** Another number after every connect and disconnect (CommandRunner.connection) */
+  const connectionRef = useRef(0);
+
   sendReleasedRef.current = async (command: string) => {
     backgroundChecksRef.current.noteSent(command);
     // Automapper — track outgoing movement commands (post movement-mode)
@@ -1644,7 +1683,9 @@ function AppMain() {
   // Commands the blocker held go out through sendReleasedRef when released.
   allocSendRef.current = async (command: string) => {
     const blocker = actionBlockerRef.current;
-    if (actionBlockingEnabledRef.current && blocker.blocked) {
+    // (Nobody is in to be busy: a wait begun here would hold back the login)
+    const blocks = actionBlockingEnabledRef.current && loggedInRef.current;
+    if (blocks && blocker.blocked) {
       // A bare Enter (sent as '') is no command: queued, every press piled
       // up another blank send to fire when the block ended
       if (!command.trim()) return;
@@ -1652,7 +1693,7 @@ function AppMain() {
       writeToTerm(`\x1b[33mQUEUED: ${command}\x1b[0m\r\n`);
       return 'queued';
     }
-    if (actionBlockingEnabledRef.current) {
+    if (blocks) {
       const cat = blocker.shouldBlock(command);
       if (cat) blocker.block(cat);
     }
@@ -1700,6 +1741,7 @@ function AppMain() {
       }
     },
     getVariables: () => mergedVariablesRef.current,
+    connection: () => connectionRef.current,
     getSkillCount: (name: string) => {
       const record = skillDataRef.current.skills[name.toLowerCase()];
       return record?.count ?? 0;
@@ -1814,6 +1856,7 @@ function AppMain() {
   const commandEchoRef = useLatestRef(appSettings.commandEchoEnabled);
   const promptCharRef = useLatestRef(display.promptChar);
   const passwordModeRef = useLatestRef(passwordMode);
+  const skipHistoryRef = useLatestRef(skipHistory);
 
   // Built-in command context (filled in below)
   const builtinCtxRef = useRef<BuiltinContext>(null!);
@@ -1879,6 +1922,13 @@ function AppMain() {
       // Idle tracking — stamp on any keypress-driven send (even empty Enter)
       stampUserInput();
 
+      // A name or a password is sent as typed: no alias, no ";;", no walking,
+      // and not in the session log. (The name prompt still takes "/gmcp")
+      if (passwordModeRef.current || (skipHistoryRef.current && !trimmed.startsWith('/'))) {
+        await sendCommand(rawInput);
+        return;
+      }
+
       // Capture outgoing chat commands for the Outgoing tab
       // say/shout/ooc are direct commands; tell and sz are spells (cast tell, cast sz, cast skrydin's_zephyr)
       if (
@@ -1912,14 +1962,35 @@ function AppMain() {
         },
       });
     },
-    [writeToTerm, commandEchoRef, promptCharRef, passwordModeRef, movementModeRef, expandLine]
+    [
+      writeToTerm,
+      commandEchoRef,
+      promptCharRef,
+      passwordModeRef,
+      skipHistoryRef,
+      sendCommand,
+      movementModeRef,
+      expandLine,
+    ]
   );
+
+  useEffect(() => {
+    connectionRef.current++;
+  }, [connected]);
+
+  // Turned off while something waits: nothing would ever let it go
+  const { actionBlockingEnabled } = appSettings;
+  useEffect(() => {
+    if (!actionBlockingEnabled && actionBlockerRef.current.blocked)
+      void dispatchBuiltinCommand('/unblock', builtinCtxRef.current);
+  }, [actionBlockingEnabled, actionBlockerRef, builtinCtxRef]);
 
   // Clear logged-in state, reset trigger cooldowns, action blocker, and movement mode on disconnect
   useEffect(() => {
     if (!connected) {
       setLoggedIn(false);
       resetTriggerCooldowns();
+      sayNotSent(actionBlockerRef.current.getState().queue);
       actionBlockerRef.current.reset();
       backgroundChecksRef.current.reset();
       healthColorAskedRef.current.clear();
@@ -1937,9 +2008,28 @@ function AppMain() {
       setBody(null);
       bankFeedRoom('');
       bodyFight.reset();
+      // The next character has vitals of its own
+      stopGmcpVitalsWait();
+      lastGmcpVitalsRef.current = null;
+      clearHealth();
+      clearConcentration();
+      clearNeeds();
+      clearAura();
+      clearEncumbrance();
+      clearMovement();
+      clearAlignment();
     }
   }, [
     connected,
+    sayNotSent,
+    stopGmcpVitalsWait,
+    clearHealth,
+    clearConcentration,
+    clearNeeds,
+    clearAura,
+    clearEncumbrance,
+    clearMovement,
+    clearAlignment,
     bankFeedRoom,
     bodyFight,
     actionBlockerRef,
@@ -1987,6 +2077,38 @@ function AppMain() {
 
   // Quick buttons and macros CRUD managed by usePersistedCRUD hooks (declared above)
 
+  const setCharacterVariable = useCallback(
+    (name: string, value: string) => setVarRef.current(name, value, 'character'),
+    [setVarRef]
+  );
+  /** Toggles whose commands wait: dropped, they go back to the step before */
+  const heldTogglesRef = useRef<HeldToggle[]>([]);
+  useEffect(() => {
+    const blocker = actionBlockerRef.current;
+    blocker.onDropped = (commands) => {
+      const { back, left } = droppedToggles(heldTogglesRef.current, commands);
+      heldTogglesRef.current = left;
+      /** What was put back here: the variables themselves follow later */
+      const values = new Map<string, string>();
+      for (const t of back) {
+        const name = t.variable.toLowerCase();
+        const now =
+          values.get(name) ??
+          mergedVariablesRef.current.find((v) => v.enabled && v.name.toLowerCase() === name)?.value;
+        // (Unless it moved on by itself since)
+        if (now !== t.to) continue;
+        setVarRef.current(t.variable, t.from, 'character');
+        values.set(name, t.from);
+      }
+    };
+    return () => {
+      blocker.onDropped = null;
+    };
+  }, [actionBlockerRef, mergedVariablesRef, setVarRef]);
+  useEffect(() => {
+    if (blockerState.queue.length === 0) heldTogglesRef.current = [];
+  }, [blockerState]);
+
   const fireQuickButton = useCallback(
     async (
       body: string,
@@ -1997,6 +2119,8 @@ function AppMain() {
     ) => {
       // Quick button clicks are user activity — stamp idle tracker
       stampUserInput();
+      const blocker = actionBlockerRef.current;
+      let held: HeldToggle | null = null;
 
       // Toggle buttons: go to the next step (or the one asked for) and run its body
       if (toggleBtn?.toggle) {
@@ -2005,10 +2129,21 @@ function AppMain() {
           (v) => v.name.toLowerCase() === t.variable.toLowerCase() && v.enabled
         );
         const step = toStep ?? nextStep(t, currentVal?.value ?? '');
-        setVarRef.current(t.variable, String(step), 'character');
         ({ body, bodyMode } = toggleSteps(t)[step]);
+        if (!connectedRef.current && bodyMode === 'commands' && goesToGame(body)) {
+          writeToTerm(`\x1b[31m[Not connected: ${toggleBtn.label} stays as it is]\x1b[0m\r\n`);
+          return;
+        }
+        held = {
+          variable: t.variable,
+          from: String(currentStep(t, currentVal?.value ?? '')),
+          to: String(step),
+          commands: [],
+        };
+        setVarRef.current(t.variable, String(step), 'character');
       }
 
+      const waiting = blocker.queueLength;
       if (bodyMode === 'script') {
         await runScript(
           macro !== undefined
@@ -2026,28 +2161,52 @@ function AppMain() {
           if (trimmed) await handleSend(trimmed);
         }
       }
+      if (held) {
+        held.commands = blocker.getState().queue.slice(waiting);
+        if (held.commands.length > 0) heldTogglesRef.current.push(held);
+      }
     },
-    [handleSend, activeCharacterRef, globalScriptRef, mergedVariablesRef, setVarRef]
+    [
+      handleSend,
+      writeToTerm,
+      actionBlockerRef,
+      connectedRef,
+      activeCharacterRef,
+      globalScriptRef,
+      mergedVariablesRef,
+      setVarRef,
+    ]
   );
 
+  showPanelRef.current = (panel) => {
+    const docked = (['left', 'right'] as const).find((side) =>
+      (panelLayout[side] as Panel[]).includes(panel)
+    );
+    if (!docked) {
+      togglePanel(panel);
+      return;
+    }
+    if (foldedPanels.includes(panel as PinnablePanel)) toggleFold(panel as PinnablePanel);
+    if (docked === 'left' ? leftIsCollapsed : rightIsCollapsed)
+      (docked === 'left' ? expandLeft : expandRight)();
+    // (An open slide-out lies over the right dock)
+    if (docked === 'right') closePanel();
+    requestAnimationFrame(() => pointOut(panel));
+  };
+
   // Panel shortcuts: Ctrl+digit for the Panels group, Alt+letter for the rest
-  // (see lib/panelShortcuts). A pinned panel has nothing to open, so its key
-  // does nothing. User macro hotkeys run in the capture phase and win.
-  const panelLayoutRef = useLatestRef(panelLayout);
+  // (see lib/panelShortcuts). User macro hotkeys run in the capture phase and win.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.repeat || e.defaultPrevented) return;
       const panel = panelForKeyEvent(e);
       if (!panel) return;
-      const layout = panelLayoutRef.current;
-      const docked = [...layout.left, ...layout.right] as string[];
-      if (docked.includes(panel)) return;
       e.preventDefault();
-      togglePanel(panel);
+      showPanel(panel);
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [togglePanel, panelLayoutRef]);
+  }, [showPanel]);
 
   // Escape closes the open slide-out from anywhere and hands focus back to
   // the command input. A popover menu that is open takes the Escape instead.
@@ -2189,6 +2348,9 @@ function AppMain() {
       if (target?.closest?.('[data-map-editor]') && isMapEditorKey(e)) return;
       // (A button that was clicked keeps the focus: macros work from there too)
       if (target && (/^(INPUT|SELECT)$/.test(target.tagName) || target.isContentEditable)) return;
+      // In another text box a letter is a letter, also with Shift
+      const types = e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey;
+      if (types && target?.tagName === 'TEXTAREA' && target !== inputRef.current) return;
       // Where a macro's keys are being chosen
       if (target?.closest?.('[data-key-catcher]')) return;
 
@@ -2698,7 +2860,7 @@ function AppMain() {
   const commandInputValue = useMemo(
     () => ({
       connected,
-      disabled: !connected,
+      loggedIn,
       passwordMode,
       skipHistory,
       recentLinesRef,
@@ -2730,9 +2892,14 @@ function AppMain() {
       actionBlocked: blockerState.blocked,
       actionBlockLabel: blockerState.blockLabel,
       actionQueue: blockerState.queue,
-      onDropQueued: (index: number, command: string) =>
-        actionBlockerRef.current.remove(index, command),
-      onClearQueue: () => actionBlockerRef.current.clearQueue(),
+      onDropQueued: (index: number, command: string) => {
+        actionBlockerRef.current.remove(index, command);
+        sayNotSent([command]);
+      },
+      onClearQueue: () => {
+        sayNotSent(actionBlockerRef.current.getState().queue);
+        actionBlockerRef.current.clearQueue();
+      },
       onReleaseQueue: () => void dispatchBuiltinCommand('/unblock', builtinCtxRef.current),
       movementMode,
       onToggleMovementMode: cycleMovementMode,
@@ -2795,7 +2962,9 @@ function AppMain() {
       autoStudyRef,
       autoRefreshRef,
       autoPowercastRef,
+      sayNotSent,
       connected,
+      loggedIn,
       passwordMode,
       skipHistory,
       recentLinesRef,
@@ -2939,7 +3108,7 @@ function AppMain() {
                                             <PanelProvider
                                               layout={panelLayout}
                                               activePanel={activePanel}
-                                              togglePanel={togglePanel}
+                                              togglePanel={showPanel}
                                               closePanel={closePanel}
                                               pinPanel={pinPanel}
                                               portrait={portrait}
@@ -3037,7 +3206,10 @@ function AppMain() {
                                                           />
                                                         </div>
                                                         {/* Quick buttons, vitals and command input, in one box */}
-                                                        <div className="relative mt-1 rounded-lg bg-bg-primary overflow-hidden shrink-0">
+                                                        <div
+                                                          onMouseDown={keepCommandFocus}
+                                                          className="relative mt-1 rounded-lg bg-bg-primary overflow-hidden shrink-0"
+                                                        >
                                                           <QuickButtonBar
                                                             buttons={quickButtonsCRUD.items}
                                                             onFire={fireQuickButton}
@@ -3046,6 +3218,7 @@ function AppMain() {
                                                             onDelete={quickButtonsCRUD.remove}
                                                             onReorder={quickButtonsCRUD.reorder}
                                                             getVariable={getVariableByName}
+                                                            onSetVariable={setCharacterVariable}
                                                           >
                                                             <RunningChips />
                                                           </QuickButtonBar>

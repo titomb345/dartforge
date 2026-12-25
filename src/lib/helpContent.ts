@@ -28,7 +28,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Connection',
         description:
-          'DartForge is built exclusively for DartMUD. Press Enter or click "Offline" at the left of the top bar to connect. Once you are in, your character\'s name is there with a green dot; click it to see the connection or to disconnect. The connection is encrypted, so your password is not sent in the clear. DartMUD sometimes holds every login back for about 30 seconds while it says it is starting up. The bottom bar then counts the seconds, and the login goes ahead by itself, so stay connected: reconnecting starts the wait over.',
+          'DartForge is built exclusively for DartMUD. Press Enter or click "Offline" at the left of the top bar to connect. Once you are in, your character\'s name is there with a green dot; click it to see the connection or to disconnect. The connection is encrypted, so your password is not sent in the clear. DartMUD sometimes holds every login back for about 30 seconds while it says it is starting up. The bottom bar then counts the seconds, and the login goes ahead by itself, so stay connected: reconnecting starts the wait over. When the connection is lost, Enter connects again, and what you were typing is back on the line once you are in.',
         helpId: 'toolbar-power',
       },
       {
@@ -68,7 +68,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Opening panels',
         description:
-          'Click any panel button in the toolbar to open it as a slide-out overlay on the right side. Click again, or press Escape, to close. The panels about the game are on the bar at the top, and a dot marks the ones you have pinned. Aliases, triggers, timers, macros, variables and the shared script are in the Automation menu, and settings, look, session logs, screenshot and this guide in the DartForge menu; the menus show the key for each. If the window is too narrow for the names, the bar shows icons only, except with a monitor on its side, where it keeps the names and takes a second line.',
+          'Click any panel button in the toolbar to open it as a slide-out overlay on the right side. Click again, or press Escape, to close. The panels about the game are on the bar at the top, and a dot marks the ones you have pinned: a click on one of those shows you where it is, and opens it if it is folded. Aliases, triggers, timers, macros, variables and the shared script are in the Automation menu, and settings, look, session logs, screenshot and this guide in the DartForge menu; the menus show the key for each. If the window is too narrow for the names, the bar shows icons only, except with a monitor on its side, where it keeps the names and takes a second line.',
         helpId: 'toolbar-chat',
       },
       {
@@ -377,7 +377,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Command history',
         description:
-          'Click the > at the left end of the command line, or press Ctrl+H, for every command you typed. Type to search: any words, in any order. Click a command to put it on the line, or use Up, Down and Enter. The buttons on a row send it right away, pin it to the top, or remove it from the history. Each character has their own.',
+          'Click the > at the left end of the command line, or press Ctrl+H, for every command you typed. Type to search: any words, in any order. Click a command to put it on the line, or use Up, Down and Enter (Ctrl+Enter sends it right away). The buttons on a row send it right away, pin it to the top, or remove it from the history. Each character has their own.',
         helpId: 'command-input',
         interaction: 'click',
       },
@@ -403,7 +403,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Toggle buttons',
         description:
-          'Create buttons that go round any number of steps. Click "Toggle" in the button editor. Its steps stand at the top as they will look on the bar: click one to edit it, and the + for more than two. Each step has its own label, color, and body. A click goes to the next step and runs it; right-click a button with three or more steps to go straight to one. The number of the current step (0, 1, 2...) is kept in a user variable ($variable_name in scripts and triggers). A step can also name text from the game that means it is the current one, so the button follows along when things change without a click; * stands for any one word.',
+          'Create buttons that go round any number of steps. Click "Toggle" in the button editor. Its steps stand at the top as they will look on the bar: click one to edit it, and the + for more than two. Each step has its own label, color, and body. A click goes to the next step and runs it; right-click a button with three or more steps to go straight to one. The number of the current step (0, 1, 2...) is kept in a user variable for your scripts and triggers; it gets a name by itself unless you give it one. A step can also name text from the game that means it is the current one, so the button follows along when things change without a click; * stands for any one word.',
         interaction: 'click',
       },
     ],
@@ -416,7 +416,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Open a panel',
         description:
-          'Ctrl plus a digit opens (or closes) the game panels in the order of the top bar: 1 Social, 2 Chat, 3 Counters, 4 Skills, 5 Notes, 6 Map, 7 Allocations, 8 Body, 9 Currency. Hover over a name on the bar to see its key. A pinned panel is already on screen, so its key does nothing.',
+          'Ctrl plus a digit opens (or closes) the game panels in the order of the top bar: 1 Social, 2 Chat, 3 Counters, 4 Skills, 5 Notes, 6 Map, 7 Allocations, 8 Body, 9 Currency. Hover over a name on the bar to see its key. For a pinned panel the key shows you where it is, and opens it if it is folded.',
         kbd: ['Ctrl + 1-9'],
         helpId: 'toolbar-chat',
       },

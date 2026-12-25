@@ -134,15 +134,17 @@ const handleUnblock: Handler = async (trimmed, ctx) => {
     return true;
   }
   const blocker = ctx.actionBlocker;
-  const queued = blocker.forceUnblock();
+  const waiting = blocker.queueLength;
   if (arg === 'clear') {
+    blocker.reset();
     ctx.writeToTerm(
       // green — intentionally different from echo
-      `\x1b[32m[UNBLOCKED — ${queued.length} queued command(s) cleared, nothing sent]\x1b[0m\r\n`
+      `\x1b[32m[UNBLOCKED — ${waiting} queued command(s) cleared, nothing sent]\x1b[0m\r\n`
     );
     ctx.runBackgroundChecks();
     return true;
   }
+  const queued = blocker.forceUnblock();
   ctx.writeToTerm(
     // green — intentionally different from echo
     `\x1b[32m[UNBLOCKED — ${queued.length} queued command(s) released]\x1b[0m\r\n`

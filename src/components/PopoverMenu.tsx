@@ -141,12 +141,23 @@ export function PopoverMenu({
         data-panel-dropdown=""
         className={`fixed z-[10002] ${className ?? ''}`}
         style={{ ...pos, ...style }}
+        onKeyDown={walkMenu}
       >
         {children}
       </div>
     </>,
     document.body
   );
+}
+
+/** Up and Down go from row to row, once a row has the focus */
+function walkMenu(e: React.KeyboardEvent<HTMLDivElement>): void {
+  const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+  if (!by || e.defaultPrevented || !(e.target as Element).matches('button')) return;
+  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+  const at = rows.indexOf(e.target as HTMLElement);
+  rows[(at + by + rows.length) % rows.length]?.focus();
+  e.preventDefault();
 }
 
 /** Where to open a menu for this click: at the mouse, or at the element when

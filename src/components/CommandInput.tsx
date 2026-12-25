@@ -5,7 +5,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   forwardRef,
   memo,
 } from 'react';
@@ -16,9 +16,10 @@ import { CHIP_ACCENT } from '../lib/accents';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { useCommandInputContext } from '../contexts/CommandInputContext';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
+import { typesNowhere } from '../lib/commandFocus';
 
 interface CommandInputProps {
-  onSend: (command: string) => void;
+  onSend: (command: string) => void | Promise<void>;
   onReconnect: () => void;
   promptChar?: string;
   promptColor?: string;
@@ -80,7 +81,7 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
   ({ onSend, onReconnect, promptChar = '>', promptColor = '#00ff00' }, ref) => {
     const {
       connected,
-      disabled,
+      loggedIn,
       passwordMode,
       skipHistory,
       recentLinesRef,
@@ -140,9 +141,14 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
       internalRef.current?.focus({ preventScroll: true });
     }, []);
 
-    // Re-focus when window regains focus
+    // Re-focus when the window regains focus, but not out of another field: the
+    // rest of what is typed there would go to the game
     useEffect(() => {
-      const handleFocus = () => internalRef.current?.focus({ preventScroll: true });
+      const handleFocus = () => {
+        const at = document.activeElement as HTMLElement | null;
+        if (at?.matches('input, textarea, select') || at?.isContentEditable) return;
+        internalRef.current?.focus({ preventScroll: true });
+      };
       window.addEventListener('focus', handleFocus);
       return () => window.removeEventListener('focus', handleFocus);
     }, []);
@@ -164,21 +170,89 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
       }
     }, [value]);
 
+    // What stood on the line when the connection was lost waits until the
+    // character is back in: at the login prompt it would be sent as the name
+    const keptRef = useRef('');
+    const lostInGameRef = useRef(false);
+    const valueRef = useRef(value);
+    valueRef.current = value;
+    const wasRef = useRef({ connected, loggedIn });
+    useEffect(() => {
+      const was = wasRef.current;
+      wasRef.current = { connected, loggedIn };
+      if (!connected && was.connected) lostInGameRef.current = was.loggedIn;
+      if (connected && !was.connected && lostInGameRef.current && valueRef.current) {
+        keptRef.current = valueRef.current;
+        setValue('');
+      }
+      if (loggedIn && !was.loggedIn && keptRef.current) {
+        const kept = keptRef.current;
+        keptRef.current = '';
+        if (!valueRef.current) {
+          setValue(kept);
+          pendingCursorRef.current = kept.length;
+        }
+      }
+    }, [connected, loggedIn]);
+
+    /** One line after the other, each with all it stands for */
+    const sendLines = useCallback(
+      async (text: string) => {
+        for (const line of text.split('\n')) {
+          try {
+            await onSend(line);
+          } catch (e) {
+            console.error('Failed to send:', e);
+          }
+        }
+      },
+      [onSend]
+    );
+
     const lineCount = useMemo(() => value.split('\n').length, [value]);
     const isMultiLine = lineCount > 1;
 
     const toggleHistory = () =>
       setHistoryOver((open) => (open ? null : (lineRef.current?.getBoundingClientRect() ?? null)));
+    const historyOpen = historyOver !== null;
+    useEffect(() => {
+      if (!historyOpen) return;
+      const place = () => setHistoryOver(lineRef.current?.getBoundingClientRect() ?? null);
+      window.addEventListener('resize', place);
+      return () => window.removeEventListener('resize', place);
+    }, [historyOpen]);
     const closeHistory = useCallback(() => {
       setHistoryOver(null);
       internalRef.current?.focus({ preventScroll: true });
     }, []);
 
+    // Wherever the focus is (a button that was clicked keeps it): Ctrl+H opens
+    // the history, and what is typed into nothing belongs on this line
+    useEffect(() => {
+      const handler = (e: KeyboardEvent) => {
+        if (e.defaultPrevented) return;
+        const mod = e.ctrlKey || e.metaKey;
+        if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyH') {
+          e.preventDefault();
+          if (!passwordMode) setHistoryOver(lineRef.current?.getBoundingClientRect() ?? null);
+          return;
+        }
+        const line = internalRef.current;
+        if (!line || !typesNowhere(e)) return;
+        line.focus({ preventScroll: true });
+        // (A letter still lands on the line by itself, an Enter would break it)
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          line.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        }
+      };
+      window.addEventListener('keydown', handler);
+      return () => window.removeEventListener('keydown', handler);
+    }, [passwordMode]);
+
     const submit = useCallback(() => {
-      const lines = value.split('\n');
-      for (const line of lines) {
-        onSend(line);
-      }
+      // (Pasted lines often end with a line break: no command of its own)
+      void sendLines(value.replace(/(\S[^\n]*)\n+$/, '$1'));
       if (!passwordMode && !skipHistory) {
         const trimmed = value.trim();
         if (trimmed) {
@@ -201,27 +275,21 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
       } else {
         setValue('');
       }
-    }, [value, onSend, passwordMode, skipHistory, commandHistorySize, selectOnSend]);
+    }, [value, sendLines, passwordMode, skipHistory, commandHistorySize, selectOnSend]);
 
     const handleKeyDown = useCallback(
-      (e: KeyboardEvent<HTMLTextAreaElement>) => {
+      (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
         // Reset tab state on non-Tab keys
         if (e.key !== 'Tab') {
           tabStateRef.current = null;
         }
 
         // Numpad movement — send direction immediately regardless of input state
+        // (in a name or a password its digits are digits)
         const numpadDir = numpadRef.current[e.code] ?? NUMPAD_DIRECTIONS[e.code];
-        if (numpadDir) {
+        if (numpadDir && !passwordMode && !skipHistory) {
           e.preventDefault();
           onSend(numpadDir);
-          return;
-        }
-
-        // The history panel
-        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyH') {
-          e.preventDefault();
-          if (!passwordMode) setHistoryOver(lineRef.current?.getBoundingClientRect() ?? null);
           return;
         }
 
@@ -278,7 +346,8 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
 
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
-          if (!connected && value.trim() === '') {
+          // (With words on the line too: they are kept)
+          if (!connected) {
             onReconnect();
             return;
           }
@@ -301,6 +370,8 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
           // ArrowUp: only when cursor is on the first line
           // ArrowDown: only when cursor is on the last line
           const isUp = e.key === 'ArrowUp';
+          // Down with nothing looked up: what is typed stays
+          if (!isUp && historyIndexRef.current === -1) return;
           const surrounding = isUp
             ? value.substring(0, el.selectionStart)
             : value.substring(el.selectionStart);
@@ -366,10 +437,10 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
           title="Your commands (Ctrl+H)"
           className={cn(
             'relative font-mono text-[13px] pt-[5px] pr-2 pl-1 leading-[20px] transition-colors duration-300 ease-in-out text-right cursor-pointer rounded hover:bg-white/5',
-            disabled ? 'text-text-disabled' : '',
+            !connected && 'text-text-disabled',
             isMultiLine ? 'min-w-[28px]' : 'min-w-0'
           )}
-          style={disabled ? undefined : { color: promptColor }}
+          style={connected ? { color: promptColor } : undefined}
         >
           {isMultiLine && <span className="text-comment">{lineCount}</span>}
           <span className={actionBlocked ? 'invisible' : undefined}>{promptChar}</span>
@@ -396,9 +467,9 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
             searchPrefixRef.current = '';
           }}
           onKeyDown={handleKeyDown}
-          readOnly={disabled}
+          readOnly={!connected}
           rows={1}
-          placeholder={disabled ? 'disconnected' : ''}
+          placeholder={connected ? '' : 'Press Enter to connect'}
           spellCheck={false}
           className={cn(
             'flex-1 bg-transparent border-none py-[5px] px-0 text-text-primary font-mono text-sm',
@@ -422,7 +493,7 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
               closeHistory();
             }}
             onSend={(command) => {
-              for (const line of command.split('\n')) onSend(line);
+              void sendLines(command);
               closeHistory();
             }}
             onPin={onTogglePinned}

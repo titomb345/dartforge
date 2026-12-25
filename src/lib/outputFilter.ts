@@ -870,8 +870,10 @@ export class OutputFilter {
         // (A heal that ends in your health is shown, and so is your death)
         ((this.filterFlags.health && healthMatch && isOnlyHealth(stripped)) ||
           (this.filterFlags.concentration && concMatch) ||
-          (this.filterFlags.hunger && needsMatch?.hunger) ||
-          (this.filterFlags.thirst && needsMatch?.thirst) ||
+          // (One line can tell both: it goes when both are hidden)
+          (needsMatch &&
+            (!needsMatch.hunger || this.filterFlags.hunger) &&
+            (!needsMatch.thirst || this.filterFlags.thirst)) ||
           (this.filterFlags.aura && auraMatch) ||
           (this.filterFlags.encumbrance && encumbranceMatch) ||
           (this.filterFlags.movement && movementMatch) ||
