@@ -28,11 +28,11 @@ import { EMPTY_LIMB, type AllocData, type AllocProfile, type LimbAllocation } fr
 /** Shared context passed to all built-in command handlers */
 export interface BuiltinContext {
   writeToTerm: (text: string) => void;
-  sendCommand: (cmd: string) => Promise<void>;
+  sendCommand: (cmd: string) => Promise<unknown>;
   sendCommandViaRef: () => Promise<(cmd: string) => Promise<void>>;
   /** Send a command the action blocker held, now released: past the
    *  blocker, but tracked (mapper, loadout) and logged as sent like any */
-  sendReleased: (cmd: string) => Promise<void>;
+  sendReleased: (cmd: string) => Promise<unknown>;
   /** Run the app's own checks (who, equip, ...) that came due during a block. */
   runBackgroundChecks: () => void;
   actionBlocker: ActionBlocker;
@@ -91,8 +91,7 @@ export interface AllocCommandTarget {
   /** The newest data, including /alloc changes the panel hasn't drawn yet */
   getData: () => AllocData;
   setLimbAllocation: (limb: string, alloc: LimbAllocation) => Promise<string | null>;
-  applyAll: (profileId: string) => void;
-  setCurrentProfileIndex: (idx: number) => void;
+  applyAll: (profileId: string) => Promise<void>;
   updateProfileFromLive: (profileId: string) => void;
 }
 
@@ -222,7 +221,7 @@ const handleAutoinscribe: Handler = async (trimmed, ctx) => {
   inscriber.start(
     spellArg,
     powerArg,
-    async (cmd) => await ctx.sendCommand(cmd),
+    async (cmd) => void (await ctx.sendCommand(cmd)),
     (msg) => echo(ctx, msg.replace(spellArg, displaySpell)),
     (key, label) => {
       if (ctx.actionBlockingEnabled()) {
@@ -449,7 +448,7 @@ const handleAutocast: Handler = async (trimmed, ctx) => {
     spellArg,
     powerArg,
     extraArgs,
-    async (cmd) => await ctx.sendCommand(cmd),
+    async (cmd) => void (await ctx.sendCommand(cmd)),
     (msg) => echo(ctx, msg.replace(spellArg, displaySpell)),
     (key, label) => {
       if (ctx.actionBlockingEnabled()) {
@@ -497,7 +496,7 @@ const handleAutoconc: Handler = async (trimmed, ctx) => {
     } else {
       conc.start(
         saved,
-        async (cmd) => await ctx.sendCommand(cmd),
+        async (cmd) => void (await ctx.sendCommand(cmd)),
         async (action) => await ctx.expandAndExecute(action),
         echoFn(ctx)
       );
@@ -1432,8 +1431,12 @@ const handleAlloc: Handler = async (trimmed, ctx) => {
       return true;
     }
     const profile = data.profiles[idx];
-    target.setCurrentProfileIndex(idx);
-    target.applyAll(profile.id);
+    try {
+      await target.applyAll(profile.id);
+    } catch (e) {
+      error(ctx, `[Alloc] Could not send: ${e instanceof Error ? e.message : String(e)}`);
+      return true;
+    }
     echo(ctx, `[Alloc] Applied ${profile.name}. It is now the active profile`);
     return true;
   }

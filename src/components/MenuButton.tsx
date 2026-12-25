@@ -51,11 +51,14 @@ export function MenuButton({
 export function MenuDeleteItem({
   label,
   again = 'Click again to delete',
+  plain = false,
   onDelete,
 }: {
   label: string;
   /** What it says after the first click */
   again?: string;
+  /** Looks like any other item until the first click */
+  plain?: boolean;
   onDelete: () => void;
 }) {
   const [asking, setAsking] = useState(false);
@@ -80,7 +83,10 @@ export function MenuDeleteItem({
         } else if (Date.now() - askedAt.current >= CONFIRM_GUARD_MS) onDelete();
       }}
       className={cn(
-        'block w-full px-2 py-1 text-left whitespace-nowrap text-red hover:bg-red/10 cursor-pointer transition-colors',
+        'block w-full px-2 py-1 text-left truncate cursor-pointer transition-colors',
+        plain && !asking
+          ? 'text-text-label hover:bg-bg-secondary/60 hover:text-text-primary'
+          : 'text-red hover:bg-red/10',
         asking && 'bg-red/10 font-semibold'
       )}
     >

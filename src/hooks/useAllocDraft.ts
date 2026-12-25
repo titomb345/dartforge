@@ -21,14 +21,19 @@ export function useAllocDraft<S extends string, A extends Record<S, number>>(
   const draftRef = useRef(draft);
   const liveRef = useRef(live);
   liveRef.current = live;
+  /** The profile the changes were loaded from; as long as there are any */
+  const [from, setFrom] = useState<string | null>(null);
+  const fromRef = useRef(from);
 
   const put = useCallback(
-    (next: Record<string, A>) => {
+    (next: Record<string, A>, source = fromRef.current) => {
       const kept = Object.fromEntries(
         Object.entries(next).filter(([row, a]) => !same(a, liveRef.current[row] ?? empty))
       );
       const old = draftRef.current;
       const rows = Object.keys(kept);
+      fromRef.current = rows.length > 0 ? source : null;
+      setFrom(fromRef.current);
       if (rows.length === Object.keys(old).length && rows.every((r) => kept[r] === old[r])) return;
       draftRef.current = kept;
       setDraft(kept);
@@ -52,6 +57,15 @@ export function useAllocDraft<S extends string, A extends Record<S, number>>(
   );
 
   const undo = useCallback(() => put({}), [put]);
+  const load = useCallback((rows: Record<string, A>, source: string) => put(rows, source), [put]);
+  /** A row takes these numbers, or none: what the game holds */
+  const setRow = useCallback(
+    (row: string, alloc: A | null) => {
+      const { [row]: _, ...rest } = draftRef.current;
+      put(alloc ? { ...rest, [row]: alloc } : rest);
+    },
+    [put]
+  );
 
   /** Forget a row's change once `sent` is in the game (not one made since) */
   const sent = useCallback(
@@ -64,7 +78,16 @@ export function useAllocDraft<S extends string, A extends Record<S, number>>(
   );
 
   return useMemo(
-    () => ({ draft, get: () => draftRef.current, edit, load: put, undo, sent }),
-    [draft, edit, put, undo, sent]
+    () => ({
+      draft,
+      from,
+      get: () => draftRef.current,
+      edit,
+      load,
+      setRow,
+      undo,
+      sent,
+    }),
+    [draft, from, edit, load, setRow, undo, sent]
   );
 }

@@ -133,6 +133,9 @@ same(
     'and so does a set without n,300'
   );
   same(after('b,-5,n,300', kill[L]), limb({ bonus: 145 }), 'a step, with the rest emptied');
+  // "You can only allocate a total of 300 points." (Dec 4 2026)
+  const full300 = limb({ speed: 1, parry: 151, control: 144 });
+  same(after('b,299,s,1', full300), full300, 'over 300: the game refuses it, nothing changes');
   const full = { air: 25, fire: 25, water: 25, earth: 25 };
   for (const to of [
     { ...full },
@@ -169,7 +172,15 @@ async function open(strict: boolean, extra: Record<string, unknown> = {}) {
     save: async () => {},
   } as never;
   const sent: string[] = [];
-  const ref = { current: async (cmd: string) => void sent.push(cmd) };
+  const game = { how: 'sent' as 'sent' | 'queued' | 'failed', wait: 0 };
+  const ref = {
+    current: async (cmd: string) => {
+      if (game.wait) await new Promise((r) => setTimeout(r, game.wait));
+      if (game.how !== 'failed') sent.push(cmd);
+      return game.how;
+    },
+  };
+  const said: string[] = [];
   let state!: AllocState;
   const settings = {
     panelFontSize: 11,
@@ -177,7 +188,7 @@ async function open(strict: boolean, extra: Record<string, unknown> = {}) {
     updateAllocFontSize: () => {},
   } as never;
   const App = () => {
-    state = useAllocations(ref, store, 'tester');
+    state = useAllocations(ref, store, 'tester', (text) => void said.push(text));
     return createElement(AppSettingsProvider, {
       value: settings,
       children: createElement(AllocProvider, {
@@ -209,6 +220,8 @@ async function open(strict: boolean, extra: Record<string, unknown> = {}) {
   };
   return {
     sent,
+    said,
+    link: game,
     saved,
     state: () => state,
     has: (text: string) => all('button').some((b) => b.textContent === text),
@@ -233,8 +246,19 @@ async function open(strict: boolean, extra: Record<string, unknown> = {}) {
     step: async (name: string, times = 1, shift = false) => {
       for (let i = 0; i < times; i++) await fire(all(`[aria-label="${name}"]`)[0], name, shift);
     },
+    /** Opens the field of a number and leaves it */
+    touch: async (slot: string, meanwhile: () => Promise<void>) => {
+      const box = all('[title^="Click to type a number"]').find((b) =>
+        b.textContent!.startsWith(slot)
+      );
+      await fire(box, slot);
+      await meanwhile();
+      const input = all(`input[aria-label="${slot}"]`)[0];
+      const props = Object.entries(input).find(([k]) => k.startsWith('__reactProps'))![1];
+      await act(async () => (props as { onBlur: () => void }).onBlur());
+    },
     type: async (slot: string, value: string) => {
-      const box = all('[title="Click to type a number, Tab for the next one"]').find((b) =>
+      const box = all('[title^="Click to type a number"]').find((b) =>
         b.textContent!.startsWith(slot)
       );
       await fire(box, slot);
@@ -273,6 +297,9 @@ async function open(strict: boolean, extra: Record<string, unknown> = {}) {
   };
 }
 
+/** The limb opened before is gone from the page */
+const slid = () => act(async () => void (await new Promise((r) => setTimeout(r, 250))));
+
 const CMD = {
   sodasR139: 'set combat allocation = right hand,b,139,s,128,n,300',
   killL: 'set combat allocation = left hand,b,150,s,150,n,300',
@@ -301,7 +328,14 @@ for (const strict of [false, true]) {
   await p.type('Bonus', '137');
   same(p.has('Set all'), false, 'typed back to what it was: no change');
   await p.type('Bonus', '999');
-  same(p.bar(R), 'Bonus 137 → 172, Speed 128', 'never over 300 in all');
+  same(p.bar(R), 'Bonus 137 → 300, Speed 128', 'kept as typed');
+  same(p.text().includes('128 too many'), true, 'and it says that it does not fit');
+  await p.click('Set all');
+  same(p.sent, [], 'which is not sent');
+  await p.type('Bonus', '+5');
+  await p.type('Bonus', '137');
+  await p.type('Bonus', '+5');
+  same(p.bar(R), 'Bonus 137 → 142, Speed 128', '"+5" adds');
   await p.type('Bonus', '139');
 
   // Sending
@@ -350,7 +384,7 @@ for (const strict of [false, true]) {
   // A setup loaded into Live, changed, is saved where it came from
   p = await open(strict);
   await p.setup('k');
-  await p.click('Start from these numbers in Live, without sending them yet');
+  await p.click('To Live');
   same([p.state().view, p.sent], ['live', []], 'loaded, not sent');
   await p.row(L);
   await p.step('Bonus down', 1);
@@ -369,6 +403,8 @@ for (const strict of [false, true]) {
   await p.click('All limbs');
   await p.step('Speed down', 1);
   same([p.bar(L), p.bar(R)], ['Speed 128 → 127, Aim 132', 'Bonus 137, Speed 128 → 127'], 'both');
+  same(p.has('Set limb'), false, 'all limbs are changed, so all are set');
+  await p.click('All limbs');
   await p.click('Set limb');
   same(p.sent, ['set combat allocation = left hand,s,127,a,132,n,300'], 'just one');
   same(p.bar(R), 'Bonus 137, Speed 128 → 127', 'the other one still waits');
@@ -385,7 +421,7 @@ for (const strict of [false, true]) {
   await p.step('Bonus up', 1);
   same(p.state().data.profiles[1].limbs[R].bonus, 138, 'the setup changed');
   same([p.sent, await p.ticked()], [[], []], 'nothing sent, and it no longer matches');
-  await p.click('Copy this profile');
+  await p.click('Copy');
   same(
     p.state().data.profiles.map((x) => x.name),
     ['Kill', 'SODAs', 'SODAs (copy)'],
@@ -405,24 +441,168 @@ for (const strict of [false, true]) {
   same([p.bar(L), p.sent], ['', []], 'cleared, nothing sent');
   same(p.bar(R), 'Bonus 137, Speed 128', 'the other limb is left alone');
   await p.type('Parry', '280');
-  same(p.has('Undo clear'), false, 'typed over: nothing to put back');
   await p.click('Set limb'); // there with one changed limb too
   same(p.sent, ['set combat allocation = left hand,p,280,n,300'], 'the old slots are emptied');
   await p.setup('k');
   await p.click('All limbs');
   await p.click('Clear');
   same([p.bar(L), p.bar(R)], ['', ''], 'a whole profile cleared');
-  await p.click('Undo clear');
+  await p.click('Undo');
   same(p.state().data.profiles[0].limbs, kill, 'and put back');
+  same(p.has('Undo'), false, 'nothing more to put back');
+  await p.click('All limbs');
   await p.click('Clear');
+  await p.row(R);
+  await slid();
+  await p.click('Clear');
+  await p.click('Undo');
+  await p.row(L);
+  await slid();
+  await p.click('Undo');
+  same(p.state().data.profiles[0].limbs, kill, 'two cleared one by one, both put back');
   await p.setup('s');
-  same(p.has('Undo clear'), false, "another profile has nothing of Kill's to put back");
+  same(p.has('Undo'), false, "another profile has nothing of Kill's to put back");
   same(p.bar(L), 'Speed 128, Aim 132', 'nor lost anything');
 
   // Opened and shut again, the numbers are gone from the page
   await p.row(L);
-  await act(async () => void (await new Promise((r) => setTimeout(r, 250))));
+  await slid();
   same(p.has('Clear'), false, 'shut');
+  await p.close();
+
+  // The profile loaded into Live is remembered over the Magic tab, and only as
+  // long as there are changes
+  p = await open(strict);
+  await p.setup('k');
+  await p.click('To Live');
+  await p.click('Magic');
+  await p.click('Combat');
+  await p.click('Set + save');
+  same(
+    p.state().data.profiles.map((x) => x.limbs),
+    [kill, sodas],
+    'Kill is saved as Kill, after a look at Magic'
+  );
+  await p.setup('k');
+  await p.click('To Live'); // no change: they are set
+  await p.use('s');
+  await p.row(R);
+  await p.step('Bonus up');
+  await p.click('Set + save');
+  same(p.state().data.profiles[0].limbs, kill, 'Kill is not what SODAs was changed from');
+  same(p.state().data.profiles[1].limbs[R].bonus, 138, 'SODAs is');
+  await p.close();
+
+  // Loaded and set as it is: applied, so /alloc writes to it
+  p = await open(strict);
+  await p.setup('k');
+  await p.click('To Live');
+  await p.click('Set all');
+  let into: string | null = null;
+  await act(async () => {
+    into = await p.state().setLimbAllocation(L, limb({ bonus: 140, speed: 150 }));
+  });
+  same(into, 'Kill', '/alloc saves into the one set last');
+  await p.close();
+
+  // Changed since: it keeps its name, and can be saved there
+  p = await open(strict);
+  await p.row(R);
+  await p.step('Bonus up', 2);
+  await p.click('Set limb');
+  same(p.text().includes('SODAs, changed'), true, 'the profile being tuned stays named');
+  await p.click('Save');
+  same(p.state().data.profiles[1].limbs[R].bonus, 137, 'one click overwrites nothing');
+  await act(async () => void (await new Promise((r) => setTimeout(r, 520))));
+  await p.click('Sure?');
+  same(p.state().data.profiles[1].limbs[R].bonus, 139, 'the second does');
+  same(await p.ticked(), ['SODAs'], 'and it is in use again');
+  await p.close();
+
+  // Kill set by an alias is the one changed next, not the one applied before it
+  p = await open(strict);
+  await act(async () => p.state().followCommand(CMD.killL));
+  await act(async () => p.state().followCommand(CMD.killR));
+  await p.row(R);
+  await p.step('Parry down');
+  await p.click('Set limb');
+  same(p.text().includes('Kill, changed'), true, 'Kill is what was changed');
+  await p.close();
+
+  // Not connected, or waiting for an action to end: not set
+  p = await open(strict);
+  await p.row(R);
+  await p.step('Bonus up', 2);
+  p.link.how = 'failed';
+  await p.click('Set + save');
+  same(
+    [p.bar(R), p.state().data.profiles[1].limbs[R].bonus, p.said.length],
+    ['Bonus 137 → 139, Speed 128', 137, 1],
+    'not sent: still a change, nothing saved, and it says so'
+  );
+  await p.setup('k');
+  await p.click('Set all');
+  same(p.state().data.liveAllocations, sodas, 'nor a whole profile');
+  await p.click('Live');
+  p.link.how = 'queued';
+  await p.click('Set all');
+  same(p.bar(R), 'Bonus 137 → 139, Speed 128', 'waiting: still a change');
+  await act(async () => p.state().followCommand(p.sent[0]));
+  same([p.bar(R), p.has('Set all')], ['Bonus 139, Speed 128', false], 'gone out: set');
+  await p.use('k');
+  same(p.bar(R), 'Parry 0 → 220, Control 0 → 80', 'a profile that waits shows as changes');
+  await p.close();
+
+  // Applying and then changing one limb in the same line, over a slow link
+  p = await open(strict);
+  p.link.wait = 3;
+  await act(async () => {
+    const a = p.state();
+    await a.applyAll('k');
+    same(a.getData().liveAllocations, kill, 'the numbers are known at once');
+    into = await a.setLimbAllocation(L, limb({ bonus: 140, speed: 150 }));
+  });
+  same(
+    [into, p.sent.slice(0, 2)],
+    ['Kill', [CMD.killL, CMD.killR]],
+    'one after the other, into Kill'
+  );
+  await p.close();
+
+  // A typed number is for every limb, also when this one has it already; a
+  // field only looked into changes nothing
+  p = await open(strict);
+  await p.row(L);
+  await p.click('All limbs');
+  await p.type('Aim', '132');
+  same(p.state().draft[R]?.aiming, 132, 'the other limb takes the number too');
+  await p.click('Undo all');
+  await p.touch('Speed', () => p.game([[L, limb({ speed: 60, aiming: 132 })]]));
+  same(p.bar(L), 'Speed 60, Aim 132', 'the game moved it: no change of ours');
+  await p.close();
+
+  // Limbs: one the character lacks is none, one not seen now stays in the profile
+  p = await open(strict);
+  await act(async () => p.state().followCommand('set combat allocation = tail,b,100'));
+  same(p.state().data.detectedLimbs, [L, R], 'no such limb: the game refuses it');
+  await act(async () => p.state().followCommand('set combat allocation = left hand,b,5'));
+  same(p.state().data.liveAllocations[L].bonus, 5, 'one it has is followed');
+  await p.game([
+    [L, kill[L]],
+    ['tail', limb({ parry: 9 })],
+  ]);
+  await act(async () => p.state().updateProfileFromLive('s'));
+  same(p.state().data.profiles[1].limbs[R], sodas[R], 'saving keeps the limb not seen now');
+  await p.close();
+
+  // Names of new profiles
+  p = await open(strict);
+  await act(async () => p.state().createProfile());
+  await act(async () => p.state().createProfile());
+  await act(async () => p.state().deleteProfile('k'));
+  await act(async () => p.state().createProfile());
+  const names = p.state().data.profiles.map((x) => x.name);
+  same(new Set(names).size, names.length, `no two alike: ${names.join(', ')}`);
   await p.close();
 
   // Magic

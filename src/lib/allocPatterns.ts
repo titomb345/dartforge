@@ -263,13 +263,12 @@ export function applyAllocUpdates(
     result[u.slot] = u.relative ? result[u.slot] + u.value : u.value;
     result[u.slot] = Math.max(0, result[u.slot]);
   }
-  // If total exceeds the cap and all updates were relative, the MUD rejects
-  // the command — return the original base unchanged.
+  // The game refuses a command that takes a limb over its points ("You can
+  // only allocate a total of 300 points."): nothing changes. Not seen is what
+  // it does when all of null is named too
   const sum = ALLOC_SLOTS.reduce((acc, s) => acc + result[s], 0);
   if (sum > POINTS_PER_LIMB) {
-    const allRelative = updates.every((u) => u.relative);
-    if (allRelative) return { ...base };
-    // Absolute sets: scale down proportionally to fit
+    if (!reset) return { ...base };
     const scale = POINTS_PER_LIMB / sum;
     let adjusted = 0;
     for (const s of ALLOC_SLOTS) {
@@ -290,20 +289,16 @@ export function clampSlotValue(value: number): number {
   return Math.max(0, Math.min(POINTS_PER_LIMB, Math.round(value)));
 }
 
-/** Update a single slot in a limb allocation, clamping the total to POINTS_PER_LIMB. */
+/**
+ * Update a single slot. The limb may come to more than its points: numbers are
+ * changed one after the other, and it must fit only when it is sent.
+ */
 export function updateSlot(
   alloc: LimbAllocation,
   slot: AllocSlot,
   newValue: number
 ): LimbAllocation {
-  const clamped = clampSlotValue(newValue);
-  const updated = { ...alloc, [slot]: clamped };
-  // If total exceeds POINTS_PER_LIMB, clamp this slot back
-  const sum = ALLOC_SLOTS.reduce((acc, s) => acc + updated[s], 0);
-  if (sum > POINTS_PER_LIMB) {
-    updated[slot] = Math.max(0, clamped - (sum - POINTS_PER_LIMB));
-  }
-  return updated;
+  return { ...alloc, [slot]: clampSlotValue(newValue) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -621,11 +616,5 @@ export function updateMagicSlot(
   slot: MagicSlot,
   newValue: number
 ): MagicAllocation {
-  const clamped = clampMagicSlotValue(newValue);
-  const updated = { ...alloc, [slot]: clamped };
-  const sum = MAGIC_SLOTS.reduce((acc, s) => acc + updated[s], 0);
-  if (sum > MAGIC_POINTS) {
-    updated[slot] = Math.max(0, clamped - (sum - MAGIC_POINTS));
-  }
-  return updated;
+  return { ...alloc, [slot]: clampMagicSlotValue(newValue) };
 }

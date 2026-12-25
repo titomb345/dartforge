@@ -127,7 +127,7 @@ import { useMapTracker } from './hooks/useMapTracker';
 import { MapProvider } from './contexts/MapContext';
 import { PanelProvider } from './contexts/PanelLayoutContext';
 import { MapPanel } from './components/MapPanel';
-import { useAllocations } from './hooks/useAllocations';
+import { useAllocations, type AllocSend } from './hooks/useAllocations';
 import { AllocProvider } from './contexts/AllocContext';
 import { AllocPanel } from './components/AllocPanel';
 import { useLoadout } from './hooks/useLoadout';
@@ -152,16 +152,7 @@ import {
   MIN_PANEL_HEIGHT,
 } from './hooks/useViewportBudget';
 import { canMoveAcross, dockCapacity, fitLayoutToMode, withoutLoadout } from './lib/dockPlace';
-import {
-  AllocLineParser,
-  parseAllocCommand,
-  applyAllocUpdates,
-  MagicLineParser,
-  parseMagicAllocCommand,
-  applyMagicAllocUpdates,
-  calcNull,
-  calcArcane,
-} from './lib/allocPatterns';
+import { AllocLineParser, MagicLineParser, calcNull, calcArcane } from './lib/allocPatterns';
 import type { LimbAllocation } from './types/alloc';
 import { useAppSettings } from './hooks/useAppSettings';
 import type { AutoLoginConfig } from './hooks/useMudConnection';
@@ -956,6 +947,8 @@ function AppMain() {
 
   // Skill tracker — needs sendCommand ref (set after useMudConnection)
   const sendCommandRef = useRef<((cmd: string) => Promise<void>) | null>(null);
+  /** The same, and it says what became of the command */
+  const allocSendRef = useRef<AllocSend | null>(null);
   const {
     activeCharacter,
     skillData,
@@ -1313,12 +1306,12 @@ function AppMain() {
   const loadoutTrackCommandRef = useLatestRef(loadout.trackCommand);
 
   // Allocation tracker
-  const allocState = useAllocations(sendCommandRef, dataStore, activeCharacter);
+  const allocState = useAllocations(allocSendRef, dataStore, activeCharacter, (text) =>
+    writeToTermRef.current?.(`\x1b[31m[${text}]\x1b[0m\r\n`)
+  );
   const allocStateRef = useLatestRef(allocState);
   const handleAllocParseRef = useLatestRef(allocState.handleAllocParse);
   const handleMagicParseRef = useLatestRef(allocState.handleMagicParse);
-  const liveAllocationsRef = useLatestRef(allocState.data.liveAllocations);
-  const liveMagicAllocRef = useLatestRef(allocState.magicData.liveAllocation);
   const allocParserRef = useRef<AllocLineParser | null>(null);
   if (!allocParserRef.current) {
     allocParserRef.current = new AllocLineParser();
@@ -1495,7 +1488,7 @@ function AppMain() {
    * auto-conc loops' own commands, /show — none a move: untracked and
    * unlogged, as before.)
    */
-  const sendReleasedRef = useRef<(cmd: string) => Promise<void>>(async () => {});
+  const sendReleasedRef = useRef<(cmd: string) => Promise<boolean>>(async () => false);
 
   // Process output chunks through the skill detection pipeline + buffer for tab completion
   const onOutputChunk = useCallback(
@@ -1641,13 +1634,15 @@ function AppMain() {
     outputFilterRef.current?.noteEquipCommand(command);
     // Session log: the command as sent (the typed line shows only the input)
     logSentRef.current?.(command);
-    await sendCommand(command);
+    const sent = await sendCommand(command);
+    if (sent) allocStateRef.current.followCommand(command);
+    return sent;
   };
 
   // Wrap sendCommand with action blocker — all senders (timers, triggers,
   // skill tracker, allocations, user commands) go through this ref.
   // Commands the blocker held go out through sendReleasedRef when released.
-  sendCommandRef.current = async (command: string) => {
+  allocSendRef.current = async (command: string) => {
     const blocker = actionBlockerRef.current;
     if (actionBlockingEnabledRef.current && blocker.blocked) {
       // A bare Enter (sent as '') is no command: queued, every press piled
@@ -1655,13 +1650,16 @@ function AppMain() {
       if (!command.trim()) return;
       blocker.enqueue(command);
       writeToTerm(`\x1b[33mQUEUED: ${command}\x1b[0m\r\n`);
-      return;
+      return 'queued';
     }
     if (actionBlockingEnabledRef.current) {
       const cat = blocker.shouldBlock(command);
       if (cat) blocker.block(cat);
     }
-    await sendReleasedRef.current(command);
+    return (await sendReleasedRef.current(command)) ? 'sent' : 'failed';
+  };
+  sendCommandRef.current = async (command: string) => {
+    await allocSendRef.current?.(command);
   };
 
   // Keep trigger runner in sync for use in the output filter closure
@@ -1910,44 +1908,10 @@ function AppMain() {
               ? applyMovementMode(text, movementModeRef.current)
               : text;
           await sendCommandRef.current?.(finalText);
-          // Update live allocs directly from outgoing set commands
-          const parsed = parseAllocCommand(text);
-          if (parsed) {
-            const base = liveAllocationsRef.current[parsed.limb] ?? {
-              bonus: 0,
-              daring: 0,
-              speed: 0,
-              aiming: 0,
-              parry: 0,
-              control: 0,
-            };
-            const updated = applyAllocUpdates(base, parsed.updates, parsed.reset);
-            handleAllocParseRef.current({
-              limbs: [{ limb: parsed.limb, alloc: updated, null: 0 }],
-            });
-          }
-          // Update live magic allocs from outgoing set magic allocation commands
-          const parsedMagic = parseMagicAllocCommand(text);
-          if (parsedMagic) {
-            const base = liveMagicAllocRef.current;
-            const updated = applyMagicAllocUpdates(base, parsedMagic.updates, parsedMagic.reset);
-            handleMagicParseRef.current({ alloc: updated, arcane: 0 });
-          }
         },
       });
     },
-    [
-      writeToTerm,
-      commandEchoRef,
-      promptCharRef,
-      passwordModeRef,
-      movementModeRef,
-      expandLine,
-      liveAllocationsRef,
-      liveMagicAllocRef,
-      handleAllocParseRef,
-      handleMagicParseRef,
-    ]
+    [writeToTerm, commandEchoRef, promptCharRef, passwordModeRef, movementModeRef, expandLine]
   );
 
   // Clear logged-in state, reset trigger cooldowns, action blocker, and movement mode on disconnect

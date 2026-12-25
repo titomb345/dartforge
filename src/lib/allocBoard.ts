@@ -45,6 +45,32 @@ export function pointsLeft(
   return Math.max(0, total - slots.reduce((sum, s) => sum + at(now, s), 0));
 }
 
+/** Points a row has more than there are */
+export function pointsOver(
+  slots: readonly string[],
+  now: SlotValues | undefined,
+  total: number
+): number {
+  return Math.max(0, slots.reduce((sum, s) => sum + at(now, s), 0) - total);
+}
+
+/** The slots a change took to zero: the bar no longer shows them */
+export function emptiedSlots(
+  slots: readonly string[],
+  now: SlotValues | undefined,
+  was: SlotValues | undefined
+): string[] {
+  return slots.filter((s) => at(now, s) === 0 && at(was, s) > 0);
+}
+
+export function sameValues(
+  slots: readonly string[],
+  a: SlotValues | undefined,
+  b: SlotValues | undefined
+): boolean {
+  return slots.every((s) => at(a, s) === at(b, s));
+}
+
 /** Slots, over all rows, that hold something else than the game does */
 export function countChanges(
   slots: readonly string[],
@@ -73,7 +99,7 @@ export function setupInUse(
 ): Setup | null {
   if (rows.length === 0) return null;
   const equal = setups.filter((s) =>
-    rows.every((row) => slots.every((slot) => at(s.rows[row], slot) === at(live[row], slot)))
+    rows.every((row) => sameValues(slots, s.rows[row], live[row]))
   );
   return equal.find((s) => s.isActive) ?? equal[0] ?? null;
 }

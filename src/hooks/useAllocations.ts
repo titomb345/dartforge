@@ -11,13 +11,25 @@ import type {
   MagicProfile,
   MagicSlot,
 } from '../types/alloc';
-import { EMPTY_LIMB, EMPTY_MAGIC } from '../types/alloc';
 import {
+  ALLOC_SLOTS,
+  EMPTY_LIMB,
+  EMPTY_MAGIC,
+  MAGIC_POINTS,
+  MAGIC_SLOTS,
+  POINTS_PER_LIMB,
+} from '../types/alloc';
+import {
+  applyAllocUpdates,
+  applyMagicAllocUpdates,
+  parseAllocCommand,
+  parseMagicAllocCommand,
   updateSlot,
   buildAllocCommand,
   updateMagicSlot,
   buildMagicAllocCommand,
 } from '../lib/allocPatterns';
+import { setupInUse, type Rows } from '../lib/allocBoard';
 import type { AllocParseResult, MagicParseResult } from '../lib/allocPatterns';
 import { useAllocDraft, type SlotChange } from './useAllocDraft';
 import type { DataStore } from '../contexts/DataStoreContext';
@@ -68,9 +80,11 @@ export interface AllocState {
   setAllLimbsSlotDelta: (profileId: string, slot: AllocSlot, delta: number) => void;
   handleAllocParse: (result: AllocParseResult) => void;
   applyLimb: (profileId: string, limb: string) => void;
-  applyAll: (profileId: string) => void;
+  applyAll: (profileId: string) => Promise<void>;
   /** Changes made in the panel and not sent yet, by limb */
   draft: Record<string, LimbAllocation>;
+  /** The profile they were loaded from */
+  draftFrom: string | null;
   editDraft: (limbs: string[], slot: AllocSlot, change: SlotChange) => void;
   undoDraft: () => void;
   /** Send the changes (of one limb), and save them to a profile too */
@@ -78,6 +92,8 @@ export interface AllocState {
   /** A profile's numbers as changes not sent yet */
   loadProfileToLive: (profileId: string) => void;
   setLimbAllocation: (limb: string, alloc: LimbAllocation) => Promise<string | null>;
+  /** Reads a command that went out to the game */
+  followCommand: (cmd: string) => void;
   getData: () => AllocData;
 
   // Tab toggle
@@ -99,24 +115,70 @@ export interface AllocState {
   updateMagicProfileSlot: (profileId: string, slot: MagicSlot, value: number) => void;
   setMagicProfileSlotDelta: (profileId: string, slot: MagicSlot, delta: number) => void;
   handleMagicParse: (result: MagicParseResult) => void;
-  applyMagic: (profileId: string) => void;
+  applyMagic: (profileId: string) => Promise<void>;
+  /** Tells the player why something was not set */
+  notSet: (e: unknown) => void;
   magicDraft: MagicAllocation | null;
+  magicDraftFrom: string | null;
   editMagicDraft: (slot: MagicSlot, change: SlotChange) => void;
   undoMagicDraft: () => void;
   sendMagicDraft: (saveTo?: string) => void;
   loadMagicProfileToLive: (profileId: string) => void;
 }
 
+/**
+ * Sends a command. `queued`: it waits for an action to end, and `followCommand`
+ * gets it when it goes out. `failed`: there is no connection
+ */
+export type AllocSend = (cmd: string) => Promise<'queued' | 'failed' | 'sent' | void>;
+
+const limbOver = (a: LimbAllocation) =>
+  ALLOC_SLOTS.reduce((sum, slot) => sum + a[slot], 0) - POINTS_PER_LIMB;
+const magicOver = (a: MagicAllocation) =>
+  MAGIC_SLOTS.reduce((sum, slot) => sum + a[slot], 0) - MAGIC_POINTS;
+
+/** Throws when a row has more points than there are: the game would refuse it */
+function mustFit(row: string, over: number) {
+  if (over > 0) throw new Error(`${row} has ${over} points too many`);
+}
+
+/** "Profile 3": the first number no other has */
+function freshName(word: string, taken: readonly { name: string }[]): string {
+  let n = taken.length + 1;
+  const has = (name: string) => taken.some((p) => p.name.toLowerCase() === name.toLowerCase());
+  while (has(`${word} ${n}`)) n++;
+  return `${word} ${n}`;
+}
+
 export function useAllocations(
-  sendCommandRef: React.RefObject<((cmd: string) => Promise<void>) | null>,
+  sendRef: React.RefObject<AllocSend | null>,
   dataStore: DataStore,
-  activeCharacter: string | null
+  activeCharacter: string | null,
+  /** Tells the player what went wrong */
+  complain: (text: string) => void = console.error
 ): AllocState {
   const [data, setData] = useState<AllocData>({ ...EMPTY_DATA });
   const [view, setView] = useState<AllocView>('live');
   const [allocTab, setAllocTab] = useState<AllocTab>('combat');
   const dataRef = useRef(data);
   dataRef.current = data;
+  // Known right away, not only at the next render: a second command in the same
+  // line must start from the first one's numbers
+  const change = useCallback((to: (prev: AllocData) => AllocData) => {
+    dataRef.current = to(dataRef.current);
+    setData(dataRef.current);
+  }, []);
+  const complainRef = useRef(complain);
+  complainRef.current = complain;
+  /** False: it waits for an action to end. Throws when it cannot be sent */
+  const send = useCallback(
+    async (cmd: string): Promise<boolean> => {
+      const how = sendRef.current ? await sendRef.current(cmd) : 'failed';
+      if (how === 'failed') throw new Error('not connected');
+      return how !== 'queued';
+    },
+    [sendRef]
+  );
   const loadedRef = useRef(false);
   const dataStoreRef = useRef(dataStore);
   dataStoreRef.current = dataStore;
@@ -128,6 +190,10 @@ export function useAllocations(
   const [magicView, setMagicView] = useState<AllocView>('live');
   const magicDataRef = useRef(magicData);
   magicDataRef.current = magicData;
+  const changeMagic = useCallback((to: (prev: MagicData) => MagicData) => {
+    magicDataRef.current = to(magicDataRef.current);
+    setMagicData(magicDataRef.current);
+  }, []);
   const magicLoadedRef = useRef(false);
 
   // Changes made in the panel, until they are sent
@@ -148,6 +214,7 @@ export function useAllocations(
     undoDraft();
     undoMagicDraft();
     const ds = dataStoreRef.current; // via the ref: a data-dir switch does not reload
+    let gone = false;
     (async () => {
       try {
         const filename = allocFileName(activeCharacter);
@@ -158,39 +225,45 @@ export function useAllocations(
           filename,
           'liveAllocations'
         );
-        setData({
-          profiles: profiles ?? [],
-          currentProfileIndex: currentProfileIndex ?? 0,
-          detectedLimbs: detectedLimbs ?? [],
-          liveAllocations: liveAllocations ?? {},
-        });
         // Load magic data
         const magicProfiles = await ds.get<MagicProfile[]>(filename, 'magicProfiles');
         const magicCurrentIndex = await ds.get<number>(filename, 'magicCurrentProfileIndex');
         const magicLive = await ds.get<MagicAllocation>(filename, 'magicLiveAllocation');
-        setMagicData({
+        // Where the panel was left (tab + view), so the client opens showing
+        // the same profile that was selected last session.
+        const savedTab = await ds.get<AllocTab>(filename, 'panelTab');
+        const savedView = await ds.get<AllocView>(filename, 'panelView');
+        const savedMagicView = await ds.get<AllocView>(filename, 'panelMagicView');
+        // Another character by now: these must not end up in that one's file
+        if (gone) return;
+        change(() => ({
+          profiles: profiles ?? [],
+          currentProfileIndex: currentProfileIndex ?? 0,
+          detectedLimbs: detectedLimbs ?? [],
+          liveAllocations: liveAllocations ?? {},
+        }));
+        changeMagic(() => ({
           profiles: magicProfiles ?? [],
           currentProfileIndex: magicCurrentIndex ?? 0,
           liveAllocation: magicLive ?? { ...EMPTY_MAGIC },
-        });
-        // Restore where the panel was left (tab + view), so the client
-        // opens showing the same profile that was selected last session.
-        const savedTab = await ds.get<AllocTab>(filename, 'panelTab');
+        }));
         if (savedTab === 'combat' || savedTab === 'magic') setAllocTab(savedTab);
-        const savedView = await ds.get<AllocView>(filename, 'panelView');
         if (savedView === 'live' || savedView === 'profiles') setView(savedView);
-        const savedMagicView = await ds.get<AllocView>(filename, 'panelMagicView');
         if (savedMagicView === 'live' || savedMagicView === 'profiles')
           setMagicView(savedMagicView);
       } catch (e) {
+        if (gone) return;
         console.error('Failed to load alloc data:', e);
-        setData({ ...EMPTY_DATA });
-        setMagicData({ ...EMPTY_MAGIC_DATA });
+        change(() => ({ ...EMPTY_DATA }));
+        changeMagic(() => ({ ...EMPTY_MAGIC_DATA }));
       }
       loadedRef.current = true;
       magicLoadedRef.current = true;
     })();
-  }, [dataStore.ready, activeCharacter, undoDraft, undoMagicDraft]);
+    return () => {
+      gone = true;
+    };
+  }, [dataStore.ready, activeCharacter, undoDraft, undoMagicDraft, change, changeMagic]);
 
   // Persist combat data
   useEffect(() => {
@@ -255,33 +328,39 @@ export function useAllocations(
 
   const currentProfile = data.profiles[data.currentProfileIndex] ?? null;
 
-  const setCurrentProfileIndex = useCallback((idx: number) => {
-    setData((prev) => ({
-      ...prev,
-      currentProfileIndex: Math.max(0, Math.min(prev.profiles.length - 1, idx)),
-    }));
-  }, []);
+  const setCurrentProfileIndex = useCallback(
+    (idx: number) => {
+      change((prev) => ({
+        ...prev,
+        currentProfileIndex: Math.max(0, Math.min(prev.profiles.length - 1, idx)),
+      }));
+    },
+    [change]
+  );
 
-  const createProfile = useCallback((name?: string) => {
-    setData((prev) => {
-      const limbNames =
-        prev.detectedLimbs.length > 0 ? prev.detectedLimbs : ['right hand', 'left hand'];
-      const limbs: Record<string, LimbAllocation> = {};
-      for (const limb of limbNames) {
-        limbs[limb] = { ...EMPTY_LIMB };
-      }
-      const profile: AllocProfile = {
-        id: genId(),
-        name: name ?? `Profile ${prev.profiles.length + 1}`,
+  const createProfile = useCallback(
+    (name?: string) => {
+      change((prev) => {
+        const limbNames =
+          prev.detectedLimbs.length > 0 ? prev.detectedLimbs : ['right hand', 'left hand'];
+        const limbs: Record<string, LimbAllocation> = {};
+        for (const limb of limbNames) {
+          limbs[limb] = { ...EMPTY_LIMB };
+        }
+        const profile: AllocProfile = {
+          id: genId(),
+          name: name ?? freshName('Profile', prev.profiles),
 
-        limbs,
-        isActive: false,
-      };
-      const profiles = [...prev.profiles, profile];
-      return { ...prev, profiles, currentProfileIndex: profiles.length - 1 };
-    });
-    setView('profiles');
-  }, []);
+          limbs,
+          isActive: false,
+        };
+        const profiles = [...prev.profiles, profile];
+        return { ...prev, profiles, currentProfileIndex: profiles.length - 1 };
+      });
+      setView('profiles');
+    },
+    [change]
+  );
 
   /** The numbers the panel shows: the live ones, with the changes not sent */
   const shownLimbs = useCallback(
@@ -299,10 +378,10 @@ export function useAllocations(
   const createProfileFromLive = useCallback(
     (name?: string) => {
       const draft = limbDraft.get();
-      setData((prev) => {
+      change((prev) => {
         const profile: AllocProfile = {
           id: genId(),
-          name: name ?? `Profile ${prev.profiles.length + 1}`,
+          name: name ?? freshName('Profile', prev.profiles),
           limbs: shownLimbs(prev, draft),
           isActive: false,
         };
@@ -310,57 +389,66 @@ export function useAllocations(
         return { ...prev, profiles, currentProfileIndex: profiles.length - 1 };
       });
     },
-    [limbDraft, shownLimbs]
+    [limbDraft, shownLimbs, change]
   );
 
   /** Overwrite a profile with the live allocations (`withDraft`: as shown). */
   const updateProfileFromLive = useCallback(
     (profileId: string, withDraft = false) => {
       const draft = withDraft ? limbDraft.get() : {};
-      setData((prev) => ({
+      change((prev) => ({
         ...prev,
         profiles: prev.profiles.map((p) =>
-          p.id === profileId ? { ...p, limbs: shownLimbs(prev, draft) } : p
+          p.id === profileId ? { ...p, limbs: { ...p.limbs, ...shownLimbs(prev, draft) } } : p
         ),
       }));
     },
-    [limbDraft, shownLimbs]
+    [limbDraft, shownLimbs, change]
   );
 
-  const deleteProfile = useCallback((id: string) => {
-    setData((prev) => {
-      const profiles = prev.profiles.filter((p) => p.id !== id);
-      const idx = Math.min(prev.currentProfileIndex, Math.max(0, profiles.length - 1));
-      return { ...prev, profiles, currentProfileIndex: idx };
-    });
-  }, []);
+  const deleteProfile = useCallback(
+    (id: string) => {
+      change((prev) => {
+        const profiles = prev.profiles.filter((p) => p.id !== id);
+        const idx = Math.min(prev.currentProfileIndex, Math.max(0, profiles.length - 1));
+        return { ...prev, profiles, currentProfileIndex: idx };
+      });
+    },
+    [change]
+  );
 
-  const duplicateProfile = useCallback((id: string) => {
-    setData((prev) => {
-      const source = prev.profiles.find((p) => p.id === id);
-      if (!source) return prev;
-      const copy: AllocProfile = {
-        ...source,
-        id: genId(),
-        name: `${source.name} (copy)`,
-        isActive: false,
-        limbs: Object.fromEntries(Object.entries(source.limbs).map(([k, v]) => [k, { ...v }])),
-      };
-      const profiles = [...prev.profiles, copy];
-      return { ...prev, profiles, currentProfileIndex: profiles.length - 1 };
-    });
-  }, []);
+  const duplicateProfile = useCallback(
+    (id: string) => {
+      change((prev) => {
+        const source = prev.profiles.find((p) => p.id === id);
+        if (!source) return prev;
+        const copy: AllocProfile = {
+          ...source,
+          id: genId(),
+          name: `${source.name} (copy)`,
+          isActive: false,
+          limbs: Object.fromEntries(Object.entries(source.limbs).map(([k, v]) => [k, { ...v }])),
+        };
+        const profiles = [...prev.profiles, copy];
+        return { ...prev, profiles, currentProfileIndex: profiles.length - 1 };
+      });
+    },
+    [change]
+  );
 
-  const renameProfile = useCallback((id: string, name: string) => {
-    setData((prev) => ({
-      ...prev,
-      profiles: prev.profiles.map((p) => (p.id === id ? { ...p, name } : p)),
-    }));
-  }, []);
+  const renameProfile = useCallback(
+    (id: string, name: string) => {
+      change((prev) => ({
+        ...prev,
+        profiles: prev.profiles.map((p) => (p.id === id ? { ...p, name } : p)),
+      }));
+    },
+    [change]
+  );
 
   const updateLimbSlot = useCallback(
     (profileId: string, limb: string, slot: AllocSlot, value: number) => {
-      setData((prev) => ({
+      change((prev) => ({
         ...prev,
         profiles: prev.profiles.map((p) => {
           if (p.id !== profileId) return p;
@@ -372,12 +460,12 @@ export function useAllocations(
         }),
       }));
     },
-    []
+    [change]
   );
 
   const setLimbSlotDelta = useCallback(
     (profileId: string, limb: string, slot: AllocSlot, delta: number) => {
-      setData((prev) => ({
+      change((prev) => ({
         ...prev,
         profiles: prev.profiles.map((p) => {
           if (p.id !== profileId) return p;
@@ -389,152 +477,164 @@ export function useAllocations(
         }),
       }));
     },
+    [change]
+  );
+
+  const setAllLimbsSlotDelta = useCallback(
+    (profileId: string, slot: AllocSlot, delta: number) => {
+      change((prev) => ({
+        ...prev,
+        profiles: prev.profiles.map((p) => {
+          if (p.id !== profileId) return p;
+          const updatedLimbs = { ...p.limbs };
+          for (const limb of Object.keys(updatedLimbs)) {
+            const limbAlloc = updatedLimbs[limb];
+            updatedLimbs[limb] = updateSlot(limbAlloc, slot, limbAlloc[slot] + delta);
+          }
+          return { ...p, limbs: updatedLimbs };
+        }),
+      }));
+    },
+    [change]
+  );
+
+  const setProfileActive = useCallback(
+    (id: string, active: boolean) => {
+      change((prev) => ({
+        ...prev,
+        profiles: prev.profiles.map((p) =>
+          p.id === id ? { ...p, isActive: active } : { ...p, isActive: false }
+        ),
+      }));
+    },
+    [change]
+  );
+
+  const handleAllocParse = useCallback(
+    (result: AllocParseResult) => {
+      const newLimbNames = result.limbs.map((l) => l.limb);
+
+      // Build a map of the parsed allocations
+      const parsed: Record<string, LimbAllocation> = {};
+      for (const l of result.limbs) {
+        parsed[l.limb] = { ...l.alloc };
+      }
+
+      change((prev) => {
+        // When we get 2+ limbs (full "show all" response), use parsed order as canonical.
+        // For single-limb updates, append to existing order if not already present.
+        let mergedLimbs: string[];
+        if (newLimbNames.length >= 2) {
+          // Full alloc dump — use the MUD's canonical limb order
+          mergedLimbs = newLimbNames;
+        } else {
+          // Single limb update — preserve existing order, append if new
+          const existing = new Set(prev.detectedLimbs);
+          mergedLimbs = [...prev.detectedLimbs];
+          for (const name of newLimbNames) {
+            if (!existing.has(name)) {
+              mergedLimbs.push(name);
+            }
+          }
+        }
+
+        // Merge live allocations with parsed values
+        const liveAllocations = { ...prev.liveAllocations };
+        for (const [limb, alloc] of Object.entries(parsed)) {
+          liveAllocations[limb] = alloc;
+        }
+
+        const updated: AllocData = { ...prev, detectedLimbs: mergedLimbs, liveAllocations };
+
+        // Ensure all existing profiles have entries for any new limbs
+        updated.profiles = prev.profiles.map((p) => {
+          const limbs = { ...p.limbs };
+          for (const name of mergedLimbs) {
+            if (!limbs[name]) {
+              limbs[name] = { ...EMPTY_LIMB };
+            }
+          }
+          return { ...p, limbs };
+        });
+
+        return updated;
+      });
+    },
+    [change]
+  );
+
+  /** The game now holds these numbers on a limb */
+  const nowLive = useCallback(
+    (limb: string, alloc: LimbAllocation) =>
+      change((prev) => ({
+        ...prev,
+        liveAllocations: { ...prev.liveAllocations, [limb]: { ...alloc } },
+      })),
+    [change]
+  );
+
+  /** Send a limb of a profile. While it waits it shows as a change */
+  const sendLimb = useCallback(
+    async (limb: string, alloc: LimbAllocation) => {
+      if (await send(buildAllocCommand(limb, alloc))) {
+        nowLive(limb, alloc);
+        limbDraft.setRow(limb, null);
+      } else limbDraft.setRow(limb, { ...alloc });
+    },
+    [send, nowLive, limbDraft]
+  );
+
+  const notSet = useCallback(
+    (e: unknown) =>
+      complainRef.current(
+        `Allocations: nothing was set (${e instanceof Error ? e.message : String(e)})`
+      ),
     []
   );
 
-  const setAllLimbsSlotDelta = useCallback((profileId: string, slot: AllocSlot, delta: number) => {
-    setData((prev) => ({
-      ...prev,
-      profiles: prev.profiles.map((p) => {
-        if (p.id !== profileId) return p;
-        const updatedLimbs = { ...p.limbs };
-        for (const limb of Object.keys(updatedLimbs)) {
-          const limbAlloc = updatedLimbs[limb];
-          updatedLimbs[limb] = updateSlot(limbAlloc, slot, limbAlloc[slot] + delta);
-        }
-        return { ...p, limbs: updatedLimbs };
-      }),
-    }));
-  }, []);
-
-  const setProfileActive = useCallback((id: string, active: boolean) => {
-    setData((prev) => ({
-      ...prev,
-      profiles: prev.profiles.map((p) =>
-        p.id === id ? { ...p, isActive: active } : { ...p, isActive: false }
-      ),
-    }));
-  }, []);
-
-  const handleAllocParse = useCallback((result: AllocParseResult) => {
-    const newLimbNames = result.limbs.map((l) => l.limb);
-
-    // Build a map of the parsed allocations
-    const parsed: Record<string, LimbAllocation> = {};
-    for (const l of result.limbs) {
-      parsed[l.limb] = { ...l.alloc };
-    }
-
-    setData((prev) => {
-      // When we get 2+ limbs (full "show all" response), use parsed order as canonical.
-      // For single-limb updates, append to existing order if not already present.
-      let mergedLimbs: string[];
-      if (newLimbNames.length >= 2) {
-        // Full alloc dump — use the MUD's canonical limb order
-        mergedLimbs = newLimbNames;
-      } else {
-        // Single limb update — preserve existing order, append if new
-        const existing = new Set(prev.detectedLimbs);
-        mergedLimbs = [...prev.detectedLimbs];
-        for (const name of newLimbNames) {
-          if (!existing.has(name)) {
-            mergedLimbs.push(name);
-          }
-        }
-      }
-
-      // Merge live allocations with parsed values
-      const liveAllocations = { ...prev.liveAllocations };
-      for (const [limb, alloc] of Object.entries(parsed)) {
-        liveAllocations[limb] = alloc;
-      }
-
-      const updated: AllocData = { ...prev, detectedLimbs: mergedLimbs, liveAllocations };
-
-      // Ensure all existing profiles have entries for any new limbs
-      updated.profiles = prev.profiles.map((p) => {
-        const limbs = { ...p.limbs };
-        for (const name of mergedLimbs) {
-          if (!limbs[name]) {
-            limbs[name] = { ...EMPTY_LIMB };
-          }
-        }
-        return { ...p, limbs };
-      });
-
-      return updated;
-    });
-  }, []);
-
   const applyLimb = useCallback(
     (profileId: string, limb: string) => {
-      const profile = dataRef.current.profiles.find((p) => p.id === profileId);
-      if (!profile || !sendCommandRef.current) return;
-      const alloc = profile.limbs[limb];
-      if (!alloc) return;
-      const cmd = buildAllocCommand(limb, alloc);
-      sendCommandRef.current(cmd).catch(console.error);
-      // Update live state directly — we already know the values
-      setData((prev) => ({
-        ...prev,
-        liveAllocations: { ...prev.liveAllocations, [limb]: { ...alloc } },
-      }));
+      const alloc = dataRef.current.profiles.find((p) => p.id === profileId)?.limbs[limb];
+      if (alloc && limbOver(alloc) <= 0) sendLimb(limb, alloc).catch(notSet);
     },
-    [sendCommandRef]
+    [sendLimb, notSet]
   );
 
+  /** Send every limb of a profile. Throws when that fails */
   const applyAll = useCallback(
-    (profileId: string) => {
+    async (profileId: string) => {
       const profile = dataRef.current.profiles.find((p) => p.id === profileId);
-      if (!profile || !sendCommandRef.current) return;
-      const send = sendCommandRef.current;
-      const limbOrder =
-        dataRef.current.detectedLimbs.length > 0
-          ? dataRef.current.detectedLimbs
-          : Object.keys(profile.limbs);
-      (async () => {
-        for (const limb of limbOrder) {
-          const alloc = profile.limbs[limb];
-          if (!alloc) continue;
-          const cmd = buildAllocCommand(limb, alloc);
-          await send(cmd);
-        }
-        setProfileActive(profileId, true);
-      })().catch(console.error);
-      // Update live state directly from the profile
-      setData((prev) => {
-        const liveAllocations = { ...prev.liveAllocations };
-        for (const limb of limbOrder) {
-          const alloc = profile.limbs[limb];
-          if (alloc) liveAllocations[limb] = { ...alloc };
-        }
-        return { ...prev, liveAllocations };
-      });
+      if (!profile) return;
+      const { detectedLimbs } = dataRef.current;
+      const limbs = detectedLimbs.length > 0 ? detectedLimbs : Object.keys(profile.limbs);
+      for (const limb of limbs)
+        if (profile.limbs[limb]) mustFit(limb, limbOver(profile.limbs[limb]));
+      for (const limb of limbs) {
+        const alloc = profile.limbs[limb];
+        if (alloc) await sendLimb(limb, alloc);
+      }
+      setProfileActive(profileId, true);
     },
-    [sendCommandRef, setProfileActive]
+    [sendLimb, setProfileActive]
   );
 
   const sendDraft = useCallback(
     (only?: string, saveTo?: string) => {
-      const send = sendCommandRef.current;
-      if (!send) return;
       const draft = limbDraft.get();
       const limbs = dataRef.current.detectedLimbs.filter(
         (l) => draft[l] && (only === undefined || l === only)
       );
       (async () => {
+        for (const limb of limbs) mustFit(limb, limbOver(draft[limb]));
         for (const limb of limbs) {
           const alloc = draft[limb];
-          await send(buildAllocCommand(limb, alloc));
-          setData((prev) => ({
-            ...prev,
-            liveAllocations: { ...prev.liveAllocations, [limb]: { ...alloc } },
-          }));
+          if (!(await send(buildAllocCommand(limb, alloc)))) continue;
+          nowLive(limb, alloc);
           limbDraft.sent(limb, alloc);
         }
         if (!saveTo) return;
         // Every limb, not only those sent: the others may differ in the profile
-        setData((prev) => ({
+        change((prev) => ({
           ...prev,
           profiles: prev.profiles.map((p) =>
             p.id === saveTo
@@ -542,9 +642,9 @@ export function useAllocations(
               : { ...p, isActive: false }
           ),
         }));
-      })().catch(console.error);
+      })().catch(notSet);
     },
-    [sendCommandRef, limbDraft, shownLimbs]
+    [send, limbDraft, shownLimbs, change, nowLive, notSet]
   );
 
   /**
@@ -555,11 +655,10 @@ export function useAllocations(
    */
   const setLimbAllocation = useCallback(
     async (limb: string, alloc: LimbAllocation): Promise<string | null> => {
-      const send = sendCommandRef.current;
-      if (!send) throw new Error('not connected');
+      // (Taken as set while it still waits: the next /alloc counts on from it)
       await send(buildAllocCommand(limb, alloc));
       const active = dataRef.current.profiles.find((p) => p.isActive) ?? null;
-      const withLimb = (prev: AllocData): AllocData => ({
+      change((prev) => ({
         ...prev,
         detectedLimbs: prev.detectedLimbs.includes(limb)
           ? prev.detectedLimbs
@@ -568,15 +667,22 @@ export function useAllocations(
         profiles: prev.profiles.map((p) =>
           p.isActive ? { ...p, limbs: { ...p.limbs, [limb]: { ...alloc } } } : p
         ),
-      });
-      // Right away too, not only at the next render: a second /alloc on the
-      // same limb in the same line must start from this one's numbers
-      dataRef.current = withLimb(dataRef.current);
-      setData(withLimb);
+      }));
       return active?.name ?? null;
     },
-    [sendCommandRef]
+    [send, change]
   );
+
+  // The profile whose numbers the game holds is the active one, however they
+  // got there (an alias): what is changed next is changed from it
+  const inUse = useMemo(() => {
+    const setups = data.profiles.map((p) => ({ ...p, rows: p.limbs as unknown as Rows }));
+    const live = data.liveAllocations as unknown as Rows;
+    return setupInUse(ALLOC_SLOTS, data.detectedLimbs, live, setups);
+  }, [data]);
+  useEffect(() => {
+    if (inUse && !inUse.isActive) setProfileActive(inUse.id, true);
+  }, [inUse, setProfileActive]);
 
   /** The newest allocation data, including changes not rendered yet. */
   const getData = useCallback(() => dataRef.current, []);
@@ -588,7 +694,8 @@ export function useAllocations(
       limbDraft.load(
         Object.fromEntries(
           dataRef.current.detectedLimbs.map((l) => [l, { ...(profile.limbs[l] ?? EMPTY_LIMB) }])
-        )
+        ),
+        profileId
       );
       setView('live');
     },
@@ -601,34 +708,40 @@ export function useAllocations(
 
   const currentMagicProfile = magicData.profiles[magicData.currentProfileIndex] ?? null;
 
-  const setCurrentMagicProfileIndex = useCallback((idx: number) => {
-    setMagicData((prev) => ({
-      ...prev,
-      currentProfileIndex: Math.max(0, Math.min(prev.profiles.length - 1, idx)),
-    }));
-  }, []);
+  const setCurrentMagicProfileIndex = useCallback(
+    (idx: number) => {
+      changeMagic((prev) => ({
+        ...prev,
+        currentProfileIndex: Math.max(0, Math.min(prev.profiles.length - 1, idx)),
+      }));
+    },
+    [changeMagic]
+  );
 
-  const createMagicProfile = useCallback((name?: string) => {
-    setMagicData((prev) => {
-      const profile: MagicProfile = {
-        id: genId(),
-        name: name ?? `Magic ${prev.profiles.length + 1}`,
-        alloc: { ...EMPTY_MAGIC },
-        isActive: false,
-      };
-      const profiles = [...prev.profiles, profile];
-      return { ...prev, profiles, currentProfileIndex: profiles.length - 1 };
-    });
-    setMagicView('profiles');
-  }, []);
+  const createMagicProfile = useCallback(
+    (name?: string) => {
+      changeMagic((prev) => {
+        const profile: MagicProfile = {
+          id: genId(),
+          name: name ?? freshName('Magic', prev.profiles),
+          alloc: { ...EMPTY_MAGIC },
+          isActive: false,
+        };
+        const profiles = [...prev.profiles, profile];
+        return { ...prev, profiles, currentProfileIndex: profiles.length - 1 };
+      });
+      setMagicView('profiles');
+    },
+    [changeMagic]
+  );
 
   const createMagicProfileFromLive = useCallback(
     (name?: string) => {
       const draft = magicRowDraft.get()[MAGIC_ROW];
-      setMagicData((prev) => {
+      changeMagic((prev) => {
         const profile: MagicProfile = {
           id: genId(),
-          name: name ?? `Magic ${prev.profiles.length + 1}`,
+          name: name ?? freshName('Magic', prev.profiles),
           alloc: { ...(draft ?? prev.liveAllocation) },
           isActive: false,
         };
@@ -636,57 +749,66 @@ export function useAllocations(
         return { ...prev, profiles, currentProfileIndex: profiles.length - 1 };
       });
     },
-    [magicRowDraft]
+    [magicRowDraft, changeMagic]
   );
 
   /** Overwrite a magic profile with the numbers the panel shows. */
   const updateMagicProfileFromLive = useCallback(
     (profileId: string) => {
       const draft = magicRowDraft.get()[MAGIC_ROW];
-      setMagicData((prev) => ({
+      changeMagic((prev) => ({
         ...prev,
         profiles: prev.profiles.map((p) =>
           p.id === profileId ? { ...p, alloc: { ...(draft ?? prev.liveAllocation) } } : p
         ),
       }));
     },
-    [magicRowDraft]
+    [magicRowDraft, changeMagic]
   );
 
-  const deleteMagicProfile = useCallback((id: string) => {
-    setMagicData((prev) => {
-      const profiles = prev.profiles.filter((p) => p.id !== id);
-      const idx = Math.min(prev.currentProfileIndex, Math.max(0, profiles.length - 1));
-      return { ...prev, profiles, currentProfileIndex: idx };
-    });
-  }, []);
+  const deleteMagicProfile = useCallback(
+    (id: string) => {
+      changeMagic((prev) => {
+        const profiles = prev.profiles.filter((p) => p.id !== id);
+        const idx = Math.min(prev.currentProfileIndex, Math.max(0, profiles.length - 1));
+        return { ...prev, profiles, currentProfileIndex: idx };
+      });
+    },
+    [changeMagic]
+  );
 
-  const duplicateMagicProfile = useCallback((id: string) => {
-    setMagicData((prev) => {
-      const source = prev.profiles.find((p) => p.id === id);
-      if (!source) return prev;
-      const copy: MagicProfile = {
-        ...source,
-        id: genId(),
-        name: `${source.name} (copy)`,
-        isActive: false,
-        alloc: { ...source.alloc },
-      };
-      const profiles = [...prev.profiles, copy];
-      return { ...prev, profiles, currentProfileIndex: profiles.length - 1 };
-    });
-  }, []);
+  const duplicateMagicProfile = useCallback(
+    (id: string) => {
+      changeMagic((prev) => {
+        const source = prev.profiles.find((p) => p.id === id);
+        if (!source) return prev;
+        const copy: MagicProfile = {
+          ...source,
+          id: genId(),
+          name: `${source.name} (copy)`,
+          isActive: false,
+          alloc: { ...source.alloc },
+        };
+        const profiles = [...prev.profiles, copy];
+        return { ...prev, profiles, currentProfileIndex: profiles.length - 1 };
+      });
+    },
+    [changeMagic]
+  );
 
-  const renameMagicProfile = useCallback((id: string, name: string) => {
-    setMagicData((prev) => ({
-      ...prev,
-      profiles: prev.profiles.map((p) => (p.id === id ? { ...p, name } : p)),
-    }));
-  }, []);
+  const renameMagicProfile = useCallback(
+    (id: string, name: string) => {
+      changeMagic((prev) => ({
+        ...prev,
+        profiles: prev.profiles.map((p) => (p.id === id ? { ...p, name } : p)),
+      }));
+    },
+    [changeMagic]
+  );
 
   const updateMagicProfileSlot = useCallback(
     (profileId: string, slot: MagicSlot, value: number) => {
-      setMagicData((prev) => ({
+      changeMagic((prev) => ({
         ...prev,
         profiles: prev.profiles.map((p) => {
           if (p.id !== profileId) return p;
@@ -694,12 +816,12 @@ export function useAllocations(
         }),
       }));
     },
-    []
+    [changeMagic]
   );
 
   const setMagicProfileSlotDelta = useCallback(
     (profileId: string, slot: MagicSlot, delta: number) => {
-      setMagicData((prev) => ({
+      changeMagic((prev) => ({
         ...prev,
         profiles: prev.profiles.map((p) => {
           if (p.id !== profileId) return p;
@@ -707,35 +829,80 @@ export function useAllocations(
         }),
       }));
     },
-    []
+    [changeMagic]
   );
 
-  const setMagicProfileActive = useCallback((id: string, active: boolean) => {
-    setMagicData((prev) => ({
-      ...prev,
-      profiles: prev.profiles.map((p) =>
-        p.id === id ? { ...p, isActive: active } : { ...p, isActive: false }
-      ),
-    }));
-  }, []);
+  const setMagicProfileActive = useCallback(
+    (id: string, active: boolean) => {
+      changeMagic((prev) => ({
+        ...prev,
+        profiles: prev.profiles.map((p) =>
+          p.id === id ? { ...p, isActive: active } : { ...p, isActive: false }
+        ),
+      }));
+    },
+    [changeMagic]
+  );
 
-  const handleMagicParse = useCallback((result: MagicParseResult) => {
-    setMagicData((prev) => ({
-      ...prev,
-      liveAllocation: { ...result.alloc },
+  const magicInUse = useMemo(() => {
+    const setups = magicData.profiles.map((p) => ({
+      ...p,
+      rows: { [MAGIC_ROW]: p.alloc } as unknown as Rows,
     }));
-  }, []);
+    const live = { [MAGIC_ROW]: magicData.liveAllocation } as unknown as Rows;
+    return setupInUse(MAGIC_SLOTS, [MAGIC_ROW], live, setups);
+  }, [magicData]);
+  useEffect(() => {
+    if (magicInUse && !magicInUse.isActive) setMagicProfileActive(magicInUse.id, true);
+  }, [magicInUse, setMagicProfileActive]);
+
+  const handleMagicParse = useCallback(
+    (result: MagicParseResult) => {
+      changeMagic((prev) => ({
+        ...prev,
+        liveAllocation: { ...result.alloc },
+      }));
+    },
+    [changeMagic]
+  );
+
+  /** The commands that set allocations, as they go out to the game, whoever sent them */
+  const followCommand = useCallback(
+    (cmd: string) => {
+      const combat = parseAllocCommand(cmd);
+      if (combat) {
+        const { detectedLimbs, liveAllocations } = dataRef.current;
+        // (The game refuses a limb the character does not have)
+        if (detectedLimbs.length > 0 && !detectedLimbs.includes(combat.limb)) return;
+        const base = liveAllocations[combat.limb] ?? EMPTY_LIMB;
+        const alloc = applyAllocUpdates(base, combat.updates, combat.reset);
+        handleAllocParse({ limbs: [{ limb: combat.limb, alloc, null: 0 }] });
+      }
+      const magic = parseMagicAllocCommand(cmd);
+      if (magic) {
+        const base = magicDataRef.current.liveAllocation;
+        handleMagicParse({
+          alloc: applyMagicAllocUpdates(base, magic.updates, magic.reset),
+          arcane: 0,
+        });
+      }
+    },
+    [handleAllocParse, handleMagicParse]
+  );
 
   const applyMagic = useCallback(
-    (profileId: string) => {
+    async (profileId: string) => {
       const profile = magicDataRef.current.profiles.find((p) => p.id === profileId);
-      if (!profile || !sendCommandRef.current) return;
-      const cmd = buildMagicAllocCommand(profile.alloc);
-      sendCommandRef.current(cmd).catch(console.error);
-      setMagicData((prev) => ({ ...prev, liveAllocation: { ...profile.alloc } }));
+      if (!profile) return;
+      const alloc = { ...profile.alloc };
+      mustFit(profile.name, magicOver(alloc));
+      if (await send(buildMagicAllocCommand(alloc))) {
+        changeMagic((prev) => ({ ...prev, liveAllocation: alloc }));
+        magicRowDraft.setRow(MAGIC_ROW, null);
+      } else magicRowDraft.setRow(MAGIC_ROW, alloc);
       setMagicProfileActive(profileId, true);
     },
-    [sendCommandRef, setMagicProfileActive]
+    [send, changeMagic, magicRowDraft, setMagicProfileActive]
   );
 
   const editMagicDraft = useCallback(
@@ -745,28 +912,28 @@ export function useAllocations(
 
   const sendMagicDraft = useCallback(
     (saveTo?: string) => {
-      const send = sendCommandRef.current;
       const alloc = magicRowDraft.get()[MAGIC_ROW];
-      if (!send || !alloc) return;
+      if (!alloc) return;
       (async () => {
-        await send(buildMagicAllocCommand(alloc));
-        setMagicData((prev) => ({
+        mustFit('magic', magicOver(alloc));
+        const isSet = await send(buildMagicAllocCommand(alloc));
+        changeMagic((prev) => ({
           ...prev,
-          liveAllocation: { ...alloc },
+          liveAllocation: isSet ? { ...alloc } : prev.liveAllocation,
           profiles: prev.profiles.map((p) => (p.id === saveTo ? { ...p, alloc: { ...alloc } } : p)),
         }));
-        magicRowDraft.sent(MAGIC_ROW, alloc);
+        if (isSet) magicRowDraft.sent(MAGIC_ROW, alloc);
         if (saveTo) setMagicProfileActive(saveTo, true);
-      })().catch(console.error);
+      })().catch(notSet);
     },
-    [sendCommandRef, magicRowDraft, setMagicProfileActive]
+    [send, changeMagic, magicRowDraft, setMagicProfileActive, notSet]
   );
 
   const loadMagicProfileToLive = useCallback(
     (profileId: string) => {
       const profile = magicDataRef.current.profiles.find((p) => p.id === profileId);
       if (!profile) return;
-      magicRowDraft.load({ [MAGIC_ROW]: { ...profile.alloc } });
+      magicRowDraft.load({ [MAGIC_ROW]: { ...profile.alloc } }, profileId);
       setMagicView('live');
     },
     [magicRowDraft]
@@ -796,11 +963,14 @@ export function useAllocations(
       applyLimb,
       applyAll,
       draft: limbDraft.draft,
+      draftFrom: limbDraft.from,
       editDraft: limbDraft.edit,
       undoDraft,
       sendDraft,
       loadProfileToLive,
       setLimbAllocation,
+      followCommand,
+      notSet,
       getData,
 
       // Tab
@@ -824,6 +994,7 @@ export function useAllocations(
       handleMagicParse,
       applyMagic,
       magicDraft: magicRowDraft.draft[MAGIC_ROW] ?? null,
+      magicDraftFrom: magicRowDraft.from,
       editMagicDraft,
       undoMagicDraft,
       sendMagicDraft,

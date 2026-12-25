@@ -403,7 +403,8 @@ export function useMudConnection(
     // Every dependency is a ref (stable for the component's life): this still subscribes once
   }, [terminalRef, debugModeRef, outputFilterRef, autoLoginRef]);
 
-  const sendCommand = useCallback(async (command: string) => {
+  /** False when it did not get out (no connection) */
+  const sendCommand = useCallback(async (command: string): Promise<boolean> => {
     try {
       // Capture character name if we just saw a "name:" prompt (deferred until login succeeds)
       if (captureNameRef.current) {
@@ -423,8 +424,10 @@ export function useMudConnection(
       }
       gmcpRestartRef.current?.sent(command);
       await transportRef.current.sendCommand(command);
+      return true;
     } catch (e) {
       console.error('Failed to send command:', e);
+      return false;
     }
   }, []);
 
