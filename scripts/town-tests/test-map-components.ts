@@ -107,10 +107,18 @@ function recordingContext(): Recording {
   const ops: Op[] = [];
   const target: Record<PropertyKey, unknown> = {
     ops,
-    // 8px Courier New advances 0.6em per character
-    measureText: (text: string) => ({ width: text.length * 4.8 }),
+    // 9px Courier New advances 0.6em per character
+    measureText: (text: string) => ({ width: text.length * 5.4 }),
   };
-  for (const name of ['translate', 'roundRect', 'arc', 'fillText', 'moveTo', 'drawImage']) {
+  for (const name of [
+    'translate',
+    'roundRect',
+    'arc',
+    'fillText',
+    'moveTo',
+    'lineTo',
+    'drawImage',
+  ]) {
     target[name] = (...args: unknown[]) => ops.push([name, ...args]);
   }
   return new Proxy(target, {
@@ -328,6 +336,8 @@ async function run(strict: boolean) {
       getCellAt: () => undefined,
       findPathTo: () => null,
       getWaysOut: () => new Map(),
+      getHexTowns: () => new Map(),
+      traveling: null,
       getTowns: () => [
         { id: town.id, name: town.name, roomCount: town.rooms.size },
         { id: OTHER_TOWN, name: 'Other Town', roomCount: 1 },
@@ -431,12 +441,15 @@ async function run(strict: boolean) {
   };
   /** A grid cell's center in world px, as "x,y" */
   const px = (c: DisplayCell) => `${c.x * CELL},${c.y * CELL}`;
-  /** Where the last draw put the current-room glow ("x,y" in world px) */
+  /** Where the last draw put the rim of the player's room ("x,y" in world px) */
   const glowAt = () => {
-    const op = lastDraw().ops.find(
-      (o) => o[0] === 'arc' && Math.abs((o[3] as number) - 0.8 * ROOM_HALF) < 1e-9
-    );
-    return op ? `${op[1]},${op[2]}` : 'none';
+    // (The box traced last, over its own room's)
+    const { ops } = lastDraw();
+    const boxes = ops
+      .filter((o) => o[0] === 'roundRect' && o[3] === 2 * ROOM_HALF)
+      .map((o) => `${(o[1] as number) + ROOM_HALF},${(o[2] as number) + ROOM_HALF}`);
+    const last = boxes.pop();
+    return last && boxes.includes(last) ? last : 'none';
   };
   const fire = (type: string, at: DisplayCell, extra?: Record<string, unknown>) =>
     act(async () => {
@@ -469,7 +482,7 @@ async function run(strict: boolean) {
       .filter((r) => r.z === 0)
       .map((r) => px(cellOf(r.id)));
     check(
-      boxes.length === want.length && want.every((w) => boxes.includes(w)),
+      new Set(boxes).size === want.length && want.every((w) => boxes.includes(w)),
       `floor 0's room boxes should be drawn on their display cells (drawn ${boxes.join(' ')}; want ${want.join(' ')})`
     );
     const label = ops.find((o) => o[0] === 'fillText' && o[1] === 'Well');
@@ -510,13 +523,13 @@ async function run(strict: boolean) {
   check(centeredOn(cellOf(lane)), 'the player moving should re-center on the new room');
   await sync({ townWalking: { remaining: 3, path: [westGate, well, loft] } });
   const dots = lastDraw()
-    .ops.filter((o) => o[0] === 'arc' && o[3] === 2.5)
+    .ops.filter((o) => o[0] === 'lineTo')
     .map((o) => `${o[1]},${o[2]}`);
   check(
     dots.includes(px(cellOf(well))),
-    `the walk route's dot for the Well should be on its drawn cell (dots ${dots.join(' ')})`
+    `the walk route should lead over the Well's drawn cell (points ${dots.join(' ')})`
   );
-  check(glowAt() === px(cellOf(lane)), `the current-room glow should be on the Lane (${glowAt()})`);
+  check(glowAt() === px(cellOf(lane)), `the player's rim should be on the Lane (${glowAt()})`);
   await sync({ townWalking: null });
 
   // 3. Stair double-click: the floor above, centered where the stairs arrive
@@ -801,7 +814,7 @@ async function run(strict: boolean) {
   check(!!menu(), 'the search button should open the search');
   await type('oth');
   check(!!inMenu('Show Loft on the map'), `the results should show (${menu()?.textContent})`);
-  check(!inMenu('Travel to Spire'), 'no Go button for the room you are in');
+  check(!inMenu('Travel to Spire (Shift+Enter)'), 'no Go button for the room you are in');
   await click(inMenu('Show Other Square on the map'));
   check(!menu(), 'showing a result should close the search');
   check(atOther(), `a result in another town opens it (${where()})`);
@@ -824,7 +837,7 @@ async function run(strict: boolean) {
   );
   await click(titled('World map'));
   await click(titled(SEARCH));
-  await click(inMenu('Travel to Loft'));
+  await click(inMenu('Travel to Loft (Shift+Enter)'));
   check(trips.join() === `${town.id}:${loft}`, `Go should travel there (${trips})`);
   check(!menu() && !titled('Show another town'), 'and leave the view alone');
 
@@ -882,6 +895,82 @@ async function run(strict: boolean) {
   });
   check(!menu() && icons.join() === `${town.id}:${roadB}:smithy`, `Enter picks it (${icons})`);
 
+  // 6b. What is typed or armed in a menu stays with the town it was for
+  const deleted: unknown[] = [];
+  const renamed: string[] = [];
+  const acting: Partial<MapValue> = {
+    townActive: true,
+    cellCount: 2039,
+    deleteTown: (id) => deleted.push(id),
+    clearMap: () => deleted.push('all hexes'),
+    renameTown: (name, id) => renamed.push(`${id}:${name}`),
+  };
+  const press = (name: string) =>
+    act(async () => {
+      const input = menu()!.querySelector('input')! as unknown as Record<string, unknown>;
+      const props = Object.keys(input).find((k) => k.startsWith('__reactProps$'))!;
+      const { onKeyDown } = input[props] as { onKeyDown: (e: unknown) => void };
+      onKeyDown({ key: name, stopPropagation() {}, currentTarget: { blur() {} } });
+    });
+  const armed = () =>
+    [...(menu()?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.endsWith('?')) as
+      | HTMLButtonElement
+      | undefined;
+  const otherTown: TownSummary = {
+    id: OTHER_TOWN,
+    name: 'Other Town',
+    roomId: 0,
+    roomName: 'Other Square',
+    floor: 0,
+    roomCount: 1,
+  };
+  await setPanel(acting);
+  await goBack();
+  await click(titled('Map options'));
+  await click(inMenu(`Delete "${town.name}" (it re-maps as you walk)`));
+  check(armed()?.textContent === `Delete ${town.rooms.size} rooms?`, 'asks with the count');
+  await setPanel({ ...acting, town: otherTown });
+  check(!armed(), 'armed for one town: not for the next');
+  await click(inMenu('Delete "Other Town" (it re-maps as you walk)'));
+  check(armed()?.textContent === 'Delete 1 room?', 'setup: armed again');
+  await setPanel({ ...acting, townActive: false, indoors: false });
+  check(!armed(), 'nor for the hex map of all characters, once outside');
+  check(!!inMenu('Clear the hex map for all your characters (towns are kept)'), 'setup: outside');
+  check(deleted.length === 0, `nothing deleted (${deleted})`);
+  await setPanel(acting);
+  await type('Dropped');
+  await press('Escape');
+  await setPanel({ ...acting, town: otherTown });
+  check(renamed.length === 0, `Escape drops a name (${renamed})`);
+  await setPanel(acting);
+  await type('Old Eris');
+  await setPanel({ ...acting, town: otherTown });
+  check(renamed.join() === `${town.id}:Old Eris`, `a name goes to its own town (${renamed})`);
+  await act(async () => {
+    window.dispatchEvent(Object.assign(new window.Event('keydown'), { key: 'Escape' }));
+  });
+  check(!menu(), 'setup: the menu closed');
+
+  // 6c. The way under way: where to, all that is left, and stopping only on the ×
+  let stops = 0;
+  await setPanel({
+    townActive: true,
+    traveling: {
+      label: 'Loft in the inn',
+      target: { kind: 'room', townId: town.id, roomId: loft },
+      left: 27,
+    },
+    townWalking: { remaining: 4, path: [loft] },
+    cancelTravel: () => stops++,
+  });
+  check(text().includes('To Loft in the inn27 left'), `all of the trip is counted (${text()})`);
+  await click(titled('Show Loft in the inn on the map'));
+  check(stops === 0 && onFloor1(), `its name shows the goal and stops nothing (${where()})`);
+  await click(titled('Stop the trip'));
+  check(stops === 1, 'the × stops it');
+  await setPanel({ townActive: true, townWalking: { remaining: 4, path: [loft] } });
+  check(text().includes('To Loft4 left'), `a walk in town says where to as well (${text()})`);
+
   await act(async () => panelRoot.unmount());
   panelBox.remove();
 
@@ -909,6 +998,7 @@ async function run(strict: boolean) {
       getCells: () => hexes.cellsOfIsland(0),
       getCellAt: (q, r) => hexes.get(0, q, r),
       getHexTowns: () => new Map(),
+      traveling: null,
       getPlacesAt: (q, r) => [...hexes.get(0, q, r)!.landmarks, ...entrances],
       clearPlacesAt: (q, r) => {
         hexes.clearPlaces(0, q, r);
@@ -919,6 +1009,7 @@ async function run(strict: boolean) {
       getGapAt: (q, r) => hexes.gapAt(0, q, r),
       setByHand: (list, terrain) => hexes.setByHand(0, list, terrain),
     });
+  const hexWalks: string[] = [];
   const hexBox = window.document.createElement('div');
   window.document.body.appendChild(hexBox);
   const hexRoot = createRoot(hexBox);
@@ -933,6 +1024,7 @@ async function run(strict: boolean) {
               height: H,
               showArt: true,
               showFog: false,
+              onWalkTo: (q: number, r: number) => hexWalks.push(`${q},${r}`),
             }),
           })
         )
@@ -1052,6 +1144,16 @@ async function run(strict: boolean) {
   await fire('contextmenu', { x: W / 2, y: H / 2 }, { button: 2 });
   check(Math.abs(mapViews.pan('tester:hex', '0,0')!.x) < W / 2 / WORLD_MIN_ZOOM, 'map in view');
   mapViews.setZoom('hex', 'tester:hex', 1); // (the next run starts there)
+
+  // A right-button drag moves the map and goes nowhere
+  hexWalks.length = 0;
+  await click(window.document.querySelector('[data-panel-dropdown]') as unknown as HTMLElement);
+  const mid = { x: W / 2, y: H / 2 };
+  await fire('mousedown', mid, { button: 2 });
+  await fire('mousemove', { x: mid.x + 6, y: mid.y }, { buttons: 2 });
+  await fire('mouseup', { x: mid.x + 6, y: mid.y }, { button: 2 });
+  await fire('contextmenu', { x: mid.x + 6, y: mid.y }, { button: 2 });
+  check(hexWalks.length === 0 && !menu(), `a right-drag starts no walk (${hexWalks})`);
   await act(async () => hexRoot.unmount());
   hexBox.remove();
 }

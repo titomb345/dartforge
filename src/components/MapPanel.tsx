@@ -36,6 +36,7 @@ import { MapCanvas } from './MapCanvas';
 import { MAP_SEARCH_WIDTH, MapSearch } from './MapSearch';
 import { TownMapCanvas } from './TownMapCanvas';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+import { NameInput } from './NameInput';
 import { ToggleSwitch } from './shared';
 import { useMapContext } from '../contexts/MapContext';
 import { useKeepPanelLive } from '../contexts/PanelLiveContext';
@@ -43,7 +44,9 @@ import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { MARKER_COLOR } from '../lib/mapMarkers';
 import type { RoomHit } from '../lib/roomSearch';
 import { cn } from '../lib/cn';
+import { focusCommandInput } from '../lib/commandFocus';
 import { nearestPlace, TERRAIN_NAMES } from '../lib/mapWhere';
+import { roomTitle } from '../lib/townMap';
 import { mapViews } from '../lib/mapViews';
 import { menuItemClass, panelIconClass } from './MenuButton';
 import { PopoverMenu } from './PopoverMenu';
@@ -72,6 +75,7 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
     getCellAt,
     getTowns,
     getTownFloors,
+    getTownRooms,
     getHexTowns,
     getRegions,
     centerOnPlayer,
@@ -108,7 +112,6 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   const [pickerPos, setPickerPos] = useState<{ x: number; y: number } | null>(null);
   /** Floor being browsed, of which town; null = follow the player's floor */
   const [floorOverride, setFloorOverride] = useState<{ townId: number; z: number } | null>(null);
-  const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchBtnRef = useRef<HTMLButtonElement>(null);
   const [searchPos, setSearchPos] = useState({ top: 0, right: 0 });
@@ -172,8 +175,14 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   const floor = browsedFloor ?? defaultFloor;
   const floorIdx = floors.indexOf(floor);
 
-  // Entering a different town shows that one
-  useEffect(() => setBrowseTownId(null), [town?.id]);
+  // Entering a different town shows that one, unless one is being edited
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  useEffect(() => {
+    if (!editingRef.current) setBrowseTownId(null);
+  }, [town?.id]);
+  // (An editor that found itself on another town would take its keys there)
+  useEffect(() => setEditing(false), [displayedTownId]);
 
   const regions = useMemo(() => {
     void version; // the map changed
@@ -209,10 +218,11 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   }, [townMapperEnabled]);
 
   // Moving to another floor in-game (or switching displayed towns) snaps
-  // the floor back to the default
+  // the floor back to the default. (Not that of another town on show)
+  const ownTownId = town?.id;
   useEffect(() => {
-    setFloorOverride(null);
-  }, [playerFloor]);
+    setFloorOverride((o) => (o?.townId === ownTownId ? null : o));
+  }, [playerFloor, ownTownId]);
   // (Not the floor a search result in that town was just opened on)
   useEffect(() => {
     setFloorOverride((o) => (o?.townId === displayedTownId ? o : null));
@@ -224,17 +234,22 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
     if (displayedTownId !== undefined) setFloorOverride({ townId: displayedTownId, z });
   };
 
-  /** Show a search result: its town's map, on the room */
-  const showHit = (hit: RoomHit) => {
-    openTown(hit.townId);
-    setFloorOverride({ townId: hit.townId, z: hit.floor });
-    setFocusRoom((prev) => ({
-      townId: hit.townId,
-      roomId: hit.roomIds[0],
-      others: hit.roomIds.slice(1),
-      nonce: (prev?.nonce ?? 0) + 1,
-    }));
+  /** What is typed next is for the game (or for the "Move yourself to stop"
+   *  of the trip that just began), not for the search button */
+  const closeSearch = () => {
     setSearchOpen(false);
+    requestAnimationFrame(focusCommandInput);
+  };
+
+  /** Show a search result: its town's map, on the room */
+  const showHit = ({ townId, floor: z, roomIds: [roomId, ...others] }: RoomHit) => {
+    showRoom(townId, roomId, z, others);
+    closeSearch();
+  };
+  const showRoom = (townId: number, roomId: number, z: number, others: number[] = []) => {
+    openTown(townId);
+    setFloorOverride({ townId, z });
+    setFocusRoom((prev) => ({ townId, roomId, others, nonce: (prev?.nonce ?? 0) + 1 }));
   };
 
   /** A double-clicked staircase names the floor it leads to (true = shown) */
@@ -351,12 +366,34 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   const cancelActiveWalk = traveling ? cancelTravel : townView ? cancelTownWalk : cancelWalk;
   const isLost = townView ? townLost && !browsing : lost;
 
-  const commitRename = () => {
-    if (displayed && nameDraft !== null && nameDraft.trim() && nameDraft !== displayed.name) {
-      renameTown(nameDraft, displayed.id);
+  /** Where the walk or trip under way goes: its name, and how to see it */
+  const goal = (() => {
+    const path = townWalking?.path;
+    const target =
+      traveling?.target ??
+      (townView && town && path
+        ? ({ kind: 'room', townId: town.id, roomId: path[path.length - 1] } as const)
+        : null);
+    if (target?.kind === 'room') {
+      const room = getTownRooms(target.townId).find((r) => r.id === target.roomId);
+      if (!room) return traveling && { name: traveling.label, show: null };
+      return {
+        name: traveling?.label ?? roomTitle(room),
+        show: () => showRoom(target.townId, room.id, room.z),
+      };
     }
-    setNameDraft(null);
-  };
+    if (traveling) return { name: traveling.label, show: null };
+    if (!walking) return null;
+    const { q, r } = walking.target;
+    const name = hexTowns?.get(`${q},${r}`)?.[0].name;
+    return name ? { name, show: null } : null;
+  })();
+  /** (All of a trip, not only the walk it is on) */
+  const stepsLeft = traveling?.left ?? activeWalk?.remaining ?? 0;
+  /** A short map: its buttons in one row, or they cover the rooms */
+  const low = size.height < 340;
+  /** (In a narrow panel the walk's own box needs the room) */
+  const backInWords = away && (!(activeWalk || traveling) || size.width >= 440) && !low;
 
   const tabs = (
     <span className="flex items-center gap-2.5">
@@ -411,7 +448,7 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
           query={searchText}
           onQuery={setSearchText}
           onShow={showHit}
-          onClose={() => setSearchOpen(false)}
+          onClose={closeSearch}
         />
       )}
 
@@ -437,7 +474,7 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
           onClose={() => setMenuOpen(false)}
           className="flex flex-col gap-1.5 bg-bg-secondary border border-border rounded-md p-2 shadow-lg w-[220px] max-h-[70vh] overflow-y-auto text-[10px]"
         >
-          <div className="text-text-dim text-[9px]">
+          <div className="text-text-label">
             {townView
               ? displayed
                 ? `${displayed.roomCount} room${displayed.roomCount === 1 ? '' : 's'} · ${floors.length} floor${floors.length === 1 ? '' : 's'} · ${townCount} town${townCount === 1 ? '' : 's'} mapped`
@@ -477,21 +514,13 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
           {townView && displayed && (
             <div className="flex items-center justify-between gap-2">
               <span className="text-text-label shrink-0">Name</span>
-              <input
-                value={nameDraft ?? displayed.name}
-                onChange={(e) => setNameDraft(e.target.value)}
-                onBlur={commitRename}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                  if (e.key === 'Escape') {
-                    // Revert the draft only — don't let the menu's
-                    // Escape-to-close swallow the rename cancel
-                    e.stopPropagation();
-                    setNameDraft(null);
-                    (e.target as HTMLInputElement).blur();
-                  }
-                }}
-                className="w-24 bg-bg-primary border border-border-dim focus:border-border-subtle rounded px-1 py-0.5 text-text-label outline-none"
+              <NameInput
+                key={displayed.id}
+                value={displayed.name}
+                onName={(name) => renameTown(name, displayed.id)}
+                staysOpen
+                className="flex-1 min-w-0"
+                label="Name of this town"
                 title="Rename this town"
               />
             </div>
@@ -500,8 +529,12 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
           {townView ? (
             displayed && (
               <div className="flex items-center justify-between gap-3">
-                <span className="text-text-dim">Delete town map</span>
+                <span className="text-text-label">Delete town map</span>
+                {/* (Its key: armed for one town, it must not delete the next,
+                    or the whole hex map, when the player walks on) */}
                 <ConfirmDeleteButton
+                  key={`town-${displayed.id}`}
+                  confirmText={`Delete ${displayed.roomCount} room${displayed.roomCount === 1 ? '' : 's'}?`}
                   onDelete={() => {
                     deleteTown(displayed.id);
                     setBrowseTownId(null);
@@ -514,8 +547,10 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
             )
           ) : (
             <div className="flex items-center justify-between gap-3">
-              <span className="text-text-dim">Clear hex map</span>
+              <span className="text-text-label">Clear hex map</span>
               <ConfirmDeleteButton
+                key="hexes"
+                confirmText={`Clear ${cellCount.toLocaleString()} hexes?`}
                 onDelete={() => {
                   clearMap();
                   setMenuOpen(false);
@@ -568,8 +603,10 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
           {townView || regions.length > 1 ? (
             <button
               onClick={(e) => {
+                // (Under both lines)
                 const rect = e.currentTarget.getBoundingClientRect();
-                setPickerPos({ x: rect.left, y: rect.bottom });
+                const under = e.currentTarget.parentElement!.lastElementChild!;
+                setPickerPos({ x: rect.left, y: under.getBoundingClientRect().bottom });
               }}
               className="pointer-events-auto flex items-center gap-1 max-w-full text-[12px] font-semibold leading-tight text-[#f0dcae] hover:text-white cursor-pointer transition-colors"
               title={townView ? 'Show another town' : 'Show another part of the world'}
@@ -607,7 +644,7 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
               >
                 <span className="flex-1 truncate">{r.name}</span>
                 {r.island === currentPos?.island && (
-                  <span className="text-[9px] text-cyan">you</span>
+                  <span className="text-[9px] text-[#f0aa3c]">you</span>
                 )}
               </button>
             ))}
@@ -621,18 +658,26 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
               className={cn(menuItemClass, t.id === displayedTownId && 'text-[#e8a849]')}
             >
               <span className="flex-1 truncate">{t.name}</span>
-              {t.id === town?.id && <span className="text-[9px] text-cyan">you</span>}
-              <span className="text-[9px] text-text-dim">{t.roomCount}</span>
+              {t.id === town?.id && <span className="text-[9px] text-[#f0aa3c]">you</span>}
+              <span className="text-[9px] text-text-dim">{t.roomCount} rooms</span>
             </button>
           ))}
         </PopoverMenu>
       )}
 
       {/* Map controls — bottom-right, like any map's */}
-      <div className="absolute bottom-2 right-2 z-20 flex flex-col items-end gap-1.5">
+      <div
+        className={cn(
+          'absolute bottom-2 right-2 z-20 flex gap-1.5',
+          low ? 'items-stretch' : 'flex-col items-end'
+        )}
+      >
         {townView && floors.length > 1 && (
           <div
-            className="flex flex-col items-stretch w-6 rounded-md border border-border-subtle bg-[#171512]/90 shadow-lg overflow-hidden"
+            className={cn(
+              'flex rounded-md border border-border bg-[#171512] shadow-lg overflow-hidden',
+              low ? 'flex-row-reverse items-center' : 'flex-col items-stretch w-6'
+            )}
             title="Browse floors (follows you when you take stairs)"
           >
             <button
@@ -644,7 +689,7 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
             </button>
             <span
               className={cn(
-                'text-[10px] font-mono text-center leading-none py-0.5',
+                'text-[10px] font-mono text-center leading-none py-0.5 min-w-5',
                 !browsing && floor === playerFloor ? 'text-[#e8a849]' : 'text-text-label'
               )}
             >
@@ -659,21 +704,25 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
             </button>
           </div>
         )}
-        <div className="flex items-stretch rounded-md border border-border-subtle bg-[#171512]/90 shadow-lg overflow-hidden">
+        <div className="flex items-stretch rounded-md border border-border bg-[#171512] shadow-lg overflow-hidden">
           <button
             onClick={backToPlayer}
-            className={cn(overlayBtn, away ? 'gap-1 px-2 text-cyan text-[10px]' : 'text-text-dim')}
+            className={cn(
+              overlayBtn,
+              away ? 'text-cyan text-[10px]' : 'text-text-label',
+              backInWords && 'gap-1 px-2'
+            )}
             title={away ? 'Show where you are, and follow you' : 'Center on you'}
           >
             <FocusIcon size={12} />
-            {away && 'Back to you'}
+            {backInWords && 'Back to you'}
           </button>
           <button
             onClick={() => {
               setMenuOpen(false);
               setFullscreen((v) => !v);
             }}
-            className={cn(overlayBtn, 'border-l border-border-subtle text-text-dim')}
+            className={cn(overlayBtn, 'border-l border-border text-text-label')}
             title={fullscreen ? 'Exit full screen (Esc)' : 'Full screen map'}
           >
             {fullscreen ? <CollapseIcon size={11} /> : <ExpandIcon size={11} />}
@@ -683,7 +732,12 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
 
       {/* The walk under way — bottom-left */}
       {(activeWalk || traveling || isLost) && (
-        <div className="absolute bottom-2 left-2 z-20 flex flex-col items-start gap-1 max-w-[calc(100%-76px)] text-[10px]">
+        <div
+          className={cn(
+            'absolute bottom-2 left-2 z-20 flex flex-col items-start gap-1 text-[10px]',
+            low && floors.length > 1 ? 'max-w-[calc(100%-150px)]' : 'max-w-[calc(100%-76px)]'
+          )}
+        >
           {isLost && (
             <span
               className="px-2 h-6 flex items-center rounded-md border border-red/40 text-red bg-[#171512]/90 shadow-lg"
@@ -697,17 +751,27 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
             </span>
           )}
           {(activeWalk || traveling) && (
-            <button
-              onClick={cancelActiveWalk}
-              className="group max-w-full h-6 px-2 flex items-center gap-1.5 rounded-md border border-[#e8a849]/40 text-[#e8a849] bg-[#171512]/90 shadow-lg hover:border-red/50 hover:text-red transition-colors cursor-pointer"
-              title={traveling ? 'Stop the trip' : 'Stop auto-walking'}
-            >
-              <span className="truncate">{traveling ? `To ${traveling}` : 'Walking'}</span>
-              {activeWalk && (
-                <span className="shrink-0 text-text-label">{activeWalk.remaining} left</span>
-              )}
-              <XIcon size={9} />
-            </button>
+            <div className="max-w-full h-6 flex items-stretch rounded-md border border-[#e8a849]/40 text-[#e8a849] bg-[#171512] shadow-lg overflow-hidden">
+              <button
+                onClick={goal?.show ?? undefined}
+                disabled={!goal?.show}
+                className="min-w-0 pl-2 pr-1 flex items-center gap-1.5 enabled:cursor-pointer enabled:hover:text-[#f0dcae] transition-colors"
+                title={goal?.show ? `Show ${goal.name} on the map` : goal?.name}
+              >
+                <span className="truncate">{goal ? `To ${goal.name}` : 'Walking'}</span>
+                {stepsLeft > 0 && (
+                  <span className="shrink-0 text-text-label">{stepsLeft} left</span>
+                )}
+              </button>
+              <button
+                onClick={cancelActiveWalk}
+                className="px-1.5 flex items-center hover:text-red hover:bg-white/[0.06] cursor-pointer transition-colors"
+                title={traveling ? 'Stop the trip' : 'Stop walking'}
+                aria-label={traveling ? 'Stop the trip' : 'Stop walking'}
+              >
+                <XIcon size={9} />
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -760,8 +824,8 @@ function MapKey({ town }: { town: boolean }) {
     ? [
         ['━', 'rgba(150, 135, 110, 0.9)', 'corridor'],
         ['╱', 'rgba(150, 135, 110, 0.6)', 'shortcut'],
-        ['╌', 'rgba(150, 135, 110, 0.6)', 'squeezed'],
-        ['╌', 'rgba(160, 120, 200, 0.9)', 'special exit'],
+        ['╌', 'rgba(150, 135, 110, 0.6)', 'not to scale'],
+        ['╌', 'rgba(160, 120, 200, 0.9)', 'other way out'],
         ['┃', '#e8a849', 'door'],
         ['▲', '#c8b9a0', 'stairs'],
         ['╶', 'rgba(150, 135, 110, 0.5)', 'unexplored'],
@@ -775,7 +839,7 @@ function MapKey({ town }: { town: boolean }) {
         ['━', '#e8a849', 'bridge'],
       ];
   return (
-    <div className="text-[9px] leading-4 text-text-dim">
+    <div className="text-[10px] leading-4 text-text-label">
       <div className="grid grid-cols-2 gap-x-3">
         {signs.map(([sign, color, meaning]) => (
           <span key={meaning} className="whitespace-nowrap">

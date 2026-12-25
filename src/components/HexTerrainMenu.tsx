@@ -64,8 +64,9 @@ export function HexTerrainMenu({
           ))}
         </div>
       ) : (
-        <div className="px-2 pb-1 text-text-dim">Set hex as</div>
+        <div className="px-2 pb-1 text-text-label">Set hex as</div>
       )}
+      <div className="px-2 pb-1 text-[10px] text-text-dim">The game has not shown this hex yet</div>
       {CHOICES.map((terrain) => (
         <button key={terrain} onClick={() => pick(terrain)} className={menuItemClass}>
           <span

@@ -265,6 +265,8 @@ function setup(w: World) {
 const toRoom = (town: Town, room: TownRoom) =>
   ({ kind: 'room', townId: town.id, roomId: room.id }) as const;
 const toHex = (q: number) => ({ kind: 'hex', hex: { island: 0, q, r: 0 } }) as const;
+/** Where the trip under way goes (null: none) */
+const going = (g: ReturnType<typeof setup>) => g.trip.trip?.label ?? null;
 const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   g.loc.active && g.towns.room(g.towns.pos) === room;
 
@@ -429,13 +431,14 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   // The landmark says "cave"; the way in is "enter mountain", the last guess
   g.ways.set('4,0', ['enter mountain', g.barrow, g.mouth]);
   check(g.trip.start(toRoom(g.barrow, g.deep), 'Deep Cave in Barrow'), 'C: sets out');
-  check(g.trip.label === 'Deep Cave in Barrow', 'C: says where to');
+  check(going(g) === 'Deep Cave in Barrow', 'C: says where to');
+  check(g.trip.trip?.left === 7, `C: all that is left of it (${g.trip.trip?.left})`);
   await g.run();
   check(
     g.sent.join(' ') === 'e e e se se se se enter cave enter mountain d',
     `C: the way there (${g.sent})`
   );
-  check(inRoom(g, g.deep) && g.trip.label === null, `C: arrived (${g.echoes})`);
+  check(inRoom(g, g.deep) && going(g) === null, `C: arrived (${g.echoes})`);
   check(
     g.echoes.length === 2 && g.echoes[1] === '[Map] Arrived.',
     `C: one line out, one line there (${JSON.stringify(g.echoes)})`
@@ -463,7 +466,7 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   check(inRoom(h, h.market), `C: from a hex (${h.echoes} ${h.sent})`);
   h.trip.start(toHex(3), 'a hex');
   await h.run();
-  check(!h.loc.active && h.hexes.pos?.q === 3 && !h.trip.label, `C: to a hex (${h.echoes})`);
+  check(!h.loc.active && h.hexes.pos?.q === 3 && !going(h), `C: to a hex (${h.echoes})`);
 
   // Two parts of one town, joined only outside
   const two = setup(world());
@@ -496,7 +499,7 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
       check(inRoom(g, g.deep) && !g.stopped().length, `D: ${label} goes on (${g.echoes})`);
     } else {
       check(
-        g.trip.label === null && g.stopped().length === 1 && g.stopped()[0].includes(reason),
+        going(g) === null && g.stopped().length === 1 && g.stopped()[0].includes(reason),
         `D: ${label} (${JSON.stringify(g.echoes)})`
       );
       const n = g.sent.length;
@@ -568,7 +571,7 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   g.trip.start(toRoom(g.barrow, g.deep), 'Deep Cave in Barrow');
   await settle();
   g.townWalk.onMapCorrected();
-  check(g.trip.label !== null, 'E: a map correction does not end the trip');
+  check(going(g) !== null, 'E: a map correction does not end the trip');
   await g.run(120);
   check(inRoom(g, g.deep) && !g.stopped().length, `E: it plans again (${g.echoes} ${g.sent})`);
 
@@ -577,7 +580,7 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   h.held = true;
   h.trip.start(toHex(2), 'a hex');
   await h.run(80);
-  check(h.sent.length === 0 && h.trip.label !== null, `E: held during a cast (${h.sent})`);
+  check(h.sent.length === 0 && going(h) !== null, `E: held during a cast (${h.sent})`);
   h.held = false;
   await h.run();
   check(h.hexes.pos?.q === 2 && !h.stopped().length, `E: goes on after it (${h.echoes})`);
@@ -587,7 +590,7 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   b.blind = true;
   b.trip.start(toHex(2), 'a hex');
   await b.run(20);
-  check(b.sent.join() === 'e' && b.trip.label !== null, 'E: waits to be placed');
+  check(b.sent.join() === 'e' && going(b) !== null, 'E: waits to be placed');
   b.blind = false;
   await b.run();
   check(b.hexes.pos?.q === 2, 'E: goes on once placed');
@@ -616,7 +619,7 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   g.trip.start(toHex(2), 'x');
   check(g.echoes[2].includes("Type 'look'"), `F: position unknown (${g.echoes})`);
   await settle();
-  check(g.sent.length === 0 && g.trip.label === null, 'F: nothing sent');
+  check(g.sent.length === 0 && going(g) === null, 'F: nothing sent');
 }
 
 // --- G: portals ------------------------------------------------------------------------
@@ -700,7 +703,7 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   e.trip.start(goal(e.g), 'x');
   await e.g.run(200);
   check(
-    e.trip.label === null &&
+    going(e) === null &&
       e.g.stopped().length === 1 &&
       e.g.stopped()[0].includes('the portal did not open'),
     `G: stuck in the hub (${JSON.stringify(e.echoes)})`

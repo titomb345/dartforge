@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { load } from '@tauri-apps/plugin-store';
 import { message } from '@tauri-apps/plugin-dialog';
 import { DataFileCache, encodeDataFileWrite } from '../lib/dataFileCache';
+import { writeHeldBack } from '../lib/unsaved';
 import { DataStoreContext, type DataStore } from './DataStoreContext';
 
 const LOCAL_CONFIG_FILE = 'local-config.json';
@@ -286,6 +287,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const flushAll = useCallback(async (): Promise<void> => {
+    await writeHeldBack();
     // Cancel all debounce timers
     for (const timer of dirtyRef.current.values()) {
       clearTimeout(timer);

@@ -22,7 +22,7 @@ import {
   directionLabel,
   type Direction,
 } from '../lib/hexUtils';
-import type { HexCell, HexPos } from '../lib/hexMap';
+import { crossable, type HexCell, type HexPos } from '../lib/hexMap';
 import { TERRAIN_LABELS, type HexTerrainType } from '../lib/hexTerrainPatterns';
 import {
   HEX_MARKER_TYPES,
@@ -31,12 +31,15 @@ import {
   isSceneryLandmark,
   type HexMarkerType,
 } from '../lib/mapMarkers';
+import { placeLabels, type PlaceLabel, type PlacedLabel } from '../lib/mapLabels';
+import { MAP_BG, PLAYER_COLOR, strokeRoute, tracePath } from '../lib/mapDraw';
 import { NAMED_FROM_ROOMS } from '../lib/mapWhere';
 import { sketchTerrain } from '../lib/terrainArt';
 import { WORLD_MIN_ZOOM, clampZoom, keepInView, mapViews } from '../lib/mapViews';
 import { glyphColor, paintMarkerGlyph } from '../lib/mapGlyphs';
 import type { HexCoord } from '../lib/hexUtils';
 import type { HexTown, MapRegion } from '../lib/townDoorways';
+import { useLookAhead } from '../hooks/useLookAhead';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { HexTerrainMenu } from './HexTerrainMenu';
 import { MarkerPicker } from './MarkerPicker';
@@ -47,9 +50,8 @@ import { PopoverMenu } from './PopoverMenu';
 // ---------------------------------------------------------------------------
 
 const HEX_SIZE = 32;
-const BG_COLOR = '#0f0e0d';
+const BG_COLOR = MAP_BG;
 const GRID_COLOR = 'rgba(80, 70, 55, 0.12)';
-const CURRENT_ROOM_GLOW = '#e8a849';
 
 /** Terrain fill colors */
 const TERRAIN_FILL: Record<HexTerrainType, string> = {
@@ -108,14 +110,14 @@ const TOWN_NAME_COLOR = '#f0dcae';
 const SKETCHES_FROM_ZOOM = 0.7;
 const SIGNS_FROM_ZOOM = 0.28;
 /** Closer than this the icons can be made out */
-const ICONS_FROM_ZOOM = 0.14;
+const ICONS_FROM_ZOOM = 0.2;
+/** From this on the player's hex has a rim; before that a dot is easier to
+ *  find (45 px across) */
+const RIM_FROM_ZOOM = 0.7;
 /** The world is wide: a notch of the wheel goes further than on a town */
 const ZOOM_STEP = 1.2;
 /** A press that moves less than this (px) is a click, not a drag */
 const CLICK_SLOP = 4;
-const TOOLTIP_BG = 'rgba(20, 18, 16, 0.95)';
-const TOOLTIP_BORDER = 'rgba(140, 125, 100, 0.5)';
-const TOOLTIP_TEXT = '#c8b9a0';
 
 interface MapCanvasProps {
   width: number;
@@ -168,6 +170,7 @@ export function MapCanvas({
     version,
     currentPos: playerPos,
     walking,
+    traveling,
     centerVersion,
     mapOwner,
     getCells,
@@ -185,10 +188,18 @@ export function MapCanvas({
   } = useMapContext();
   // Every piece of the map is drawn, those not joined to the biggest beside
   // it. From here on a hex is where it is drawn; `hexAt` finds the real one.
-  const regions = useMemo(() => {
+  const allRegions = useMemo(() => {
     void version; // the map changed
     return getRegions();
   }, [version, getRegions]);
+  /** A Shift+drag under way: the piece it sets hexes on, the point it got
+   *  to, and whether it set any */
+  const paintRef = useRef<{ island: number; x: number; y: number; painted: boolean } | null>(null);
+  // (The pieces lie still during such a drag: a piece that grows moves its
+  // neighbours, and the next hex would not be the one under the mouse)
+  const regionsRef = useRef(allRegions);
+  if (!paintRef.current) regionsRef.current = allRegions;
+  const regions = regionsRef.current;
   const home = regions.find((r) => r.island === playerPos?.island)?.offset;
   const [homeQ, homeR] = [home?.q ?? 0, home?.r ?? 0];
   const currentPos = useMemo(
@@ -206,19 +217,17 @@ export function MapCanvas({
     },
     [regions, getCellAt]
   );
-  /** Where a hex the map does not have is: on the piece whose box it is in,
-   *  else on the biggest one */
+  /** Where a hex the map does not have is: on the piece whose box it is in
+   *  or nearest to (or on `island`, for a drag that began there) */
   const gapPos = useCallback(
-    (hex: HexCoord): HexPos | null => {
+    (hex: HexCoord, on?: number): HexPos | null => {
       if (regions.length === 0 || hexAt(hex)) return null;
-      const { x, y } = hexToPixel(hex.q, hex.r, 1);
-      const { island, offset } =
-        regions
-          .slice(1)
-          .find(
-            ({ middle, half }) =>
-              Math.abs(x - middle.x) <= half.x + 1 && Math.abs(y - middle.y) <= half.y + 1
-          ) ?? regions[0];
+      const region =
+        on === undefined
+          ? nearestRegion(regions, hexToPixel(hex.q, hex.r, 1))
+          : regions.find((r) => r.island === on);
+      if (!region) return null;
+      const { island, offset } = region;
       return { island, q: hex.q - offset.q, r: hex.r - offset.r };
     },
     [regions, hexAt]
@@ -242,6 +251,8 @@ export function MapCanvas({
   const [overTown, setOverTown] = useState<string | null>(null);
   /** Several places on the clicked hex: which one? */
   const [townMenu, setTownMenu] = useState<{ x: number; y: number; towns: HexTown[] } | null>(null);
+  /** The right button dragged the map: its release goes nowhere */
+  const pannedRef = useRef(false);
   /** Where the button went down (a click that moved is a drag) */
   const pressRef = useRef<{ x: number; y: number } | null>(null);
   // Shift+click marker picker (portal popover at viewport coords)
@@ -264,8 +275,6 @@ export function MapCanvas({
   } | null>(null);
   /** What Shift+drag sets hexes to (null: a gap): the last choice in that menu */
   const brushRef = useRef<{ terrain: HexTerrainType | null } | null>(null);
-  /** A Shift+drag under way: the point it got to, and whether it set any */
-  const paintRef = useRef<{ x: number; y: number; painted: boolean } | null>(null);
   /** The click that ends such a drag is none */
   const paintedRef = useRef(false);
 
@@ -319,9 +328,29 @@ export function MapCanvas({
     requestRedraw();
   }, [viewKey, requestRedraw]);
 
-  // Center on current position
+  // A piece of the map that grew pushes the others away: what is in the
+  // middle of the view stays there
+  const drawnRegionsRef = useRef(regions);
   useEffect(() => {
-    if (!currentPos) return;
+    const before = drawnRegionsRef.current;
+    drawnRegionsRef.current = regions;
+    if (before === regions || before.length < 2) return;
+    const { x, y } = panRef.current;
+    const seen = nearestRegion(before, { x: -x / HEX_SIZE, y: -y / HEX_SIZE });
+    const now = regions.find((r) => r.island === seen.island);
+    if (!now) return;
+    const moved = hexToPixel(now.offset.q - seen.offset.q, now.offset.r - seen.offset.r, HEX_SIZE);
+    panRef.current = { x: x - moved.x, y: y - moved.y };
+  }, [regions]);
+
+  // Center on the player when they move (not when only their piece of the
+  // map did, above)
+  const drawnPosRef = useRef(currentPos);
+  drawnPosRef.current = currentPos;
+  const lookingAhead = useLookAhead(!!(walking || traveling), centerVersion);
+  useEffect(() => {
+    const currentPos = drawnPosRef.current;
+    if (!playerPos || !currentPos) return;
     // Just opened: where the player left it, if they haven't moved since.
     // After that the map follows them.
     if (shownRef.current !== viewKey) {
@@ -333,15 +362,16 @@ export function MapCanvas({
         return;
       }
     } else {
+      if (dragRef.current || lookingAhead()) return;
       mapViews.clearPan(viewKey);
     }
     const px = hexToPixel(currentPos.q, currentPos.r, HEX_SIZE);
     panRef.current = { x: -px.x, y: -px.y };
     requestRedraw();
-  }, [currentPos, centerVersion, viewKey, requestRedraw]);
+  }, [playerPos, centerVersion, viewKey, requestRedraw, lookingAhead]);
 
   // Off to a piece of the map picked by name (its box may move: once only)
-  const lookedAtRef = useRef(lookAt);
+  const lookedAtRef = useRef<typeof lookAt>(null);
   useEffect(() => {
     if (lookedAtRef.current === lookAt) return;
     lookedAtRef.current = lookAt;
@@ -410,41 +440,43 @@ export function MapCanvas({
       else if (cell.landmarks.some((l) => !isSceneryLandmark(l))) drawLandmarkMarker(ctx, cell);
     }
 
-    // Places with a room map: rim, then names over everything they cross
-    const shownTowns = cells.flatMap((cell) => {
-      const key = `${cell.q},${cell.r}`;
-      const towns = hexTowns.get(key);
-      return towns ? [{ cell, towns }] : [];
-    });
-    if (icons) for (const { cell } of shownTowns) drawTownRim(ctx, cell, false);
+    // Places with a room map: a rim (a dot, far out), then names over
+    // everything they cross
+    for (const cell of cells) {
+      const towns = hexTowns.get(`${cell.q},${cell.r}`);
+      if (!towns) continue;
+      if (icons) drawTownRim(ctx, cell, false, zoom);
+      else if (towns[0].rooms >= NAMED_FROM_ROOMS) drawTownDot(ctx, cell, zoom);
+    }
+    labelsRef.current = layLabels(zoom);
+    for (const label of labelsRef.current) drawLabel(ctx, label, label.place.name, zoom);
+  };
 
-    // Far out names would cover each other: the biggest places' stay
-    // (and a piece beside the mainland has its name on its box)
+  /** The names on the map, for all of it: they stay put while it is dragged */
+  const layLabels = (zoom: number): PlacedLabel<{ key: string; name: string }>[] => {
+    // (Far out a piece beside the mainland has its name on its box)
     const far = zoom < SIGNS_FROM_ZOOM;
-    const named = shownTowns.filter(
-      ({ cell, towns }) =>
-        towns[0].rooms >= NAMED_FROM_ROOMS && !(far && cell.island !== regions[0].island)
-    );
-    if (far) {
-      named.sort((a, b) => b.towns[0].rooms - a.towns[0].rooms);
+    const size = labelSize(zoom);
+    const marks: { x: number; y: number }[] = [];
+    const labels: PlaceLabel<{ key: string; name: string }>[] = [];
+    for (const [key, [{ name, rooms }]] of hexTowns) {
+      if (rooms < NAMED_FROM_ROOMS) continue;
+      const [q, r] = key.split(',').map(Number);
+      const at = hexToPixel(q, r, HEX_SIZE);
+      marks.push(at);
+      if (far && hexAt({ q, r })?.island !== regions[0].island) continue;
+      labels.push({ place: { key, name }, ...at, rooms, width: name.length * size * 0.6 });
     }
-    const taken: { x: number; y: number; half: number }[] = [];
-    for (const { cell, towns } of named) {
-      const { name } = towns[0];
-      if (far) {
-        const { x, y } = hexToPixel(cell.q, cell.r, HEX_SIZE);
-        const at = { x: x * zoom, y: y * zoom, half: name.length * 3 + 4 };
-        const covered = taken.some(
-          (t) => Math.abs(t.x - at.x) < t.half + at.half && Math.abs(t.y - at.y) < 12
-        );
-        if (covered) continue;
-        taken.push(at);
-      }
-      drawTownName(ctx, cell, name, zoom);
-    }
+    return placeLabels(labels, marks, {
+      height: size,
+      below: labelBelow(zoom),
+      mark: Math.max(HEX_SIZE * 0.4, 5 / zoom),
+    });
   };
 
   const sheetRef = useRef<Sheet | null>(null);
+  /** The names on that sheet: a click on one opens its place */
+  const labelsRef = useRef<PlacedLabel<{ key: string; name: string }>[]>([]);
   const paint = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -524,44 +556,37 @@ export function MapCanvas({
     const over = overTown ? hexTowns.get(overTown) : undefined;
     if (over) {
       const [q, r] = overTown!.split(',').map(Number);
-      if (zoom >= ICONS_FROM_ZOOM) drawTownRim(ctx, { q, r }, true);
-      drawTownName(ctx, { q, r }, over[0].name, zoom);
+      if (zoom >= ICONS_FROM_ZOOM) drawTownRim(ctx, { q, r }, true, zoom);
+      const at = hexToPixel(q, r, HEX_SIZE);
+      const label = labelsRef.current.find((l) => l.place.key === overTown) ?? {
+        x: at.x,
+        y: at.y + labelBelow(zoom) + labelSize(zoom) / 2,
+      };
+      drawLabel(ctx, label, over[0].name, zoom);
     }
 
-    // Active walk route preview — dashed gold line through the remaining
-    // hexes with a dot on each (same language as the town map's preview)
+    // The way still to go on this walk: a dashed line on a dark one, to be
+    // seen on any terrain, and a rim where it ends
     if (walking && walking.path.length > 0 && currentPos) {
       const points = [
         currentPos,
         ...walking.path.map((p) => ({ q: p.q + homeQ, r: p.r + homeR })),
       ].map((p) => hexToPixel(p.q, p.r, HEX_SIZE));
-      ctx.strokeStyle = CURRENT_ROOM_GLOW;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 4]);
-      ctx.globalAlpha = 0.6;
-      ctx.beginPath();
-      ctx.moveTo(points[0].x, points[0].y);
-      for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = CURRENT_ROOM_GLOW;
-      for (let i = 1; i < points.length; i++) {
-        ctx.beginPath();
-        ctx.arc(points[i].x, points[i].y, 2.5, 0, Math.PI * 2);
-        ctx.fill();
+      tracePath(ctx, points);
+      strokeRoute(ctx, 1 / zoom);
+      const goal = walking.path[walking.path.length - 1];
+      if (zoom >= ICONS_FROM_ZOOM) {
+        traceHex(ctx, { q: goal.q + homeQ, r: goal.r + homeR }, HEX_SIZE - 1.5);
+        strokeRoute(ctx, 1 / zoom);
       }
-      ctx.globalAlpha = 1;
     }
 
-    // Current position: the hex's outline and a glow
+    // The player: a rim around the hex (its icon stays clear), or a dot
     if (currentPos) {
-      if (zoom >= SIGNS_FROM_ZOOM && hexAt(currentPos)) {
-        traceHex(ctx, currentPos, HEX_SIZE - 1);
-        ctx.strokeStyle = CURRENT_ROOM_GLOW;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
-      drawCurrentGlow(ctx, currentPos.q, currentPos.r, zoom);
+      drawPlayer(ctx, currentPos, zoom);
+      const here = `${currentPos.q},${currentPos.r}`;
+      const name = labelsRef.current.find((l) => l.place.key === here);
+      if (name) drawLabel(ctx, name, name.place.name, zoom);
     }
 
     ctx.restore();
@@ -575,26 +600,49 @@ export function MapCanvas({
   useEffect(() => () => cancelAnimationFrame(animFrameRef.current), []);
 
   // Mouse handlers
-  const hexAtMouse = useCallback((e: { clientX: number; clientY: number }): HexCoord | null => {
+  const pointAtMouse = useCallback((e: { clientX: number; clientY: number }) => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     const zoom = zoomRef.current;
     const pan = panRef.current;
-    const worldX = (e.clientX - rect.left - rect.width / 2) / zoom - pan.x;
-    const worldY = (e.clientY - rect.top - rect.height / 2) / zoom - pan.y;
-    return pixelToHex(worldX, worldY, HEX_SIZE);
+    return {
+      x: (e.clientX - rect.left - rect.width / 2) / zoom - pan.x,
+      y: (e.clientY - rect.top - rect.height / 2) / zoom - pan.y,
+    };
   }, []);
+  const hexAtMouse = useCallback(
+    (e: { clientX: number; clientY: number }): HexCoord | null => {
+      const at = pointAtMouse(e);
+      return at && pixelToHex(at.x, at.y, HEX_SIZE);
+    },
+    [pointAtMouse]
+  );
+  /** The hex ("q,r") of the place whose name is under the mouse */
+  const labelAtMouse = useCallback(
+    (e: { clientX: number; clientY: number }): string | null => {
+      const at = pointAtMouse(e);
+      const label =
+        at &&
+        labelsRef.current.find(
+          (l) => Math.abs(l.x - at.x) <= l.halfX && Math.abs(l.y - at.y) <= l.halfY
+        );
+      return label ? label.place.key : null;
+    },
+    [pointAtMouse]
+  );
 
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
       cancelHover(true);
       pressRef.current = { x: e.clientX, y: e.clientY };
+      pannedRef.current = false;
       paintRef.current = null;
       paintedRef.current = false;
-      const hex = e.shiftKey && brushRef.current && hexAtMouse(e);
-      if (hex && gapPos(hex)) {
-        paintRef.current = { x: e.clientX, y: e.clientY, painted: false };
+      const hex = e.shiftKey && e.button === 0 && brushRef.current && hexAtMouse(e);
+      const gap = hex && gapPos(hex);
+      if (gap) {
+        paintRef.current = { island: gap.island, x: e.clientX, y: e.clientY, painted: false };
         return;
       }
       dragRef.current = {
@@ -613,8 +661,12 @@ export function MapCanvas({
     dragRef.current = null;
     paintedRef.current = paintRef.current?.painted ?? false;
     paintRef.current = null;
-    if (pan && (pan.panX !== panRef.current.x || pan.panY !== panRef.current.y)) rememberPan();
-  }, [rememberPan]);
+    if (paintedRef.current) requestRedraw(); // the pieces, where they are now
+    if (pan && (pan.panX !== panRef.current.x || pan.panY !== panRef.current.y)) {
+      rememberPan();
+      lookingAhead(true);
+    }
+  }, [rememberPan, requestRedraw, lookingAhead]);
 
   const handleMouseUp = endPan;
 
@@ -667,6 +719,12 @@ export function MapCanvas({
     [hexAt, gapPos, getTerrainByHand, getCellsByHand]
   );
 
+  /** The mouse moved since the button went down: that was a drag */
+  const dragged = useCallback((e: React.MouseEvent) => {
+    const press = pressRef.current;
+    return !!press && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= CLICK_SLOP;
+  }, []);
+
   /** How long the cursor must rest on a hex before its info popup shows */
   const HOVER_DELAY = 800;
 
@@ -687,15 +745,16 @@ export function MapCanvas({
             clientX: paint.x + (dx * i) / steps,
             clientY: paint.y + (dy * i) / steps,
           });
-          const at = hex && gapPos(hex);
+          const at = hex && gapPos(hex, paint.island);
           if (at && getTerrainByHand(at.q, at.r, at.island) !== brush.terrain) {
             setByHand([at], brush.terrain, at.island);
           }
         }
-        paintRef.current = { x: e.clientX, y: e.clientY, painted: true };
+        paintRef.current = { ...paint, x: e.clientX, y: e.clientY, painted: true };
         return;
       }
       if (dragRef.current) {
+        if ((e.buttons & 2) !== 0 && dragged(e)) pannedRef.current = true;
         const dx = (e.clientX - dragRef.current.startX) / zoomRef.current;
         const dy = (e.clientY - dragRef.current.startY) / zoomRef.current;
         panRef.current = {
@@ -711,7 +770,8 @@ export function MapCanvas({
       const hex = hexAtMouse(e);
       const cell = hex && cellToShow(hex);
       const over = hex ? `${hex.q},${hex.r}` : null;
-      setOverTown(over && hexTowns.has(over) ? over : null);
+      const name = labelAtMouse(e);
+      setOverTown(over && hexTowns.has(over) ? over : name);
       if (!canvas || !hex || !cell) {
         cancelHover(true);
         return;
@@ -737,7 +797,17 @@ export function MapCanvas({
         if (fresh) setTooltip({ x: tipX, y: tipY, cell: fresh });
       }, HOVER_DELAY);
     },
-    [hexAtMouse, cellToShow, gapPos, getTerrainByHand, setByHand, hexTowns, cancelHover]
+    [
+      hexAtMouse,
+      labelAtMouse,
+      cellToShow,
+      gapPos,
+      getTerrainByHand,
+      setByHand,
+      hexTowns,
+      cancelHover,
+      dragged,
+    ]
   );
 
   const openGapMenu = useCallback(
@@ -761,6 +831,17 @@ export function MapCanvas({
       if (paintedRef.current) return;
       const hex = hexAtMouse(e);
       if (!hex) return;
+      const plain = !e.shiftKey && !e.ctrlKey && !e.altKey;
+      // A plain click opens the town map of the hex, or of the name on it,
+      // unless it ended a drag (inspecting a hex happens on hover)
+      const towns = hexTowns.get(`${hex.q},${hex.r}`) ?? hexTowns.get(labelAtMouse(e) ?? '');
+      if (plain) {
+        if (!towns || dragged(e)) return;
+        cancelHover(true);
+        if (towns.length === 1) onOpenTown?.(towns[0].id);
+        else setTownMenu({ x: e.clientX, y: e.clientY, towns });
+        return;
+      }
       const at = hexAt(hex);
       if (!at) {
         if (e.shiftKey) openGapMenu(e, hex);
@@ -790,25 +871,26 @@ export function MapCanvas({
       ) {
         clearBlockedAt(at.q, at.r, island);
         cancelHover(true);
-        return;
       }
-      if (e.ctrlKey || e.altKey) return;
-      // A plain click opens the hex's town map, unless it ended a drag
-      // (inspecting a hex happens on hover)
-      const press = pressRef.current;
-      if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= CLICK_SLOP) return;
-      const towns = hexTowns.get(`${hex.q},${hex.r}`);
-      if (!towns) return;
-      cancelHover(true);
-      if (towns.length === 1) onOpenTown?.(towns[0].id);
-      else setTownMenu({ x: e.clientX, y: e.clientY, towns });
     },
-    [hexAtMouse, hexAt, openGapMenu, getPlacesAt, clearBlockedAt, cancelHover, hexTowns, onOpenTown]
+    [
+      hexAtMouse,
+      labelAtMouse,
+      hexAt,
+      openGapMenu,
+      getPlacesAt,
+      clearBlockedAt,
+      cancelHover,
+      hexTowns,
+      onOpenTown,
+      dragged,
+    ]
   );
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
+      if (pannedRef.current) return;
       const hex = hexAtMouse(e);
       if (!hex) return;
       const at = hexAt(hex);
@@ -1154,54 +1236,90 @@ function drawLandmarkMarker(ctx: CanvasRenderingContext2D, cell: HexCell) {
 }
 
 /** The rim of a hex whose click opens a map */
-function drawTownRim(ctx: CanvasRenderingContext2D, hex: HexCoord, over: boolean) {
+function drawTownRim(ctx: CanvasRenderingContext2D, hex: HexCoord, over: boolean, zoom: number) {
   traceHex(ctx, hex, HEX_SIZE - 2.5);
-  ctx.strokeStyle = TOWN_RIM_COLOR;
-  ctx.lineWidth = over ? 2.5 : 1.25;
+  ctx.strokeStyle = over ? TOWN_NAME_COLOR : TOWN_RIM_COLOR;
+  ctx.lineWidth = Math.max(over ? 2.5 : 1.25, (over ? 2 : 1) / zoom);
   ctx.stroke();
 }
 
-/** A place's name under its icon, readable at any zoom and over any terrain */
-function drawTownName(ctx: CanvasRenderingContext2D, hex: HexCoord, name: string, zoom: number) {
+/** Far out, where a rim is a speck */
+function drawTownDot(ctx: CanvasRenderingContext2D, hex: HexCoord, zoom: number) {
   const { x, y } = hexToPixel(hex.q, hex.r, HEX_SIZE);
-  // Text shrinks with the map down to 10 px on screen, no further
-  const size = Math.max(10, 10 / zoom);
+  ctx.beginPath();
+  ctx.arc(x, y, 2 / zoom, 0, Math.PI * 2);
+  ctx.fillStyle = TOWN_NAME_COLOR;
+  ctx.fill();
+  ctx.lineWidth = 1 / zoom;
+  ctx.strokeStyle = BG_COLOR;
+  ctx.stroke();
+}
+
+/** Names shrink with the map down to 10 px on screen, no further */
+const labelSize = (zoom: number) => Math.max(10, 10 / zoom);
+/** From the middle of a hex to a name under it */
+const labelBelow = (zoom: number) => Math.max(HEX_SIZE * 0.42, 6 / zoom);
+
+/** A place's name with its middle at `at`, readable at any zoom and over any
+ *  terrain */
+function drawLabel(
+  ctx: CanvasRenderingContext2D,
+  at: { x: number; y: number },
+  name: string,
+  zoom: number
+) {
+  const { x } = at;
+  const size = labelSize(zoom);
   ctx.font = `600 ${size}px "Courier New", monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.lineJoin = 'round';
   ctx.lineWidth = size * 0.35;
   ctx.strokeStyle = BG_COLOR;
-  const top = y + HEX_SIZE * 0.42;
+  const top = at.y - size / 2;
   ctx.strokeText(name, x, top);
   ctx.fillStyle = TOWN_NAME_COLOR;
   ctx.fillText(name, x, top);
   ctx.lineJoin = 'miter';
 }
 
-function drawCurrentGlow(ctx: CanvasRenderingContext2D, q: number, r: number, zoom: number) {
-  const { x, y } = hexToPixel(q, r, HEX_SIZE);
-  if (zoom < SIGNS_FROM_ZOOM) {
-    // A dot of one size on the screen, however far out
-    ctx.beginPath();
-    ctx.arc(x, y, 3.5 / zoom, 0, Math.PI * 2);
-    ctx.fillStyle = CURRENT_ROOM_GLOW;
-    ctx.fill();
-    ctx.lineWidth = 1.5 / zoom;
+/** Where the player is */
+function drawPlayer(ctx: CanvasRenderingContext2D, hex: HexCoord, zoom: number) {
+  if (zoom >= RIM_FROM_ZOOM) {
+    traceHex(ctx, hex, HEX_SIZE - 1);
     ctx.strokeStyle = BG_COLOR;
+    ctx.lineWidth = 5 / zoom;
+    ctx.stroke();
+    ctx.strokeStyle = PLAYER_COLOR;
+    ctx.lineWidth = 3 / zoom;
     ctx.stroke();
     return;
   }
-
-  ctx.save();
-  ctx.globalAlpha = 0.3;
-  ctx.shadowColor = CURRENT_ROOM_GLOW;
-  ctx.shadowBlur = 15;
+  // A dot of one size on the screen, however far out
+  const { x, y } = hexToPixel(hex.q, hex.r, HEX_SIZE);
   ctx.beginPath();
-  ctx.arc(x, y, HEX_SIZE * 0.4, 0, Math.PI * 2);
-  ctx.fillStyle = CURRENT_ROOM_GLOW;
+  ctx.arc(x, y, 4.5 / zoom, 0, Math.PI * 2);
+  ctx.lineWidth = 4 / zoom;
+  ctx.strokeStyle = BG_COLOR;
+  ctx.stroke();
+  ctx.fillStyle = PLAYER_COLOR;
   ctx.fill();
-  ctx.restore();
+}
+
+/** The piece of the map a point (for hexes of size 1) is on or nearest to;
+ *  the biggest last, since the others lie beside it */
+function nearestRegion(regions: readonly MapRegion[], at: { x: number; y: number }): MapRegion {
+  let best = regions[0];
+  let nearest = Infinity;
+  for (const region of [...regions.slice(1), regions[0]]) {
+    const { middle, half } = region;
+    const away = Math.hypot(
+      Math.max(0, Math.abs(at.x - middle.x) - half.x),
+      Math.max(0, Math.abs(at.y - middle.y) - half.y)
+    );
+    if (away < nearest) [best, nearest] = [region, away];
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------------------
@@ -1236,22 +1354,18 @@ function CellTooltip({
 
   return createPortal(
     <div
-      className="fixed pointer-events-none z-[10000] rounded px-3 py-2 max-w-[220px]"
+      className="fixed pointer-events-none z-[10000] bg-bg-secondary border border-border rounded-md shadow-lg text-text-label px-3 py-2 max-w-[220px]"
       style={{
         left: tx,
         top: ty,
-        background: TOOLTIP_BG,
-        border: `1px solid ${TOOLTIP_BORDER}`,
-        color: TOOLTIP_TEXT,
-        boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
       }}
     >
       <div
         className="text-[11px] font-semibold mb-1"
-        style={{ color: isCurrent ? CURRENT_ROOM_GLOW : TOOLTIP_TEXT }}
+        style={{ color: isCurrent ? PLAYER_COLOR : '#d4d4d4' }}
       >
         {terrainLabel}
-        {byHand && <span className="opacity-60"> · set by you</span>}
+        {byHand && <span> · set by you</span>}
         {cell.marker && cell.marker !== 'none' && (
           <span style={{ color: glyphColor(cell.marker) }}>
             {' '}
@@ -1265,14 +1379,14 @@ function CellTooltip({
             {cell.riverEdges.length > 0
               ? ` (${cell.riverEdges.map((d) => directionLabel(d)).join(', ')})`
               : ''}
-            <span className="opacity-60 italic"> — Ctrl+click to clear</span>
+            <span className="italic"> · Ctrl+click clears it</span>
           </span>
         )}
         {cell.cliffEdges.length > 0 && (
           <span style={{ color: CLIFF_COLOR }}>
             {' '}
             · cliff ({cell.cliffEdges.map((d) => directionLabel(d)).join(', ')})
-            <span className="opacity-60 italic"> — Ctrl+click to clear</span>
+            <span className="italic"> · Ctrl+click clears it</span>
           </span>
         )}
         {cell.bridgeEdges.length > 0 && (
@@ -1281,14 +1395,14 @@ function CellTooltip({
             · bridge ({cell.bridgeEdges.map((d) => directionLabel(d)).join(', ')})
           </span>
         )}
-        <span className="font-normal opacity-50 ml-1.5">
+        <span className="font-normal ml-1.5">
           ({cell.q}, {cell.r})
         </span>
       </div>
       {towns && (
         <div className="text-[10px] font-semibold mb-1" style={{ color: TOWN_NAME_COLOR }}>
           {towns.map((t) => t.name).join(' · ')}
-          <span className="font-normal opacity-60 italic"> Click to open the map</span>
+          <span className="font-normal italic"> Click to open the map</span>
         </div>
       )}
       {cell.landmarks.length > 0 && (
@@ -1296,22 +1410,21 @@ function CellTooltip({
           {cell.landmarks.slice(0, 2).join(' · ')}
         </div>
       )}
-      {cell.description && (
-        <div className="text-[9px] opacity-60 mb-1 line-clamp-2">{cell.description}</div>
-      )}
+      {cell.description && <div className="text-[9px] mb-1 line-clamp-2">{cell.description}</div>}
       {blocked && (
-        <div className="text-[9px] opacity-50 text-red-400">
+        <div className="text-[9px] text-red-400">
           Blocked: {blocked}
-          <span className="opacity-70 italic"> — Ctrl+click to clear</span>
+          <span className="italic"> · Ctrl+click clears it</span>
         </div>
       )}
-      <div className="text-[9px] opacity-40 mt-0.5">
+      <div className="text-[9px] mt-0.5">
         {cell.visited ? `Visited ${cell.visitCount}x` : 'Seen from afar'}
         {cell.notes ? ' · Has notes' : ''}
       </div>
       {!isCurrent && (
-        <div className="text-[9px] opacity-40 mt-0.5 italic">
-          Right-click to walk here · Shift+click to set marker or clear
+        <div className="text-[9px] mt-0.5 italic text-[#8f8f8f]">
+          {/* (No route crosses water that was never crossed) */}
+          {crossable(cell) && 'Right-click to go here · '}Shift+click to set its icon
         </div>
       )}
     </div>,
@@ -1332,7 +1445,7 @@ function drawRegionBox(ctx: CanvasRenderingContext2D, region: MapRegion, zoom: n
   ctx.strokeRect(x - w, y - h, 2 * w, 2 * h);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
-  ctx.fillStyle = TOOLTIP_TEXT;
+  ctx.fillStyle = TOWN_NAME_COLOR;
   ctx.font = `bold ${11 / zoom}px monospace`;
   const far = zoom < SIGNS_FROM_ZOOM;
   ctx.fillText(name, x, y - h - (far ? 3 : 15) / zoom);

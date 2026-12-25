@@ -38,7 +38,9 @@
  *  - A login as the character whose map is already loaded (or loading)
  *    swaps nothing — the live localizer carries on (most in-run re-logins
  *    are the same character). A data-dir change is a switch to the same
- *    character: flush, then reload from the new place. A load that failed
+ *    character: reload from the new place. What was unsaved went to the old
+ *    place before the move (lib/unsaved.ts); a change made since is dropped,
+ *    never written over the map in the new one. A load that failed
  *    leaves empty stores no file is written from, and is tried again at the
  *    character's next login.
  *  - Saves are debounced (2 s after the latest change) but never wait more
@@ -116,8 +118,10 @@ export class MapStoreSession<S> {
   begin(character: string, reload = false): boolean {
     const c = character.toLowerCase();
     if (!reload && c === this.wanted && (this.loading || this.owner === c)) return false;
-    // The previous owner's pending changes go to ITS file, now
-    this.flush();
+    // The previous owner's pending changes go to ITS file, now (after a move
+    // to another folder that file is the new folder's: see above)
+    if (reload) this.drop();
+    else this.flush();
     if (c !== this.wanted && this.held.length > 0) {
       // Held for a switch that never landed: it belongs to no loaded map
       this.held = [];
@@ -177,6 +181,13 @@ export class MapStoreSession<S> {
       },
       Math.max(0, due - now)
     );
+  }
+
+  /** Forget pending changes */
+  private drop(): void {
+    if (this.saveTimer !== null) this.timers.clear(this.saveTimer);
+    this.saveTimer = null;
+    this.dirtySince = null;
   }
 
   /** Write pending changes now — to the owner's file only. Nothing pending:

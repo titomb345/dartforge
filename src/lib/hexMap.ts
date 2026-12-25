@@ -150,7 +150,7 @@ const RIVER_CROSSING_COST = CONC_HIT;
 const RIVER_INTERIOR_COST = CONC_HIT;
 
 /** Can a route lead over the hex? Water only when visited (proven crossable) */
-function crossable(cell: HexCell): boolean {
+export function crossable(cell: HexCell): boolean {
   return cell.visited || (cell.terrain !== 'water' && cell.terrain !== 'ocean');
 }
 

@@ -102,6 +102,11 @@ export class SharedMapFile {
     this.saving = this.write(this.store(), map);
   }
 
+  /** Once the last save is with the data store */
+  saved(): Promise<unknown> {
+    return this.saving;
+  }
+
   private write(store: Store, map: SharedMap): Promise<unknown> {
     const { file } = this;
     if (file !== SHARED_MAP_FILE) this.sidesWritten.add(file);

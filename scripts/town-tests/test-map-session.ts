@@ -26,7 +26,8 @@
  *      unmount after it writes nothing); nothing is saved while a map
  *      loads; a switch writes the OLD owner's pending changes to the old
  *      owner's file.
- *  S7. A data-dir change reloads the same character: flush, then load.
+ *  S7. A data-dir change reloads the same character, and writes nothing first:
+ *      the old folder got its changes before the move.
  */
 import { MapStoreSession, SAVE_MAX_WAIT_MS, type HeldMapInput } from '../../src/lib/mapSession';
 import { dispatchTownLine } from '../../src/lib/townLineEvents';
@@ -391,9 +392,18 @@ const seedDisk = new Map<string, string>();
   const a = await loaded(disk, 'mazorn');
   a.feed(BEDCHAMBER);
   a.advance(500);
+  // (What the data store has written before it moves: lib/unsaved.ts)
+  a.session.flush();
+  a.feed(STALL);
+  a.advance(500);
+  const before = disk.get('map-mazorn.json');
   const installs = a.installs;
   check(a.session.begin('mazorn', true), 'S7: a reload of the same character is a switch');
   check(a.loads.length === 1 && a.loads[0].char === 'mazorn', 'S7: ... that reads the map again');
+  check(
+    disk.get('map-mazorn.json') === before,
+    'S7: ... and writes nothing into the new place first'
+  );
   check(a.installs === installs + 1 && a.session.owner === null, 'S7: ... after swapping out');
   a.loads.shift()!.land();
   await settle();

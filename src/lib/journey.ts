@@ -418,9 +418,19 @@ export interface JourneyDeps {
   timers?: Timers;
 }
 
+/** The trip under way, for the map panel */
+export interface Trip {
+  label: string;
+  target: JourneyTarget;
+  /** Rooms and hexes still to go */
+  left: number;
+}
+
 interface Journey {
   target: JourneyTarget;
   label: string;
+  /** Rooms and hexes after the leg under way */
+  rest: number;
   /** The step between a room and a hex, or through a portal, under way
    *  (`through`: the portal took the player, the room is still to come) */
   crossing: {
@@ -451,9 +461,18 @@ export class JourneyExecutor {
     this.timers = deps.timers ?? realTimers;
   }
 
-  /** Where the trip under way goes (null: none) */
-  get label(): string | null {
-    return this.journey?.label ?? null;
+  /** The trip under way (null: none) */
+  get trip(): Trip | null {
+    const j = this.journey;
+    if (!j) return null;
+    const { label, target, rest } = j;
+    return { label, target, left: rest + this.legLeft() };
+  }
+
+  /** Steps left of the walk under way */
+  private legLeft(): number {
+    const rooms = this.deps.townWalk().progress?.remaining ?? 0;
+    return rooms || (this.deps.hexWalk().progress?.remaining.length ?? 0);
   }
 
   private now(): number {
@@ -488,6 +507,7 @@ export class JourneyExecutor {
     this.journey = {
       target,
       label,
+      rest: plan.rooms + plan.hexes,
       crossing: null,
       onFoot: false,
       announce: false,
@@ -704,6 +724,7 @@ export class JourneyExecutor {
       this.deps.echo(`[Map] The portal did not open. Going on foot${takes ? `: ${takes}` : ''}.`);
     }
     const { leg } = plan;
+    j.rest = plan.rooms + plan.hexes;
     switch (leg.kind) {
       case 'arrived':
         this.journey = null;
@@ -714,11 +735,13 @@ export class JourneyExecutor {
         if (!this.deps.townWalk().start(leg.roomId, (reason) => this.onWalkEnd(j, reason))) {
           this.cancel('no known route');
         }
+        this.legStarted(j);
         return;
       case 'hexes':
         this.deps
           .hexWalk()
           .start(leg.path, { q: leg.to.q, r: leg.to.r }, (reason) => this.onWalkEnd(j, reason));
+        this.legStarted(j);
         return;
       case 'leave':
       case 'enter':
@@ -740,6 +763,13 @@ export class JourneyExecutor {
         this.cross();
         return;
     }
+  }
+
+  /** (The leg's own steps are counted by its walk) */
+  private legStarted(j: Journey): void {
+    if (this.journey !== j) return;
+    j.rest = Math.max(0, j.rest - this.legLeft());
+    this.deps.changed();
   }
 
   /** A walk of this trip ended: `reason` null when it arrived */

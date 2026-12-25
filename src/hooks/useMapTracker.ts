@@ -30,7 +30,7 @@ import { HexMapStore, type HexCell, type HexPos } from '../lib/hexMap';
 import { getDirectionOffset, type Direction, type HexCoord } from '../lib/hexUtils';
 import type { HexTerrainType } from '../lib/hexTerrainPatterns';
 import { HexWalkExecutor } from '../lib/hexWalk';
-import { JourneyExecutor, travelDistances, type JourneyPlace } from '../lib/journey';
+import { JourneyExecutor, travelDistances, type JourneyPlace, type Trip } from '../lib/journey';
 import { PortalUse, type PortalLink } from '../lib/portals';
 import { BoxWatcher } from '../lib/demonBoxes';
 import { claimSharedMap } from '../lib/platform';
@@ -51,6 +51,7 @@ import { TownWalkExecutor } from '../lib/townWalk';
 import { MapStoreSession, type HeldMapInput } from '../lib/mapSession';
 import { TownMapStore, hexAnchorKey, roomTitle, type TownRoom } from '../lib/townMap';
 import { SharedMapFile, type SharedMap } from '../lib/sharedMap';
+import { whenAsked } from '../lib/unsaved';
 import type { ManualLayout } from '../lib/townDisplayLayout';
 import { handFuseOptions, planHandMerge, type MergeDoubt } from '../lib/townMapEdit';
 import type { HexMarkerType, RoomIconType } from '../lib/mapMarkers';
@@ -107,7 +108,7 @@ export interface MapTrackerState {
   townWalking: { remaining: number; path: number[] } | null;
   /** Where the trip under way goes (between towns, or out of one: its walks
    *  show as `walking` / `townWalking`), null when there is none */
-  traveling: string | null;
+  traveling: Trip | null;
 }
 
 export interface MapTrackerActions {
@@ -284,6 +285,8 @@ export function useMapTracker(
   const hexWalkRef = useRef<HexWalkExecutor | null>(null);
   const townWalkRef = useRef<TownWalkExecutor | null>(null);
   const journeyRef = useRef<JourneyExecutor | null>(null);
+  /** Indoors, after the map of that town was deleted: the hex it is on */
+  const keptHexRef = useRef<HexPos | null>(null);
   const sessionRef = useRef<MapStoreSession<SharedMap> | null>(null);
   const portalUseRef = useRef(new PortalUse());
   const boxesRef = useRef(new BoxWatcher());
@@ -343,7 +346,9 @@ export function useMapTracker(
     const townWalking = townWalkRef.current?.progress ?? null;
     const inTown =
       localizerRef.current.indoors && townLocalizerRef.current.active && townEnabledRef.current;
-    const townHex = inTown && townPos ? hexOfTown(townPos, map.pos, townMap, map) : null;
+    if (townPos || !localizerRef.current.indoors) keptHexRef.current = null;
+    const townHex =
+      inTown && townPos ? hexOfTown(townPos, map.pos, townMap, map) : keptHexRef.current;
     setState((prev) => ({
       version: prev.version + 1,
       currentPos: samePos(prev.currentPos, townHex ?? map.pos),
@@ -364,7 +369,7 @@ export function useMapTracker(
       townLost: townLocalizerRef.current.lost,
       townActive: townLocalizerRef.current.active,
       townWalking,
-      traveling: journeyRef.current?.label ?? null,
+      traveling: journeyRef.current?.trip ?? null,
     }));
   }, []);
 
@@ -730,12 +735,13 @@ export function useMapTracker(
     [hexWalk, townWalk, journey, syncState]
   );
 
+  const fileRef = useRef<SharedMapFile | null>(null);
   if (!sessionRef.current) {
-    const file = new SharedMapFile(
+    const file = (fileRef.current = new SharedMapFile(
       () => dataStoreRef.current,
       (message) => echoRef.current(message),
       claimSharedMap
-    );
+    ));
     sessionRef.current = new MapStoreSession<SharedMap>({
       load: (character, stale) => file.load(character, stale),
       install: (stores) => {
@@ -785,8 +791,18 @@ export function useMapTracker(
     });
   }
 
+  // Before the data folder changes or a backup is restored: the map as it is
+  useEffect(
+    () =>
+      whenAsked(() => {
+        session().flush();
+        return fileRef.current?.saved();
+      }),
+    [session]
+  );
+
   // Load on character change. A data-dir change (new dataStore identity)
-  // flushes and reloads the same character's map from the new place.
+  // reloads the same character's map from the new place.
   const loadedStoreRef = useRef(dataStore);
   useEffect(() => {
     const dirChanged = loadedStoreRef.current !== dataStore;
@@ -889,13 +905,13 @@ export function useMapTracker(
   const walkTo = useCallback(
     (q: number, r: number, island?: number) => {
       const map = mapRef.current;
-      if (!map.pos) return;
       const { active } = townLocalizerRef.current;
-      const away = island !== undefined && island !== map.pos.island;
+      const away = map.pos !== null && island !== undefined && island !== map.pos.island;
       if ((localizerRef.current.indoors && active && townEnabledRef.current) || away) {
-        // Inside a town the map knows: out of it first. To another piece of
-        // the map: only portals go there
-        const hex = { island: island ?? map.pos.island, q, r };
+        // Inside a town the map knows: out of it first (this character may
+        // not have been outside yet). To another piece of the map: only
+        // portals go there
+        const hex = { island: island ?? homeIsland(), q, r };
         const town = getHexTowns(hex.island).get(`${q},${r}`)?.[0];
         journey().start({ kind: 'hex', hex }, town?.name ?? 'the hex you clicked');
         return;
@@ -905,8 +921,12 @@ export function useMapTracker(
         echoRef.current('[Map] You are indoors. Step outside to walk.');
         return;
       }
-      if (localizerRef.current.lost) {
+      if (localizerRef.current.lost || !map.pos) {
         echoRef.current('[Map] Cannot walk: position unknown.');
+        return;
+      }
+      if (map.pos.q === q && map.pos.r === r) {
+        echoRef.current('[Map] You are already there.');
         return;
       }
       const path = map.findPath(map.pos, { island: map.pos.island, q, r });
@@ -1024,7 +1044,10 @@ export function useMapTracker(
     mapRef.current.clear();
     // (Kept, the towns would sit on whatever hexes the new map puts there)
     townMapRef.current.forgetHexes();
+    const { indoors } = localizerRef.current;
     localizerRef.current = new HexLocalizer(mapRef.current);
+    // (The player still stands where they stood)
+    localizerRef.current.indoors = indoors;
     syncState();
     scheduleSave();
   }, [hexWalk, journey, syncState, scheduleSave]);
@@ -1127,16 +1150,20 @@ export function useMapTracker(
       const map = townMapRef.current;
       const id = townId ?? map.pos?.townId;
       if (id === undefined) return;
+      const { trip } = journey();
+      if (trip?.target.kind === 'room' && trip.target.townId === id)
+        journey().cancel('the map it goes to was deleted');
       // Only disturb live tracking when deleting the town we're standing in
       if (map.pos?.townId === id) {
         townWalk().cancel();
         townLocalizerRef.current.reset();
+        keptHexRef.current = hexOfTown(map.pos, mapRef.current.pos, map, mapRef.current);
       }
       map.deleteTown(id);
       syncState();
       scheduleSave();
     },
-    [townWalk, syncState, scheduleSave]
+    [townWalk, journey, syncState, scheduleSave]
   );
 
   const cancelTownWalkAction = useCallback(() => townWalk().cancel('cancelled'), [townWalk]);

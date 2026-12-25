@@ -60,7 +60,8 @@ export function MapSearch({ top, right, query, onQuery, onShow, onClose }: MapSe
       select((selected + by) % hits.length);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      onShow(hits[selected]);
+      if (e.shiftKey || e.ctrlKey) go(hits[selected]);
+      else onShow(hits[selected]);
     }
   };
 
@@ -82,7 +83,7 @@ export function MapSearch({ top, right, query, onQuery, onShow, onClose }: MapSe
         onKeyDown={onKeyDown}
         placeholder="Find a room or place in any town…"
         spellCheck={false}
-        className="w-full bg-bg-primary border border-border-dim focus:border-border-subtle rounded px-1.5 py-1 text-[11px] text-text-label outline-none placeholder:text-text-dim/60"
+        className="w-full bg-bg-primary border border-border-dim focus:border-border-subtle rounded px-1.5 py-1 text-[11px] text-text-label placeholder:text-[#8a8a8a] outline-none placeholder:text-text-dim/60"
         title="Type a name or a kind of place (bank, healer, smithy, blue box). Add a town's name to look only there"
       />
       {hits.length > 0 ? (
@@ -123,7 +124,7 @@ export function MapSearch({ top, right, query, onQuery, onShow, onClose }: MapSe
                   <button
                     onClick={() => go(hit)}
                     className={`shrink-0 px-1.5 py-0.5 rounded border border-[#e8a849]/40 text-[#e8a849] hover:bg-[#e8a849]/15 transition-colors cursor-pointer ${hit.distance ? '' : 'opacity-40'}`}
-                    title={`Travel to ${hit.name}`}
+                    title={`Travel to ${hit.name} (Shift+Enter)`}
                   >
                     Go
                   </button>
