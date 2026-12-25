@@ -68,9 +68,10 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     (async () => {
       try {
         const localStore = await load(LOCAL_CONFIG_FILE);
-        const candidates = (await localStore.get<string[]>(DATA_DIRS_KEY)) ?? [];
+        // (An empty list: every folder was taken out again, so the usual one)
+        const candidates = await localStore.get<string[]>(DATA_DIRS_KEY);
 
-        if (candidates.length === 0) {
+        if (!candidates) {
           // No location configured — require setup before doing anything
           if (!cancelled) setNeedsSetup(true);
           return;
@@ -101,8 +102,13 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     const backupsEnabled = settings?.autoBackupEnabled !== false; // default true
 
     if (backupsEnabled) {
-      await invoke('create_backup', { tag: 'session-start' });
-      await invoke('prune_backups', { keep: 30 });
+      // (A file that Dropbox holds for a moment is no reason not to start)
+      try {
+        await invoke('create_backup', { tag: 'session-start' });
+        await invoke('prune_backups', { keep: 30 });
+      } catch (e) {
+        console.error('The backup at the start failed:', e);
+      }
     }
 
     setReady(true);
@@ -120,7 +126,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     await localStore.save();
 
     // Now that a location is active, create first backup and go
-    await invoke('create_backup', { tag: 'session-start' });
+    await invoke('create_backup', { tag: 'session-start' }).catch(console.error);
 
     setNeedsSetup(false);
     setReady(true);
@@ -326,29 +332,51 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     [flushAll]
   );
 
+  /**
+   * Look for the data folder anew. When that is another one, the app loads
+   * again from it: what is in memory (aliases, counters, skills...) is the old
+   * folder's, and saved once more it would replace the new folder's files.
+   */
   const reloadFromDir = useCallback(
     async (candidates: string[]): Promise<string> => {
-      // Flush current state first
+      if (restoringRef.current) throw new Error('A backup is being restored');
+      // Flush current state first; from here on every write waits
       await flushAll();
+      let resume = () => {};
+      restoringRef.current = new Promise((resolve) => (resume = resolve));
+      const goOn = () => {
+        restoringRef.current = null;
+        resume();
+      };
 
       // Clear caches, before the move and again once it lands: anything read
       // until then came from the old dir (see DataFileCache.moveTo)
-      const resolved = await cacheRef.current.moveTo(async () => {
-        // Save candidates to local config
-        const localStore = await load(LOCAL_CONFIG_FILE);
-        await localStore.set(DATA_DIRS_KEY, candidates);
-        await localStore.save();
+      const resolved = await cacheRef.current
+        .moveTo(async () => {
+          // Save candidates to local config
+          const localStore = await load(LOCAL_CONFIG_FILE);
+          await localStore.set(DATA_DIRS_KEY, candidates);
+          await localStore.save();
 
-        // Re-resolve
-        return invoke<string>('resolve_data_dir', { candidates });
-      });
+          // Re-resolve
+          return invoke<string>('resolve_data_dir', { candidates });
+        })
+        .catch((e) => {
+          goOn();
+          throw e;
+        });
+      if (activeDataDir !== null && resolved !== activeDataDir) {
+        window.location.reload();
+        return resolved;
+      }
+      goOn();
       // Read failures belonged to the old dir
       unreadableRef.current.clear();
       setActiveDataDir(resolved);
 
       return resolved;
     },
-    [flushAll]
+    [flushAll, activeDataDir]
   );
 
   const store: DataStore = useMemo(

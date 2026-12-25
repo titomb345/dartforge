@@ -24,6 +24,10 @@ Object.assign(g, {
   Node: window.Node,
   ResizeObserver: Observer,
   MutationObserver: Observer,
+  Audio: class {
+    pause() {}
+    async play() {}
+  },
   requestAnimationFrame: (f: () => void) => setTimeout(f, 0),
   cancelAnimationFrame: clearTimeout,
   localStorage: { getItem: () => null, setItem: () => {} },
@@ -45,6 +49,7 @@ let chosen: string | null = 'C:/sounds/Big gong!.wav';
     if (command === 'list_backups')
       return [{ path: 'b1', timestamp: '2026-12-25T08-45-29', tag: 'auto', size: 5e6 }];
     if (command === 'plugin:dialog|open') return chosen;
+    if (command === 'check_dir_valid') return true;
     if (command === 'import_sound_file') return `custom-${args.soundId as string}.wav`;
     if (command === 'plugin:store|get') return [null, false];
     return null;
@@ -107,7 +112,6 @@ let now: Record<string, unknown> = {
   panelFontSize: 11,
   portraitMode: false,
   antiSpamEnabled: true,
-  antiSpamThreshold: 10,
   stripPromptsEnabled: true,
   boardDatesEnabled: false,
   showSkillCounts: true,
@@ -142,7 +146,7 @@ same(
     'sends 2 lines',
     'who 3 min, hp 10 min',
     'Consolas 14, panels 11, your colors',
-    'spam folded after 10, prompts hidden',
+    'spam folded, prompts hidden',
   ],
   'each line says how it is'
 );
@@ -166,7 +170,7 @@ same(
     'Yesterday 11:05 PM',
     'Tuesday 12:10 AM',
     'November 2 1:00 PM',
-    'November 2, 2025',
+    'November 2, 2025 1:00 PM',
   ],
   'when a backup was made'
 );
@@ -187,6 +191,7 @@ let display = {
   promptColor: '#00ff00',
   wrapColumn: 0,
 };
+const reloaded: string[] = [];
 let panel: string | null = 'settings';
 let show: (p: string | null) => void = () => {};
 const Page = () => {
@@ -228,7 +233,7 @@ const Page = () => {
     h(p as React.FC<{ value: unknown }>, { value }, child);
   return wrap(
     DataStoreContext.Provider,
-    { activeDataDir: null },
+    { activeDataDir: null, reloadFromDir: async (d: string) => void reloaded.push(d) },
     wrap(
       AppSettingsProvider,
       settings,
@@ -344,6 +349,7 @@ await act(async () =>
 same(now.chatHistorySize, 50000, 'a number half typed throws nothing away');
 await type('Search all settings', 'antispam zzz');
 same(parts().length, 0, 'nothing');
+same(page().includes('Nothing found for “antispam zzz”'), true, 'and it says so');
 same(asked.includes('list_backups'), false, 'and no backup was looked at for it');
 same(await key('Escape', all('input')[0]), true, 'Escape ends the search');
 same(panel, 'settings', 'and not the panel');
@@ -354,13 +360,13 @@ same(page().startsWith('Look'), true, 'Alt+P opens the page Look');
 await click(button('Bright red'));
 await type('Bright red as a code', '#12zz3456');
 same(theme.brightRed, '#123456', 'a color by its code');
-await click(button('All as they were'));
+await click(button('All as they came'));
 same(theme.brightRed, '#123456', 'all of them: it asks');
 await click(button('Yes, all of them'));
 same(theme.brightRed, DEFAULT_THEME.brightRed, 'and then does it');
 await click(button('Break lines at: more'));
 same([display.wrapColumn, all('[aria-label="Break lines at: less"]').length], [60, 1], 'widths');
-await click(button('As it was: the edge'));
+await click(button('As it came: the edge'));
 same(display.wrapColumn, 0, 'back to the edge');
 
 await act(async () => show('settings'));
@@ -384,6 +390,43 @@ same(
 chosen = null;
 await click(all('button').filter((b) => text(b) === 'Other file…')[0]);
 same(now.customChime1, null, 'no file chosen, nothing changed');
+
+// Fewer chat messages: it asks before any are thrown away
+await act(async () => show(null));
+await act(async () => show('settings'));
+await settle();
+await type('Search all settings', 'chat messages');
+const messages = all('input[type=number]')[0];
+const put = async (to: string) => {
+  await act(async () =>
+    propsOf(messages).onChange({ target: { value: to }, currentTarget: { value: to } })
+  );
+  await act(async () =>
+    (propsOf(messages) as unknown as { onBlur: (e: object) => void }).onBlur({
+      target: { value: to },
+      currentTarget: { value: to },
+    })
+  );
+  await settle();
+};
+await put('700');
+same(now.chatHistorySize, 50000, 'fewer: nothing is gone yet');
+await click(button('Leave it at 50,000'));
+same(page().includes('gone for good'), false, 'left as it is');
+await put('700');
+await click(button('Keep 700'));
+same(now.chatHistorySize, 700, 'said yes: done');
+
+// Another folder: it asks, since nothing is copied
+await type('Search all settings', 'dropbox');
+chosen = 'D:/Other';
+await click(button('Add a folder…'));
+same([reloaded.length, page().includes('Nothing is copied')], [0, true], 'a folder: it asks');
+await click(button('Cancel'));
+same(reloaded.length, 0, 'cancelled');
+await click(button('Add a folder…'));
+await click(button('Use that folder'));
+same(reloaded, [['D:/Other']], 'said yes: it is used');
 
 await act(async () => root.unmount());
 if (failures > 0) {

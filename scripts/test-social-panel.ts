@@ -210,7 +210,7 @@ same(said, ['chat Annie', 'open chat'], 'the chat opened');
 await row('Gorjin the braman');
 await click('In Healers Guild');
 same(book.people.gorjin?.guild, 'HG', 'put in a guild');
-same(rows()[3], '[HG]Gorjin the braman', 'whose flag shows');
+same(rows()[3], 'Gorjin the braman', 'whose flag shows only once it was seen');
 await type('Office', 'Porter');
 same(book.people.gorjin?.post, 'Porter', 'given an office');
 await type('Office', '');

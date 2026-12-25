@@ -65,6 +65,7 @@ function sameTimeColumn(a: TimeColumn, b: TimeColumn): boolean {
 }
 
 /** How long the line-time column takes to slide in or out */
+const MANY_LINES = 20_000;
 const TIME_SLIDE = 'transform 150ms ease-out';
 
 function TerminalContextMenu({
@@ -287,6 +288,10 @@ export const Terminal = memo(function Terminal({
     left: 0,
   });
   const showTimes = timesHeld || timesPinned;
+  // (The settings are read after the screen is made)
+  useEffect(() => {
+    if (terminalRef.current) terminalRef.current.options.scrollback = terminalScrollback;
+  }, [terminalScrollback, terminalRef]);
 
   useEffect(() => {
     if (!innerRef.current) return;
@@ -402,10 +407,13 @@ export const Terminal = memo(function Terminal({
     fitAddonRef.current = fitAddon;
     searchAddonRef.current = searchAddon;
 
+    // (Breaking the lines anew takes half a second with 150,000 of them, so
+    // with many it is done once, when a drag rests)
+    let rest: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
-      requestAnimationFrame(() => {
-        fitAddon.fit();
-      });
+      clearTimeout(rest);
+      if (term.buffer.normal.length > MANY_LINES) rest = setTimeout(() => fitAddon.fit(), 200);
+      else requestAnimationFrame(() => fitAddon.fit());
     });
     observer.observe(innerRef.current);
 
@@ -446,6 +454,7 @@ export const Terminal = memo(function Terminal({
       window.removeEventListener('keydown', handleKeyboard);
       innerEl?.removeEventListener('contextmenu', handleContextMenu);
       observer.disconnect();
+      clearTimeout(rest);
       selDisposable.dispose();
       scrollDisposable.dispose();
       writeDisposable.dispose();

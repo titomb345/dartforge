@@ -205,7 +205,7 @@ function PlayerRow({
         {flag && (
           <span
             className="flex"
-            title={player.guild ? undefined : 'Not flying it now: known from before'}
+            title={player.guild ? undefined : 'Not flying it now, but seen with it before'}
           >
             <GuildFlag tag={flag} drawn={player.flag} size={flagSize(fontSize)} />
           </span>

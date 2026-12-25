@@ -58,6 +58,7 @@ export function useAppSettings() {
   const dataStoreRef = useRef(dataStore);
   dataStoreRef.current = dataStore;
   const loaded = useRef(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   /* ── Existing settings (moved from App.tsx) ────────────── */
 
@@ -386,6 +387,7 @@ export function useAppSettings() {
       }
 
       loaded.current = true;
+      setSettingsLoaded(true);
     })().catch(console.error);
   }, [dataStore.ready]);
 
@@ -632,6 +634,7 @@ export function useAppSettings() {
       counterColdThreshold,
       // Help guide
       hasSeenGuide,
+      settingsLoaded,
       // Action blocking
       actionBlockingEnabled,
       // Panel font size
@@ -730,6 +733,7 @@ export function useAppSettings() {
       counterHotThreshold,
       counterColdThreshold,
       hasSeenGuide,
+      settingsLoaded,
       actionBlockingEnabled,
       panelFontSize,
       updatePanelFontSize,

@@ -254,24 +254,6 @@ input[type='number'] {
   opacity: 1;
 }
 
-.spotlight-ring {
-  animation: spotlight-ring-pulse 2s ease-in-out infinite;
-}
-
-@keyframes spotlight-ring-pulse {
-  0%,
-  100% {
-    box-shadow:
-      0 0 20px rgba(217, 175, 80, 0.2),
-      inset 0 0 20px rgba(217, 175, 80, 0.1);
-  }
-  50% {
-    box-shadow:
-      0 0 30px rgba(217, 175, 80, 0.35),
-      inset 0 0 30px rgba(217, 175, 80, 0.15);
-  }
-}
-
 .spotlight-tooltip {
   animation: spotlight-tooltip-in 200ms ease-out 100ms both;
 }
@@ -296,13 +278,10 @@ input[type='number'] {
   min-width: 20px;
   height: 18px;
   padding: 0 5px;
-  font-family: 'Cascadia Code', monospace;
-  font-size: 10px;
-  color: #d9af50;
-  background: rgba(217, 175, 80, 0.08);
-  border: 1px solid rgba(217, 175, 80, 0.2);
+  font-size: 11px;
+  color: #b5aea4;
+  border: 1px solid #3a3530;
   border-radius: 3px;
-  box-shadow: 0 1px 0 rgba(217, 175, 80, 0.15);
 }
 
 /* ── Counter skill hot/cold effects ─────────────────────── */

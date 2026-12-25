@@ -213,12 +213,18 @@ export function guildOf(book: SocialBook, name: string): Belonging | null {
   return listed.length > 0 ? { tag: listed[0].tag, from: 'list' } : null;
 }
 
-/** The flag to show for someone who flies none: the one flown last if it still holds */
+/**
+ * The flag to show for someone who flies none: the last one they were seen
+ * with, if they still belong there. Never one they were not seen with: a guild
+ * lists its trial members too, who may not fly its flag yet.
+ */
 export function likelyFlag(book: SocialBook, name: string): HouseTag | null {
-  const castle = castleOf(book, name)?.tag ?? null;
-  const guild = guildOf(book, name)?.tag ?? null;
-  const last = book.people[name.toLowerCase()]?.flag?.tag;
-  return guild && guild === last ? guild : (castle ?? guild);
+  const person = book.people[name.toLowerCase()];
+  const holds = [castleOf(book, name)?.tag, guildOf(book, name)?.tag];
+  const flag = [person?.flag, person?.otherFlag].find((f) =>
+    holds.some((tag) => tag !== undefined && tag === f?.tag)
+  );
+  return houseOf(flag?.tag)?.tag ?? null;
 }
 
 /**

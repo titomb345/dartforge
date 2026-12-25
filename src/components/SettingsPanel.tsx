@@ -4,12 +4,13 @@
  * Appearance panel is its page "Look" (panel id `appearance`, Alt+P).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { useChatContext } from '../contexts/ChatContext';
 import { useDataStore } from '../contexts/DataStoreContext';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
 import type { CompanionServer } from '../hooks/useCompanionServer';
+import { useLatestRef } from '../hooks/useLatestRef';
 import { cn } from '../lib/cn';
 import { invoke, isDesktop } from '../lib/desktop';
 import {
@@ -19,6 +20,7 @@ import {
   SETTINGS_GROUPS,
   type SettingsPage,
 } from '../lib/settingsWords';
+import { LinkButton } from './AutomationBody';
 import { Bar, fieldClass, headIconClass, TONE } from './AutomationParts';
 import { BackupsPage, FolderPage, LogsPage, PhonePage } from './SettingsFiles';
 import { hasOwnColors, LookPage, type Look } from './SettingsLook';
@@ -47,6 +49,26 @@ const GROUPS = SETTINGS_GROUPS.map((g) => ({
   ),
 })).filter((g) => g.pages.length > 0);
 
+/** Pages for a search: first those whose name is what was asked for */
+function bestFirst(words: readonly string[]): SettingsPage[] {
+  const rank = (id: SettingsPage) => {
+    const name = PAGE_NAMES[id].toLowerCase();
+    const whole = name.split(' ').some((n) => words.includes(n) || words.includes(n.slice(0, -1)));
+    return whole ? 0 : words.some((w) => name.includes(w)) ? 1 : 2;
+  };
+  return GROUPS.flatMap((g) => g.pages.map(([id]) => id)).sort((a, b) => rank(a) - rank(b));
+}
+
+/** What people look for here that lies elsewhere */
+function elsewhere(words: readonly string[]): string {
+  const asks = (...any: string[]) => words.some((w) => any.some((a) => w.startsWith(a)));
+  if (asks('macro', 'hotkey', 'shortcut', 'numpad', 'key'))
+    return ' Macros are in the Automation menu at the top.';
+  if (asks('alias', 'trigger', 'timer', 'gag', 'script', 'variable'))
+    return ' That is in the Automation menu at the top.';
+  return '';
+}
+
 export function SettingsPanel({
   companionServer,
   look,
@@ -54,7 +76,7 @@ export function SettingsPanel({
   companionServer: CompanionServer;
   look: Look;
 }) {
-  const { activePanel, closePanel } = usePanelContext();
+  const { activePanel, closePanel, togglePanel } = usePanelContext();
   const isOpen = activePanel === 'settings' || activePanel === 'appearance';
   const start: SettingsPage | null = activePanel === 'appearance' ? 'look' : null;
   const [page, setPage] = useState<SettingsPage | null>(start);
@@ -74,7 +96,16 @@ export function SettingsPanel({
   const scrollRef = useRef<HTMLDivElement>(null);
   /** The line that led to the page, to come back to */
   const from = useRef<SettingsPage | null>(null);
-  const words = useMemo(() => search.toLowerCase().split(/\s+/).filter(Boolean), [search]);
+  // (Without a plural's s: "fonts" is "font")
+  const words = useMemo(
+    () =>
+      search
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)),
+    [search]
+  );
   const searching = page === null && words.length > 0;
 
   const open = (to: SettingsPage) => {
@@ -98,13 +129,44 @@ export function SettingsPanel({
     else searchRef.current?.focus({ preventScroll: true });
   }, [isOpen, page]);
 
+  // (Counted here: Chrome does not always notice that the last hit went, when a
+  // style asks for it with :has)
+  const [none, setNone] = useState(false);
+  useLayoutEffect(() => {
+    if (searching) setNone(!scrollRef.current?.querySelector('[data-part]'));
+  }, [searching, words]);
+
+  /** True: it did something */
+  const onEscape = () => {
+    if (page !== null && start === null) back();
+    else if (page === null && search) setSearch('');
+    else return false;
+    return true;
+  };
+  // What had the cursor can be gone (a sound that was removed): the key then
+  // goes to nobody, and would close the panel
+  const onEscapeRef = useLatestRef(onEscape);
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && e.target === document.body && onEscapeRef.current())
+        e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isOpen, onEscapeRef]);
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.defaultPrevented) return;
     if (e.key === 'Escape') {
-      if (page !== null && start === null) back();
-      else if (page === null && search) setSearch('');
-      else return;
+      if (onEscape()) e.preventDefault();
+      return;
+    }
+    if (searching && e.key === 'ArrowDown' && e.target === searchRef.current) {
       e.preventDefault();
+      scrollRef.current
+        ?.querySelector<HTMLElement>('[data-part] :is(input, button, select, textarea)')
+        ?.focus();
       return;
     }
     if (page !== null || searching || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
@@ -184,6 +246,7 @@ export function SettingsPanel({
               placeholder="Search all settings"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onFocus={(e) => e.target.select()}
               spellCheck={false}
               className={cn(fieldClass, 'w-full h-[27px] pl-7! pr-7! font-sans! text-[12.5px]!')}
             />
@@ -210,25 +273,27 @@ export function SettingsPanel({
           {page !== null ? (
             pages[page]
           ) : searching ? (
-            <div className="group/found">
-              {GROUPS.flatMap((g) => g.pages).map(([id]) => (
+            <div>
+              {bestFirst(words).map((id) => (
                 <div key={id} className="contents">
                   {pages[id]}
                 </div>
               ))}
-              <div
-                className={cn(
-                  'group-has-[[data-part]]/found:hidden px-3 py-4 text-[12.5px]',
-                  TONE.dim
-                )}
-              >
-                No setting has “{search.trim()}” in it.
-              </div>
+              {none && (
+                <div className={cn('px-3 py-3 flex flex-col items-start gap-1.5', TONE.dim)}>
+                  <span className="text-[12.5px]">
+                    Nothing found for “{search.trim()}”.{elsewhere(words)}
+                  </span>
+                  <LinkButton onClick={() => togglePanel('help')}>Ask the Guide</LinkButton>
+                </div>
+              )}
             </div>
           ) : (
             GROUPS.map((g) => (
               <div key={g.name} className="pt-3">
-                <div className={cn('px-3 pb-0.5 text-[12px]', TONE.dim)}>{g.name}</div>
+                <div className={cn('px-3 pb-0.5 text-[12px] font-semibold', TONE.mid)}>
+                  {g.name}
+                </div>
                 {g.pages.map(([id, name]) => (
                   <button
                     key={id}

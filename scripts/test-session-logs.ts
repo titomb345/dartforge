@@ -72,7 +72,9 @@ let slow: Promise<void> | null = null;
       await slow;
       const matches = Object.entries(LOGS).flatMap(([filename, lines]) =>
         lines.flatMap((line, n) =>
-          line.includes(args.query) && !line.includes('[sent]')
+          line.includes(args.query) &&
+          !line.includes('[sent]') &&
+          (args.kind !== 'typed' || line.includes('] >> '))
             ? [{ filename, line_number: n + 1, line }]
             : []
         )
@@ -101,7 +103,7 @@ let closed = 0;
 const root = window.document.getElementById('root') as unknown as HTMLElement;
 const settle = (ms = 0) => act(async () => new Promise((r) => setTimeout(r, ms)));
 await act(async () => {
-  createRoot(root).render(h(SessionLogs, { onClose: () => closed++ }));
+  createRoot(root).render(h(SessionLogs, { onClose: () => closed++, writing: NEW }));
 });
 await settle(20);
 
@@ -203,6 +205,29 @@ same(
   'Escape ends the search'
 );
 same(results().length, 0, 'and its list is gone');
+
+// Only what was typed: the search looks only there
+await click(button('What I typed'));
+await type('sword');
+await settle(450);
+same([results().length, text().includes('1 found')], [1, true], 'one of them was typed');
+await key('Enter');
+same(asked.filter((a) => a.endsWith('sword')).length, 2, 'asked for once');
+await click(button('All'));
+await settle(450);
+same(results().length, 2, 'and with all lines, both');
+await type('sw');
+same(
+  [results().length, text().includes('Enter searches')],
+  [0, true],
+  'two letters: the finds before do not stay'
+);
+await type('zzzz');
+await settle(450);
+same(text().includes('Nothing found for “zzzz”'), true, 'nothing found');
+await key('Escape');
+same(all('button[title^="Delete this log"]').length, 1, 'the log being written has no trash can');
+
 await key('Escape');
 same(closed, 1, 'then the window');
 

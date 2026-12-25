@@ -9,6 +9,7 @@ import { useTriggerContext } from '../contexts/TriggerContext';
 import { cn } from '../lib/cn';
 import { choose, invoke, isDesktop } from '../lib/desktop';
 import { CHAT_SOUND_ROWS, soundNameError, soundNameFrom } from '../lib/settingsWords';
+import { soundFilesChanged } from '../hooks/useSoundLibrary';
 import { CHIMES, SOUND_FILES, soundTitle, type Chime } from '../lib/sounds';
 import { LinkButton } from './AutomationBody';
 import { fieldClass, FootButton, LINE, SmallSwitch, TONE } from './AutomationParts';
@@ -43,7 +44,7 @@ export function SoundsPage() {
   return (
     <Page id="sounds">
       <Part
-        words={`sound taskbar flash alert notifications ${CHAT_SOUND_ROWS.map((r) => r.name).join(' ')}`}
+        words={`sound taskbar flash alert notifications beep mute noise alarm volume ${CHAT_SOUND_ROWS.map((r) => r.name).join(' ')}`}
       >
         <table className="w-full text-[12.5px]">
           <thead>
@@ -135,6 +136,7 @@ function Library() {
       if (!file) return;
       await invoke('import_sound_file', { sourcePath: file, soundId: id });
       setChime(id, file.split(/[\\/]/).pop() ?? file);
+      soundFilesChanged();
     });
   const putBack = (id: Chime) =>
     attempt(async () => {
@@ -180,11 +182,11 @@ function Library() {
       {does}
     </div>
   );
-  const chimeLine = (id: Chime, what: string) =>
+  const chimeLine = (id: Chime) =>
     line(
       id,
       files[id] !== null,
-      what,
+      files[id] !== null ? 'your own file' : '',
       <>
         {files[id] !== null && (
           <LinkButton onClick={() => putBack(id)}>Back to {CHIMES[id]}</LinkButton>
@@ -214,8 +216,8 @@ function Library() {
       >
         Sounds
       </Heading>
-      {chimeLine('chime1', 'for says, shouts, OOC')}
-      {chimeLine('chime2', 'for tells and SZ')}
+      {chimeLine('chime1')}
+      {chimeLine('chime2')}
       {s.customSounds.map((c) =>
         line(
           c.name,
@@ -225,7 +227,7 @@ function Library() {
             variant="fixed"
             title={`Remove ${c.name}`}
             icon={
-              <span className="text-[12px] underline decoration-[#4a443e] underline-offset-2">
+              <span className="text-[12px] text-[#b5aea4] underline decoration-[#4a443e] underline-offset-2">
                 Remove
               </span>
             }

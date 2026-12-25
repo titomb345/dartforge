@@ -66,7 +66,6 @@ export interface SettingsNow {
   /** Any color of the game's changed */
   ownColors: boolean;
   antiSpamEnabled: boolean;
-  antiSpamThreshold: number;
   stripPromptsEnabled: boolean;
   boardDatesEnabled: boolean;
   townMapperEnabled: boolean;
@@ -144,7 +143,7 @@ export function saySettings(s: SettingsNow): Record<SettingsPage, string> {
     ),
     text: some(
       [
-        s.antiSpamEnabled && `spam folded after ${s.antiSpamThreshold}`,
+        s.antiSpamEnabled && 'spam folded',
         s.stripPromptsEnabled && 'prompts hidden',
         s.boardDatesEnabled && 'real dates',
       ],
@@ -190,9 +189,8 @@ export function sayStamp(stamp: string, now = new Date()): string {
             weekday: days < 7 ? 'long' : undefined,
             month: days < 7 ? undefined : 'long',
             day: days < 7 ? undefined : 'numeric',
-            year: y === now.getFullYear() ? undefined : 'numeric',
+            year: days < 7 || y === now.getFullYear() ? undefined : 'numeric',
           });
-  if (y !== now.getFullYear()) return day;
   return `${day} ${at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
 }
 

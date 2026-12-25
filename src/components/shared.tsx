@@ -191,6 +191,11 @@ export const MudNumberInput = forwardRef<HTMLInputElement, MudNumberInputProps>(
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') commit();
+          // (Only what was typed goes, not the panel too)
+          if (e.key === 'Escape' && text !== String(value)) {
+            e.preventDefault();
+            setText(String(value));
+          }
           onKeyDown?.(e);
         }}
         disabled={disabled}
@@ -235,11 +240,11 @@ export function ToggleSwitch({
         'relative rounded-full border transition-colors duration-200 cursor-pointer shrink-0',
         // (Easier to hit than it is large)
         small && 'before:absolute before:-inset-[6px] before:content-[""]',
-        disabled && 'opacity-30 cursor-default'
+        disabled && (small ? 'opacity-40 cursor-default' : 'opacity-30 cursor-default')
       )}
       style={{
-        background: checked ? `${accent}25` : '#1a1a1a',
-        borderColor: checked ? `${accent}60` : '#444',
+        background: checked ? `${accent}25` : small ? '#262422' : '#1a1a1a',
+        borderColor: checked ? `${accent}60` : small ? '#5a5650' : '#444',
       }}
     >
       <span
@@ -249,7 +254,7 @@ export function ToggleSwitch({
         )}
         style={{
           left: small ? (checked ? '12px' : '1px') : checked ? '18px' : '3px',
-          background: checked ? accent : '#666',
+          background: checked ? accent : small ? '#a09a90' : '#666',
           boxShadow: checked ? `0 0 6px ${accent}40` : 'none',
         }}
       />

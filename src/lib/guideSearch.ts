@@ -32,6 +32,7 @@ const starts = (text: string, word: string) =>
 function score(item: HelpItem, words: readonly string[]): { found: number; points: number } {
   const title = item.title.toLowerCase();
   const text = item.description.toLowerCase();
+  const also = item.also ?? '';
   const keys = (item.kbd ?? []).map((k) => k.toLowerCase());
   let found = 0;
   let points = 0;
@@ -40,12 +41,14 @@ function score(item: HelpItem, words: readonly string[]): { found: number; point
       ? 12
       : title.includes(w) || keys.includes(w)
         ? 8
-        : starts(text, w)
-          ? // (Said early, it is what the item is about)
-            4 - Math.min(2, text.indexOf(w) / 200)
-          : text.includes(w)
-            ? 1
-            : 0;
+        : starts(also, w)
+          ? 6
+          : starts(text, w)
+            ? // (Said early, it is what the item is about)
+              4 - Math.min(2, text.indexOf(w) / 200)
+            : text.includes(w)
+              ? 1
+              : 0;
     if (at > 0) found++;
     points += at;
   }
@@ -97,9 +100,9 @@ export function around(text: string, words: readonly string[]): string {
   return `… ${text.slice(text.indexOf(' ', at - 25) + 1)}`;
 }
 
-/** The text cut at the words, with the case of each kept: every second part is a find */
+/** The text cut where a word starts with one of the words, with the case of each kept: every second part is a find */
 export function cutAtWords(text: string, words: readonly string[]): string[] {
   if (words.length === 0) return [text];
   const any = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-  return text.split(new RegExp(`(${any})`, 'gi'));
+  return text.split(new RegExp(`(?<![\\p{L}])(${any})`, 'giu'));
 }

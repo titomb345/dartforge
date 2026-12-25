@@ -191,7 +191,8 @@ export class OutputFilter {
   /** Callback to write anti-spam flush output to the terminal asynchronously. */
   onAntiSpamFlush: ((text: string) => void) | null = null;
   /** Callback invoked when sync gagging completes (all login responses consumed). */
-  onSyncEnd: (() => void) | null = null;
+  onLoginSynced: (() => void) | null = null;
+  private loginSync = false;
 
   /* ---- Sync gag state (pattern-based, NOT blanket suppression) ---- */
   private syncActive = false;
@@ -444,9 +445,11 @@ export class OutputFilter {
    * All other MUD output passes through immediately.
    * `vitals: false`: hp and score were not sent (the GMCP vitals fill
    * the status bar instead), so their replies are not waited for.
+   * `login`: `onLoginSynced` is called at its end.
    */
-  startSync({ vitals = true }: { vitals?: boolean } = {}): void {
+  startSync({ vitals = true, login = false }: { vitals?: boolean; login?: boolean } = {}): void {
     this.syncActive = true;
+    this.loginSync = login;
     this.syncGags = {
       hp: vitals,
       score: vitals,
@@ -512,8 +515,9 @@ export class OutputFilter {
 
   /** End sync gagging. */
   endSync(): void {
-    const wasActive = this.syncActive;
+    const login = this.syncActive && this.loginSync;
     this.syncActive = false;
+    this.loginSync = false;
     this.syncGags = { ...SYNC_GAGS_CLEAR };
     this.syncInScoreBlock = false;
     this.syncAllocPending = false;
@@ -526,7 +530,7 @@ export class OutputFilter {
     this.equipQueue = this.equipQueue.filter((e) => e.vis === 'show');
     this.resetWhoState();
     this.clearSyncTimer();
-    if (wasActive) this.onSyncEnd?.();
+    if (login) this.onLoginSynced?.();
   }
 
   /** True while sync is active (some gags still pending). */

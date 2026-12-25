@@ -101,6 +101,7 @@ export function Setting({
   note,
   also = '',
   off = false,
+  below,
   children,
 }: {
   label: string;
@@ -109,6 +110,8 @@ export function Setting({
   also?: string;
   /** Has no effect as things are set */
   off?: boolean;
+  /** Under it: what it asks, or a picker */
+  below?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -120,12 +123,11 @@ export function Setting({
         <span className="flex items-center gap-2 shrink-0">{children}</span>
       </div>
       {note && (
-        <div className="pr-14">
-          <Hint>
-            <Marked text={note} />
-          </Hint>
-        </div>
+        <Hint>
+          <Marked text={note} />
+        </Hint>
       )}
+      {below}
     </Part>
   );
 }
@@ -172,7 +174,7 @@ export function NumberField({
         {...rest}
         size="sm"
         className={cn(fieldClass, 'w-full h-6 text-center')}
-        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.select()}
       />
     </span>
   );
@@ -222,7 +224,7 @@ export function Stepper({
   );
 }
 
-/** Back to how it came. Keeps its room, so nothing moves when it shows */
+/** Back to how DartForge came. Keeps its room, so nothing moves when it shows */
 export function AsItWas({
   shown,
   title,
@@ -235,8 +237,8 @@ export function AsItWas({
   return (
     <button
       type="button"
-      title={`As it was: ${title}`}
-      aria-label={`As it was: ${title}`}
+      title={`As it came: ${title}`}
+      aria-label={`As it came: ${title}`}
       onClick={onClick}
       className={cn(
         'w-4 text-[14px] leading-none cursor-pointer hover:text-white',

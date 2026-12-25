@@ -30,7 +30,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - Places you have only reached by portal, like Easthaven, are on the world map: in a box beside the mainland, with their name, until you walk or sail there and the two join up. The arrow beside the place name on the map takes you to the box
 - `/skill` and `/apt` take the start of a word in a skill's name: "multi" is multiple attacks, "split" is split defense, "theory" is magic theory. When several skills fit, they are named
 - Castles and guilds. The Who panel is now the Social panel, with a second tab for the four castles and three guilds: who is in each, their rank, title or office, and who is on right now. It fills itself in when you read a guild's member list or the golden plaque in the palace of Soriktos, and from the flags on the who list. Titles keep themselves up to date: a castle has a ruler, at most one consort with the same title, a knight and a mage, and anyone the plaque no longer names loses theirs. You can add people who never show themselves, and correct or clear anything
-- People on under a title show as themselves once you say who they are, with their flag: "Annie" with the SR flag instead of "a silver insomniac". The Mobile Companion shows it too
+- People on under a title show as themselves once you say who they are, with the flag you last saw them fly: "Annie" with the SR flag instead of "a silver insomniac". The Mobile Companion shows it too
 - Search chat for a name and a word together, like "gaborn bug"
 - Looking at one person's chat, a search or a filter, you are told when somebody else sends you a tell. Muting someone from their message offers an Undo right there
 - Click a name on the who list or a roster to see your chat with them, set their castle, guild or title, keep a note, or pick their color
@@ -65,8 +65,9 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - Changing the period length of the counters keeps the bars of the old length, and they are back when you set it back
 - Settings is new. Its front page says in a line how everything is set now, and each line opens a page of its own. The Appearance panel is the page "Look" in it (Alt+P still opens it), with a sample of the game screen that changes as you pick colors
 - Macros, Variables and the shared script are one panel with three tabs. The number pad is drawn under the macros with what each key sends: click a key to change it. It was in Settings before
-- The session logs window is new. Sessions are listed by day, with how long each took and who you played. Improves are green, tells purple and what you typed amber, and a strip at the side marks where the improves and tells are: click one to go there. The search goes through all logs at once and takes you to the line it found; a log opens whole, however long it is
-- The Guide starts with what is new, then lists its sections. Long texts are in short pieces
+- The session logs window is new. Sessions are listed by day, with how long each took and who you played. Improves are green, tells purple and what you typed amber, and a strip at the side marks where the improves and tells are: click one to go there. The search goes through all logs at once and takes you to the line it found; a log opens whole, however long it is. With "What I typed", "Chat" or "Improves" chosen, the search looks only in those lines, and changing between them keeps your place
+- The Guide starts with what is new, then lists its sections. Long texts are in short pieces. The tour can be stopped at any step
+- Keeping fewer chat messages or commands asks first, since the older ones are gone for good. Choosing another data folder asks too, and says that nothing is copied
 - Aliases, Triggers and Timers are one panel with three tabs, with a new look. Every row says what it does, one search looks through all three (also in what they send), and the editor takes the place of the list, with the parts you rarely need folded into one line that says what is in them. Changes you have not saved are kept while you look elsewhere, and it asks before throwing any away. The keyboard works throughout: / to search, arrows, Enter to open, Space to switch, Ctrl+Enter to save, Escape to go back
 - Turning a group off remembers which of its aliases or triggers were on, and turning it on again brings back only those. Timers can be switched and folded by group too
 - The built-in timers (alignment, who list, held equipment, anti-idle) are at the end of the Timers list, with their countdowns, as well as in Settings
@@ -175,6 +176,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - Right-clicking a hex while you are in a town works for a character that has not been outside yet
 - Choosing "No icon" for a hex now leaves it empty. It still drew a small gold diamond when the hex had a landmark
 - Chat from anyone with an apostrophe or hyphen in their name (K'tan, Cap'n) shows in the chat window
+- "Lines of the game to scroll back" works. The game screen always kept 10,000 lines, whatever you had set
+- Your commands for after login are sent once, at the login. With that setting on, they were sent again each time DartForge checked the who list or your alignment by itself
+- Restoring a backup changes all of your files or none. When one could not be written, you were left with half of each
+- Changing the data folder can no longer write the settings of the old folder over those in the new one
+- A sound of your own that you replace with another kind of file plays the new one right away, and the old file is removed
+- A backup that can't be made at the start no longer brings up the first-time setup
 
 ## [1.32.0] - 2026-12-23
 

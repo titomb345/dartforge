@@ -1,6 +1,8 @@
 import { memo, useEffect, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useSpotlight } from '../contexts/SpotlightContext';
+import { helpTarget } from '../lib/helpTarget';
+import { chipClass } from './AutomationParts';
 
 interface Rect {
   top: number;
@@ -69,10 +71,11 @@ export const SpotlightOverlay = memo(function SpotlightOverlay() {
       return;
     }
 
-    const el = document.querySelector(`[data-help-id~="${active.helpId}"]`);
+    const el = helpTarget(active.helpId);
     if (!el) {
       setRect(null);
       setVisible(false);
+      advanceTour(); // (nothing to point at: on to the next, or the end)
       return;
     }
 
@@ -90,7 +93,7 @@ export const SpotlightOverlay = memo(function SpotlightOverlay() {
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', update, true);
     };
-  }, [active]);
+  }, [active, advanceTour]);
 
   // Escape key to dismiss
   useEffect(() => {
@@ -136,9 +139,7 @@ export const SpotlightOverlay = memo(function SpotlightOverlay() {
         <rect width="100%" height="100%" fill="rgba(0,0,0,0.78)" mask="url(#spotlight-mask)" />
       </svg>
 
-      {/* Glow ring */}
       <div
-        className="spotlight-ring"
         style={{
           position: 'absolute',
           left: rect.left - PADDING - 2,
@@ -146,7 +147,7 @@ export const SpotlightOverlay = memo(function SpotlightOverlay() {
           width: rect.width + (PADDING + 2) * 2,
           height: rect.height + (PADDING + 2) * 2,
           borderRadius: 10,
-          border: '2px solid rgba(217, 175, 80, 0.4)',
+          border: '1px solid #d9b866',
           pointerEvents: 'none',
         }}
       />
@@ -163,36 +164,30 @@ export const SpotlightOverlay = memo(function SpotlightOverlay() {
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className="rounded-lg p-3"
-          style={{
-            background: '#0d0d0d',
-            border: '1px solid rgba(217, 175, 80, 0.3)',
-            boxShadow: '0 0 30px rgba(217, 175, 80, 0.1), 0 4px 20px rgba(0,0,0,0.5)',
-          }}
+          className="rounded-md border border-[#5a5650] bg-bg-primary p-3 font-sans"
+          style={{ boxShadow: '0 4px 20px rgba(0,0,0,0.5)' }}
         >
-          <p className="leading-relaxed" style={{ fontSize: 12, color: '#e0e0e0' }}>
-            {active.tooltip}
-          </p>
-          <div className="flex items-center justify-between mt-2">
-            <span style={{ fontSize: 10, color: '#666' }}>
+          <p className="text-[12.5px] leading-[18px] text-[#e8e2d8]">{active.tooltip}</p>
+          <div className="flex items-center gap-3 mt-2.5">
+            <span className="flex-1 text-[12px] text-[#8f887e]">
               {tourQueue.length > 0 ? `${tourQueue.length} more` : ''}
             </span>
+            {!isLastStep && (
+              <button
+                type="button"
+                onClick={clear}
+                className="text-[12px] text-[#8f887e] hover:text-white cursor-pointer"
+              >
+                Stop
+              </button>
+            )}
             <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 handleClick();
               }}
-              className="cursor-pointer transition-colors duration-150"
-              style={{
-                fontSize: 10,
-                fontFamily: 'inherit',
-                padding: '2px 8px',
-                borderRadius: 4,
-                color: '#d9af50',
-                borderColor: 'rgba(217, 175, 80, 0.3)',
-                border: '1px solid rgba(217, 175, 80, 0.3)',
-                background: 'rgba(217, 175, 80, 0.08)',
-              }}
+              className={chipClass}
             >
               {isLastStep ? 'Got it' : 'Next'}
             </button>

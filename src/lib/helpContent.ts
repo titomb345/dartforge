@@ -4,6 +4,8 @@ export type InteractionType = 'click' | 'double-click' | 'right-click' | 'hover'
 
 export interface HelpItem {
   title: string;
+  /** Other words somebody may ask for it with */
+  also?: string;
   description: string;
   helpId?: string;
   kbd?: string[];
@@ -66,7 +68,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Opening panels',
         description:
-          'Click any panel button in the toolbar to open it as a slide-out overlay on the right side. Click again or click outside to close. The panels about the game are on the bar at the top, and a dot marks the ones you have pinned. Aliases, triggers, timers, macros, variables and the shared script are in the Automation menu, and settings, look, session logs, screenshot and this guide in the DartForge menu; the menus show the key for each. If the window is too narrow for the names, the bar shows icons only, except with a monitor on its side, where it keeps the names and takes a second line.',
+          'Click any panel button in the toolbar to open it as a slide-out overlay on the right side. Click again, or press Escape, to close. The panels about the game are on the bar at the top, and a dot marks the ones you have pinned. Aliases, triggers, timers, macros, variables and the shared script are in the Automation menu, and settings, look, session logs, screenshot and this guide in the DartForge menu; the menus show the key for each. If the window is too narrow for the names, the bar shows icons only, except with a monitor on its side, where it keeps the names and takes a second line.',
         helpId: 'toolbar-chat',
       },
       {
@@ -98,12 +100,12 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Panel font size',
         description:
-          'Every panel has a font size control (- / +) in its header. Most panels share a global font size (Settings > Look). Chat, Social, and Allocations can have a size of their own, in their gear menu, with a button to go back to the global one.',
+          'The panels share one text size, in Settings > Look. Chat, Social and Allocations can have a size of their own, in their gear menu, with a button to go back to the shared one.',
       },
       {
         title: 'Session logs',
         description:
-          'Every session you played, by day, with how long it took and who you played. What you typed is amber, improves are green and tells purple. The strip at the right has a mark for each improve and tell: click one to go there. The search looks through all of them at once; click a line it found to see it in its log, and F3 goes to the next one. "What I typed", "Chat" and "Improves" show only those lines. "Copy" copies what is shown, and the trash can beside a session deletes it. Settings > Session logs turns the writing on or off.',
+          'Every session you played, by day, with how long it took and who you played. What you typed is amber, improves are green and tells purple. The strip at the right has a mark for each improve and tell: click one to go there. The search looks through all of them at once; click a line it found to see it in its log, and F3 goes to the next one. "What I typed", "Chat" and "Improves" show and search only those lines. "Copy all" copies what is shown, and the trash can beside a session deletes it. Settings > Session logs turns the writing on or off.',
         helpId: 'toolbar-logs',
       },
       {
@@ -162,6 +164,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       },
       {
         title: 'Timers panel',
+        also: 'repeat a command every minute minutes seconds regularly again and again schedule automatic',
         description:
           'A timer does something again and again while you are logged in: every 5 minutes, or every 30 seconds. It shares a panel with aliases and triggers, one tab each. The countdown stands beside the quick buttons, or only in the list if you like. At the end of the list are the ones built in: checking your alignment, refreshing the who list and what you hold, and anti-idle, each with how often. A new timer is for the character you are playing; "Works for" in the editor makes it one for all.',
         helpId: 'toolbar-timers',
@@ -180,6 +183,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       },
       {
         title: 'Mobile companion',
+        also: 'use play on my phone tablet android iphone',
         description:
           "Turn on Settings > On your phone to start a local web server. Open the displayed URL or scan the QR code (same WiFi network) to see MUD output with colors and send commands remotely. It adapts to the device: phones get a directional d-pad and Prev/Next history buttons, while laptops/desktops get a wider layout where the numpad sends commands using your customizable DartForge numpad bindings and the arrow keys cycle history. Your character status bar, health, concentration, aura, hunger, thirst, encumbrance, movement and alignment, mirrors the desktop client just above the command input, collapsing to icon-only chips on phones (tap one to reveal its label). A sub-bar shows the in-game clock and lets you resize the output text, and your custom quick buttons (with live toggle state) appear above the input. Collapsible Who and Counters panels mirror the online-players list and your improve counters. The word next to the status dot says Live, Reconnecting, Desktop offline, or Companion off, and the phone reconnects on its own when it wakes or regains WiFi. The sounds DartForge plays (chat chimes, trigger and script sounds, your own sound files) also play on the phone while the page is open: tap the page once to start them, and use the speaker in the sub-bar to turn them off or on for that device. Turning it on plays a chime so you can check the volume (the phone's media volume, not its ringer). The clear button empties the output, the screen stays awake while connected, and the desktop toolbar shows a phone icon with a count while a phone is on. Add it to your home screen on iOS or Android to open it full screen. The QR code carries the numeric address, which works in every phone browser. A second link using your computer's name (something.local) is shown beside it for Chrome on Android and Safari on iPhone; it keeps working when your address changes, but Firefox cannot open it.",
       },
@@ -188,7 +192,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
   {
     key: 'hidden',
     title: 'Hidden powers',
-    about: 'right-clicks, drags and other things you would not guess',
+    about: 'right-clicks, drags and more',
     items: [
       {
         title: 'Find a setting',
@@ -304,8 +308,9 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       },
       {
         title: 'Quick character switch',
+        also: 'change to my other second character alt',
         description:
-          'In Settings > Characters, "Switch to" makes your other character the one you play. If you are connected, it logs you out and back in as them. If not, you see their counters, skills, notes and aliases, without connecting. A note says so when it is less than 20 minutes since you played the other one, but you can always switch.',
+          'In Settings > Characters, one button makes your other character the one you play: "Leave, and come back as" them when you are connected, "Play" them "next" when not. Connected, it logs you out and back in as them. If not, you see their counters, skills, notes and aliases, without connecting. A note says so when it is less than 20 minutes since you played the other one, but you can always switch.',
         interaction: 'click',
       },
       {
@@ -344,6 +349,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       },
       {
         title: 'Mute someone in chat',
+        also: 'silence ignore block hide annoying player person',
         description:
           'Click a name in chat (or right-click the message) for its menu: mute them, see only what you two said, give their name another color, copy or delete the message, or change what its language does. Muted people are listed under the gear.',
         interaction: 'hover',
@@ -358,7 +364,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Say who sent an unsigned tell',
         description:
-          'When you receive a tell from an unknown sender, a "?" button appears. Click it to map their signature to a player name for future identification.',
+          'When you receive a tell from an unknown sender, a "who?" button stands beside it. Click it and say who it was: tells with the same signature show that name from then on.',
         interaction: 'click',
       },
       {
@@ -411,14 +417,14 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: 'Open a panel',
         description:
           'Ctrl plus a digit opens (or closes) the game panels in the order of the top bar: 1 Social, 2 Chat, 3 Counters, 4 Skills, 5 Notes, 6 Map, 7 Allocations, 8 Body, 9 Currency. Hover over a name on the bar to see its key. A pinned panel is already on screen, so its key does nothing.',
-        kbd: ['Ctrl', '1-9'],
+        kbd: ['Ctrl + 1-9'],
         helpId: 'toolbar-chat',
       },
       {
         title: 'Open a tool',
         description:
           'Alt plus a letter opens the rest: A Aliases, T Triggers, I Timers, V Variables, M Macros, C Shared script, L Session logs, B Babel, P Look, S Settings, G Guide. Press it again to close.',
-        kbd: ['Alt', 'A'],
+        kbd: ['Alt + a letter'],
         helpId: 'toolbar-aliases',
       },
       {
@@ -438,7 +444,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: 'Numpad movement',
         description:
           'Use the numpad for instant directional movement without typing. Numpad 0 = Up, Numpad + = Back.',
-        kbd: ['7', '8', '9', '4', '5', '6', '1', '2', '3'],
+        kbd: ['Numpad 0-9'],
         helpId: 'command-input',
       },
       {
@@ -449,7 +455,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Cycle movement mode',
         description:
-          'Cycle through movement modes: Normal → Leading → Rowing. The key is / on the number pad; change it at the end of the Macros panel.',
+          'Cycle through movement modes: Normal → Leading → Rowing. The key is - on the number pad; change it at the end of the Macros panel.',
       },
       {
         title: 'Tab completion',
@@ -460,6 +466,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       },
       {
         title: 'Earlier commands',
+        also: 'repeat the last command again previous old',
         description:
           'Navigate previous commands. If you type first, history filters to matching prefixes only. History belongs to the active character, so each one recalls only what it typed. To see and search all of it, click the > or press Ctrl+H.',
         kbd: ['\u2191', '\u2193'],
@@ -555,7 +562,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: '/movemode',
         description:
-          'Cycle movement mode: Normal → Leading → Rowing. When active, direction commands are automatically prefixed (e.g. "e" becomes "lead e"). Also toggleable via Numpad /.',
+          'Cycle movement mode: Normal → Leading → Rowing. When active, direction commands are automatically prefixed (e.g. "e" becomes "lead e"). The - key on the number pad does it too.',
       },
       {
         title: '/apt',
@@ -657,6 +664,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       },
       {
         title: 'Triggers',
+        also: 'what is a trigger highlight color a word line react automatic',
         description:
           'Does something by itself when a line comes from the game: sends commands, runs a script, plays a sound, colors the line, hides it, or shows other text instead. Say which line by a part of it, all of it, or a regex, and how long it must wait before it goes off again. "Several lines at once" takes everything from one line to another as one, for messages that run over many lines; hiding then hides them all. Right-click a line on the game screen to start a trigger from it.',
         helpId: 'toolbar-triggers',
@@ -698,6 +706,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       },
       {
         title: 'Command chaining',
+        also: 'send several multiple two commands at once in one line',
         description:
           'Chain commands with the configured separator (default ";;"), e.g. "kill rat;;loot corpse". Change it in Settings > Command line. Prefix with \\ to use the separator literally.',
       },
@@ -726,7 +735,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Social panel',
         description:
-          'Two tabs. "Who" lists who is on, with their flags, colors and state. Someone on under a title shows by name once you say who it is: click the title. Someone who flies no flag now still gets the one they were seen with, or the one of the guild whose list they are on; hover over it to tell. "Social" has the four castles and three guilds with everyone in them, and a green dot for those on now. It fills itself in as the game prints things: read the member list at a guild, or the golden plaque in the palace of Soriktos, and the who list adds the rest. Click anyone to see your chat together, set their castle, guild, title or a note yourself (empty the title to clear it), or pick the color of their name. "Add someone" is for people who never show on who. Shared by all your characters, except who is behind a title. The who list refreshes in the background (Settings > By itself).',
+          'Two tabs. "Who" lists who is on, with their flags, colors and state. Someone on under a title shows by name once you say who it is: click the title. Someone who flies no flag now still gets the last one you saw them with, as long as they belong there; hover over it to tell. Being on a guild\'s list is not enough: its trial members may not fly the flag yet. "Social" has the four castles and three guilds with everyone in them, and a green dot for those on now. It fills itself in as the game prints things: read the member list at a guild, or the golden plaque in the palace of Soriktos, and the who list adds the rest. Click anyone to see your chat together, set their castle, guild, title or a note yourself (empty the title to clear it), or pick the color of their name. "Add someone" is for people who never show on who. Shared by all your characters, except who is behind a title. The who list refreshes in the background (Settings > By itself).',
         helpId: 'toolbar-who',
       },
       {
@@ -738,6 +747,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       },
       {
         title: 'Sound alerts',
+        also: 'play a sound when somebody sends me a tell beep noise chime',
         description:
           'Right-click a filter to turn its sound on or off, or use the switches under the gear. A small crossed-out speaker marks the silent ones.',
         helpId: 'chat-filters',
@@ -778,6 +788,12 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         description:
           'Skills are tracked automatically as you improve them. View your full skill database in the Skills panel, organized by category with tier progress.',
         helpId: 'toolbar-skills',
+      },
+      {
+        title: 'Backups and where your files are',
+        also: 'restore undo lost copy move settings aliases to another other second computer pc data folder location',
+        description:
+          'DartForge backs up by itself at each start and every hour. Settings > Backups lists them; restoring one backs up what you have now first. Settings > Where it is kept shows the folder with all your files, the session logs too. Put it in Dropbox or the like, and choose the same folder on another computer: both then have the same DartForge.',
       },
       {
         title: 'Alignment tracking',

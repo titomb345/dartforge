@@ -71,6 +71,8 @@ export interface AppSettingsState {
   updateCounterColdThreshold: (v: number) => void;
   // Help guide
   hasSeenGuide: boolean;
+  /** What was saved has been read: until then all are as they come */
+  settingsLoaded: boolean;
   updateHasSeenGuide: (v: boolean) => void;
   // Action blocking
   actionBlockingEnabled: boolean;

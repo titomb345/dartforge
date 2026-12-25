@@ -75,6 +75,14 @@ for (const [question, answer] of [
   ['/door', '/door'],
   ['pin a panel', 'Pinning panels'],
   ['switch character', 'Quick character switch'],
+  ['how do I silence a player', 'Mute someone in chat'],
+  ['repeat a command every minute', 'Timers panel'],
+  ['send several commands at once', 'Command chaining'],
+  ['play a sound on a tell', 'Sound alerts'],
+  ['repeat the last command', 'Earlier commands'],
+  ['copy my settings to another computer', 'Backups and where your files are'],
+  ['where are the log files', 'Backups and where your files are'],
+  ['highlight a word', 'Triggers'],
 ])
   same(first(question), answer, question);
 same(searchGuide('xyzzy').length, 0, 'nothing found');

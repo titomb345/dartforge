@@ -1,12 +1,20 @@
 /** Most pages of the Settings panel: what the player does, and what the game's text looks like */
 
+import { useState } from 'react';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import type { CharacterProfile, TimerBadgeKind } from '../hooks/useAppSettings';
 import { useSecondTick } from '../hooks/useSecondTick';
 import { cn } from '../lib/cn';
 import { isDesktop } from '../lib/desktop';
 import { formatCountdown } from '../lib/panelUtils';
-import { chipClass, fieldClass, GrowingText, SmallSwitch, TONE } from './AutomationParts';
+import {
+  chipClass,
+  fieldClass,
+  FootButton,
+  GrowingText,
+  SmallSwitch,
+  TONE,
+} from './AutomationParts';
 import {
   Heading,
   Hint,
@@ -68,7 +76,7 @@ export function CharactersPage() {
       <SwitchSetting
         label="Sign in by itself"
         note="Sends the name and password when you connect."
-        also="auto-login account"
+        also="auto-login autologin account password"
         checked={s.autoLoginEnabled}
         onChange={s.updateAutoLoginEnabled}
       />
@@ -131,6 +139,7 @@ export function LoginPage() {
     <Page id="login">
       <SwitchSetting
         label="Send commands after a login"
+        note="The same for all your characters."
         also="login commands startup autorun post-sync"
         checked={s.postSyncEnabled}
         onChange={s.updatePostSyncEnabled}
@@ -160,7 +169,7 @@ export function CommandsPage() {
       <Setting
         label="Between two commands"
         note={`“kill rat${s.commandSeparator}loot corpse” sends both. Put \\ before it to send it as it is. If you change it, change it in your aliases and triggers too.`}
-        also="separator chain"
+        also="separator chain semicolon several at once"
       >
         <MudInput
           size="sm"
@@ -256,7 +265,7 @@ export function ItselfPage() {
     <Page id="itself">
       <Every
         label="Who is on"
-        note="For the Social panel. You do not see it being asked."
+        note="Sends “who” for the Social panel. You do not see it."
         also="who list refresh interval timer"
         minutes={s.whoRefreshMinutes}
         onMinutes={s.updateWhoRefreshMinutes}
@@ -266,7 +275,7 @@ export function ItselfPage() {
       />
       <Every
         label="Your alignment"
-        note="For the bar at the bottom. It keeps you logged in as well."
+        note="Sends “show alignment” for the bar at the bottom. It keeps you logged in as well."
         also="alignment tracking poll interval idle timer"
         minutes={s.alignmentTrackingMinutes}
         onMinutes={s.updateAlignmentTrackingMinutes}
@@ -276,7 +285,7 @@ export function ItselfPage() {
       />
       <Every
         label="What you hold"
-        note="“equip held”, for the Body panel."
+        note="Sends “equip held” for the Body panel."
         also="held equipment loadout refresh interval timer"
         minutes={s.equipRefreshMinutes}
         onMinutes={s.updateEquipRefreshMinutes}
@@ -291,7 +300,7 @@ export function ItselfPage() {
             ? 'Not needed while it asks for your alignment.'
             : `Sends “${s.antiIdleCommand}”, so the game does not put you out.`
         }
-        also="anti-idle idle disconnect interval timer command"
+        also="anti-idle idle disconnect interval timer command keepalive afk"
         minutes={s.antiIdleMinutes}
         onMinutes={s.updateAntiIdleMinutes}
         max={14}
@@ -373,18 +382,18 @@ export function TextPage() {
     <Page id="text">
       <SwitchSetting
         label="Fold lines that repeat"
-        note="The same line over and over becomes one, with how often it came."
+        note="Repeats become one line with a count."
         also="anti-spam spam duplicate collapse"
         checked={s.antiSpamEnabled}
         onChange={s.updateAntiSpamEnabled}
       />
       <Setting
-        label="How many to show before folding"
-        also="anti-spam spam threshold collapse after repeats"
+        label="Fold from this many on"
+        also="anti-spam spam threshold collapse after repeats fold lines"
         off={!s.antiSpamEnabled}
       >
         <NumberField
-          label="How many to show before folding"
+          label="Fold from this many on"
           value={s.antiSpamThreshold}
           onChange={s.updateAntiSpamThreshold}
           min={2}
@@ -441,7 +450,7 @@ export function CountersPage() {
     <Page id="counters">
       <Setting
         label="A skill is hot from"
-        note="This many improves in a period, and it glows amber. 0: never."
+        note="This many improves in a period: amber. 0: never."
         also="threshold rate"
       >
         <NumberField
@@ -454,11 +463,7 @@ export function CountersPage() {
           parse={parseFloat}
         />
       </Setting>
-      <Setting
-        label="A skill is cold up to"
-        note="So few, and it glows blue. 0: never."
-        also="threshold rate"
-      >
+      <Setting label="A skill is cold up to" note="So few: blue. 0: never." also="threshold rate">
         <NumberField
           label="A skill is cold up to"
           value={s.counterColdThreshold}
@@ -473,13 +478,68 @@ export function CountersPage() {
   );
 }
 
+/** How many of the newest are kept. Fewer throws the others away, so it asks */
+function Newest({
+  label,
+  value,
+  onChange,
+  max,
+}: {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+  max: number;
+}) {
+  const [fewer, setFewer] = useState<number | null>(null);
+  const say = (n: number) => n.toLocaleString('en-US');
+  return (
+    <Setting
+      label={label}
+      also="history buffer size limit"
+      below={
+        fewer !== null && (
+          <div className="-mx-3 px-3 py-2 my-1 bg-[#2a2010] flex flex-col gap-2">
+            <Hint tone="mid">
+              Only the newest {say(fewer)} would stay. Older ones are gone for good.
+            </Hint>
+            <span className="flex gap-2">
+              <FootButton
+                go
+                onClick={() => {
+                  onChange(fewer);
+                  setFewer(null);
+                }}
+              >
+                Keep {say(fewer)}
+              </FootButton>
+              <FootButton onClick={() => setFewer(null)}>Leave it at {say(value)}</FootButton>
+            </span>
+          </div>
+        )
+      }
+    >
+      <NumberField
+        label={label}
+        value={fewer ?? value}
+        onChange={(to) => {
+          setFewer(to < value ? to : null);
+          if (to > value) onChange(to);
+        }}
+        min={50}
+        max={max}
+        width={72}
+      />
+    </Setting>
+  );
+}
+
 export function KeepPage() {
   const s = useAppSettingsContext();
   return (
     <Page id="keep">
       <Setting
         label="Lines of the game to scroll back"
-        note="From the next start on. More takes more memory: about 200 MB for 100,000 lines on a wide screen."
+        note="More takes more memory: about 200 MB for 100,000 lines on a wide screen."
         also="scrollback buffer size limit memory terminal"
       >
         <NumberField
@@ -491,26 +551,18 @@ export function KeepPage() {
           width={72}
         />
       </Setting>
-      <Setting label="Chat messages" also="history buffer size limit">
-        <NumberField
-          label="Chat messages"
-          value={s.chatHistorySize}
-          onChange={s.updateChatHistorySize}
-          min={50}
-          max={50000}
-          width={72}
-        />
-      </Setting>
-      <Setting label="Commands you typed" also="history buffer size limit">
-        <NumberField
-          label="Commands you typed"
-          value={s.commandHistorySize}
-          onChange={s.updateCommandHistorySize}
-          min={50}
-          max={5000}
-          width={72}
-        />
-      </Setting>
+      <Newest
+        label="Chat messages"
+        value={s.chatHistorySize}
+        onChange={s.updateChatHistorySize}
+        max={50000}
+      />
+      <Newest
+        label="Commands you typed"
+        value={s.commandHistorySize}
+        onChange={s.updateCommandHistorySize}
+        max={5000}
+      />
     </Page>
   );
 }

@@ -1,12 +1,14 @@
 /** The window with the session logs: the list by day, one log's text, and a search over all */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '../lib/cn';
 import { invoke } from '../lib/desktop';
 import {
   groupLogs,
+  isSearched,
   LOG_FILTERS,
   logEntries,
+  minuteOf,
   passes,
   readLog,
   readLogLine,
@@ -25,7 +27,7 @@ import {
 import { LinkButton } from './AutomationBody';
 import { chipClass, fieldClass, headIconClass, LINE, Pick, TONE } from './AutomationParts';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
-import { KIND_COLORS, LogText, Marked, type LogTextHandle } from './LogText';
+import { KIND_COLORS, LogText, Marked, TIME_PX, type LogTextHandle } from './LogText';
 import {
   ArrowLeftIcon,
   ChevronDownIcon,
@@ -37,7 +39,12 @@ import {
 import { MudInput } from './shared';
 
 const WHOLE_LOG = 1_000_000;
+/** Finds on the page */
 const MAX_FINDS = 500;
+/** What can be a chat line is asked for, and what is one is told here */
+const MAX_ASKED = 5000;
+/** storage.rs counts no further */
+const ENOUGH_FINDS = 10_000;
 /** The search starts by itself from this many letters on, after a rest */
 const MIN_LETTERS = 3;
 const REST_MS = 400;
@@ -45,11 +52,19 @@ const REST_MS = 400;
 interface Finds {
   search: string;
   regex: boolean;
+  kind: LogFilter;
   matches: { filename: string; line_number: number; line: string }[];
   total: number;
 }
 
-export function SessionLogs({ onClose }: { onClose: () => void }) {
+export function SessionLogs({
+  onClose,
+  writing = null,
+}: {
+  onClose: () => void;
+  /** The log being written: not to be deleted */
+  writing?: string | null;
+}) {
   const [now] = useState(() => new Date());
   const [logs, setLogs] = useState<LogEntry[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -68,6 +83,8 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
   const searchRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<LogTextHandle>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  /** How far down the list of finds the player was */
+  const listTop = useRef(0);
   const loading = useRef(0);
 
   const groups = useMemo(() => groupLogs(logs ?? [], now), [logs, now]);
@@ -121,12 +138,19 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
   // ── The search ───────────────────────────────────────────────────────
 
   const asked = useRef(0);
+  /** What was asked for last: Enter and the rest after typing ask only once */
+  const askedFor = useRef('');
+  /** Logs the player opened: finds that come later do not cover one */
+  const picked = useRef(0);
   const running = useRef(false);
   const waiting = useRef<(() => void) | null>(null);
-  const find = useCallback(async (text: string, asRegex: boolean) => {
+  const find = useCallback(async (text: string, asRegex: boolean, kind: LogFilter) => {
     const wanted = text.trim();
-    if (!wanted) return;
+    const what = JSON.stringify([wanted, asRegex, kind]);
+    if (!wanted || askedFor.current === what) return;
+    askedFor.current = what;
     const turn = ++asked.current;
+    const pickedBefore = picked.current;
     const go = async () => {
       running.current = true;
       setBusy(true);
@@ -134,20 +158,29 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
       try {
         const got = await invoke<{ matches: Finds['matches']; total_matches: number }>(
           'search_session_logs',
-          { query: wanted, isRegex: asRegex, contextLines: 0, maxResults: MAX_FINDS }
+          {
+            query: wanted,
+            isRegex: asRegex,
+            kind,
+            maxResults: kind === 'all' ? MAX_FINDS : MAX_ASKED,
+          }
         );
         if (turn === asked.current) {
+          listTop.current = 0;
           setFinds({
             search: wanted,
             regex: asRegex,
+            kind,
             matches: got.matches,
             total: got.total_matches,
           });
-          setListing(true);
+          if (picked.current === pickedBefore) setListing(true);
         }
       } catch (e) {
-        if (turn === asked.current)
-          setBad(asRegex ? 'That is no pattern the search can read' : String(e));
+        if (turn === asked.current) {
+          askedFor.current = '';
+          setBad(asRegex ? 'Not a whole pattern yet' : String(e));
+        }
       } finally {
         running.current = false;
         const next = waiting.current;
@@ -162,6 +195,7 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
   }, []);
   const endSearch = () => {
     asked.current++;
+    askedFor.current = '';
     waiting.current = null;
     setSearch('');
     setFinds(null);
@@ -169,34 +203,70 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
     setTarget(null);
     setBad(null);
   };
+  const few = search.trim().length > 0 && search.trim().length < MIN_LETTERS;
+  const onSearch = (to: string) => {
+    if (!to) return endSearch();
+    setSearch(to);
+    if (to.trim().length >= MIN_LETTERS) return;
+    // (What was found before is not what stands there now)
+    asked.current++;
+    askedFor.current = '';
+    waiting.current = null;
+    setFinds(null);
+    setListing(false);
+  };
   useEffect(() => {
     if (search.trim().length < MIN_LETTERS) return;
-    const id = setTimeout(() => void find(search, regex), REST_MS);
+    const id = setTimeout(() => void find(search, regex, filter), REST_MS);
     return () => clearTimeout(id);
-  }, [search, regex, find]);
+  }, [search, regex, filter, find]);
 
   const pattern = useMemo(() => (finds ? searchPattern(finds.search, finds.regex) : null), [finds]);
   const found = useMemo(() => {
+    if (!finds) return { count: '0', cut: false, logs: [] };
+    // (Newest log first, and a log's lines from its start)
     const byLog = new Map<string, LogLine[]>();
-    for (const m of finds?.matches ?? []) {
+    let all = 0;
+    for (const m of finds.matches) {
       const line = readLogLine(m.line, m.line_number);
-      if (!line || !passes(line, filter)) continue;
-      byLog.set(m.filename, [...(byLog.get(m.filename) ?? []), line]);
+      if (!line || !passes(line, finds.kind)) continue;
+      const lines = byLog.get(m.filename);
+      if (lines) lines.push(line);
+      else byLog.set(m.filename, [line]);
+      all++;
     }
-    return [...byLog];
-  }, [finds, filter]);
+    let room = MAX_FINDS;
+    const logs: [string, LogLine[]][] = [];
+    for (const [name, lines] of byLog) {
+      if (room <= 0) break;
+      logs.push([name, lines.slice(-room)]);
+      room -= lines.length;
+    }
+    const more = finds.total > finds.matches.length;
+    const total = finds.kind === 'all' ? finds.total : all;
+    const open = finds.kind === 'all' ? total >= ENOUGH_FINDS : more;
+    return {
+      count: `${total.toLocaleString('en-US')}${open ? ' or more' : ''}`,
+      cut: total > MAX_FINDS || (more && total > 0),
+      logs,
+    };
+  }, [finds]);
 
   // ── The log ──────────────────────────────────────────────────────────
 
   const shown = useMemo(() => lines?.filter((l) => passes(l, filter)) ?? [], [lines, filter]);
   const counts = useMemo(() => sayCounts(lines ?? []), [lines]);
   const here = useMemo(
-    () => (pattern ? shown.filter((l) => l.text.search(pattern) >= 0).map((l) => l.at) : []),
+    () =>
+      pattern
+        ? shown.filter((l) => isSearched(l) && l.text.search(pattern) >= 0).map((l) => l.at)
+        : [],
     [shown, pattern]
   );
   const step = (by: 1 | -1) => {
     if (here.length === 0) return;
-    const at = target === null ? -1 : here.indexOf(target);
+    const now = target === null ? -1 : here.indexOf(target);
+    const at = now < 0 && by < 0 ? 0 : now;
     const next = here[(at + by + here.length) % here.length];
     setTarget(next);
     textRef.current?.goTo(next);
@@ -211,6 +281,10 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
     try {
       await invoke('delete_session_log', { filename });
       setLogs((l) => l?.filter((x) => x.filename !== filename) ?? null);
+      setFinds((f) => {
+        const matches = f?.matches.filter((m) => m.filename !== filename) ?? [];
+        return f && { ...f, matches, total: f.total - (f.matches.length - matches.length) };
+      });
       if (selected === filename) {
         setSelected(null);
         setLines(null);
@@ -236,6 +310,7 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
       e.preventDefault();
       e.stopPropagation();
     };
+    if (e.defaultPrevented) return;
     if (e.key === 'Escape') {
       mine();
       if (search || finds) {
@@ -249,7 +324,18 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
     } else if (e.key === 'F3') {
       mine();
       step(e.shiftKey ? -1 : 1);
+    } else {
+      const inField = e.target === searchRef.current;
+      if (inField && (e.key === 'Home' || e.key === 'End')) return;
+      if (!listing && textRef.current?.press(e.key)) mine();
     }
+  };
+  const pick = (filename: string, at: number | null = null) => {
+    picked.current++;
+    // (Its place in the list shows too)
+    const group = groups.find((g) => g.logs.some((l) => l.filename === filename));
+    if (group && !open.has(group.name)) setOpen(new Set([...open, group.name]));
+    void openLog(filename, at);
   };
   const onListKey = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -257,7 +343,7 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
     const seen = groups.filter((g) => open.has(g.name)).flatMap((g) => g.logs);
     const at = seen.findIndex((l) => l.filename === selected);
     const next = seen[at + (e.key === 'ArrowDown' ? 1 : -1)];
-    if (next) void openLog(next.filename);
+    if (next) pick(next.filename);
   };
   useEffect(() => {
     listRef.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
@@ -290,20 +376,20 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
                 logs ? `Search all ${logs.length.toLocaleString('en-US')}` : 'Search all'
               }
               value={search}
-              onChange={(e) => (e.target.value ? setSearch(e.target.value) : endSearch())}
-              onKeyDown={(e) => e.key === 'Enter' && void find(search, regex)}
+              onChange={(e) => onSearch(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void find(search, regex, filter)}
               spellCheck={false}
               className={cn(fieldClass, 'w-full h-[27px] pl-7! pr-14! font-sans! text-[12.5px]!')}
             />
-            <span className="absolute right-1.5 top-[4px] flex items-center gap-0.5">
+            <span className="absolute right-1 top-[3px] flex items-center gap-0.5">
               <button
                 type="button"
                 aria-pressed={regex}
                 title="Search for a pattern (a regular expression), like “tells you.*box”"
                 onClick={() => setRegex((r) => !r)}
                 className={cn(
-                  'h-[19px] px-1 rounded font-mono text-[11px] cursor-pointer',
-                  regex ? 'bg-[#3a3530] text-white' : cn(TONE.dim, 'hover:text-white')
+                  'h-[21px] px-1.5 rounded font-mono text-[12px] cursor-pointer',
+                  regex ? 'bg-[#3a3530] text-white' : cn(TONE.mid, 'hover:text-white')
                 )}
               >
                 .*
@@ -373,37 +459,64 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
                     <span className={TONE.dim}>{g.logs.length}</span>
                   </button>
                   {isOpen &&
-                    g.logs.map((l) => {
+                    g.logs.map((l, n) => {
                       const on = l.filename === selected && !listing;
                       return (
                         <div
                           key={l.filename}
                           role="option"
                           aria-selected={on}
-                          onClick={() => void openLog(l.filename)}
+                          onClick={() => pick(l.filename)}
                           className={cn(
                             'group flex items-center h-[24px] pl-6 pr-3 cursor-pointer whitespace-nowrap',
                             text,
                             on ? 'bg-[#3a3530]' : 'hover:bg-white/5'
                           )}
                         >
-                          <span className={cn('w-[68px]', g.oneDay ? TONE.text : TONE.mid)}>
-                            {g.oneDay ? sayClock(l.start) : sayShortDay(l.start)}
+                          <span
+                            className={cn(
+                              g.oneDay ? 'w-[68px]' : 'w-[100px]',
+                              g.oneDay ? TONE.text : TONE.mid
+                            )}
+                          >
+                            {g.oneDay
+                              ? sayClock(l.start)
+                              : `${sayShortDay(l.start)}, ${sayClock(l.start)}`}
                           </span>
                           <span
-                            className={cn('w-[52px]', TONE.dim)}
+                            className={cn(
+                              g.oneDay ? 'w-[52px]' : 'w-[46px]',
+                              on ? TONE.mid : TONE.dim
+                            )}
                             title={`${sayStart(l.start, now)} to ${sayClock(l.end)}`}
                           >
                             {sayLength(l.end.getTime() - l.start.getTime())}
                           </span>
-                          <span className={cn('flex-1 min-w-0 truncate text-right', TONE.own)}>
+                          <span
+                            className={cn(
+                              'flex-1 min-w-0 truncate text-right',
+                              // (Another one than in the line above stands out)
+                              n > 0 && g.logs[n - 1].character !== l.character
+                                ? TONE.own
+                                : on
+                                  ? TONE.mid
+                                  : TONE.dim
+                            )}
+                          >
                             {l.character}
                           </span>
                           <span onClick={(e) => e.stopPropagation()} className="flex pl-0.5">
-                            <ConfirmDeleteButton
-                              title="Delete this log"
-                              onDelete={() => void remove(l.filename)}
-                            />
+                            {l.filename === writing ? (
+                              <span
+                                title="This one is being written"
+                                className={cn('w-[7px] h-[7px] ml-1 rounded-full bg-[#46a865]')}
+                              />
+                            ) : (
+                              <ConfirmDeleteButton
+                                title="Delete this log for good"
+                                onDelete={() => void remove(l.filename)}
+                              />
+                            )}
                           </span>
                         </div>
                       );
@@ -414,16 +527,22 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
           </div>
           <div className="flex-1 min-w-0 flex flex-col">
             <div className={cn('flex items-center gap-2 h-8 shrink-0 px-3 border-b', text, LINE)}>
-              {listing && finds ? (
-                <span className={cn('flex-1', TONE.dim)}>
-                  <span className={TONE.text}>
-                    {finds.total === 0
-                      ? 'Nothing found'
-                      : `${finds.total.toLocaleString('en-US')} found`}
+              {bad ? (
+                <span className={cn('flex-1', TONE.bad)}>{bad}</span>
+              ) : listing && finds ? (
+                found.logs.length === 0 ? (
+                  <span className={cn('flex-1 flex items-center gap-3', TONE.dim)}>
+                    Nothing found for “{finds.search}”
+                    {finds.kind !== 'all' && (
+                      <LinkButton onClick={() => setFilter('all')}>Look in all lines</LinkButton>
+                    )}
                   </span>
-                  {finds.total > finds.matches.length &&
-                    `, the newest ${finds.matches.length} are here`}
-                </span>
+                ) : (
+                  <span className={cn('flex-1', TONE.dim)}>
+                    <span className={TONE.text}>{found.count} found</span>
+                    {found.cut && ', the newest are here'}
+                  </span>
+                )
               ) : entry ? (
                 <>
                   {finds && (
@@ -472,7 +591,9 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
                       </button>
                     </span>
                   )}
-                  <LinkButton onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</LinkButton>
+                  <LinkButton onClick={() => void copy()}>
+                    {copied ? 'Copied' : 'Copy all'}
+                  </LinkButton>
                   <LinkButton
                     onClick={() =>
                       void invoke('open_session_log', { filename: entry.filename }).catch((e) =>
@@ -486,20 +607,31 @@ export function SessionLogs({ onClose }: { onClose: () => void }) {
               ) : (
                 <span className="flex-1" />
               )}
+              {few && !finds && !busy && (
+                <span className={cn('whitespace-nowrap', TONE.dim)}>
+                  Enter searches for so few letters
+                </span>
+              )}
               {busy && <span className={TONE.warn}>searching…</span>}
-              {bad && <span className={TONE.bad}>{bad}</span>}
             </div>
             {listing && finds ? (
               <Results
-                found={found}
+                found={found.logs}
                 logs={logs ?? []}
                 now={now}
                 pattern={pattern}
-                onOpen={(filename, at) => void openLog(filename, at)}
+                top={listTop}
+                onOpen={pick}
               />
             ) : lines ? (
               shown.length > 0 ? (
-                <LogText ref={textRef} lines={shown} pattern={pattern} target={target} />
+                <LogText
+                  ref={textRef}
+                  log={selected ?? ''}
+                  lines={shown}
+                  pattern={pattern}
+                  target={target}
+                />
               ) : (
                 <div className={cn('p-4', text, TONE.dim)}>
                   {filter === 'all' ? 'There is nothing in it.' : 'None of those in this log.'}
@@ -527,16 +659,27 @@ function Results({
   logs,
   now,
   pattern,
+  top,
   onOpen,
 }: {
   found: [string, LogLine[]][];
   logs: readonly LogEntry[];
   now: Date;
   pattern: RegExp | null;
+  /** Where its scrolling was, for the way back to it */
+  top: { current: number };
   onOpen: (filename: string, at: number) => void;
 }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = top.current;
+  }, [top, found]);
   return (
-    <div className="flex-1 overflow-y-auto pb-3">
+    <div
+      ref={scrollRef}
+      onScroll={(e) => (top.current = e.currentTarget.scrollTop)}
+      className="flex-1 overflow-y-auto pb-3"
+    >
       {found.map(([filename, lines]) => {
         const log = logs.find((l) => l.filename === filename);
         return (
@@ -554,8 +697,11 @@ function Results({
                 onClick={() => onOpen(filename, l.at)}
                 className="flex w-full px-3 text-left font-mono text-[12px] leading-[18px] cursor-pointer hover:bg-white/5 focus-visible:bg-white/5 outline-none"
               >
-                <span className={cn('w-[58px] shrink-0', TONE.dim)}>
-                  {/(\d+:\d\d):\d\d/.exec(l.stamp)?.[1]}
+                <span
+                  style={{ width: TIME_PX }}
+                  className={cn('shrink-0 pr-3 text-right', TONE.dim)}
+                >
+                  {minuteOf(l.stamp)}
                 </span>
                 <span
                   className="flex-1 min-w-0 whitespace-pre-wrap break-words"

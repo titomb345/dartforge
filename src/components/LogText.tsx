@@ -6,8 +6,10 @@
 
 import {
   forwardRef,
+  Fragment,
   memo,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -15,14 +17,22 @@ import {
   useState,
 } from 'react';
 import { cn } from '../lib/cn';
-import { cutAt, rowsOf, type LineKind, type LogLine } from '../lib/logView';
-import { LINE, TONE } from './AutomationParts';
+import {
+  cutAt,
+  isSearched,
+  minuteOf,
+  newDay,
+  rowsOf,
+  type LineKind,
+  type LogLine,
+} from '../lib/logView';
+import { FOUND_COLOR, LINE, TONE } from './AutomationParts';
 
 const BLOCK = 60;
 const ROW_PX = 18;
 /** Blocks this far out of sight are on the page already */
 const AHEAD_PX = 600;
-const TIME_PX = 58;
+export const TIME_PX = 74;
 /** A click on the strip this near to a mark goes to it */
 const MARK_REACH_PX = 5;
 
@@ -34,12 +44,12 @@ export const KIND_COLORS: Record<LineKind, string> = {
   chat: '#8be9fd',
   need: '#ff6b61',
 };
-const FOUND = '#ffff55';
 
 export interface LogTextHandle {
   /** To the line that is this one in the file, or the first after it */
   goTo: (at: number) => void;
-  focus: () => void;
+  /** Home, End and the pages, from wherever the cursor is */
+  press: (key: string) => boolean;
 }
 
 export function Marked({ text, pattern }: { text: string; pattern: RegExp | null }) {
@@ -49,7 +59,7 @@ export function Marked({ text, pattern }: { text: string; pattern: RegExp | null
     <>
       {parts.map((part, n) =>
         n % 2 ? (
-          <span key={n} style={{ background: FOUND, color: '#111' }}>
+          <span key={n} style={{ background: '#5a4a1c', color: '#ffe9ae' }}>
             {part}
           </span>
         ) : (
@@ -59,9 +69,6 @@ export function Marked({ text, pattern }: { text: string; pattern: RegExp | null
     </>
   );
 }
-
-/** "3:10" of "2026-12-25 3:10:09 PM" */
-const minuteOf = (stamp: string) => /(\d+:\d\d):\d\d/.exec(stamp)?.[1] ?? '';
 
 const Block = memo(function Block({
   lines,
@@ -80,31 +87,41 @@ const Block = memo(function Block({
       {lines.map((l, n) => {
         const above = n > 0 ? lines[n - 1].stamp : before;
         const minute = minuteOf(l.stamp);
+        const day = newDay(l.stamp, above);
         return (
-          <div
-            key={l.at}
-            data-at={l.at}
-            title={l.stamp}
-            className={cn(
-              'flex px-3',
-              l.kind === 'tell' && 'bg-[#c792ea]/10',
-              l.at === target && 'bg-white/10'
+          <Fragment key={l.at}>
+            {day && (
+              <div
+                className={cn('px-3 pt-2 select-none', TONE.mid)}
+                style={{ paddingLeft: TIME_PX + 12 }}
+              >
+                {day}
+              </div>
             )}
-          >
-            <span
-              style={{ width: TIME_PX }}
-              className={cn('shrink-0 pr-3 text-right select-none', TONE.dim)}
+            <div
+              data-at={l.at}
+              title={l.stamp}
+              className={cn(
+                'flex px-3',
+                l.kind === 'tell' && 'bg-[#c792ea]/10',
+                l.at === target && 'bg-white/10'
+              )}
             >
-              {minute !== minuteOf(above) && minute}
-            </span>
-            <span
-              className="flex-1 min-w-0 whitespace-pre-wrap break-words"
-              style={{ color: KIND_COLORS[l.kind] }}
-            >
-              {l.kind === 'typed' && '> '}
-              <Marked text={l.text} pattern={pattern} />
-            </span>
-          </div>
+              <span
+                style={{ width: TIME_PX }}
+                className={cn('shrink-0 pr-3 text-right select-none', TONE.dim)}
+              >
+                {minute !== minuteOf(above) && minute}
+              </span>
+              <span
+                className="flex-1 min-w-0 whitespace-pre-wrap break-words"
+                style={{ color: KIND_COLORS[l.kind] }}
+              >
+                {l.kind === 'typed' && '> '}
+                <Marked text={l.text} pattern={pattern} />
+              </span>
+            </div>
+          </Fragment>
         );
       })}
     </>
@@ -113,8 +130,14 @@ const Block = memo(function Block({
 
 export const LogText = forwardRef<
   LogTextHandle,
-  { lines: readonly LogLine[]; pattern: RegExp | null; target: number | null }
->(({ lines, pattern, target }, ref) => {
+  {
+    /** Which log it is: with another filter it stays at its place */
+    log: string;
+    lines: readonly LogLine[];
+    pattern: RegExp | null;
+    target: number | null;
+  }
+>(({ log, lines, pattern, target }, ref) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -124,7 +147,14 @@ export const LogText = forwardRef<
   const [tick, remeasured] = useState(0);
   const [top, setTop] = useState(0);
   /** To be brought into sight once it is on the page */
-  const wanted = useRef<number | null>(null);
+  const wanted = useRef<{ index: number; block: ScrollLogicalPosition; tries: number } | null>(
+    null
+  );
+  /** The line at the top, as the player left it: not where a filter took it */
+  const place = useRef<{ log: string; at: number }>({ log, at: 0 });
+  const placed = useRef(0);
+  /** The blocks a selection begins and ends in stay on the page: without them it is lost */
+  const [held, setHeld] = useState<readonly number[]>([]);
 
   const blocks = useMemo(() => {
     const all: LogLine[][] = [];
@@ -180,6 +210,10 @@ export const LogText = forwardRef<
   const first = blockAt(top - AHEAD_PX);
   const last = blockAt(top + size.height + AHEAD_PX);
 
+  const onPage = blocks
+    .map((_, n) => n)
+    .filter((n) => (n >= first && n <= last) || held.includes(n));
+
   const placeView = useCallback(() => {
     const el = scrollRef.current;
     const view = viewRef.current;
@@ -187,6 +221,7 @@ export const LogText = forwardRef<
     const all = Math.max(1, el.scrollHeight);
     view.style.top = `${(el.scrollTop / all) * 100}%`;
     view.style.height = `${Math.min(1, el.clientHeight / all) * 100}%`;
+    view.style.visibility = el.scrollHeight > el.clientHeight + 1 ? '' : 'hidden';
   }, []);
 
   // (What was guessed is put right once it is on the page. The browser keeps
@@ -202,38 +237,125 @@ export const LogText = forwardRef<
       if (height > 0) measured.current.set(n, height);
     }
     if (wanted.current !== null) {
-      const line = el.querySelector(`[data-at="${wanted.current}"]`);
+      const { index, block } = wanted.current;
+      const line = el.querySelector(`[data-at="${lines[index]?.at}"]`);
       if (line) {
         wanted.current = null;
-        line.scrollIntoView({ block: 'center' });
+        line.scrollIntoView({ block });
         setTop(el.scrollTop);
+      } else if (++wanted.current.tries > 8) wanted.current = null;
+      else {
+        // (The heights were guessed for another width, say: again with these)
+        aim(index, block);
+        changed = true;
       }
     }
     if (changed) remeasured((n) => n + 1);
     placeView();
-  }, [first, last, guesses, tick, placeView]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `aim` is of this render; new lines come with new guesses
+  }, [first, last, held, guesses, tick, placeView]);
 
-  // A new text starts at its top
-  useLayoutEffect(() => {
-    scrollRef.current?.scrollTo?.({ top: 0 });
-    setTop(0);
-  }, [lines]);
-
-  const goToIndex = (index: number) => {
+  function aim(index: number, block: ScrollLogicalPosition) {
     const el = scrollRef.current;
-    if (!el || !lines[index]) return;
-    wanted.current = lines[index].at;
+    if (!el) return;
     const n = Math.floor(index / BLOCK);
     const inside = (index % BLOCK) / blocks[n].length;
-    el.scrollTop = tops[n] + inside * (tops[n + 1] - tops[n]) - size.height / 2;
+    const above = block === 'center' ? size.height / 2 : 0;
+    el.scrollTop = tops[n] + inside * (tops[n + 1] - tops[n]) - above;
     setTop(el.scrollTop);
+  }
+  const goToIndex = (index: number, block: ScrollLogicalPosition = 'center') => {
+    if (!lines[index]) return;
+    wanted.current = { index, block, tries: 0 };
+    aim(index, block);
     // (Also when nothing scrolls)
     remeasured((x) => x + 1);
   };
   useImperativeHandle(ref, () => ({
-    goTo: (at) => goToIndex(lines.findIndex((l) => l.at >= at)),
-    focus: () => scrollRef.current?.focus(),
+    goTo: (at) => {
+      place.current = { log, at };
+      goToIndex(lines.findIndex((l) => l.at >= at));
+    },
+    press: (key) => {
+      const el = scrollRef.current;
+      const page = size.height - 2 * ROW_PX;
+      const by = { Home: -Infinity, End: Infinity, PageUp: -page, PageDown: page }[key];
+      if (!el || by === undefined) return false;
+      el.scrollTop = Math.max(0, Math.min(el.scrollHeight, el.scrollTop + by));
+      return true;
+    },
   }));
+
+  // Another log starts at its top. The same one with other lines (a filter)
+  // stays where it was, or at the next line there is
+  useLayoutEffect(() => {
+    if (place.current.log !== log) place.current = { log, at: 0 };
+    placed.current = performance.now();
+    const at = place.current.at;
+    const index = at > 0 ? lines.findIndex((l) => l.at >= at) : 0;
+    if (at > 0 && lines.length > 0) goToIndex(index < 0 ? lines.length - 1 : index, 'start');
+    else {
+      scrollRef.current?.scrollTo?.({ top: 0 });
+      setTop(0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the text changes, not its measures
+  }, [lines, log]);
+
+  const notePlace = (el: HTMLElement) => {
+    if (performance.now() - placed.current < 200) return; // (not the player's doing)
+    const block = el.querySelector(`[data-block="${blockAt(el.scrollTop)}"]`);
+    const rows = [...(block?.querySelectorAll<HTMLElement>('[data-at]') ?? [])];
+    const row = rows.find((r) => r.offsetTop + r.offsetHeight > el.scrollTop + 1);
+    if (row) place.current = { log, at: Number(row.dataset.at) };
+  };
+
+  // ── What is selected ─────────────────────────────────────────────────
+
+  useEffect(() => {
+    setHeld([]);
+    const onSelect = () => {
+      const chosen = document.getSelection();
+      const el = scrollRef.current;
+      const blockOf = (node: Node | null | undefined) => {
+        const at = node instanceof Element ? node : node?.parentElement;
+        const block = at?.closest<HTMLElement>('[data-block]');
+        return block && el?.contains(block) ? [Number(block.dataset.block)] : [];
+      };
+      const now = [...new Set([chosen?.anchorNode, chosen?.focusNode].flatMap(blockOf))];
+      setHeld((old) => (old.join() === now.join() ? old : now));
+    };
+    document.addEventListener('selectionchange', onSelect);
+    return () => document.removeEventListener('selectionchange', onSelect);
+  }, [lines]);
+
+  /** Lines in a selection that are not on the page are copied all the same */
+  const onCopy = (e: React.ClipboardEvent) => {
+    const chosen = document.getSelection();
+    if (!chosen || chosen.rangeCount === 0) return;
+    const range = chosen.getRangeAt(0);
+    const rowOf = (node: Node) =>
+      (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-at]');
+    const [from, to] = [rowOf(range.startContainer), rowOf(range.endContainer)];
+    if (!from || !to || from === to) return;
+    const [a, b] = [Number(from.dataset.at), Number(to.dataset.at)];
+    const inText = (row: HTMLElement, node: Node) => row.lastElementChild!.contains(node);
+    const textOf = (row: HTMLElement) => {
+      const r = document.createRange();
+      r.selectNodeContents(row.lastElementChild!);
+      return r;
+    };
+    const begin = textOf(from);
+    if (inText(from, range.startContainer)) begin.setStart(range.startContainer, range.startOffset);
+    const end = textOf(to);
+    // (Before its text, at the time: nothing of it)
+    if (inText(to, range.endContainer)) end.setEnd(range.endContainer, range.endOffset);
+    else end.collapse(true);
+    const between = lines
+      .filter((l) => l.at > a && l.at < b)
+      .map((l) => (l.kind === 'typed' ? '> ' : '') + l.text);
+    e.clipboardData.setData('text/plain', [begin, ...between, end].join('\n'));
+    e.preventDefault();
+  };
 
   // ── The strip ────────────────────────────────────────────────────────
 
@@ -243,8 +365,12 @@ export const LogText = forwardRef<
     const seen = new Set<string>();
     const all = guesses.reduce((sum, g) => sum + g, 0) || 1;
     lines.forEach((l, index) => {
-      const finds = pattern !== null && cutAt(l.text, pattern).length > 1;
-      const color = finds ? FOUND : l.kind === 'improve' || l.toMe ? KIND_COLORS[l.kind] : null;
+      const finds = pattern !== null && isSearched(l) && cutAt(l.text, pattern).length > 1;
+      const color = finds
+        ? FOUND_COLOR
+        : l.kind === 'improve' || l.toMe
+          ? KIND_COLORS[l.kind]
+          : null;
       if (color) {
         const at = y / all;
         // (One for all that lie on the same pixels)
@@ -275,27 +401,31 @@ export const LogText = forwardRef<
       <div
         ref={scrollRef}
         tabIndex={0}
+        onCopy={onCopy}
         onScroll={(e) => {
           placeView();
+          notePlace(e.currentTarget);
           // (Only when other blocks come near)
           const now = e.currentTarget.scrollTop;
           if (Math.abs(now - top) > AHEAD_PX / 3) setTop(now);
         }}
         style={{ lineHeight: `${ROW_PX}px` }}
-        className="flex-1 min-w-0 overflow-y-auto outline-none font-mono text-[12px] [scrollbar-width:none] relative"
+        className="flex-1 min-w-0 overflow-y-auto outline-none font-mono text-[12px] [scrollbar-width:none] relative pt-1"
       >
-        <div style={{ height: tops[first] ?? 0 }} />
-        {blocks.slice(first, last + 1).map((b, n) => (
-          <div key={first + n} data-block={first + n}>
-            <Block
-              lines={b}
-              before={blocks[first + n - 1]?.[BLOCK - 1]?.stamp ?? ''}
-              target={b.some((l) => l.at === target) ? target : null}
-              pattern={pattern}
-            />
-          </div>
+        {onPage.map((n, i) => (
+          <Fragment key={n}>
+            <div style={{ height: tops[n] - tops[(onPage[i - 1] ?? -1) + 1] }} />
+            <div data-block={n}>
+              <Block
+                lines={blocks[n]}
+                before={blocks[n - 1]?.[BLOCK - 1]?.stamp ?? ''}
+                target={blocks[n].some((l) => l.at === target) ? target : null}
+                pattern={pattern}
+              />
+            </div>
+          </Fragment>
         ))}
-        <div style={{ height: Math.max(0, total - (tops[last + 1] ?? total)) }} />
+        <div style={{ height: total - tops[(onPage[onPage.length - 1] ?? -1) + 1] }} />
       </div>
       <div
         ref={stripRef}

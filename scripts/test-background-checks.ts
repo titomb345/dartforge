@@ -182,4 +182,18 @@ function session() {
   check('disconnect: what was due is forgotten', s.sent.length === 1);
 }
 
+{
+  // The commands of one's own after login: once, not after each check
+  let after = 0;
+  const filter = new OutputFilter();
+  filter.onLoginSynced = () => void after++;
+  filter.startSync({ login: true });
+  filter.endSync();
+  filter.startWhoSync();
+  filter.endSync();
+  filter.startSync({ login: false });
+  filter.endSync();
+  check('commands after login are sent after the login only', after === 1);
+}
+
 process.exit(failed);

@@ -103,8 +103,9 @@ function BackupList() {
           {sure === b.path && (
             <div className="flex flex-col gap-2">
               <Hint tone="mid">
-                Your aliases, triggers, maps, notes, counters and all else go back to how they were
-                then. What you have now is backed up first, and you stay in the game.
+                Your settings, aliases, triggers, maps, notes, chat, counters and skills go back to
+                how they were then. Session logs and sound files stay as they are. What you have now
+                is backed up first, and you stay in the game.
               </Hint>
               <span className="flex gap-2">
                 <FootButton go onClick={() => restore(b.path)}>
@@ -126,7 +127,7 @@ export function BackupsPage() {
     <Page id="backups">
       <SwitchSetting
         label="Back up by itself"
-        note="When it starts and every hour. It keeps the newest 30, one a day for a month, one a week for a year, and one a month before that."
+        note="When it starts and every hour. Older ones are thinned out: one a day, later one a week, then one a month."
         also="auto-backup automatic hourly snapshot"
         checked={s.autoBackupEnabled}
         onChange={s.updateAutoBackupEnabled}
@@ -151,38 +152,47 @@ function Folders() {
       .then((d) => setDirs(d ?? []))
       .catch(console.error);
   }, []);
-  const save = async (next: string[]) => {
-    const config = await localConfig();
-    await config.set(DIRS, next);
-    await config.save();
-    setDirs(next);
-    await dataStore.reloadFromDir(next);
-  };
-  const add = async () => {
+  /** The folders as they would be. Another one in use is asked for first */
+  const [change, setChange] = useState<{ next: string[]; to: string } | null>(null);
+  const attempt = async (what: () => Promise<unknown>) => {
     setSays(null);
+    setChange(null);
     try {
+      await what();
+    } catch (e) {
+      setSays(`It did not work: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  // (Loads the app again when the folder in use becomes another one)
+  const save = async (next: string[]) => {
+    await dataStore.reloadFromDir(next);
+    setDirs(next);
+  };
+  const now = dataStore.activeDataDir;
+  const add = () =>
+    attempt(async () => {
       const path = await choose({ title: 'A folder for DartForge’s files', directory: true });
       if (!path) return;
       if (dirs.includes(path)) return setSays('That one is in the list already.');
       if (!(await invoke<boolean>('check_dir_valid', { path })))
         return setSays('DartForge may not write in that folder.');
-      await save([...dirs, path]);
-    } catch (e) {
-      setSays(`It did not work: ${e instanceof Error ? e.message : String(e)}`);
-    }
+      const next = [...dirs, path];
+      // (One that comes before it in the list stays the one in use)
+      if (now !== null && dirs.includes(now)) await save(next);
+      else setChange({ next, to: path });
+    });
+  const leaveOut = (dir: string) => {
+    const next = dirs.filter((d) => d !== dir);
+    if (dir !== now) return void attempt(() => save(next));
+    setChange({ next, to: next[0] ?? 'the usual folder' });
   };
-  const now = dataStore.activeDataDir;
   return (
     <Part
       words="data location folder directory path dropbox onedrive sync storage"
       className="flex flex-col gap-1.5"
     >
-      <Heading>It is kept in</Heading>
-      <div className={cn('text-[12px] font-mono break-all', TONE.text)}>
-        {now ?? 'the usual folder'}
-      </div>
       <Heading side={<LinkButton onClick={add}>Add a folder…</LinkButton>}>
-        <span className="block pt-2">Where it looks, in this order</span>
+        Where it looks, in this order
       </Heading>
       {dirs.map((dir) => (
         <div key={dir} className="flex items-center gap-2 min-h-6">
@@ -200,18 +210,38 @@ function Folders() {
             size={11}
             title="Leave this folder out. The files in it stay"
             confirmText="Sure?"
-            onDelete={() => save(dirs.filter((d) => d !== dir)).catch((e) => setSays(String(e)))}
+            onDelete={() => leaveOut(dir)}
           />
         </div>
       ))}
       <div className={cn('text-[12px]', TONE.dim)}>
         {dirs.length > 0 ? 'and then the usual folder' : 'The usual folder'}
+        {now !== null && !dirs.includes(now) && (
+          <span className={cn('block font-mono break-all', TONE.text)}>
+            {now} <span className={cn('font-sans', TONE.good)}>in use</span>
+          </span>
+        )}
       </div>
+      {change && (
+        <div className="-mx-3 px-3 py-2 my-1 bg-[#2a2010] flex flex-col gap-2">
+          <Hint tone="mid">
+            DartForge goes on with what is in <span className="break-all">{change.to}</span>.
+            Nothing is copied: what you have now stays where it is. To take it along, cancel, copy
+            the files there yourself, and then change the folder. You stay in the game.
+          </Hint>
+          <span className="flex gap-2">
+            <FootButton go onClick={() => attempt(() => save(change.next))}>
+              Use that folder
+            </FootButton>
+            <FootButton onClick={() => setChange(null)}>Cancel</FootButton>
+          </span>
+        </div>
+      )}
       {says && <Hint tone="warn">{says}</Hint>}
       <OnPage>
         <Hint>
-          When it starts, DartForge takes the first one it can use. A folder that is shared between
-          computers, like one in Dropbox, gives you the same DartForge on all of them.
+          When it starts, it takes the first one it can use. One in Dropbox gives you the same
+          DartForge on all your computers.
         </Hint>
       </OnPage>
     </Part>
@@ -265,7 +295,7 @@ export function PhonePage({ server }: { server: CompanionServer }) {
       <SwitchSetting
         label="Play on your phone too"
         note="Read the game and send commands from a phone or tablet on the same Wi-Fi."
-        also="mobile companion server tablet web remote"
+        also="mobile companion server tablet web remote wifi"
         checked={s.companionEnabled}
         onChange={s.updateCompanionEnabled}
       />

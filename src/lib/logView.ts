@@ -102,12 +102,12 @@ export function sayStart(d: Date, now: Date): string {
   return `${day}, ${sayClock(d)}`;
 }
 
-/** "48 min", "1 h 10" */
+/** "48 min", "1 h 05" */
 export function sayLength(ms: number): string {
   const min = Math.max(1, Math.round(ms / 60_000));
   if (min < 60) return `${min} min`;
   const rest = min % 60;
-  return `${Math.floor(min / 60)} h${rest ? ` ${rest}` : ''}`;
+  return `${Math.floor(min / 60)} h${rest ? ` ${String(rest).padStart(2, '0')}` : ''}`;
 }
 
 export type LineKind = 'text' | 'typed' | 'improve' | 'tell' | 'chat' | 'need';
@@ -179,6 +179,21 @@ export function sayCounts(lines: readonly LogLine[]): string {
     ', '
   );
 }
+
+/** "3:10 PM" of "2026-12-25 3:10:09 PM" */
+export const minuteOf = (stamp: string) => {
+  const m = /(\d+:\d\d):\d\d( [AP]M)?/.exec(stamp);
+  return m ? m[1] + (m[2] ?? '') : '';
+};
+/** "Friday, Dec 25" where a log goes on after midnight */
+export function newDay(stamp: string, before: string): string | null {
+  if (!stamp || !before || stamp.slice(0, 10) === before.slice(0, 10)) return null;
+  const d = readStamp(stamp);
+  return d && d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+}
+
+/** The login's prompt is not searched: "sword" would find it in every log */
+export const isSearched = (line: LogLine) => !line.text.endsWith('Password:');
 
 /** What is searched for, to mark it. Null: nothing, or no pattern JavaScript knows */
 export function searchPattern(search: string, regex: boolean): RegExp | null {

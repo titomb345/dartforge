@@ -1541,7 +1541,7 @@ function AppMain() {
       // reload that picked the live session back up is no new session)
       if (!restored) mapNoteLoginRef.current(resumed ?? false);
       const sendLoginCommands = (gmcpVitals: boolean) => {
-        outputFilterRef.current?.startSync({ vitals: !gmcpVitals });
+        outputFilterRef.current?.startSync({ vitals: !gmcpVitals, login: !restored });
         for (const cmd of LOGIN_COMMANDS) {
           if (gmcpVitals && LOGIN_VITALS_COMMANDS.has(cmd)) continue;
           sendCommandRef.current?.(cmd);
@@ -1612,7 +1612,7 @@ function AppMain() {
   );
 
   // Session logger
-  const { logOutput, logCommand, logSent, logGmcp } = useSessionLogger(
+  const { logOutput, logCommand, logSent, logGmcp, currentLog } = useSessionLogger(
     appSettings.sessionLoggingEnabled,
     passwordMode,
     appSettings.timestampFormat,
@@ -1798,7 +1798,7 @@ function AppMain() {
   const postSyncCommandsRef = useLatestRef(postSyncCommands);
   useEffect(() => {
     if (!outputFilterRef.current) return;
-    outputFilterRef.current.onSyncEnd = () => {
+    outputFilterRef.current.onLoginSynced = () => {
       if (!postSyncEnabledRef.current) return;
       const raw = postSyncCommandsRef.current.trim();
       if (!raw) return;
@@ -1806,7 +1806,7 @@ function AppMain() {
       executeCommands(expandLine(raw), triggerRunnerRef.current);
     };
     return () => {
-      if (outputFilterRef.current) outputFilterRef.current.onSyncEnd = null;
+      if (outputFilterRef.current) outputFilterRef.current.onLoginSynced = null;
     };
   }, [postSyncEnabledRef, postSyncCommandsRef, writeToTerm, expandLine]);
 
@@ -2100,6 +2100,7 @@ function AppMain() {
   // Companion command listener — route commands from mobile companion through the full pipeline
   const handleSendRef = useLatestRef(handleSend);
   const commandHistoryRef = useLatestRef(commandHistory);
+  const historySizeRef = useLatestRef(appSettings.commandHistorySize);
   const handleHistoryChangeRef = useLatestRef(handleHistoryChange);
   const companionSkipHistoryRef = useLatestRef(passwordMode || skipHistory);
   useEffect(() => {
@@ -2114,7 +2115,9 @@ function AppMain() {
         const cmd = payload.command.trim();
         if (cmd && !companionSkipHistoryRef.current) {
           const current = commandHistoryRef.current;
-          handleHistoryChangeRef.current([cmd, ...current.filter((h) => h !== cmd)].slice(0, 500));
+          handleHistoryChangeRef.current(
+            [cmd, ...current.filter((h) => h !== cmd)].slice(0, historySizeRef.current)
+          );
         }
       }
     }).then((fn) => {
@@ -2123,7 +2126,13 @@ function AppMain() {
     return () => {
       unlisten?.();
     };
-  }, [handleSendRef, commandHistoryRef, companionSkipHistoryRef, handleHistoryChangeRef]);
+  }, [
+    handleSendRef,
+    commandHistoryRef,
+    historySizeRef,
+    companionSkipHistoryRef,
+    handleHistoryChangeRef,
+  ]);
 
   // Companion reconnect/disconnect listeners
   const reconnectRef = useLatestRef(reconnect);
@@ -2266,10 +2275,10 @@ function AppMain() {
 
   // First-launch: auto-open Guide panel
   useEffect(() => {
-    if (!settingsLoadedRef.current || appSettings.hasSeenGuide) return;
+    if (!appSettings.settingsLoaded || appSettings.hasSeenGuide) return;
     const timer = setTimeout(() => setActivePanel('help'), 500);
     return () => clearTimeout(timer);
-  }, [appSettings.hasSeenGuide]);
+  }, [appSettings.settingsLoaded, appSettings.hasSeenGuide]);
 
   const readoutConfigs: ReadoutConfig[] = useMemo(
     () => [
@@ -3203,7 +3212,10 @@ function AppMain() {
                                                       <BodyPanel mode="slideout" />
                                                     </SlideOut>
                                                     {activePanel === 'logs' && (
-                                                      <SessionLogs onClose={closePanel} />
+                                                      <SessionLogs
+                                                        onClose={closePanel}
+                                                        writing={currentLog()}
+                                                      />
                                                     )}
                                                     <SlideOut panel="help">
                                                       <HelpPanel />

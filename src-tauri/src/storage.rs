@@ -623,51 +623,87 @@ pub fn restore_backup(
     let data_dir = state.get_dir();
     back_up("pre-restore", &data_dir, &state.locks)?;
 
-    // Extract zip contents to data dir
     let _files = lock(&state.locks.files);
-    let zip_file = fs::File::open(&backup).map_err(|e| format!("Failed to open backup: {e}"))?;
+    put_back(&backup, &data_dir)
+}
+
+/// Put a backup's files in the data folder: all of them, or none. It is read
+/// to its end before anything is touched, and an error on the way (a file that
+/// Dropbox holds, a full disk) gives every file back what it held.
+fn put_back(backup: &Path, data_dir: &Path) -> Result<(), String> {
+    let zip_file = fs::File::open(backup).map_err(|e| format!("Failed to open backup: {e}"))?;
     let mut archive =
         zip::ZipArchive::new(zip_file).map_err(|e| format!("Invalid backup zip: {e}"))?;
-
-    // A backup from before characters shared one map holds a map each: the
-    // shared one (in the safety backup just made) goes, and is built again
-    // from them. Kept, it would hide the restored maps.
-    if holds_only_own_maps(archive.file_names()) {
-        let shared = data_dir.join(SHARED_MAP_FILE);
-        if shared.exists() {
-            fs::remove_file(&shared)
-                .map_err(|e| format!("Failed to replace {SHARED_MAP_FILE}: {e}"))?;
-        }
-    }
-
-    // Nor may a second window's map bring back what the restore undoes
-    if archive.file_names().any(|f| f.starts_with("map-")) {
-        for path in list_data_files(&data_dir) {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if is_side_map(&name) {
-                fs::remove_file(&path).map_err(|e| format!("Failed to replace {name}: {e}"))?;
-            }
-        }
-    }
-
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("Failed to read zip entry: {e}"))?;
         let name = entry.name().to_string();
-
         // Safety: only extract files with safe names
         validate_filename(&name)?;
-
-        let dest = data_dir.join(&name);
         let mut contents = Vec::new();
         entry
             .read_to_end(&mut contents)
             .map_err(|e| format!("Failed to read {name} from zip: {e}"))?;
-        fs::write(&dest, &contents).map_err(|e| format!("Failed to restore {name}: {e}"))?;
+        files.push((name, contents));
     }
 
-    Ok(())
+    let mut gone: Vec<PathBuf> = Vec::new();
+    // A backup from before characters shared one map holds a map each: the
+    // shared one (in the safety backup just made) goes, and is built again
+    // from them. Kept, it would hide the restored maps.
+    if holds_only_own_maps(files.iter().map(|(name, _)| name.as_str())) {
+        let shared = data_dir.join(SHARED_MAP_FILE);
+        if shared.exists() {
+            gone.push(shared);
+        }
+    }
+    // Nor may a second window's map bring back what the restore undoes
+    if files.iter().any(|(name, _)| name.starts_with("map-")) {
+        gone.extend(list_data_files(data_dir).into_iter().filter(|path| {
+            path.file_name()
+                .is_some_and(|name| is_side_map(&name.to_string_lossy()))
+        }));
+    }
+
+    let mut before: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    let paths = files.iter().map(|(name, _)| data_dir.join(name));
+    for path in paths.chain(gone.iter().cloned()) {
+        let held = match fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("Failed to read {}: {e}", path.display())),
+        };
+        before.push((path, held));
+    }
+
+    let write = |path: &Path, bytes: &[u8]| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        replace_file(path, &data_dir.join(format!("{name}.tmp")), &name, bytes)
+    };
+    let done = files
+        .iter()
+        .try_for_each(|(name, contents)| write(&data_dir.join(name), contents))
+        .and_then(|()| {
+            gone.iter().try_for_each(|path| {
+                fs::remove_file(path)
+                    .map_err(|e| format!("Failed to replace {}: {e}", path.display()))
+            })
+        });
+    if done.is_err() {
+        for (path, held) in &before {
+            let undone = match held {
+                Some(bytes) => write(path, bytes),
+                None if path.exists() => fs::remove_file(path).map_err(|e| e.to_string()),
+                None => Ok(()),
+            };
+            if let Err(e) = undone {
+                log::error!("Could not undo the restore of {}: {e}", path.display());
+            }
+        }
+    }
+    done
 }
 
 #[tauri::command]
@@ -735,6 +771,21 @@ fn find_custom_sound(sounds_dir: &Path, sound_id: &str) -> Option<PathBuf> {
     None
 }
 
+/// Remove a sound's files, in whatever formats there are, but not `keep`
+fn remove_sound_files(
+    sounds_dir: &Path,
+    sound_id: &str,
+    keep: Option<&Path>,
+) -> Result<(), String> {
+    for ext in ALLOWED_SOUND_EXTENSIONS {
+        let path = sounds_dir.join(format!("custom-{sound_id}.{ext}"));
+        if path.is_file() && keep != Some(path.as_path()) {
+            fs::remove_file(&path).map_err(|e| format!("Failed to remove custom sound: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// A custom sound's bytes and content type, if there is one for this id.
 pub fn read_custom_sound(sounds_dir: &Path, sound_id: &str) -> Option<(Vec<u8>, &'static str)> {
     validate_sound_id(sound_id).ok()?;
@@ -796,11 +847,7 @@ pub fn import_sound_file(
 
     // Remove old custom sound only after new one is safely in place
     // (it may have a different extension, e.g. old .mp3 replaced by new .wav)
-    if let Some(existing) = find_custom_sound(&sounds_dir, &sound_id) {
-        if existing != dest {
-            let _ = fs::remove_file(&existing);
-        }
-    }
+    remove_sound_files(&sounds_dir, &sound_id, Some(&dest))?;
 
     Ok(dest_name)
 }
@@ -819,11 +866,7 @@ pub fn remove_custom_sound(
 ) -> Result<(), String> {
     validate_sound_id(&sound_id)?;
 
-    let sounds_dir = state.get_dir().join("sounds");
-    if let Some(path) = find_custom_sound(&sounds_dir, &sound_id) {
-        fs::remove_file(&path).map_err(|e| format!("Failed to remove custom sound: {e}"))?;
-    }
-    Ok(())
+    remove_sound_files(&state.get_dir().join("sounds"), &sound_id, None)
 }
 
 #[tauri::command]
@@ -873,8 +916,6 @@ pub struct SearchMatch {
     pub filename: String,
     pub line_number: usize,
     pub line: String,
-    pub context_before: Vec<String>,
-    pub context_after: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1038,24 +1079,54 @@ pub fn read_session_log(
 pub async fn search_session_logs(
     query: String,
     is_regex: bool,
-    context_lines: usize,
+    kind: LineKind,
     max_results: usize,
     state: tauri::State<'_, StorageState>,
 ) -> Result<SearchResult, String> {
     let _turn = state.search.lock().await;
     let sessions_dir = state.get_dir().join("sessions");
     tauri::async_runtime::spawn_blocking(move || {
-        search_logs(&sessions_dir, &query, is_regex, context_lines, max_results)
+        search_logs(&sessions_dir, &query, is_regex, kind, max_results)
     })
     .await
     .map_err(|e| format!("Search stopped: {e}"))?
 }
 
+/// Which lines a search looks at. What is chat and what an improve is decided
+/// in lib/logView.ts: this only leaves out what cannot be one.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineKind {
+    All,
+    Typed,
+    Chat,
+    Improve,
+}
+
+impl LineKind {
+    fn may_be(self, text: &str) -> bool {
+        // (A prompt can stand before a line of the game's)
+        let line = || text.trim_start_matches(['>', ' ']);
+        match self {
+            LineKind::All => true,
+            LineKind::Typed => text.starts_with(">> "),
+            LineKind::Improve => line().starts_with("* You think"),
+            LineKind::Chat => {
+                let end = text.trim_end();
+                end.ends_with('\'') || end.ends_with("'.") || line().starts_with("[ann")
+            }
+        }
+    }
+}
+
+/// A search stops counting here (after the log it is in)
+const ENOUGH_FINDS: usize = 10_000;
+
 fn search_logs(
     sessions_dir: &Path,
     query: &str,
     is_regex: bool,
-    context_lines: usize,
+    kind: LineKind,
     max_results: usize,
 ) -> Result<SearchResult, String> {
     if query.is_empty() {
@@ -1066,8 +1137,7 @@ fn search_logs(
         });
     }
 
-    let ctx = context_lines.min(10);
-    let cap = max_results.min(500);
+    let cap = max_results.min(ENOUGH_FINDS);
     let pattern = if is_regex {
         query.to_string()
     } else {
@@ -1086,7 +1156,11 @@ fn search_logs(
             0
         };
         let text = &line[at..];
-        (!text.starts_with("<< [gmcp] ") && !text.starts_with(">> [sent] ")).then_some(at)
+        // ("Password:" stands in every login: who looks for a sword wants none of it)
+        (!text.starts_with("<< [gmcp] ")
+            && !text.starts_with(">> [sent] ")
+            && !text.trim_end().ends_with("Password:"))
+        .then_some(at)
     };
 
     let Ok(dir_entries) = fs::read_dir(sessions_dir) else {
@@ -1112,39 +1186,28 @@ fn search_logs(
     let mut results = Vec::new();
     let mut total = 0usize;
 
-    'outer: for entry in &files {
+    for entry in &files {
         let Ok(content) = fs::read_to_string(entry.path()) else {
             continue;
         };
-        let lines: Vec<&str> = content.lines().collect();
         let fname = entry.file_name().to_string_lossy().to_string();
-
-        for (i, line) in lines.iter().enumerate() {
-            if !text_of(line).is_some_and(|at| re.is_match(&line[at..])) {
-                continue;
-            }
-            total += 1;
-            if results.len() < cap {
-                let before_start = i.saturating_sub(ctx);
-                let after_end = (i + 1 + ctx).min(lines.len());
-                results.push(SearchMatch {
-                    filename: fname.clone(),
-                    line_number: i + 1,
-                    line: line.to_string(),
-                    context_before: lines[before_start..i]
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect(),
-                    context_after: lines[i + 1..after_end]
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect(),
-                });
-            }
-            // Stop counting after a reasonable amount to avoid scanning forever
-            if total >= 10_000 {
-                break 'outer;
-            }
+        let found: Vec<_> = content
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                text_of(line).is_some_and(|at| kind.may_be(&line[at..]) && re.is_match(&line[at..]))
+            })
+            .collect();
+        total += found.len();
+        // Of a log that holds more than there is room for, the newest
+        let over = found.len().saturating_sub(cap - results.len());
+        results.extend(found[over..].iter().map(|(i, line)| SearchMatch {
+            filename: fname.clone(),
+            line_number: i + 1,
+            line: line.to_string(),
+        }));
+        if total >= ENOUGH_FINDS {
+            break;
         }
     }
 
@@ -1352,18 +1415,93 @@ mod tests {
         let facts = describe_log(&dir.join(old), &who).unwrap();
         assert_eq!(facts.character.as_deref(), Some("Trilok"));
 
-        let found = search_logs(&dir, "sword", false, 0, 10).unwrap();
+        let found = search_logs(&dir, "sword", false, LineKind::All, 10).unwrap();
         let at: Vec<_> = found
             .matches
             .iter()
             .map(|m| (m.filename.as_str(), m.line_number))
             .collect();
         assert_eq!(at, [(new, 5), (old, 1)], "newest first, only what shows");
-        let count = |q: &str, re| search_logs(&dir, q, re, 0, 10).unwrap().total_matches;
+        let count = |q: &str, re| {
+            search_logs(&dir, q, re, LineKind::All, 10)
+                .unwrap()
+                .total_matches
+        };
         assert_eq!(count("8:45", false), 0, "the time is not its text");
         assert_eq!(count("you (are|see)", true), 1);
         assert_eq!(count("sword.", false), 1, "a dot is a dot");
-        assert!(search_logs(&dir, "(", true, 0, 10).is_err());
+        assert!(search_logs(&dir, "(", true, LineKind::All, 10).is_err());
+
+        // Of one kind only, and the newest when there are too many
+        fs::write(
+            dir.join(new),
+            "[1] Ann says, 'a sword'\n[2] A sword.\n[3] >> get sword\n\
+             [4] > * You think your sword has improved.\n[5] Ann says, 'my sword'\n",
+        )
+        .unwrap();
+        let at = |kind, cap| {
+            let found = search_logs(&dir, "sword", false, kind, cap).unwrap();
+            let lines: Vec<_> = found.matches.iter().map(|m| m.line_number).collect();
+            (lines, found.total_matches)
+        };
+        assert_eq!(at(LineKind::Chat, 10), (vec![1, 5], 2));
+        assert_eq!(at(LineKind::Typed, 10), (vec![3], 1));
+        assert_eq!(at(LineKind::Improve, 10), (vec![4], 1));
+        assert_eq!(at(LineKind::All, 2), (vec![4, 5], 6));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_restore_changes_all_or_nothing() {
+        let dir = temp_dir("restore");
+        let put = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        let get = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
+        put("a.json", "old a");
+        put("map-mazorn.json", "old map");
+        let zip = dir
+            .join("backups")
+            .join(back_up("auto", &dir, &DiskLocks::default()).unwrap());
+
+        put("a.json", "new a");
+        put("map-_shared.json", "shared");
+        put("map-_shared-trilok.json", "side");
+        put("z.json", "not in it");
+        // One of its files can't be written: a folder has its name
+        fs::remove_file(dir.join("map-mazorn.json")).unwrap();
+        fs::create_dir(dir.join("map-mazorn.json")).unwrap();
+        assert!(put_back(&zip, &dir).is_err());
+        assert_eq!(get("a.json"), "new a");
+        assert_eq!(get("map-_shared.json"), "shared");
+
+        // A temp file that can't be made stops it after the first file
+        fs::remove_dir(dir.join("map-mazorn.json")).unwrap();
+        fs::create_dir(dir.join("map-mazorn.json.tmp")).unwrap();
+        assert!(put_back(&zip, &dir).is_err());
+        assert_eq!(get("a.json"), "new a");
+        assert_eq!(get("map-_shared-trilok.json"), "side");
+
+        fs::remove_dir(dir.join("map-mazorn.json.tmp")).unwrap();
+        put_back(&zip, &dir).unwrap();
+        assert_eq!(get("a.json"), "old a");
+        assert_eq!(get("map-mazorn.json"), "old map");
+        assert_eq!(get("z.json"), "not in it");
+        assert!(!dir.join("map-_shared.json").exists());
+        assert!(!dir.join("map-_shared-trilok.json").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sound_goes_in_every_format() {
+        let dir = temp_dir("sound-files");
+        for ext in ["mp3", "wav"] {
+            fs::write(dir.join(format!("custom-chime1.{ext}")), ext).unwrap();
+        }
+        fs::write(dir.join("custom-chime2.mp3"), "other").unwrap();
+        remove_sound_files(&dir, "chime1", Some(&dir.join("custom-chime1.wav"))).unwrap();
+        assert_eq!(read_custom_sound(&dir, "chime1").unwrap().0, b"wav");
+        remove_sound_files(&dir, "chime1", None).unwrap();
+        assert!(read_custom_sound(&dir, "chime1").is_none());
+        assert!(read_custom_sound(&dir, "chime2").is_some());
         fs::remove_dir_all(&dir).unwrap();
     }
 

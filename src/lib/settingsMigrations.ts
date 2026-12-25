@@ -30,6 +30,7 @@ type MigrationFn = (data: StoreData) => StoreData;
  * is safe — it only fills in the missing ones.
  */
 function normalizeVersion(v: number): number {
+  if (v === CURRENT_VERSION) return v; // (an old dev build had this number too)
   if (v <= 1) return v; // v0 = fresh install, v1 = v1.0 user
   if (v <= 13) return 1; // dev builds between v1.0–v1.3: re-run v1.3 migration (idempotent)
   if (v <= 15) return 2; // v14 = v1.3 user, v15 = dev build before v1.4

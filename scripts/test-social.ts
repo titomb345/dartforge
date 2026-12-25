@@ -189,7 +189,16 @@ same(
   ['SR', 'SR'],
   'Annie keeps her flag'
 );
-same(likelyFlag(book, 'Neo'), 'MG', 'Neo has his from the list alone');
+same(
+  [guildOf(book, 'Neo')?.tag, likelyFlag(book, 'Neo')],
+  ['MG', null],
+  'on the list, but never seen with the flag: none (trial members may not fly it)'
+);
+same(
+  likelyFlag(learn(book, '2026-12-20', '[MG] Neo the human'), 'Neo'),
+  'MG',
+  'seen with it once: his'
+);
 same(
   book.people.annie.seen,
   new Date(at('2026-12-24')).setHours(0, 0, 0, 0),

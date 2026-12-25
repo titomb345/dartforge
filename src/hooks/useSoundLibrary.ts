@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getPlatform } from '../lib/platform';
 
 const invokePromise: Promise<
@@ -12,6 +12,11 @@ const defaultChime2 = new Audio('/chime2.wav');
 function tellCompanion(cmd: string, args: Record<string, unknown>) {
   invokePromise?.then((invoke) => invoke(cmd, args)).catch(console.error);
 }
+
+/** Another file was put in a sound's place. Its name can be the same, so the
+ *  settings do not tell */
+const CHANGED = 'dartforge:sound-files';
+export const soundFilesChanged = () => window.dispatchEvent(new Event(CHANGED));
 
 /** A custom sound entry persisted in settings. */
 export interface CustomSoundEntry {
@@ -80,6 +85,12 @@ export function useSoundLibrary(
 
   // Serialize customSounds to a stable string for the effect dependency
   const customSoundsKey = JSON.stringify(customSounds);
+  const [change, setChange] = useState(0);
+  useEffect(() => {
+    const again = () => setChange((n) => n + 1);
+    window.addEventListener(CHANGED, again);
+    return () => window.removeEventListener(CHANGED, again);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -155,7 +166,7 @@ export function useSoundLibrary(
         audio.src = '';
       }
     };
-  }, [customChime1, customChime2, customSoundsKey]);
+  }, [customChime1, customChime2, customSoundsKey, change]);
 
   return { libraryRef };
 }

@@ -52,13 +52,15 @@ export function Bar({ children }: { children: ReactNode }) {
   );
 }
 
-/** A text with what was searched for in yellow */
+/** What was searched for, in a text */
+export const FOUND_COLOR = '#e0bf6a';
+
 export function Found({ text, search }: { text: string; search: string }) {
   return (
     <>
       {cutAtMatches(text, search).map((part, n) =>
         n % 2 ? (
-          <span key={n} className="text-[#ffff55]">
+          <span key={n} style={{ color: FOUND_COLOR }}>
             {part}
           </span>
         ) : (

@@ -139,8 +139,13 @@ function Picker({
   const [typed, setTyped] = useState(color.slice(1));
   useEffect(() => setTyped(color.slice(1)), [color]);
   return (
-    <div className="flex gap-4 pl-1.5">
-      <HexColorPicker color={color} onChange={onColor} style={{ width: 210, height: 130 }} />
+    <div className="flex gap-4 py-1">
+      <HexColorPicker
+        color={color}
+        onChange={onColor}
+        style={{ width: 210, height: 130 }}
+        className="[&_.react-colorful\_\_pointer]:w-[14px]! [&_.react-colorful\_\_pointer]:h-[14px]!"
+      />
       <div className="flex-1 min-w-0 flex flex-col items-start gap-2">
         <span className={cn('text-[12.5px]', TONE.text)}>{nameOf(id)}</span>
         <MudInput
@@ -156,7 +161,7 @@ function Picker({
           spellCheck={false}
           className={cn(fieldClass, 'h-6 w-[78px]')}
         />
-        {color !== usual && <LinkButton onClick={() => onColor(usual)}>As it was</LinkButton>}
+        {color !== usual && <LinkButton onClick={() => onColor(usual)}>As it came</LinkButton>}
       </div>
     </div>
   );
@@ -189,146 +194,159 @@ export function LookPage({ look }: { look: Look }) {
   const swatch = (id: Picked, color: string) => (
     <Swatch key={id} id={id} color={color} picked={picked === id} onPick={pick} />
   );
+  const picker = (id: Picked) => (
+    <Picker
+      key={id}
+      id={id}
+      color={id === 'sign' ? display.promptColor : theme[id]}
+      usual={id === 'sign' ? DEFAULT_DISPLAY.promptColor : DEFAULT_THEME[id]}
+      onColor={(to) => (id === 'sign' ? onDisplay('promptColor', to) : look.onColor(id, to))}
+    />
+  );
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Escape' || picked === null) return;
+    e.preventDefault(); // only the picker, not the page too
+    setPicked(null);
+  };
 
   return (
-    <Page id="look">
-      <OnPage>
-        <Sample look={look} onPick={setPicked} />
-      </OnPage>
-      <Setting label="Font of the game" also="typeface courier consolas">
-        {back('fontFamily')}
-        <select
-          aria-label="Font of the game"
-          value={display.fontFamily}
-          onChange={(e) => onDisplay('fontFamily', e.target.value)}
-          className={cn(selectClass, 'w-[150px]')}
-        >
-          {FONT_OPTIONS.map((f) => (
-            <option key={f} value={f} style={{ fontFamily: f }}>
-              {f}
-            </option>
-          ))}
-        </select>
-      </Setting>
-      <Setting label="Text size of the game" also="font zoom">
-        {back('fontSize')}
-        <Stepper
-          label="Text size of the game"
-          {...size(display.fontSize, 8, 28, (to) => onDisplay('fontSize', to))}
-        />
-      </Setting>
-      <Setting
-        label="Text size of the panels"
-        note="Chat, Social and Allocations can have a size of their own, in their gear."
-        also="font zoom"
-      >
-        <AsItWas
-          shown={s.panelFontSize !== PANEL_SIZE}
-          title={String(PANEL_SIZE)}
-          onClick={() => s.updatePanelFontSize(PANEL_SIZE)}
-        />
-        <Stepper
-          label="Text size of the panels"
-          {...size(s.panelFontSize, 8, 18, s.updatePanelFontSize)}
-        />
-      </Setting>
-      <Setting
-        label="Break lines at"
-        note={
-          width > 0
-            ? `Lines longer than ${width} letters go on below, between two words.`
-            : 'Long lines run to the edge of the game screen.'
-        }
-        also="wrap at word wrap column width"
-      >
-        {back('wrapColumn', 'the edge')}
-        <Stepper
-          label="Break lines at"
-          value={width > 0 ? width : 'edge'}
-          onLess={narrower !== undefined ? () => onDisplay('wrapColumn', narrower) : null}
-          onMore={wider !== undefined ? () => onDisplay('wrapColumn', wider) : null}
-        />
-      </Setting>
-      <Setting label="Sign before what you type" also="prompt character color">
-        <AsItWas
-          shown={signChanged}
-          title={DEFAULT_DISPLAY.promptChar}
-          onClick={() => {
-            onDisplay('promptChar', DEFAULT_DISPLAY.promptChar);
-            onDisplay('promptColor', DEFAULT_DISPLAY.promptColor);
-          }}
-        />
-        <span className="w-6 grid">{swatch('sign', display.promptColor)}</span>
-        <MudInput
-          size="sm"
-          aria-label="Sign before what you type"
-          value={display.promptChar}
-          onChange={(e) => onDisplay('promptChar', e.target.value.slice(0, 4))}
-          spellCheck={false}
-          maxLength={4}
-          className={cn(fieldClass, 'h-6 w-[46px] text-center')}
-        />
-      </Setting>
-      <SwitchSetting
-        label="Monitor on its side"
-        note="Panels pinned on the left go in a row above the game, those on the right in a tall column beside it."
-        also="portrait mode vertical"
-        checked={s.portraitMode}
-        onChange={s.updatePortraitMode}
-      />
-      <Part
-        words={`colors of the game theme ${THEME_COLOR_META.map((m) => nameOf(m.key)).join(' ')}`}
-        className={cn('border-t -mx-3 px-3 pt-2.5 flex flex-col gap-2.5', LINE)}
-      >
-        <Heading
-          side={
-            hasOwnColors(theme) &&
-            (sure ? (
-              <span className="flex gap-3">
-                <LinkButton
-                  onClick={() => {
-                    look.onAllColorsBack();
-                    setSure(false);
-                  }}
-                >
-                  Yes, all of them
-                </LinkButton>
-                <LinkButton onClick={() => setSure(false)}>No</LinkButton>
-              </span>
-            ) : (
-              <LinkButton onClick={() => setSure(true)}>All as they were</LinkButton>
-            ))
-          }
-        >
-          Colors of the game
-        </Heading>
-        <div className="grid grid-cols-9 gap-[7px]">
-          {TEXT_KEYS.slice(0, 8).map((m) => swatch(m.key, theme[m.key]))}
-          {swatch('foreground', theme.foreground)}
-          {TEXT_KEYS.slice(8).map((m) => swatch(m.key, theme[m.key]))}
-          {swatch('background', theme.background)}
-        </div>
-        {picked === null ? (
-          <Hint>Click a color to change it, here or in the piece of the game above.</Hint>
-        ) : (
-          <Picker
-            key={picked}
-            id={picked}
-            color={picked === 'sign' ? display.promptColor : theme[picked]}
-            usual={picked === 'sign' ? DEFAULT_DISPLAY.promptColor : DEFAULT_THEME[picked]}
-            onColor={(to) =>
-              picked === 'sign' ? onDisplay('promptColor', to) : look.onColor(picked, to)
-            }
+    <div className="contents" onKeyDown={onKeyDown}>
+      <Page id="look">
+        <Setting label="Font of the game" also="typeface courier consolas">
+          {back('fontFamily')}
+          <select
+            aria-label="Font of the game"
+            value={display.fontFamily}
+            onChange={(e) => onDisplay('fontFamily', e.target.value)}
+            className={cn(selectClass, 'w-[150px]')}
+          >
+            {FONT_OPTIONS.map((f) => (
+              <option key={f} value={f} style={{ fontFamily: f }}>
+                {f}
+              </option>
+            ))}
+          </select>
+        </Setting>
+        <Setting label="Text size of the game" also="font zoom">
+          {back('fontSize')}
+          <Stepper
+            label="Text size of the game"
+            {...size(display.fontSize, 8, 28, (to) => onDisplay('fontSize', to))}
           />
-        )}
-      </Part>
-      <SwitchSetting
-        label="Write the color’s name in the game text"
-        note="To find out which one a word has. Until you turn it off or restart."
-        also="debug ansi color names"
-        checked={look.colorNames}
-        onChange={look.onColorNames}
-      />
-    </Page>
+        </Setting>
+        {/* (Under what changes its height) */}
+        <OnPage>
+          <Sample look={look} onPick={setPicked} />
+        </OnPage>
+        <Setting
+          label="Text size of the panels"
+          note="Chat, Social and Allocations can have a size of their own, in their gear."
+          also="font zoom"
+        >
+          <AsItWas
+            shown={s.panelFontSize !== PANEL_SIZE}
+            title={String(PANEL_SIZE)}
+            onClick={() => s.updatePanelFontSize(PANEL_SIZE)}
+          />
+          <Stepper
+            label="Text size of the panels"
+            {...size(s.panelFontSize, 8, 18, s.updatePanelFontSize)}
+          />
+        </Setting>
+        <Setting
+          label="Break lines at"
+          note={
+            width > 0
+              ? `Lines longer than ${width} letters go on below, between two words.`
+              : 'Long lines run to the edge of the game screen.'
+          }
+          also="wrap at word wrap column width"
+        >
+          {back('wrapColumn', 'the edge')}
+          <Stepper
+            label="Break lines at"
+            value={width > 0 ? width : 'edge'}
+            onLess={narrower !== undefined ? () => onDisplay('wrapColumn', narrower) : null}
+            onMore={wider !== undefined ? () => onDisplay('wrapColumn', wider) : null}
+          />
+        </Setting>
+        <Setting
+          label="Sign before what you type"
+          also="prompt character color"
+          below={picked === 'sign' && picker('sign')}
+        >
+          <AsItWas
+            shown={signChanged}
+            title={DEFAULT_DISPLAY.promptChar}
+            onClick={() => {
+              onDisplay('promptChar', DEFAULT_DISPLAY.promptChar);
+              onDisplay('promptColor', DEFAULT_DISPLAY.promptColor);
+            }}
+          />
+          <span className="w-6 grid">{swatch('sign', display.promptColor)}</span>
+          <MudInput
+            size="sm"
+            aria-label="Sign before what you type"
+            value={display.promptChar}
+            onChange={(e) => onDisplay('promptChar', e.target.value.slice(0, 4))}
+            spellCheck={false}
+            maxLength={4}
+            className={cn(fieldClass, 'h-6 w-[46px] text-center')}
+          />
+        </Setting>
+        <SwitchSetting
+          label="Monitor on its side"
+          note="Panels pinned on the left go in a row above the game, those on the right in a tall column beside it."
+          also="portrait mode vertical"
+          checked={s.portraitMode}
+          onChange={s.updatePortraitMode}
+        />
+        <Part
+          words={`colors of the game theme colour dark mode background highlight ${THEME_COLOR_META.map((m) => nameOf(m.key)).join(' ')}`}
+          className={cn('border-t -mx-3 px-3 pt-2.5 flex flex-col gap-2.5', LINE)}
+        >
+          <Heading
+            side={
+              hasOwnColors(theme) &&
+              (sure ? (
+                <span className="flex gap-3">
+                  <LinkButton
+                    onClick={() => {
+                      look.onAllColorsBack();
+                      setSure(false);
+                    }}
+                  >
+                    Yes, all of them
+                  </LinkButton>
+                  <LinkButton onClick={() => setSure(false)}>No</LinkButton>
+                </span>
+              ) : (
+                <LinkButton onClick={() => setSure(true)}>All as they came</LinkButton>
+              ))
+            }
+          >
+            Colors of the game
+          </Heading>
+          <div className="grid grid-cols-9 gap-[7px]">
+            {TEXT_KEYS.slice(0, 8).map((m) => swatch(m.key, theme[m.key]))}
+            {swatch('foreground', theme.foreground)}
+            {TEXT_KEYS.slice(8).map((m) => swatch(m.key, theme[m.key]))}
+            {swatch('background', theme.background)}
+          </div>
+          {picked === null || picked === 'sign' ? (
+            <Hint>Click a color to change it, here or in the piece of the game above.</Hint>
+          ) : (
+            picker(picked)
+          )}
+        </Part>
+        <SwitchSetting
+          label="Write the color’s name in the game text"
+          note="To find out which one a word has. Until you turn it off or restart."
+          also="debug ansi color names colour"
+          checked={look.colorNames}
+          onChange={look.onColorNames}
+        />
+      </Page>
+    </div>
   );
 }
