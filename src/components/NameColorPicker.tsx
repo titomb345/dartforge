@@ -18,18 +18,23 @@ export function NameColorPicker({ name, current }: { name: string; current?: str
           </button>
         )}
       </div>
-      <div className="flex justify-between mt-1">
+      <div className="flex justify-between -mx-1">
         {NAME_COLORS.map((color) => (
           <button
             key={color}
             title={`Always show ${name} in this color`}
             onClick={() => pickNameColor(name, color)}
-            className={cn(
-              'w-3.5 h-3.5 rounded-full cursor-pointer hover:scale-125 transition-transform',
-              current === color && 'ring-1 ring-white ring-offset-1 ring-offset-black'
-            )}
-            style={{ background: color }}
-          />
+            aria-pressed={current === color}
+            className="group/dot w-[22px] h-[22px] flex items-center justify-center cursor-pointer"
+          >
+            <span
+              className={cn(
+                'w-3.5 h-3.5 rounded-full group-hover/dot:scale-125 transition-transform',
+                current === color && 'ring-1 ring-white ring-offset-1 ring-offset-black'
+              )}
+              style={{ background: color }}
+            />
+          </button>
         ))}
       </div>
     </div>

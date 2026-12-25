@@ -150,6 +150,20 @@ for (const [plural, name] of [
   NAME_MAP.set(plural, coin).set(`${coin.denom.metal} ${plural}`, coin);
 }
 
+// The start of a coin's word where only one coin has it: "3 gr", "2 dirh"
+const STARTS = new Map<string, { system: CurrencySystem; denom: Denomination } | null>();
+for (const [name, coin] of NAME_MAP) {
+  if (name.includes(' ')) continue;
+  for (let length = 2; length < name.length; length++) {
+    const start = name.slice(0, length);
+    const known = STARTS.get(start);
+    STARTS.set(start, known === undefined || known?.denom === coin.denom ? coin : null);
+  }
+}
+for (const [start, coin] of STARTS) {
+  if (coin && !NAME_MAP.has(start) && !ABBR_MAP.has(start)) NAME_MAP.set(start, coin);
+}
+
 /** The coin's word without its metal: "suns", "penny" */
 export const coinWord = (denom: Denomination, count: number): string =>
   (count === 1 ? denom.name : denom.plural).slice(denom.metal.length + 1);
@@ -200,7 +214,9 @@ export function toBase(amount: number, denom: Denomination): number {
  * Break a base-unit amount into the largest-first coin breakdown for a system.
  */
 export function fromBase(baseAmount: number, system: CurrencySystem): CoinBreakdown {
-  let remaining = Math.floor(baseAmount);
+  // (0.29 * 100 is a hair under 29)
+  const totalBase = Math.floor(baseAmount + 1e-6);
+  let remaining = totalBase;
   const coins: CoinBreakdown['coins'] = [];
 
   for (const denom of system.denominations) {
@@ -211,7 +227,7 @@ export function fromBase(baseAmount: number, system: CurrencySystem): CoinBreakd
     }
   }
 
-  return { system, coins, totalBase: Math.floor(baseAmount) };
+  return { system, coins, totalBase };
 }
 
 /**
@@ -257,14 +273,18 @@ const COIN_WORDS = [...new Set([...NAME_MAP.keys(), ...ABBR_MAP.keys()])]
   .sort((a, b) => b.length - a.length)
   .join('|');
 
-/** A number, with or without commas, and a coin that is not the start of a longer word */
-const COIN_RE = new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${COIN_WORDS})(?![a-z])`, 'gi');
+/** A number, with commas only where thousands have them ("1,5 suns" is none),
+ *  and a coin that is not the start of a longer word */
+const COIN_RE = new RegExp(
+  `(?<![\\d.-]|\\d,)((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)\\s*(${COIN_WORDS})(?![a-z])`,
+  'gi'
+);
 
 /** What `parseCoins` passes over in the text: "3 rials 5 foo" gives "5 foo" */
 export const unknownCoins = (input: string): string =>
   input
     .replace(COIN_RE, ' ')
-    .replace(/\band\b|[,;+&]/gi, ' ')
+    .replace(/\band\b|[;+&]|(?<!\d),|,(?!\d)/gi, ' ')
     .trim()
     .replace(/\s+/g, ' ');
 

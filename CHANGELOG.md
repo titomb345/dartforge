@@ -85,8 +85,8 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - New chat sounds: a soft drop for says, shouts and OOC, and two keys for tells and SZ. They are about as long as the old ones, on the phone page too. Sounds of your own are not touched
 - The bar at the top is one slim line and much shorter. The panels about the game stay in view with their names, and the rest is in two menus: Automation (aliases, triggers, timers, macros, variables, scripts) and DartForge (settings, appearance, session logs, screenshot, guide). Icons are gray until something is open, and a dot marks a pinned panel. All keys are the same
 - Your character's name is on the bar in place of the Online button. Disconnect is in its menu, so a stray click no longer takes you out of the game
-- The Currency panel names coins in full ("3 dirhams" instead of "3 dh") and shows what every coin is worth when nothing is typed. It also takes jumon and hyakumon
-- The Notes panel is new. The names of your notes are its title, so there is more room to write. A line that starts with `[ ]` gets a box you can tick, and one that ends with a colon is a heading. Right-click a name to rename or delete a note, or to show it for every character. There is no limit of 8 anymore
+- The Currency panel names coins in full ("3 dirhams" instead of "3 dh") and shows what every coin is worth when nothing is typed. It also takes jumon and hyakumon, and the start of a coin's name ("3 gr")
+- The Notes panel is new. The names of your notes are its title, so there is more room to write. A line that starts with `[ ]` gets a box you can tick, and one that ends with a colon or starts with # is a heading. Right-click a name to rename or delete a note, or to show it for every character. There is no limit of 8 anymore
 - When the game's rank for a skill does not fit your count, a line in the game window says so: `[parry: the game says proficient, count corrected 198 → 200]`. It used to be corrected without a word
 - Every open panel has a close button (X) in its corner. Panels that can be pinned had none, so you had to click their icon again
 - The Skills panel is new. Combat, Magic (with your spells) and Craft are its title, and "More" holds the other groups, all skills, and what improved lately. Click a column heading to sort by name, improves or closest to the next rank. The search finds skills by name or short form, like "2hs". Click a skill to correct or delete it
@@ -137,6 +137,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - A trigger keeps its color when you pick a custom one after a ready-made one
 - The currency converter read numbers of four digits or more without a comma wrong: "2500 suns" counted as 500 suns, in the panel and in `/convert`
 - The text size setting works in the Notes panel
+- A note is never lost when renaming it fails, and a new note never takes the file of another one
+- What you type in a note is saved while you type, not only once you stop, and two lines sent to your notes at once both arrive
+- Babel no longer starts by itself after a restart or as another character, and its lines no longer pile up while you are busy with an action
+- The currency converter was one small coin short for some decimals ("0.29 dirhams")
+- Taking off a ring no longer takes your earring or keyring off the list of what you wear
+- Names that begin with a state word or its letters, like "Dimitri", are whole on the who list
 - The last words typed in a note are saved when you close or unpin the panel right after
 - Two notes with nearly the same name ("Eris" and "Eris!") no longer overwrite each other
 - Two improvements at the same moment each show the right count in the game window

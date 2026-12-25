@@ -9,8 +9,10 @@ import {
   getSkillSubcategory,
   SUBCATEGORY_ORDER,
 } from './skillCategories';
-import { lookUpSkill } from './skillLookup';
+import { SKILL_DATA } from './skillData';
+import { lookUpSkill, plain } from './skillLookup';
 import { getImprovesToNextTier } from './skillTiers';
+import { SPELL_DATA } from './spellData';
 
 /** A group of skills (magic holds the spells too), all of one's own, or what
  *  improved lately */
@@ -45,7 +47,10 @@ const LATELY: [label: string, days: number][] = [
 
 export function skillRow(record: SkillRecord, pet?: string): SkillRow {
   const { skill } = record;
-  const name = getSkillCategory(skill).includes('spells') ? skill.replace(/ /g, '_') : skill;
+  const name = getSkillCategory(skill).includes('spells')
+    ? skill.replace(/ /g, '_')
+    : // (There is a skill "magic" and a language "language#magic")
+      skill.replace(/^language#(.+)$/, '$1 language').replace(/^music#/, '');
   return pet === undefined ? { record, name } : { record, name, pet };
 }
 
@@ -100,6 +105,23 @@ export function skillGroups(data: CharacterSkillFile): Map<SkillView, number> {
   return groups;
 }
 
+/** All of a view in one list, the one closest to its next rank first */
+function nextSections(data: CharacterSkillFile, view: SkillView): SkillSection[] {
+  const rows =
+    view === 'pets'
+      ? Object.entries(data.pets).flatMap(([pet, own]) =>
+          Object.values(own).map((r) => skillRow(r, pet))
+        )
+      : Object.values(data.skills)
+          .filter((r) => {
+            const groups = getSkillCategory(r.skill);
+            if (view === 'all') return true;
+            return groups.some((c) => c === view || (c === 'spells' && view === 'magic'));
+          })
+          .map((r) => skillRow(r));
+  return rows.length > 0 ? [{ id: 'next', label: '', rows: sortRows(rows, 'next') }] : [];
+}
+
 /** The sections of a view; those with nothing in them are left out */
 export function skillSections(
   data: CharacterSkillFile,
@@ -109,6 +131,8 @@ export function skillSections(
   splitCombat = true
 ): SkillSection[] {
   if (view === 'lately') return latelySections(data, now);
+  // Closest first is one list: under headings the closest could be anywhere
+  if (sort === 'next') return nextSections(data, view);
   const section = (id: string, label: string, rows: SkillRow[]): SkillSection[] =>
     rows.length > 0 ? [{ id, label, rows: sortRows(rows, sort) }] : [];
 
@@ -130,7 +154,7 @@ export function skillSections(
   return shown.flatMap((c) => {
     // (Among languages the "language#" goes without saying)
     const rows = inCategory(data, c).map((r) =>
-      c === 'language' ? { ...r, name: r.name.replace(/^language#/, '') } : r
+      c === 'language' ? { ...r, name: r.name.replace(/ language$/, '') } : r
     );
     const parts = splitCombat ? SUBCATEGORY_ORDER[c] : undefined;
     if (!parts) return section(c, CATEGORY_LABELS[c], rows);
@@ -144,15 +168,20 @@ export function skillSections(
   });
 }
 
-/** Every skill whose name holds `text`, the character's own first; the one it
- *  is short for ("2hs", "lg") before all */
+/** Every skill whose name (or pet's name) holds `text` or whose abbreviation
+ *  begins with it, the character's own first; the one it is short for ("2hs",
+ *  "lg") before all */
 export function findSkills(data: CharacterSkillFile, text: string, sort: SkillSort): SkillRow[] {
-  const plain = (s: string) => s.toLowerCase().replace(/[_ ]+/g, ' ').trim();
   const want = plain(text);
   const { name } = lookUpSkill(text, Object.keys(data.skills));
   const meant = (r: SkillRow) => name !== null && plain(r.record.skill) === plain(name);
   const match = (rows: SkillRow[]) => {
-    const rest = rows.filter((r) => !meant(r) && plain(r.record.skill).includes(want));
+    const rest = rows.filter((r) => {
+      if (!want || meant(r)) return false;
+      const { skill } = r.record;
+      const abbr = SKILL_DATA[skill]?.abbr ?? SPELL_DATA[r.name]?.abbr;
+      return plain(`${r.pet ?? ''} ${skill}`).includes(want) || !!abbr?.startsWith(want);
+    });
     return [...rows.filter(meant), ...sortRows(rest, sort)];
   };
   return [
@@ -163,4 +192,16 @@ export function findSkills(data: CharacterSkillFile, text: string, sort: SkillSo
       )
     ),
   ];
+}
+
+/** More improves than this is a slip of the finger */
+const MAX_COUNT = 999_999;
+
+/** What a typed count means: "8,500", or "+3" and "-1" from `now`; null when it is none */
+export function typedCount(text: string, now: number): number | null {
+  const m = /^([+-]?) *(\d{1,3}(?:[, ]\d{3})+|\d+)$/.exec(text.trim());
+  if (!m) return null;
+  const n = Number(m[2].replace(/[, ]/g, ''));
+  const count = m[1] === '+' ? now + n : m[1] === '-' ? Math.max(0, now - n) : n;
+  return count <= MAX_COUNT ? count : null;
 }

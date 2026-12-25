@@ -108,7 +108,8 @@ function paintOf(raw: string, name: string): ItemPaint | null {
 function sameItem(a: string, b: string): boolean {
   const ca = canonItem(a);
   const cb = canonItem(b);
-  return ca === cb || ca.endsWith(cb) || cb.endsWith(ca);
+  // (Whole words: "ring" is no earring)
+  return ca === cb || ca.endsWith(` ${cb}`) || cb.endsWith(` ${ca}`);
 }
 
 /** A limb name is a hand slot if it can hold things. */
@@ -504,7 +505,8 @@ export class LoadoutTracker {
     const s = this.state;
     s.paint = { ...s.paint, ...cap.paint };
     // Limbs named by eq exist even if x me was never run
-    for (const limbName of cap.seen.keys()) this.limbFor(limbName, true);
+    // (By their exact names: a body with fewer hands calls them otherwise)
+    for (const limbName of cap.seen.keys()) this.limbFor(limbName, true, true);
     for (const limb of s.limbs) {
       if (!isHandLimb(limb.limb)) continue;
       const item = cap.seen.get(limb.limb);
@@ -532,10 +534,10 @@ export class LoadoutTracker {
   // State mutation helpers
   // -------------------------------------------------------------------------
 
-  private limbFor(name: string, createIfMissing = false): LimbState | null {
+  private limbFor(name: string, createIfMissing = false, exact = false): LimbState | null {
     const key = name.trim();
     let limb = this.state.limbs.find((l) => l.limb === key) ?? null;
-    if (!limb) {
+    if (!limb && !exact) {
       // Lenient: "right hand" matches "upper right hand" for two-handed races
       limb = this.state.limbs.find((l) => l.limb.endsWith(key)) ?? null;
     }
@@ -602,7 +604,8 @@ export class LoadoutTracker {
     t.state = {
       limbs: d.state.limbs.map((l) => ({
         limb: l.limb,
-        health: l.health ?? null,
+        // (How it was back then says nothing about now)
+        health: null,
         held: Array.isArray(l.held) ? l.held : [],
         worn: Array.isArray(l.worn) ? l.worn : [],
       })),
@@ -647,8 +650,8 @@ function emptyState(): LoadoutState {
  * boundary — the medals list never is.
  */
 function splitProseList(prose: string): string[] {
-  return prose
-    .split(/,\s+(?:and\s+)?(?=(?:a|an|the|some)\s)/i)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
+  const listed = prose.split(/,\s+(?:and\s+)?(?=(?:a|an|the|some)\s)/i);
+  // (Two things come without a comma: "a black hood and a pair of boots")
+  const items = listed.length > 1 ? listed : prose.split(/\s+and\s+(?=(?:a|an|the|some)\s)/i);
+  return items.map((s) => s.trim()).filter((s) => s.length > 0);
 }

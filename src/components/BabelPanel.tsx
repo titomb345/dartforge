@@ -38,9 +38,9 @@ const rank = (count: number) => getTierForCount(count).name.replace(/^an? /, '')
 
 function Bar({ count, running = false }: { count: number; running?: boolean }) {
   return (
-    <div className={cn('rounded-full bg-bg-secondary overflow-hidden', running ? 'h-1.5' : 'h-1')}>
+    <div className={cn('rounded-full bg-bg-secondary overflow-hidden', 'h-1')}>
       <div
-        className={cn('h-full rounded-full', !running && 'opacity-55')}
+        className={cn('h-full rounded-full', running ? 'opacity-75' : 'opacity-55')}
         style={{ width: `${Math.min(100, (count / FLUENT) * 100)}%`, background: ACCENT }}
       />
     </div>
@@ -96,7 +96,7 @@ function RunCard({ count, onStop }: { count: number | undefined; onStop: () => v
         {count !== undefined && (
           <span className="shrink-0 text-text-dim">
             {rank(count)} <span className="text-[1.35em] text-text-heading">{count}</span>
-            {learning && ` of ${FLUENT}`}
+            {learning ? ` of ${FLUENT}` : ', fluent'}
           </span>
         )}
       </div>
@@ -132,7 +132,7 @@ function LanguageRow({ language, onStart }: { language: Language; onStart: () =>
     <button
       onClick={onStart}
       title={`Say lines in ${language.name}`}
-      className="group flex items-center gap-2 w-full py-[3px] text-left cursor-pointer"
+      className="group flex items-center gap-2 w-full py-[3px] text-left cursor-pointer rounded-sm hover:bg-bg-secondary"
     >
       <span className="shrink-0 text-text-label group-hover:text-text-heading">
         <PlayIcon size={9} />
@@ -164,7 +164,9 @@ function LearnTab() {
     <>
       <RunCard count={count} onStop={() => updateBabelEnabled(false)} />
       {learning.length + fluent.length === 0 && (
-        <div className="text-text-dim">No languages known yet.</div>
+        <div className="text-text-dim">
+          No languages known yet. They come with your skills when you log in.
+        </div>
       )}
       {others(learning).map((l) => (
         <LanguageRow key={l.id} language={l} onStart={() => start(l.id)} />
@@ -179,7 +181,7 @@ function LearnTab() {
                 <button
                   onClick={() => start(l.id)}
                   title={`${l.count} improvements. Click to say lines in it, for someone else to learn`}
-                  className="text-text-label hover:text-text-heading cursor-pointer"
+                  className="text-text-label hover:text-text-heading hover:underline cursor-pointer"
                 >
                   {l.name}
                 </button>
@@ -242,7 +244,15 @@ function LinesTab({ lines, setLines }: { lines: string[]; setLines: (lines: stri
             {label}
           </button>
         ))}
+        <button
+          onClick={() => setEditing(lines.length)}
+          title="Add a line of your own"
+          className="ml-auto text-text-dim hover:text-text-primary cursor-pointer"
+        >
+          + Add
+        </button>
       </div>
+      {editing === lines.length && input(lines.length, '')}
       {lines.map((line, i) => {
         const chosen = one && line === babelLine;
         if (editing === i) return <div key={i}>{input(i, line)}</div>;
@@ -282,16 +292,6 @@ function LinesTab({ lines, setLines }: { lines: string[]; setLines: (lines: stri
           </div>
         );
       })}
-      {editing === lines.length ? (
-        input(lines.length, '')
-      ) : (
-        <button
-          onClick={() => setEditing(lines.length)}
-          className="mt-0.5 text-text-dim hover:text-text-primary cursor-pointer"
-        >
-          + Add a line
-        </button>
-      )}
     </>
   );
 }
@@ -403,7 +403,7 @@ export const BabelPanel = memo(function BabelPanel({ mode = 'slideout' }: Pinnab
                 </button>
                 {own && (
                   <MenuDeleteItem
-                    label="Delete my lines, use the built-in ones"
+                    label="Back to the built-in lines"
                     onDelete={() => {
                       updateBabelPhrases([]);
                       if (!DEFAULT_BABEL_PHRASES.includes(babelLine)) updateBabelLine('');

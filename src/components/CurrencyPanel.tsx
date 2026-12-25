@@ -101,9 +101,6 @@ function ConvertTab({
         className="w-full mb-2"
       />
       <div className="space-y-1.5">
-        {input.trim() && unknown && (
-          <div className="text-text-dim">Not a number and a coin: {unknown}</div>
-        )}
         {total !== null ? (
           convertFromBase(total).map((b) => (
             <div key={b.system.id}>
@@ -113,6 +110,13 @@ function ConvertTab({
           ))
         ) : (
           <CoinTable />
+        )}
+        {/* (Below: a line above would push the coins down with every letter) */}
+        {input.trim() && unknown && (
+          <div className="text-amber">
+            {/^[\d.,\s]+$/.test(unknown) ? 'Which coin? ' : 'Not a number and a coin: '}
+            {unknown}
+          </div>
         )}
       </div>
     </>

@@ -1,14 +1,18 @@
-import { memo, useId, useMemo } from 'react';
+import { memo, useId, useMemo, useState } from 'react';
 import { drawBody, type Shape } from '../lib/bodyShapes';
 import type { PartHits } from '../lib/bodyFight';
 import { isHurt, partLabel, type BodyPart, type BodyState } from '../lib/gmcpBody';
 import { itemLabel } from '../lib/heldItems';
 import { itemColor } from '../lib/itemColors';
+import { readable } from '../lib/readable';
 import type { LimbState, LoadoutState } from '../lib/loadout';
 import { useTerminalTheme } from '../contexts/TerminalThemeContext';
+import { HEALTH_LEVELS } from '../lib/healthPatterns';
 import { HeldItemArt } from './HeldItemArt';
 
 const WELL = '#4f8a63';
+/** Health in words not known: neither well nor hurt */
+const UNKNOWN = '#6b7280';
 const LIGHT_HIT = '#fbbf24';
 const HARD_HIT = '#ef4444';
 /** The canvas the drawing needs around it, for weapons held up and words */
@@ -18,10 +22,10 @@ const MIN_WIDTH = 283;
 /** Width of a letter against its height, in the app's font */
 const LETTER = 0.605;
 
-/** Words in a few lines of `room` letters, cut off when they don't fit */
+/** Words in a few lines of `room` letters, cut off when they don't fit (`whole`: never) */
 const MAX_LINES = 3;
 
-export function fitWords(text: string, room: number): string[] {
+export function fitWords(text: string, room: number, whole = false): string[] {
   if (text.length <= room) return [text];
   const lines = [''];
   for (const word of text.split(' ')) {
@@ -30,6 +34,7 @@ export function fitWords(text: string, room: number): string[] {
     else if (lines.length < MAX_LINES && `${line} ${word}`.length > room) lines.push(word);
     else lines[lines.length - 1] = `${line} ${word}`;
   }
+  if (whole) return lines;
   return lines.map((l) => (l.length > room ? `${l.slice(0, Math.max(1, room - 1))}…` : l));
 }
 
@@ -57,6 +62,8 @@ export const BodyFigure = memo(function BodyFigure({
 }: FigureProps) {
   const id = useId();
   const theme = useTerminalTheme();
+  // Hits from before the drawing came up (another tab was open) flash no more
+  const [seen] = useState(() => Math.max(0, ...Object.values(hits).map((h) => h.id)));
   // Char.Body comes with every change of health, the parts stay the same
   const names = body.parts.map((p) => p.name).join('|');
   const art = useMemo(() => drawBody(names.split('|'), body.form), [names, body.form]);
@@ -76,12 +83,19 @@ export const BodyFigure = memo(function BodyFigure({
     held: limbOf.get(name)?.held ?? [],
   }));
 
-  const tint = (part: BodyPart) => (isHurt(part) ? colorOf(part) : WELL);
+  const tint = (part: BodyPart) => {
+    if (isHurt(part)) return colorOf(part);
+    return part.status === 'ok' && !HEALTH_LEVELS.some((l) => l.label === part.condition)
+      ? UNKNOWN
+      : WELL;
+  };
   const words = ({ name, shape, part, hit, held }: (typeof drawn)[number]) => {
     const [x, y] = shape.at;
     const free = shape.end === 'middle' ? 130 : shape.end === 'end' ? x - left : left + canvas - x;
     const room = Math.max(4, Math.floor((free - 2) / (font * LETTER)));
-    const hurt = isHurt(part);
+    // (The body as bad as the line above the drawing says: once is enough)
+    const told = name === 'body' && part.status === 'ok' && part.condition === body.overall;
+    const hurt = isHurt(part) && !told;
     const count = hit && hit.count > 1 ? ` ×${hit.count}` : '';
     const lines = [
       ...(held.length > 0 && part.status !== 'destroyed'
@@ -91,17 +105,21 @@ export const BodyFigure = memo(function BodyFigure({
           }))
         : []),
       ...(hurt
-        ? fitWords(partLabel(part), room - (room > 8 ? count.length : 0)).map((text) => ({
+        ? fitWords(partLabel(part), room - (room > 8 ? count.length : 0), true).map((text) => ({
             text,
-            color: colorOf(part),
+            color: readable(colorOf(part)),
           }))
         : []),
     ];
+    // A health word is never cut: one too long for the edge moves inward
+    const longest = Math.max(0, ...lines.map((l) => l.text.length + 1)) * font * LETTER;
+    const over = shape.end === 'middle' ? 0 : Math.max(0, longest - free);
+    const inward = shape.end === 'end' ? x + over : x - over;
     // The head's words stand above it, so they grow upwards
     const top = y - (name === 'head' ? (lines.length - 1) * line : 0) + font * 0.35;
     return (
       <g key={name} textAnchor={shape.end}>
-        {hit && (
+        {hit && hit.id > seen && (
           <text
             key={hit.id}
             x={x}
@@ -113,7 +131,7 @@ export const BodyFigure = memo(function BodyFigure({
           </text>
         )}
         {lines.map((l, i) => (
-          <text key={i} x={x} y={top + i * line} fill={l.color}>
+          <text key={i} x={inward} y={top + i * line} fill={l.color}>
             {l.text}
             {i === lines.length - 1 && count && <tspan fill="#8a8378">{count}</tspan>}
           </text>
@@ -163,7 +181,7 @@ export const BodyFigure = memo(function BodyFigure({
           {name === 'body' && part.status !== 'destroyed' && (
             <path d={art.marks} fill={tint(part)} fillOpacity=".3" />
           )}
-          {hit && (
+          {hit && hit.id > seen && (
             <path
               key={hit.id}
               d={shape.d}

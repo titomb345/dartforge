@@ -2,10 +2,19 @@ import { useMemo, useState } from 'react';
 import { useSocialContext } from '../contexts/SocialContext';
 import { useNameColor } from '../hooks/useNameColor';
 import { cn } from '../lib/cn';
-import { houseOf, HOUSES, houseView, type HouseTag, type MemberLine } from '../lib/social';
+import {
+  houseOf,
+  HOUSES,
+  houseView,
+  typedName,
+  type HouseTag,
+  type MemberLine,
+} from '../lib/social';
 import { GuildFlag } from './GuildFlag';
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from './icons';
 import type { CardTarget } from './PersonCard';
+import { PlayerDot, type OnNow, type SoulState } from './PlayerState';
+import { menuPoint } from './PopoverMenu';
 import { MudInput } from './shared';
 
 const HOUSE_KEY = 'socialHouse';
@@ -27,8 +36,8 @@ export function RosterTab({
   fontSize,
   onOpen,
 }: {
-  /** Names of those on now, in lower case, with their who title if they hide behind one */
-  online: ReadonlyMap<string, string | undefined>;
+  /** Those on now, by name in lower case */
+  online: ReadonlyMap<string, OnNow>;
   fontSize: number;
   onOpen: (target: CardTarget) => void;
 }) {
@@ -53,8 +62,8 @@ export function RosterTab({
       .reduce((sum, g) => sum + g.members.filter(isOn).length, 0);
 
   const add = () => {
-    const name = adding?.trim().split(/\s+/)[0];
-    if (name) change(name[0].toUpperCase() + name.slice(1), { [house.kind]: tag });
+    const name = adding && typedName(adding);
+    if (name) change(name, { [house.kind]: tag });
     setAdding(null);
   };
 
@@ -86,7 +95,7 @@ export function RosterTab({
               <span
                 className={cn(
                   'text-[9px] font-mono tabular-nums',
-                  count > 0 ? 'text-green' : 'text-text-dim/60'
+                  count > 0 ? 'text-text-label' : 'text-text-dim'
                 )}
               >
                 {count}
@@ -129,9 +138,9 @@ export function RosterTab({
                   onClick={() => setPastOpen((o) => !o)}
                   className="w-full flex items-center gap-1 px-3 pt-[5px] pb-px text-[9.5px] text-text-dim hover:text-text-label cursor-pointer"
                 >
+                  {pastOpen ? <ChevronDownIcon size={8} /> : <ChevronRightIcon size={8} />}
                   <span className="flex-1 text-left">{label}</span>
                   {members.length}
-                  {pastOpen ? <ChevronDownIcon size={7} /> : <ChevronRightIcon size={7} />}
                 </button>
               ) : (
                 <div className="px-3 pt-[5px] pb-px text-[9.5px] text-text-dim">{label}</div>
@@ -141,12 +150,11 @@ export function RosterTab({
                 <MemberRow
                   key={m.name}
                   member={m}
-                  on={isOn(m)}
+                  on={online.get(m.name.toLowerCase())?.state ?? null}
                   note={book.people[m.name.toLowerCase()]?.note}
-                  onOpen={(x, y) => {
-                    const title = online.get(m.name.toLowerCase());
-                    onOpen({ name: m.name, title, online: isOn(m), x, y });
-                  }}
+                  onOpen={(at) =>
+                    onOpen({ name: m.name, title: online.get(m.name.toLowerCase())?.title, ...at })
+                  }
                 />
               ))}
           </div>
@@ -169,9 +177,13 @@ export function RosterTab({
               onChange={(e) => setAdding(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') add();
-                else if (e.key === 'Escape') setAdding(null);
+                else if (e.key === 'Escape') {
+                  e.preventDefault(); // only this, not the panel too
+                  setAdding(null);
+                }
               }}
-              onBlur={add}
+              // (Not on switching to another program, in the middle of a name)
+              onBlur={() => document.hasFocus() && add()}
               placeholder={`Name, then Enter`}
               aria-label={`Add someone to ${house.name}`}
               className="w-full"
@@ -190,24 +202,20 @@ function MemberRow({
   onOpen,
 }: {
   member: MemberLine;
-  on: boolean;
+  /** How they are, null when not on */
+  on: SoulState | null;
   note?: string;
-  onOpen: (x: number, y: number) => void;
+  onOpen: (at: { x: number; y: number }) => void;
 }) {
   const colorOf = useNameColor();
   return (
     <button
       data-member={member.name}
-      onClick={(e) => onOpen(e.clientX, e.clientY)}
+      onClick={(e) => onOpen(menuPoint(e))}
       title={note}
-      className="w-full flex items-center gap-1.5 px-3 py-[2px] text-left hover:bg-bg-hover/50 cursor-pointer transition-colors"
+      className="w-full flex items-center gap-1.5 px-3 py-[2px] text-left hover:bg-bg-secondary/60 focus-visible:outline-offset-[-1px]! cursor-pointer"
     >
-      <span
-        className={cn(
-          'w-[6px] h-[6px] rounded-full shrink-0',
-          on ? 'bg-green' : 'border border-text-dim/40'
-        )}
-      />
+      <PlayerDot state={on} />
       <span
         className={cn('flex-1 min-w-0 truncate', on ? 'text-text-primary' : 'text-text-label')}
         style={on ? { color: colorOf(member.name) } : undefined}

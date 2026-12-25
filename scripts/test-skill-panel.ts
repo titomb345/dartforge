@@ -36,7 +36,8 @@ window.Element.prototype.getBoundingClientRect = () =>
 const { act, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { lookUpSkill } = await import('../src/lib/skillLookup');
-const { findSkills, skillGroups, skillSections } = await import('../src/lib/skillBoard');
+const { findSkills, skillGroups, skillSections, typedCount } =
+  await import('../src/lib/skillBoard');
 const { SkillPanel } = await import('../src/components/SkillPanel');
 const { SkillTrackerProvider } = await import('../src/contexts/SkillTrackerContext');
 const { PanelProvider } = await import('../src/contexts/PanelLayoutContext');
@@ -101,7 +102,7 @@ same(
 );
 same(
   listed(data, 'magic', 'name', NOW),
-  ['Magic: language#magic, spell casting', "Spells: lirrin's_glow"],
+  ['Magic: magic language, spell casting', "Spells: lirrin's_glow"],
   'magic holds the spells'
 );
 same(
@@ -126,6 +127,23 @@ const find = (text: string) =>
 same(find('2hs'), ['two-handed sword'], 'found by its abbreviation');
 same(find('sword'), ['sword', 'two-handed sword'], 'the one meant comes first');
 same(find('dodge'), ['dodge', 'bort/dodge'], 'pets come after');
+same(find('bort'), ['bort/training', 'bort/dodge'], "a pet's name finds what it has");
+same([find('two handed'), find('lirrins')].flat(), ['two-handed sword', "lirrin's_glow"], 'marks');
+same(find('2h'), ['two-handed sword'], 'the start of an abbreviation');
+same(find('zzz'), [], 'nothing');
+const next = skillSections(data, 'all', 'next', NOW);
+same(
+  [next.length, next[0].label, next[0].rows[0].name],
+  [1, '', 'mining'],
+  'the closest to a rank come in one list, without headings'
+);
+same(
+  ['8,500', '8 500', '12', '+3', '-1', '-99999', '1,5', '12.5', '1e5', 'x', '', '9999999'].map(
+    (t) => typedCount(t, 8487)
+  ),
+  [8500, 8500, 12, 8490, 8486, 0, null, null, null, null, null, null],
+  'what a typed count means'
+);
 
 // --- the panel ----------------------------------------------------------------
 const calls: unknown[][] = [];
@@ -170,7 +188,7 @@ const rows = () =>
 
 same(rows(), ['sword', 'two-handed sword', 'dodge'], 'opens on combat');
 await click(text('Magic'));
-same(rows(), ['spell casting', 'language#magic', "lirrin's_glow"], 'Magic shows the spells');
+same(rows(), ['spell casting', 'magic language', "lirrin's_glow"], 'Magic shows the spells');
 await click((b) => b.getAttribute('title') === 'The other groups');
 same(
   buttons().some((b) => b.textContent === 'Thief0'),

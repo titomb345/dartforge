@@ -1,6 +1,5 @@
 import { memo, useMemo, useState } from 'react';
 import type { PinnablePanelProps } from '../types';
-import type { ThemeColorKey } from '../lib/defaultTheme';
 import type { WhoPlayer, WhoSnapshot } from '../lib/whoPatterns';
 import type { WhoTitleMapping } from '../types/whoTitleMap';
 import { cn } from '../lib/cn';
@@ -19,19 +18,9 @@ import { GearIcon, RotateCcwIcon, WhoIcon } from './icons';
 import { MenuButton, menuItemClass, panelIconClass } from './MenuButton';
 import { PanelHeader } from './PanelHeader';
 import { PersonCard, type CardTarget } from './PersonCard';
+import { PlayerDot, useStateColor, type OnNow } from './PlayerState';
+import { menuPoint } from './PopoverMenu';
 import { RosterTab } from './RosterTab';
-
-const STATE_THEME_COLORS: Record<string, ThemeColorKey> = {
-  vibrant: 'brightGreen',
-  distant: 'brightYellow',
-  receptive: 'brightBlue',
-  dim: 'brightRed',
-};
-
-/** States with no matching ANSI theme slot use a fixed accent color. */
-const STATE_FIXED_COLORS: Record<string, string> = {
-  engaged: '#f97316',
-};
 
 type Tab = 'who' | 'social';
 const TAB_KEY = 'socialTab';
@@ -47,15 +36,15 @@ export const WhoPanel = memo(function WhoPanel({ mode = 'slideout' }: PinnablePa
   const [card, setCard] = useState<CardTarget | null>(null);
 
   const online = useMemo(() => {
-    const names = new Map<string, string | undefined>();
-    for (const { name: listed } of snapshot?.players ?? []) {
+    const names = new Map<string, OnNow>();
+    for (const { name: listed, state } of snapshot?.players ?? []) {
       const real = readWhoName(listed);
-      if (real) names.set(real.name.toLowerCase(), undefined);
+      if (real) names.set(real.name.toLowerCase(), { state });
       else {
         const mapping = resolveTitle(listed);
         // (Seen under their own name too: that one counts)
         const key = mapping?.confirmed ? mapping.playerName.toLowerCase() : null;
-        if (key && !names.has(key)) names.set(key, listed);
+        if (key && !names.has(key)) names.set(key, { title: listed, state });
       }
     }
     return names;
@@ -119,8 +108,8 @@ export const WhoPanel = memo(function WhoPanel({ mode = 'slideout' }: PinnablePa
       {tab === 'social' ? (
         <RosterTab online={online} fontSize={fontSize} onOpen={setCard} />
       ) : !snapshot ? (
-        <div className="flex-1 flex items-center justify-center text-[11px] text-text-dim">
-          Not connected
+        <div className="flex-1 px-3 py-2 text-[11px] text-text-dim">
+          Who is on shows here once you log in.
         </div>
       ) : (
         <>
@@ -128,11 +117,15 @@ export const WhoPanel = memo(function WhoPanel({ mode = 'slideout' }: PinnablePa
             className="panel-content flex-1 min-h-0 overflow-y-auto py-1"
             style={{ fontSize: fontSize + 'px' }}
           >
+            {snapshot.players.length === 0 && (
+              <div className="px-3 py-1 text-[11px] text-text-dim">Nobody on the list.</div>
+            )}
             {snapshot.players.map((player, i) => (
               <PlayerRow
                 key={`${player.name}-${i}`}
                 player={player}
                 mapping={readWhoName(player.name) ? null : resolveTitle(player.name)}
+                fontSize={fontSize}
                 onOpen={setCard}
               />
             ))}
@@ -141,7 +134,19 @@ export const WhoPanel = memo(function WhoPanel({ mode = 'slideout' }: PinnablePa
         </>
       )}
 
-      {card && <PersonCard target={card} onClose={() => setCard(null)} />}
+      {card && (
+        <PersonCard
+          key={card.title ?? card.name}
+          target={card}
+          state={
+            (card.title
+              ? snapshot?.players.find((p) => p.name === card.title)
+              : online.get(card.name!.toLowerCase())
+            )?.state ?? null
+          }
+          onClose={() => setCard(null)}
+        />
+      )}
     </div>
   );
 });
@@ -163,11 +168,13 @@ function WhoTitle({ player }: { player: WhoPlayer }) {
 function PlayerRow({
   player,
   mapping,
+  fontSize,
   onOpen,
 }: {
   player: WhoPlayer;
   /** Who is behind the title, when it is one */
   mapping: WhoTitleMapping | null;
+  fontSize: number;
   onOpen: (target: CardTarget) => void;
 }) {
   const { book } = useSocialContext();
@@ -184,28 +191,29 @@ function PlayerRow({
         onOpen({
           name,
           title: real ? undefined : player.name,
-          online: true,
-          x: e.clientX,
-          y: e.clientY,
+          ...menuPoint(e),
         })
       }
       title={name ? undefined : 'Click to say who this is'}
-      className="w-full flex items-center gap-1.5 px-3 py-[2.5px] text-left font-mono hover:bg-bg-hover/50 cursor-pointer transition-colors"
+      className="w-full flex items-center gap-1.5 px-3 py-[2.5px] text-left font-mono hover:bg-bg-secondary/60 focus-visible:outline-offset-[-1px]! cursor-pointer"
     >
       {/* Fixed width so the names line up */}
-      <span className="w-8 shrink-0 flex justify-end">
+      <span
+        className="shrink-0 flex justify-end"
+        style={{ width: Math.ceil(flagSize(fontSize) * 3.05) + 3 }}
+      >
         {flag && (
           <span
             className="flex"
             title={player.guild ? undefined : 'Not flying it now: known from before'}
           >
-            <GuildFlag tag={flag} drawn={player.flag} />
+            <GuildFlag tag={flag} drawn={player.flag} size={flagSize(fontSize)} />
           </span>
         )}
       </span>
-      <span className="flex-1 min-w-0 truncate text-text-dim">
+      <span className="flex-1 min-w-0 flex items-center text-text-dim">
         {name ? (
-          <>
+          <span className="truncate">
             {real?.honor && (
               <span className="opacity-80 text-text-primary" style={{ color }}>
                 {real.honor}{' '}
@@ -220,11 +228,15 @@ function PlayerRow({
             ) : (
               <WhoTitle player={player} />
             )}
-          </>
+          </span>
         ) : (
           <>
-            <WhoTitle player={player} />
-            <span className="ml-1.5 px-1 rounded border border-border-dim text-[10px]">?</span>
+            <span className="truncate">
+              <WhoTitle player={player} />
+            </span>
+            <span className="shrink-0 ml-1.5 px-1 rounded border border-border-dim text-[10px]">
+              ?
+            </span>
           </>
         )}
       </span>
@@ -233,9 +245,11 @@ function PlayerRow({
   );
 }
 
+/** The tag a little smaller than the name beside it */
+const flagSize = (fontSize: number) => Math.max(8, fontSize - 2);
+
 function State({ state }: { state: WhoPlayer['state'] }) {
-  const theme = useTerminalTheme();
-  const color = STATE_FIXED_COLORS[state] ?? theme[STATE_THEME_COLORS[state] ?? 'white'];
+  const color = useStateColor()(state);
   return (
     <span className="shrink-0 flex items-center gap-1.5" title={state}>
       {state !== 'vibrant' && (
@@ -243,7 +257,7 @@ function State({ state }: { state: WhoPlayer['state'] }) {
           {state}
         </span>
       )}
-      <span className="w-[6px] h-[6px] rounded-full" style={{ backgroundColor: color }} />
+      <PlayerDot state={state} />
     </span>
   );
 }

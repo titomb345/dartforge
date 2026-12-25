@@ -159,6 +159,43 @@ same(names(), ['To do! 2'], 'for every character');
 await run(() => notes.remove(named('To do! 2')));
 same(names(), ['General'], 'there is always one note');
 
+// --- nothing written may be lost -------------------------------------------------
+await run(() => notes.write('precious'));
+await run(() => notes.select(named('General')));
+const { writeText } = store;
+let refused = false;
+store.writeText = async () => {};
+await run(() => notes.change(named('General'), { name: 'Plans' }).catch(() => (refused = true)));
+store.writeText = writeText;
+same(
+  [refused, names(), texts.get('notes-mazorn.txt'), notes.state!.text],
+  [true, ['General'], 'precious', 'precious'],
+  'a new file that could not be written: the old one and its name stay'
+);
+
+texts.set('notes-mazorn-note-1.txt', 'from another window');
+await run(() => notes.create());
+same(
+  [names(), texts.get('notes-mazorn-note-1.txt')],
+  [['General', 'Note 1 2'], 'from another window'],
+  'a new note leaves a file no list names alone'
+);
+
+await run(async () => {
+  const renamed = notes.change(notes.state!.current, { name: 'Trainers' });
+  notes.write('typed meanwhile');
+  await renamed;
+});
+await run(() => notes.select(named('General')));
+await run(() => notes.select(named('Trainers')));
+same(notes.state!.text, 'typed meanwhile', 'what is typed during a rename is kept');
+
+await run(() => {
+  append('one');
+  append('two');
+});
+same(notes.state!.text, 'typed meanwhile\none\ntwo', 'two lines from the game at once');
+
 await act(async () => root.unmount());
 console.log(`${checks - failures}/${checks} notes checks passed`);
 process.exit(failures > 0 ? 1 : 0);

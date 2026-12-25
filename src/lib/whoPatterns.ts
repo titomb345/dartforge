@@ -94,7 +94,7 @@ export function parseWhoPlayerLine(stripped: string): WhoPlayer | null {
  * Regex to find state boundaries in a who line. Used to split two-column
  * lines into individual player segments.
  */
-const WHO_STATE_SPLIT_RE = /(Vibrant|Engaged|Distant|Receptive|Dim)/g;
+const WHO_STATE_SPLIT_RE = /(?<= {2})(Vibrant|Engaged|Distant|Receptive|Dim)(?=\s|$)/g;
 
 /**
  * Parse all players from a who line (handles both single- and two-column format).

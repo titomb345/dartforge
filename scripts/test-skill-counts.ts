@@ -112,6 +112,30 @@ await pass(3000);
 same([count('stone working'), told], [undefined, []], 'a skill never counted is not added');
 same(sent, [], 'the game was never asked');
 
+// "(But you were mistaken.)"
+const mistake = () => act(async () => tracker.handleSkillMatch({ type: 'mistake' }));
+const improvedAt = tracker.skillData.skills.dodge.lastImproveAt;
+await act(async () => improve('dodge'));
+await act(async () => tracker.updateSkillCount('dodge', 300));
+await mistake();
+same(count('dodge'), 299, 'one less than the count set by hand since');
+await act(async () => improve('juggling'));
+await mistake();
+same('juggling' in tracker.skillData.skills, false, 'a skill new with it is gone again');
+same(tracker.skillData.skills.dodge.lastImproveAt, improvedAt, 'and it did not improve today');
+
+// While another character's file is read
+await act(async () => {
+  const loading = tracker.setActiveCharacter('trilok');
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  improve('sword');
+  await loading;
+});
+same([tracker.activeCharacter, count('sword')], ['trilok', 211], 'counted for the one who plays');
+told.length = sent.length = 0;
+
 const many = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map((s) => [s, rec(s, 1)]));
 const moved = Object.fromEntries(Object.keys(many).map((s) => [s, rec(s, 5)]));
 const notes = correctionNotes(many, { ...moved, g: rec('g', 9) });

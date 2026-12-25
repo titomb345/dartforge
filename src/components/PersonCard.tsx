@@ -5,10 +5,19 @@ import { useSocialContext } from '../contexts/SocialContext';
 import { useWhoTitleContext } from '../contexts/WhoTitleContext';
 import { useNameColor } from '../hooks/useNameColor';
 import { cn } from '../lib/cn';
-import { castleOf, guildOf, HOUSES, postIn, type Belonging, type HouseKind } from '../lib/social';
+import {
+  castleOf,
+  guildOf,
+  HOUSES,
+  postIn,
+  typedName,
+  type Belonging,
+  type HouseKind,
+} from '../lib/social';
 import { GuildFlag } from './GuildFlag';
 import { MenuDeleteItem, menuClass, menuItemClass, menuLineClass } from './MenuButton';
 import { NameColorPicker } from './NameColorPicker';
+import type { SoulState } from './PlayerState';
 import { PopoverMenu } from './PopoverMenu';
 import { MudButton, MudInput, ToggleSwitch } from './shared';
 
@@ -18,7 +27,6 @@ export interface CardTarget {
   name: string | null;
   /** The who title they are on as */
   title?: string;
-  online: boolean;
   x: number;
   y: number;
 }
@@ -31,7 +39,16 @@ const FROM: Record<Belonging['from'], string> = {
 };
 
 /** What is known of a person, and all that can be done with them */
-export function PersonCard({ target, onClose }: { target: CardTarget; onClose: () => void }) {
+export function PersonCard({
+  target,
+  state,
+  onClose,
+}: {
+  target: CardTarget;
+  /** How they are at this moment, null when not on */
+  state: SoulState | null;
+  onClose: () => void;
+}) {
   const { book, change, forget } = useSocialContext();
   const { resolveTitle, createMapping, updateMapping, deleteMapping } = useWhoTitleContext();
   const { showPerson } = useChatContext();
@@ -46,7 +63,13 @@ export function PersonCard({ target, onClose }: { target: CardTarget; onClose: (
   const box = cn(menuClass, 'w-[232px] max-w-none max-h-[460px]');
   if (!name || naming) {
     return (
-      <PopoverMenu x={target.x} y={target.y} onClose={onClose} className={box}>
+      <PopoverMenu
+        x={target.x}
+        y={target.y}
+        onClose={onClose}
+        through="[data-who-row], [data-member]"
+        className={box}
+      >
         <WhoIsThis
           title={title!}
           initial={mapping?.playerName ?? ''}
@@ -70,10 +93,8 @@ export function PersonCard({ target, onClose }: { target: CardTarget; onClose: (
   }
 
   const person = book.people[name.toLowerCase()];
-  const line = target.online
-    ? title
-      ? `on now as "${title}"`
-      : 'on now'
+  const line = state
+    ? `on now${title ? ` as "${title}"` : ''}${state === 'vibrant' ? '' : `, ${state}`}`
     : person?.seen
       ? `last seen ${new Date(person.seen).toLocaleDateString([], { month: 'long', day: 'numeric' })}`
       : 'not seen yet';
@@ -82,7 +103,7 @@ export function PersonCard({ target, onClose }: { target: CardTarget; onClose: (
     const mine = person?.[kind] !== undefined;
     const field = kind === 'castle' ? 'title' : 'post';
     return (
-      <div className="px-2 py-1">
+      <div className="px-2 pt-1 pb-1.5">
         <div className="flex items-center justify-between text-text-dim text-[9.5px]">
           <span>
             {kind === 'castle' ? 'Castle' : 'Guild'}
@@ -90,7 +111,7 @@ export function PersonCard({ target, onClose }: { target: CardTarget; onClose: (
           </span>
           {mine && (
             <button
-              onClick={() => change(name, { [kind]: undefined })}
+              onClick={() => change(name, { [kind]: undefined, [field]: undefined })}
               className="hover:text-text-primary cursor-pointer"
               title="Back to what the game shows"
             >
@@ -98,16 +119,19 @@ export function PersonCard({ target, onClose }: { target: CardTarget; onClose: (
             </button>
           )}
         </div>
-        <div className="flex items-center gap-1 mt-0.5">
+        <div className="flex items-center gap-1 mt-0.5 mb-0.5 -mx-1">
           {HOUSES.filter((h) => h.kind === kind).map((h) => (
             <button
               key={h.tag}
-              onClick={() => change(name, { [kind]: at?.tag === h.tag ? null : h.tag })}
+              // (A title typed for the old one says nothing of this one)
+              onClick={() =>
+                change(name, { [kind]: at?.tag === h.tag ? null : h.tag, [field]: undefined })
+              }
               aria-pressed={at?.tag === h.tag}
               title={at?.tag === h.tag ? `Not in ${h.name}` : `In ${h.name}`}
               className={cn(
                 'px-1 py-0.5 rounded cursor-pointer transition-opacity',
-                at?.tag === h.tag ? 'bg-text-primary/15' : 'opacity-40 hover:opacity-100'
+                at?.tag === h.tag ? 'bg-text-primary/15' : 'opacity-65 hover:opacity-100'
               )}
             >
               <GuildFlag tag={h.tag} size={10} />
@@ -136,7 +160,13 @@ export function PersonCard({ target, onClose }: { target: CardTarget; onClose: (
   };
 
   return (
-    <PopoverMenu x={target.x} y={target.y} onClose={onClose} className={box}>
+    <PopoverMenu
+      x={target.x}
+      y={target.y}
+      onClose={onClose}
+      through="[data-who-row], [data-member]"
+      className={box}
+    >
       <div className="px-2 pb-1.5">
         <div>
           <span className="font-bold text-text-primary" style={{ color: colorOf(name) }}>
@@ -173,9 +203,8 @@ export function PersonCard({ target, onClose }: { target: CardTarget; onClose: (
         </button>
       )}
       <div className={menuLineClass} />
-      {houseRow('castle')}
-      {houseRow('guild')}
-      <div className="px-2">
+      {/* (Above what grows and shrinks with a click on a flag) */}
+      <div className="px-2 pt-0.5">
         <TextRow
           key={`note-${name}`}
           label="Note"
@@ -184,7 +213,9 @@ export function PersonCard({ target, onClose }: { target: CardTarget; onClose: (
         />
       </div>
       <NameColorPicker name={name} current={colorOf(name)} />
-      {person && !target.online && (
+      {houseRow('castle')}
+      {houseRow('guild')}
+      {person && !state && (
         <>
           <div className={menuLineClass} />
           <MenuDeleteItem
@@ -269,7 +300,9 @@ function WhoIsThis({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (typed) onSave(typed[0].toUpperCase() + typed.slice(1), sure);
+        const who = typedName(typed);
+        if (who) onSave(who, sure);
+        else onForget?.();
       }}
       className="px-2 py-1 flex flex-col gap-1.5"
     >
@@ -281,6 +314,7 @@ function WhoIsThis({
         autoFocus
         accent="cyan"
         value={name}
+        onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setName(e.target.value)}
         list="social-names"
         placeholder="Name"
@@ -297,7 +331,7 @@ function WhoIsThis({
         <ToggleSwitch checked={sure} onChange={setSure} accent="#50fa7b" />
       </label>
       <div className="flex items-center justify-between">
-        <MudButton type="submit" size="sm" disabled={!typed}>
+        <MudButton type="submit" size="sm" disabled={!typed && !onForget}>
           Save
         </MudButton>
         {onForget && (
@@ -306,7 +340,7 @@ function WhoIsThis({
             onClick={onForget}
             className="text-[10px] text-text-dim hover:text-text-primary cursor-pointer"
           >
-            Nobody I know
+            Take the name away
           </button>
         )}
       </div>

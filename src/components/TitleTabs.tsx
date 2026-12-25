@@ -202,7 +202,7 @@ export function TitleTabs({
           }}
           title={`${hidden.length} more: ${hidden.map((c) => c.name).join(', ')}${runs.length > 0 ? `\nRunning: ${runs.join(', ')}` : ''}`}
           className={cn(
-            'shrink-0 text-[11px] hover:text-text-primary cursor-pointer',
+            'shrink-0 min-w-[20px] h-[20px] text-[11px] rounded hover:text-text-primary hover:bg-bg-secondary cursor-pointer',
             runs.length > 0 ? 'text-green' : 'text-text-dim'
           )}
         >

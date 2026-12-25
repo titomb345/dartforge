@@ -127,7 +127,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Notes panel',
         description:
-          'Notes for each character. Their names are the title: click one to show it, drag to move it, and + adds one. Click the text to edit it; it saves by itself, and Escape or a click elsewhere ends it. A line that starts with [ ] gets a box you can tick (Enter starts the next one), and a line that ends with a colon is a heading. Right-click a name to rename or delete the note, or to show it for every character.',
+          'Notes for each character. Their names are the title: click one to show it, drag to move it, and + adds one. Click the text to edit it; it saves by itself, and Escape or a click elsewhere ends it. A line that starts with [ ] gets a box you can tick (Enter starts the next one), and a line that ends with a colon or starts with # is a heading. Right-click a name to rename or delete the note, or to show it for every character.',
         helpId: 'toolbar-notes',
       },
       {
@@ -145,19 +145,19 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Body panel',
         description:
-          'Your body in three tabs. Body draws it, whatever your race or form, with your left hand on the left. A part turns yellow, orange or red as it gets hurt, with the words of the game beside it; stripes mean it is disabled, a dotted outline that it is destroyed. A part that is hit lights up with the word for the hit, and a number counts how often it was hit since the last quiet minute. Your hands show what they hold. In a fight, the bar at the bottom is the one you fight and how much is left of them. Hover over a part for its health, what it holds and what you wear there. List has every part in words, with its health in the color the game gives it, and what your hands hold (✦ marks a summoned item, which is gone when dismissed). Worn has your armor and clothes, in the colors the game gives them. The game reports your health by itself. What you hold is checked silently whenever your hands change, at login and every few minutes (Settings > By itself). What you wear follows what you put on and take off; the button beside the tabs looks you over again ("view me"). When a part is hurt or stops working, the status bar warns you too. Pin it to keep it in view.',
+          'Your body in three tabs. Body draws it, whatever your race or form, with your left hand on the left. A part turns yellow, orange or red as it gets hurt, with the words of the game beside it; stripes mean it is disabled, a dotted outline that it is destroyed. A part that is hit lights up with the word for the hit, and a number counts how often it was hit since the last quiet minute. Your hands show what they hold. In a fight, the bar at the bottom is the one you fight and how much is left of them; with several, click it to see them all. Hover over a part for its health, what it holds and what you wear there. List has every part in words, with its health in the color the game gives it, and what your hands hold (✦ marks a summoned item, which is gone when dismissed). Worn has your armor and clothes, in the colors the game gives them. The game reports your health by itself. What you hold is checked silently whenever your hands change, at login and every few minutes (Settings > By itself). What you wear follows what you put on and take off; the button beside the tabs looks you over again ("view me"). When a part is hurt or stops working, the status bar warns you too. Pin it to keep it in view.',
         helpId: 'toolbar-body',
       },
       {
         title: 'Currency panel',
         description:
-          'Two tabs. Convert: type any coins, like "3 rials 5 dinars", "3ri 5dn" or "1 gold sun 2g", and see what they are worth in all four currencies; with nothing typed it lists what each coin is worth. Bank: what the tellers last said you have in each bank, when they said it, and what it is worth together. It fills itself in when you ask a teller for your balance ("say balance, teller"), for each character apart. If a teller says you have nothing where you had money, the last balance stays, with a note.',
+          'Two tabs. Convert: type any coins, like "3 rials 5 dinars", "3ri 5dn" or "1 gold sun 2 gr", and see what they are worth in all four currencies; with nothing typed it lists what each coin is worth. Bank: what the tellers last said you have in each bank, when they said it, and what it is worth together. It fills itself in when you ask a teller for your balance ("say balance, teller"), for each character apart. If a teller says you have nothing where you had money, the last balance stays, with a note.',
         helpId: 'toolbar-currency',
       },
       {
         title: 'Babel language trainer',
         description:
-          'Says a line in a language every 30 seconds, so you improve in it. Stand by someone who answers in that language: hearing an answer is what teaches you. The Learn tab has the languages you are not fluent in yet; click one to start. While it runs you see how often you improved and who answers, or that nobody has for a while. It stops when you are fluent (100). The Lines tab holds what it says: any line at random, or only one, which helps when somebody always answers the same words. How often it speaks, and loading lines from a text file, are in the gear menu.',
+          'Says a line in a language every 30 seconds, so you improve in it. Stand by someone who answers in that language: hearing an answer is what teaches you. The Learn tab has the languages you are not fluent in yet; click one to start. While it runs you see how often you improved and who answers, or that nobody has for a while. It stops when you are fluent (100), and when you log in as someone else, and it never starts by itself. The Lines tab holds what it says: any line at random, or only one, which helps when somebody always answers the same words. How often it speaks, and loading lines from a text file, are in the gear menu.',
         helpId: 'toolbar-babel',
       },
       {

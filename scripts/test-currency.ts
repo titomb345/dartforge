@@ -50,6 +50,16 @@ same(
   [200, 200, 200, 300, 300, 200, 40],
   "the game's words and the usual ones"
 );
+same(
+  ['4 gr', '2 pe', '1,5 suns', '-5 suns', '1su,2g'].map(worth),
+  [2000, 200, null, null, 2500],
+  'the start of a word is enough, and no number is guessed'
+);
+same(
+  convertFromBase(worth('0.29 dirhams')!, findSystem('tirachian')!)[0].totalBase,
+  worth('29 fulus'),
+  'parts of a coin'
+);
 same([worth('3 foo'), worth(''), worth('rials')], [null, null, null], 'no coins');
 same(
   ['3 rials 5 foo', '3 rials and 5dn', '3 rials 5 di', ''].map(unknownCoins),
@@ -100,6 +110,17 @@ same(
   heard("Malik says in common, 'You have five silver qirats deposited here, Mazorn.'"),
   ['Malik', ['tirachian', 50]],
   'one kind of coin'
+);
+same(
+  [
+    "Gordon says in common, 'You have twelve gold suns and two groats deposited here, Mazorn.'",
+    "Gordon says in common, 'You have one hundred and two suns and one groat deposited here.'",
+  ].map(heard),
+  [
+    ['Gordon', ['ferdarchian', 12 * 1500 + 2 * 500]],
+    ['Gordon', ['ferdarchian', 102 * 1500 + 500]],
+  ],
+  'two kinds of coin come without a comma'
 );
 same(heard(NOTHING), ['Gordon', null], 'nothing');
 same(

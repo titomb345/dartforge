@@ -11,6 +11,7 @@ import { itemKind, itemLabel } from '../src/lib/heldItems';
 import { DEFAULT_THEME } from '../src/lib/defaultTheme';
 import { canonItem, LoadoutTracker } from '../src/lib/loadout';
 import { itemColor } from '../src/lib/itemColors';
+import { readable } from '../src/lib/readable';
 import { parseBody } from '../src/lib/gmcpBody';
 
 let checks = 0;
@@ -388,7 +389,14 @@ await act(async () => {
 });
 same(!!partOf('head').querySelector('.body-hit'), true, 'the part that was hit flashes');
 same([text().includes('tapped'), text().includes('×2')], [true, true], 'the word and the count');
-same(text().includes('Skeleton+1not in good shape'), true, 'who is fought');
+same(text().includes('Skeletonand 1 morenot in good shape'), true, 'who is fought');
+const foe = [...host.querySelectorAll('div[title]')].find((d) => d.textContent!.includes('more'))!;
+const clickFoe = () =>
+  act(async () => void foe.dispatchEvent(new window.Event('click', { bubbles: true }) as never));
+await clickFoe();
+same(text().includes('a ratbad off'), true, 'a click shows them all');
+await clickFoe();
+same(text().includes('a ratbad off'), false, 'and another only the first');
 same(drawnFor, before, 'and nothing but the panel renders for it');
 await show(
   bodyData(SPYDER, 'spyder', {
@@ -423,6 +431,22 @@ await open('Worn');
 same(text().includes("a suit of amber Starmaila crooked wizard's hat"), true, 'what is worn');
 same(localStorage.getItem('bodyTab'), 'worn', 'the tab is remembered');
 await open('Body');
+same(
+  [!!partOf('head').querySelector('.body-hit'), text().includes('×2')],
+  [false, true],
+  'back on the drawing: an old hit does not flash again, the count stays'
+);
+await show(bodyData(SPYDER, 'spyder', { 'left foreleg': { condition: 'melting' } }));
+same(
+  partOf('left foreleg').innerHTML.includes('#6b7280'),
+  true,
+  'health in words not known is neither well nor hurt'
+);
+same(
+  [readable('#8b0000') !== '#8b0000', readable('#50fa7b'), readable('gold')],
+  [true, '#50fa7b', 'gold'],
+  'a color too dark to read gets lighter, the others stay'
+);
 
 console.log(`${checks - failures}/${checks} body panel checks passed`);
 process.exit(failures ? 1 : 0);

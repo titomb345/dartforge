@@ -23,6 +23,9 @@ const TEXT_CLASS = 'px-3 py-2 font-mono leading-[1.5] text-text-primary';
 
 const idOf = (note: Note) => `${note.shared ? 'all' : 'own'}/${note.name}`;
 
+const HINT =
+  'A line that starts with [ ] gets a box you can tick, one that ends with a colon is a heading. Right-click the name to rename the note.';
+
 /**
  * Notes. Their names are the title; a note shows its boxes to tick and its
  * headings, and turns into plain text while it is edited (a click on it).
@@ -33,6 +36,8 @@ export const NotesPanel = memo(function NotesPanel({ mode = 'slideout' }: Pinnab
   const { state, write, select, create, change, remove, reorder } = useNotes(activeCharacter);
   /** Where the cursor goes and how far down the note was; null: not editing */
   const [editing, setEditing] = useState<{ at: number; scroll: number } | null>(null);
+  /** How far down the note was when editing ended */
+  const [scrolled, setScrolled] = useState(0);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
@@ -80,7 +85,8 @@ export const NotesPanel = memo(function NotesPanel({ mode = 'slideout' }: Pinnab
                 const note = byId(id);
                 if (!note || note === state.current) return;
                 setEditing(null);
-                select(note);
+                setScrolled(0);
+                run(select(note));
               }}
               onRename={setRenaming}
               onMenu={(id, x, y) => setMenu({ id, x, y })}
@@ -117,13 +123,17 @@ export const NotesPanel = memo(function NotesPanel({ mode = 'slideout' }: Pinnab
           at={editing.at}
           scroll={editing.scroll}
           onChange={write}
-          onDone={() => setEditing(null)}
+          onDone={(scroll) => {
+            setScrolled(scroll);
+            setEditing(null);
+          }}
         />
       ) : (
         <Reader
           key={idOf(state.current)}
           text={state.text}
           fontSize={panelFontSize}
+          scroll={scrolled}
           onTick={(line) => write(tick(state.text, line))}
           onEdit={(at, scroll) => setEditing({ at, scroll })}
         />
@@ -197,17 +207,25 @@ function clickedAt(e: React.MouseEvent, text: string): number {
 function Reader({
   text,
   fontSize,
+  scroll,
   onTick,
   onEdit,
 }: {
   text: string;
   fontSize: number;
+  scroll: number;
   onTick: (line: number) => void;
   onEdit: (at: number, scroll: number) => void;
 }) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const first = useRef(scroll);
+  useLayoutEffect(() => {
+    if (boxRef.current) boxRef.current.scrollTop = first.current;
+  }, []);
   let start = 0;
   return (
     <div
+      ref={boxRef}
       onClick={(e) => {
         // (A stretch of text was marked, to copy it)
         if (window.getSelection?.()?.isCollapsed === false) return;
@@ -216,12 +234,7 @@ function Reader({
       className={cn(TEXT_CLASS, 'flex-1 min-h-0 overflow-y-auto cursor-text')}
       style={{ fontSize }}
     >
-      {text === '' && (
-        <div className="text-text-dim">
-          Click to write. A line that starts with [ ] gets a box you can tick, and one that ends
-          with a colon is a heading.
-        </div>
-      )}
+      {text === '' && <div className="text-text-dim">Click to write. {HINT}</div>}
       {text !== '' &&
         text.split('\n').map((raw, i) => {
           const line = readLine(raw);
@@ -234,7 +247,7 @@ function Reader({
                 data-at={at}
                 className={cn(
                   'whitespace-pre-wrap break-words',
-                  line.kind === 'heading' && 'font-semibold text-text-heading'
+                  line.kind === 'heading' && 'font-bold text-white'
                 )}
                 style={{ minHeight: '1.5em' }}
               >
@@ -258,6 +271,8 @@ function Reader({
                   onTick(i);
                 }}
                 className={cn(
+                  // (Easier to hit than it looks: the space around it counts)
+                  'relative before:absolute before:-inset-[4px] before:-left-3 before:-right-2',
                   'shrink-0 mt-[0.2em] flex items-center justify-center w-[1.1em] h-[1.1em] rounded-[3px] border cursor-pointer',
                   line.done
                     ? 'border-green/60 bg-green/20 text-green'
@@ -296,7 +311,7 @@ function Editor({
   at: number;
   scroll: number;
   onChange: (text: string) => void;
-  onDone: () => void;
+  onDone: (scroll: number) => void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const first = useRef({ at, scroll });
@@ -307,12 +322,29 @@ function Editor({
     field.setSelectionRange(first.current.at, first.current.at);
     field.scrollTop = first.current.scroll;
   }, []);
+  // A line added from the game goes to the end; the cursor stays where it was
+  const cursor = useRef<[number, number] | null>(null);
+  const typed = useRef(text);
+  useLayoutEffect(() => {
+    if (text === typed.current) return;
+    typed.current = text;
+    if (cursor.current) ref.current?.setSelectionRange(...cursor.current);
+  }, [text]);
   return (
     <textarea
       ref={ref}
       value={text}
-      onChange={(e) => onChange(e.target.value)}
-      onBlur={onDone}
+      placeholder={HINT}
+      onChange={(e) => {
+        typed.current = e.target.value;
+        cursor.current = [e.target.selectionStart, e.target.selectionEnd];
+        onChange(e.target.value);
+      }}
+      onSelect={(e) => {
+        const { selectionStart, selectionEnd } = e.currentTarget;
+        cursor.current = [selectionStart, selectionEnd];
+      }}
+      onBlur={(e) => onDone(e.currentTarget.scrollTop)}
       onKeyDown={(e) => {
         const field = e.currentTarget;
         if (e.key === 'Escape') {

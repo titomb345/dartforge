@@ -27,6 +27,17 @@ export function useBabel({
   /** Not fluent when last looked: one that was from the start is spoken for others */
   const learningRef = useRef(false);
 
+  // It speaks for the character it was started with, never for the next one
+  const speakerRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!enabled) speakerRef.current = null;
+    else if (character) {
+      const other = speakerRef.current !== null && speakerRef.current !== character;
+      speakerRef.current = other ? null : character;
+      if (other) stopRef.current();
+    }
+  }, [enabled, character, stopRef]);
+
   useEffect(() => {
     learningRef.current = false;
     if (enabled && language) run.start(language);

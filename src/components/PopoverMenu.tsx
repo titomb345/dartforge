@@ -33,6 +33,9 @@ export interface PopoverMenuProps {
   top?: number;
   right?: number;
   onClose: () => void;
+  /** A click beside the menu that hits one of these (a selector) counts for it
+   *  too: the next row of the list the menu was opened from */
+  through?: string;
   /** Chrome classes for the menu box */
   className?: string;
   style?: React.CSSProperties;
@@ -45,6 +48,7 @@ export function PopoverMenu({
   top,
   right,
   onClose,
+  through,
   className,
   style,
   children,
@@ -62,13 +66,18 @@ export function PopoverMenu({
   }, [onClose]);
 
   // What had the focus gets it back, unless the click put it somewhere else
+  // (asked for before a field in the menu takes it)
+  const [before] = useState(() => document.activeElement as HTMLElement | null);
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
+    // Opened with the keyboard: go on in the menu, which is far off in the page
+    if (document.activeElement === before && before?.matches?.('button:focus-visible')) {
+      menuRef.current?.querySelector<HTMLElement>('button, input, select, textarea')?.focus();
+    }
     return () => {
       if (before?.isConnected && document.activeElement === document.body)
         before.focus({ preventScroll: true });
     };
-  }, []);
+  }, [before]);
 
   // Keep the menu on screen with its real rendered size, before paint.
   useLayoutEffect(() => {
@@ -109,7 +118,18 @@ export function PopoverMenu({
       <div
         data-panel-dropdown=""
         className="fixed inset-0 z-[10001]"
-        onClick={onClose}
+        onClick={(e) => {
+          onClose();
+          if (!through) return;
+          const { clientX, clientY } = e;
+          document
+            .elementsFromPoint(clientX, clientY)
+            .map((el) => el.closest(through))
+            .find(Boolean)
+            ?.dispatchEvent(
+              new MouseEvent('click', { bubbles: true, detail: 1, clientX, clientY })
+            );
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           onClose();
@@ -127,4 +147,12 @@ export function PopoverMenu({
     </>,
     document.body
   );
+}
+
+/** Where to open a menu for this click: at the mouse, or at the element when
+ *  it was clicked with a key */
+export function menuPoint(e: React.MouseEvent): { x: number; y: number } {
+  if (e.detail !== 0 || e.clientX !== 0 || e.clientY !== 0) return { x: e.clientX, y: e.clientY };
+  const box = e.currentTarget.getBoundingClientRect();
+  return { x: box.left + 24, y: box.bottom };
 }

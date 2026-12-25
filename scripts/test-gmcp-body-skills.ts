@@ -116,14 +116,14 @@ const message = (parts: unknown[]) =>
     parry: rec('parry', 700),
     alchemy: rec('alchemy', 5),
   };
-  const out = applySkillList(mine, list, 'now');
+  const out = applySkillList(mine, list);
   check('right already: kept', out.acrobatics === mine.acrobatics);
   check('too low: up to the rank', out.dodge.count === 585 && out.dodge.lastImproveAt === 'before');
   check('too high: down to the rank', out.parry.count === 659, out.parry);
   check('missing: added', out.stealth.count === 4 && out.stealth.skill === 'stealth');
   check('no skill and unknown ranks: not added', !out.swimming && !out.juggling);
   check('not listed: kept', out.alchemy === mine.alchemy);
-  check('the second time nothing changes', applySkillList(out, list, 'later') === out);
+  check('the second time nothing changes', applySkillList(out, list) === out);
   check('damaged list', parseSkillList('{').length === 0 && parseSkillList('null').length === 0);
   check('name', parseCharName('{ "race": "spyder", "name": "Mazorn" }') === 'Mazorn');
 }

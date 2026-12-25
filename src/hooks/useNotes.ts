@@ -3,7 +3,7 @@ import { useDataStore } from '../contexts/DataStoreContext';
 import { useNotesContext } from '../contexts/NotesContext';
 import {
   deleteNote,
-  freeName,
+  freeNote,
   loadNotes,
   MAX_NOTE_NAME,
   moveNote,
@@ -38,40 +38,51 @@ export function useNotes(character: string | null) {
   }, []);
 
   /** Text typed and not yet written */
-  const unsaved = useRef<{ note: Note; character: string; text: string } | null>(null);
+  const unsaved = useRef<{
+    note: Note;
+    character: string;
+    dir: string | null;
+    text: string;
+  } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flush = useCallback(() => {
     clearTimeout(timer.current);
+    timer.current = undefined;
     const waiting = unsaved.current;
     unsaved.current = null;
-    if (!waiting) return;
+    // (Another data folder has notes of its own)
+    if (!waiting || waiting.dir !== storeRef.current.activeDataDir) return;
     writeNote(storeRef.current, waiting.character, waiting.note, waiting.text).catch(console.error);
   }, []);
 
   // (Closing the panel or switching characters writes what is unsaved)
+  const dir = store.activeDataDir;
   useEffect(() => {
     if (!character) return;
     let gone = false;
     (async () => {
       const { notes, current } = await loadNotes(storeRef.current, character);
-      const text = await readNote(storeRef.current, character, current);
+      const text = (await readNote(storeRef.current, character, current)) ?? '';
       if (!gone) put({ character, notes, current, text });
     })().catch(console.error);
+    window.addEventListener?.('pagehide', flush);
     return () => {
       gone = true;
+      window.removeEventListener?.('pagehide', flush);
       flush();
       put(null);
     };
-  }, [character, flush, put]);
+  }, [character, dir, flush, put]);
 
   const write = useCallback(
     (text: string) => {
       const now = stateRef.current;
       if (!now) return;
       put({ ...now, text });
-      unsaved.current = { note: now.current, character: now.character, text };
-      clearTimeout(timer.current);
-      timer.current = setTimeout(flush, SAVE_DELAY_MS);
+      const { activeDataDir: dir } = storeRef.current;
+      unsaved.current = { note: now.current, character: now.character, dir, text };
+      // (Not started anew: somebody who goes on typing is saved on the way)
+      timer.current ??= setTimeout(flush, SAVE_DELAY_MS);
     },
     [flush, put]
   );
@@ -85,72 +96,108 @@ export function useNotes(character: string | null) {
     if (added) write(text ? `${text}\n${added}` : added);
   }, [loaded, pendingAppend, consumeAppend, write]);
 
-  /** Show `current` of `notes`, with the text its file holds */
-  const show = useCallback(
-    async (notes: Note[], current: Note) => {
-      const now = stateRef.current;
-      if (!now) return;
-      saveNotes(storeRef.current, now.character, notes, current).catch(console.error);
-      const text = await readNote(storeRef.current, now.character, current);
-      // (Another one was picked meanwhile, or another character plays)
-      if (stateRef.current?.character !== now.character) return;
-      put({ character: now.character, notes, current, text });
+  /** Put these on show and in the list of notes; the text stays unless given */
+  const list = useCallback(
+    (now: Loaded, notes: Note[], current: Note, text = now.text) => {
+      const sorted = [...notes.filter((n) => !n.shared), ...notes.filter((n) => n.shared)];
+      put({ character: now.character, notes: sorted, current, text });
+      saveNotes(storeRef.current, now.character, sorted, current, now.notes).catch(console.error);
     },
     [put]
   );
 
   const select = useCallback(
-    (note: Note) => {
-      const now = stateRef.current;
-      if (!now) return;
+    async (note: Note) => {
+      const { character } = stateRef.current ?? {};
+      if (!character) return;
       flush();
-      show(now.notes, note).catch(console.error);
+      const text = (await readNote(storeRef.current, character, note)) ?? '';
+      const now = stateRef.current;
+      // (Gone meanwhile, or another character plays)
+      if (now?.character !== character || !now.notes.includes(note)) return;
+      flush();
+      list(now, now.notes, note, text);
     },
-    [flush, show]
+    [flush, list]
   );
 
   const create = useCallback(async () => {
+    const { character, notes } = stateRef.current ?? {};
+    if (!character || !notes) return;
+    const wanted = { name: newName(notes), shared: false };
+    const note = await freeNote(storeRef.current, character, wanted, notes);
+    await writeNote(storeRef.current, character, note, '');
     const now = stateRef.current;
-    if (!now) return;
+    if (now?.character !== character) return;
     flush();
-    const note = { name: newName(now.notes), shared: false };
-    // (A file of that name can be left from a note that was deleted elsewhere)
-    await writeNote(storeRef.current, now.character, note, '');
-    await show(
-      [...now.notes.filter((n) => !n.shared), note, ...now.notes.filter((n) => n.shared)],
-      note
-    );
-  }, [flush, show]);
+    const own = now.notes.filter((n) => !n.shared);
+    list(now, [...own, note, ...now.notes.filter((n) => n.shared)], note, '');
+  }, [flush, list]);
 
   /** Rename a note, or show it for every character (or no longer) */
   const change = useCallback(
     async (note: Note, to: Partial<Note>) => {
-      const now = stateRef.current;
-      if (!now) return;
-      const others = now.notes.filter((n) => n !== note);
-      const name = (to.name ?? note.name).trim().slice(0, MAX_NOTE_NAME) || note.name;
-      const next = { name: freeName(name, others), shared: to.shared ?? note.shared };
+      const before = stateRef.current;
+      if (!before) return;
+      const { character } = before;
+      const next = await freeNote(
+        storeRef.current,
+        character,
+        {
+          name: (to.name ?? note.name).trim().slice(0, MAX_NOTE_NAME) || note.name,
+          shared: to.shared ?? note.shared,
+        },
+        before.notes.filter((n) => n !== note),
+        note
+      );
+      /** The list with one in the place of the other, what is typed from now on too */
+      const swap = (from: Note, by: Note) => {
+        const now = stateRef.current;
+        if (now?.character !== character || !now.notes.includes(from)) return false;
+        const notes = now.notes.map((n) => (n === from ? by : n));
+        list(now, notes, now.current === from ? by : now.current);
+        return true;
+      };
       flush();
-      await moveNote(storeRef.current, now.character, note, next);
-      const all = now.notes.map((n) => (n === note ? next : n));
-      const notes = [...all.filter((n) => !n.shared), ...all.filter((n) => n.shared)];
-      await show(notes, now.current === note ? next : now.current);
+      if (!swap(note, next)) return;
+      try {
+        await moveNote(storeRef.current, character, note, next);
+      } catch (e) {
+        // Its text is where it was, so its name must be too
+        const waiting = unsaved.current;
+        if (waiting?.note === next) waiting.note = note;
+        swap(next, note);
+        throw e;
+      }
     },
-    [flush, show]
+    [flush, list]
   );
 
   const remove = useCallback(
     async (note: Note) => {
-      const now = stateRef.current;
-      if (!now) return;
+      const before = stateRef.current;
+      if (!before?.notes.includes(note)) return;
+      const { character } = before;
+      const without = (now: Loaded) => {
+        const rest = now.notes.filter((n) => n !== note);
+        return rest.length > 0 ? rest : [{ name: 'General', shared: false }];
+      };
       flush();
-      const at = now.notes.indexOf(note);
-      const rest = now.notes.filter((n) => n !== note);
-      await deleteNote(storeRef.current, now.character, note);
-      if (rest.length === 0) rest.push({ name: 'General', shared: false });
-      await show(rest, now.current === note ? rest[Math.min(at, rest.length - 1)] : now.current);
+      if (before.current !== note) list(before, without(before), before.current);
+      else {
+        const rest = without(before);
+        const current = rest[Math.min(before.notes.indexOf(note), rest.length - 1)];
+        const text = (await readNote(storeRef.current, character, current)) ?? '';
+        const now = stateRef.current;
+        if (now?.character !== character) return;
+        const left = without(now);
+        // (Nothing typed into it meanwhile may bring its file back)
+        if (unsaved.current?.note === note) unsaved.current = null;
+        list(now, left, left.find((n) => n.name === current.name) ?? left[0], text);
+      }
+      await deleteNote(storeRef.current, character, note);
     },
-    [flush, show]
+    [flush, list]
   );
 
   /** The notes in another order (shared ones stay after one's own) */
@@ -158,11 +205,9 @@ export function useNotes(character: string | null) {
     (order: Note[]) => {
       const now = stateRef.current;
       if (!now) return;
-      const notes = [...order.filter((n) => !n.shared), ...order.filter((n) => n.shared)];
-      put({ ...now, notes });
-      saveNotes(storeRef.current, now.character, notes, now.current).catch(console.error);
+      list(now, order, now.current);
     },
-    [put]
+    [list]
   );
 
   return { state, write, select, create, change, remove, reorder };

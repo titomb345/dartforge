@@ -101,6 +101,26 @@ check(
     .map(withArticle)
     .join() === 'an aberrant iron torc,a pair of leather boots,a hood,leather gloves,a glass cap'
 );
+{
+  // A body with other hands, two things without a comma, and part of a word
+  const t = LoadoutTracker.deserialize(tracker.serialize());
+  check(
+    'an earlier session: its health is not shown as now',
+    t.state.limbs.every((l) => l.health === null)
+  );
+  t.onCommand('eq', 1);
+  t.onLine('right hand: a dagger', 2);
+  t.onLine('Eye of the Temple', 3);
+  const held = (limb: string) =>
+    t.state.limbs.find((l) => l.limb === limb)?.held.map((h) => h.name);
+  check('eq: a hand of another body is a hand of its own', held('right hand')?.[0] === 'a dagger');
+  check('eq: and the old ones are empty', held('upper left hand')?.length === 0);
+  t.onLine('You remove your ring.', 4);
+  check(
+    'removing a ring leaves the keyring',
+    t.state.limbs.some((l) => l.worn.some((w) => w.includes('keyring')))
+  );
+}
 check('x me: hands not stale', tracker.state.handsStale === false);
 check(
   'x me: limb health captured',

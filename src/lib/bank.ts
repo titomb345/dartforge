@@ -64,9 +64,23 @@ function readCoins(text: string): { system: CurrencySystem; base: number } | nul
   return count === null ? null : { system: coin.system, base: count * coin.denom.baseValue };
 }
 
+/** "twelve gold suns and two groats": two coins come without a comma. The
+ *  "and" inside a number has no coin before it */
+function splitCoins(text: string): string[] {
+  const coins: string[] = [];
+  let open = '';
+  for (const piece of text.split(/ and /)) {
+    open = open ? `${open} and ${piece}` : piece;
+    if (!findDenomination(open.trim().split(/\s+/).pop() ?? '')) continue;
+    coins.push(open);
+    open = '';
+  }
+  return open ? [...coins, open] : coins;
+}
+
 function readBalance(text: string): TellerWords['balance'] | undefined {
   if (text === 'nothing') return null;
-  const coins = text.split(',').map(readCoins);
+  const coins = text.split(',').flatMap(splitCoins).map(readCoins);
   const system = coins[0]?.system;
   let base = 0;
   for (const c of coins) {

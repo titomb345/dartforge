@@ -90,8 +90,7 @@ const countInTier = (count: number, tier: SkillTier) =>
  *  object when nothing differs) */
 export function applySkillList(
   skills: CharacterSkillFile['skills'],
-  list: readonly ListedSkill[],
-  now: string
+  list: readonly ListedSkill[]
 ): CharacterSkillFile['skills'] {
   const changed: Record<string, SkillRecord> = {};
   for (const { name, rank } of list) {
@@ -99,7 +98,8 @@ export function applySkillList(
     if (!tier) continue;
     const known = skills[name];
     if (!known) {
-      if (tier.min > 0) changed[name] = { skill: name, count: tier.min, lastImproveAt: now };
+      // (When it improved is not known)
+      if (tier.min > 0) changed[name] = { skill: name, count: tier.min, lastImproveAt: '' };
     } else if (getTierForCount(known.count) !== tier) {
       changed[name] = { ...known, count: countInTier(known.count, tier) };
     }

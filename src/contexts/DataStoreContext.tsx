@@ -9,6 +9,8 @@ export interface DataStore {
   readText(filename: string): Promise<string | null>;
   writeText(filename: string, content: string): Promise<void>;
   deleteText(filename: string): Promise<void>;
+  /** False once a file could not be read: nothing is written over it (left out: always) */
+  canWrite?(filename: string): boolean;
   flushAll(): Promise<void>;
   activeDataDir: string | null;
   ready: boolean;

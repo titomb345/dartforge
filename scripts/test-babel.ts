@@ -85,7 +85,7 @@ const { DEFAULT_BABEL_PHRASES } = await import('../src/lib/babelPhrases');
 const echoes: string[] = [];
 let live!: BabelRun;
 let settings!: Record<string, unknown>;
-function Host({ skills }: { skills: typeof SKILLS }) {
+function Host({ skills, who = 'Mazorn' }: { skills: typeof SKILLS; who?: string }) {
   const [enabled, setEnabled] = useState(false);
   const [language, setLanguage] = useState('');
   const [one, setOne] = useState('');
@@ -94,7 +94,7 @@ function Host({ skills }: { skills: typeof SKILLS }) {
   live = useBabel({
     enabled,
     language,
-    character: 'Mazorn',
+    character: who,
     count: skills[`language#${language}` as 'climbing']?.count,
     stopAtFluent: true,
     stop: () => setEnabled(false),
@@ -128,7 +128,8 @@ function Host({ skills }: { skills: typeof SKILLS }) {
 }
 const host = window.document.getElementById('root')!;
 const root = createRoot(host);
-const show = (skills: typeof SKILLS) => act(async () => root.render(h(Host, { skills })));
+const show = (skills: typeof SKILLS, who?: string) =>
+  act(async () => root.render(h(Host, { skills, who })));
 const text = () => (host.textContent ?? '').replace(/\s+/g, ' ');
 const button = (match: (b: Element) => boolean) => [...host.querySelectorAll('button')].find(match);
 const click = (b: Element | undefined) =>
@@ -180,7 +181,7 @@ const type = async (value: string) => {
   };
   await act(async () => after.onBlur());
 };
-await click(button(named('+ Add a line')));
+await click(button(named('+ Add')));
 await type('Life is like a box of chocolates.');
 same(
   [settings.one, (settings.phrases as string[]).length],
@@ -192,6 +193,10 @@ await type('Tell me of your life.');
 same(settings.one, 'Tell me of your life.', 'edited: still the one said');
 await click(button(named('Any of them')));
 same(settings.one, '', 'any of them');
+
+await show(SKILLS, 'Trilok');
+same(settings.enabled, false, 'it does not go on as another character');
+await show(SKILLS);
 
 same([4000, 70_000, 9_240_000].map(shortTime), ['4s', '1m', '2h 34m'], 'times');
 

@@ -59,6 +59,8 @@ interface TimerEnginesDeps {
   babelIntervalSeconds: number;
   /** What it says, one at random; none: the built-in lines */
   babelPhrases: string[];
+  /** Commands are held back until an action ends */
+  blocked: () => boolean;
   mergedTimers: Timer[];
   timerState: TimerState;
   sendCommandRef: React.RefObject<((cmd: string) => Promise<void>) | null>;
@@ -86,6 +88,7 @@ export function useTimerEngines({
   babelLanguage,
   babelIntervalSeconds,
   babelPhrases,
+  blocked,
   mergedTimers,
   timerState,
   sendCommandRef,
@@ -166,6 +169,7 @@ export function useTimerEngines({
   const babelEnabledRef = useLatestRef(babelEnabled);
   const babelLanguageRef = useLatestRef(babelLanguage);
   const babelPhrasesRef = useLatestRef(babelPhrases);
+  const blockedRef = useLatestRef(blocked);
   const [babelNextAt, setBabelNextAt] = useState<number | null>(null);
 
   useEffect(() => {
@@ -177,7 +181,8 @@ export function useTimerEngines({
       const custom = babelPhrasesRef.current;
       const phrases = custom.length > 0 ? custom : DEFAULT_BABEL_PHRASES;
       const lang = babelLanguageRef.current;
-      if (sendCommandRef.current && babelEnabledRef.current && lang) {
+      // (While commands are held back, lines would pile up and all be said at once)
+      if (sendCommandRef.current && babelEnabledRef.current && lang && !blockedRef.current()) {
         const phrase = phrases[Math.floor(Math.random() * phrases.length)];
         writeToTermRef.current?.(`\x1b[90m[babel: ${lang}] ${phrase}\x1b[0m\r\n`);
         sendCommandRef.current(`say (lang=${lang}) ${phrase}`);

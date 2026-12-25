@@ -23,6 +23,7 @@ import { useTerminalTheme } from '../contexts/TerminalThemeContext';
 import { BodyIcon, RotateCcwIcon } from './icons';
 import { PanelHeader } from './PanelHeader';
 import { panelIconClass } from './MenuButton';
+import { readable } from '../lib/readable';
 import { aboutPart, BodyFigure } from './BodyFigure';
 
 const TABS = [
@@ -54,7 +55,7 @@ export const BodyPanel = memo(function BodyPanel({ mode = 'slideout' }: Pinnable
 
   const text = { fontSize: `${panelFontSize}px` };
   const nothing = (
-    <div className="px-3 py-4 text-text-dim leading-relaxed font-mono" style={text}>
+    <div className="px-3 py-2 text-text-dim leading-relaxed font-mono" style={text}>
       Nothing yet. The game reports your body when you log in, and again whenever it changes.
     </div>
   );
@@ -120,13 +121,13 @@ export const BodyPanel = memo(function BodyPanel({ mode = 'slideout' }: Pinnable
 
       {tab !== 'worn' && body?.overall && (
         <div
-          className="shrink-0 px-2.5 pt-1 pb-0.5 flex gap-2 border-b border-border-dim font-mono"
+          className="shrink-0 px-3 pt-1 pb-0.5 flex gap-2 border-b border-border-dim font-mono"
           style={text}
         >
           <span className="flex-1 text-text-primary">
             overall {posture && <span className="text-amber">{posture}</span>}
           </span>
-          <span style={{ color: healthColor(body.overall) }}>{body.overall}</span>
+          <span style={{ color: readable(healthColor(body.overall)) }}>{body.overall}</span>
         </div>
       )}
       {tab === 'worn' ? (
@@ -136,7 +137,7 @@ export const BodyPanel = memo(function BodyPanel({ mode = 'slideout' }: Pinnable
           nothing
         ) : (
           <div
-            className="flex-1 min-h-0 overflow-y-auto font-mono px-2.5 py-1 leading-[1.4]"
+            className="flex-1 min-h-0 overflow-y-auto font-mono px-3 py-1 leading-[1.4]"
             style={text}
           >
             {parts.map((part) => (
@@ -233,7 +234,7 @@ function Undrawn({
         .filter((p) => rest.has(p.name))
         .map((p) => (
           <span key={p.name}>
-            {p.name} <span style={{ color: colorOf(p) }}>{partLabel(p)}</span>
+            {p.name} <span style={{ color: readable(colorOf(p)) }}>{partLabel(p)}</span>
           </span>
         ))}
     </div>
@@ -259,7 +260,7 @@ function PartRow({
           {part.name}
           {hit && hit.count > 1 && <span className="text-text-dim"> ×{hit.count}</span>}
         </span>
-        <span className="shrink-0" style={{ color }}>
+        <span className="shrink-0" style={{ color: readable(color) }}>
           {partLabel(part)}
         </span>
       </div>
@@ -309,12 +310,12 @@ function WornList({ state, fontSize }: { state: LoadoutState; fontSize: number }
   }, [state]);
   return (
     <div
-      className="flex-1 min-h-0 overflow-y-auto font-mono px-2.5 py-1 leading-[1.35]"
+      className="flex-1 min-h-0 overflow-y-auto font-mono px-3 py-1 leading-[1.35]"
       style={{ fontSize: `${fontSize}px` }}
     >
       {worn.length === 0 && (
-        <div className="py-3 text-text-dim leading-relaxed">
-          Nothing seen yet. Click <RotateCcwIcon size={10} /> above, or type{' '}
+        <div className="py-1 text-text-dim leading-relaxed">
+          Nothing seen yet. Click the round arrow above, or type{' '}
           <span className="text-text-label">view me</span>. After that, this follows what you put on
           and take off.
         </div>
@@ -342,30 +343,42 @@ function FoeBar({
   fontSize: number;
   healthColor: (words: string | null) => string;
 }) {
-  const [foe] = foes;
-  const at = HEALTH_LEVELS.findIndex((l) => l.label === foe.condition);
-  const color = healthColor(foe.condition);
+  const [all, setAll] = useState(false);
+  const more = foes.length - 1;
+  const shown = all ? foes : foes.slice(0, 1);
   return (
     <div
-      className="shrink-0 px-2.5 pt-1 pb-1.5 border-t border-border-dim font-mono"
+      onClick={more > 0 || all ? () => setAll(!all) : undefined}
+      className={cn(
+        'shrink-0 max-h-[40%] overflow-y-auto px-3 pt-1 pb-1.5 border-t border-border-dim font-mono',
+        more > 0 && 'cursor-pointer'
+      )}
       style={{ fontSize: `${fontSize}px` }}
       title={foes.map((f) => [f.name, f.condition].filter(Boolean).join(': ')).join('\n')}
     >
-      <div className="flex items-baseline gap-2">
-        <span className="flex-1 min-w-0 truncate text-text-primary">{foe.name}</span>
-        {foes.length > 1 && <span className="shrink-0 text-text-dim">+{foes.length - 1}</span>}
-        <span className="shrink-0" style={{ color }}>
-          {foe.condition}
-        </span>
-      </div>
-      {at >= 0 && (
-        <div className="mt-1 h-1 rounded-full overflow-hidden bg-bg-secondary">
-          <div
-            className="h-full rounded-full transition-[width] duration-500"
-            style={{ width: `${100 * (1 - at / HEALTH_LEVELS.length)}%`, background: color }}
-          />
-        </div>
-      )}
+      {shown.map((foe, i) => {
+        const at = HEALTH_LEVELS.findIndex((l) => l.label === foe.condition);
+        const color = healthColor(foe.condition);
+        return (
+          <div key={i} className={cn(i > 0 && 'mt-1')}>
+            <div className="flex items-baseline gap-2">
+              <span className="min-w-0 truncate text-text-primary">{foe.name}</span>
+              {!all && more > 0 && <span className="shrink-0 text-text-dim">and {more} more</span>}
+              <span className="ml-auto shrink-0" style={{ color: readable(color) }}>
+                {foe.condition}
+              </span>
+            </div>
+            {at >= 0 && (
+              <div className="mt-1 h-[3px] rounded-full overflow-hidden bg-bg-secondary">
+                <div
+                  className="h-full rounded-full opacity-65 transition-[width] duration-500"
+                  style={{ width: `${100 * (1 - at / HEALTH_LEVELS.length)}%`, background: color }}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

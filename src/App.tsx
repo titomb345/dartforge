@@ -1935,10 +1935,12 @@ function AppMain() {
       bodyPollRef.current?.stop();
       gmcpNameRef.current = null;
       setBody(null);
+      bankFeedRoom('');
       bodyFight.reset();
     }
   }, [
     connected,
+    bankFeedRoom,
     bodyFight,
     actionBlockerRef,
     autoInscriberRef,
@@ -2247,6 +2249,7 @@ function AppMain() {
     babelLanguage: appSettings.babelLanguage,
     babelIntervalSeconds: appSettings.babelIntervalSeconds,
     babelPhrases: babelLines,
+    blocked: () => actionBlockingEnabledRef.current && actionBlockerRef.current.blocked,
     mergedTimers,
     timerState,
     sendCommandRef,

@@ -59,6 +59,8 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
+  const canWrite = useCallback((filename: string) => !unreadableRef.current.has(filename), []);
+
   // Initialize: check if setup is needed
   useEffect(() => {
     let cancelled = false;
@@ -357,6 +359,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
       readText,
       writeText,
       deleteText,
+      canWrite,
       flushAll,
       activeDataDir,
       ready,
@@ -374,6 +377,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
       readText,
       writeText,
       deleteText,
+      canWrite,
       flushAll,
       activeDataDir,
       ready,

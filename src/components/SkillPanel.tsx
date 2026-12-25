@@ -8,6 +8,7 @@ import {
   findSkills,
   skillGroups,
   skillSections,
+  typedCount,
   type SkillRow,
   type SkillSection,
   type SkillSort,
@@ -36,7 +37,7 @@ import {
   panelIconClass,
 } from './MenuButton';
 import { PanelHeader } from './PanelHeader';
-import { PopoverMenu } from './PopoverMenu';
+import { menuPoint, PopoverMenu } from './PopoverMenu';
 import { MudButton, MudInput, ToggleSwitch } from './shared';
 
 const TABS: { view: SkillView; label: string; title: string }[] = [
@@ -62,7 +63,7 @@ const LEGENDARY = SKILL_TIERS.find((t) => t.name === 'legendary')!.level;
 const rankWord = (name: string) => name.replace(/^an? /, '');
 
 const COLUMNS =
-  'grid grid-cols-[minmax(0,1fr)_7.4em_4em_2.8em] gap-x-[0.7em] items-baseline px-2.5';
+  'grid grid-cols-[minmax(0,1fr)_7.3em_3.8em_2.9em] gap-x-[0.6em] items-baseline px-2.5';
 
 /** The skill that was clicked, and where on the page */
 interface Target {
@@ -100,7 +101,7 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
   // (A group picked for another character may be empty here)
   const view: SkillView =
     [...TABS.map((t) => t.view), ...MORE].find(
-      (v) => v === picked && (v === 'lately' || groups.has(v))
+      (v) => v === picked && (v === 'lately' || TABS.some((t) => t.view === v) || groups.has(v))
     ) ?? 'all';
   const inMore = MORE.includes(view);
 
@@ -117,7 +118,7 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
   const tabClass = (on: boolean) =>
     cn(
       'flex items-center gap-1 border-b cursor-pointer',
-      on && search === null
+      on && !search
         ? 'text-text-heading border-green'
         : 'text-text-dim border-transparent hover:text-text-label'
     );
@@ -136,13 +137,14 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
       onClick={() => chooseSort(key)}
       title={title}
       className={cn(
-        'cursor-pointer hover:text-text-label',
+        'relative cursor-pointer hover:text-text-label',
         sort === key && 'text-text-label',
         className
       )}
     >
       {label}
-      {sort === key && <span className="ml-0.5">▾</span>}
+      {/* (Beside the word, which stays where it is) */}
+      {sort === key && <span className="absolute">▾</span>}
     </button>
   );
 
@@ -197,7 +199,7 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
       ) : (
         <>
           {search !== null ? (
-            <div className="shrink-0 flex items-center gap-1 px-2 py-0.5 border-b border-border-dim">
+            <div className="shrink-0 flex items-center gap-1 px-2 h-[25px] border-b border-border-dim">
               <MudInput
                 autoFocus
                 size="sm"
@@ -223,7 +225,7 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
             <div
               className={cn(
                 COLUMNS,
-                'shrink-0 py-1 border-b border-border-dim font-mono text-text-dim text-left'
+                'shrink-0 h-[25px] content-center border-b border-border-dim font-mono text-text-dim text-left'
               )}
               style={{ fontSize: `${panelFontSize}px` }}
             >
@@ -259,13 +261,13 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
             )}
             {sections.map((s) => {
               const closed = folded.includes(s.id);
-              const alone = sections.length === 1 && (search !== null || !inMore);
+              const alone = !s.label || (sections.length === 1 && !inMore);
               return (
                 <div key={s.id}>
                   {!alone && (
                     <button
                       onClick={() => fold(s.id)}
-                      className="sticky top-0 z-10 w-full flex items-center gap-1 px-1.5 pt-1.5 pb-0.5 bg-bg-primary text-left text-text-dim hover:text-text-label cursor-pointer"
+                      className="sticky top-0 z-10 w-full flex items-center gap-1 px-2.5 pt-1.5 pb-0.5 bg-bg-primary text-left text-text-dim hover:text-text-label cursor-pointer"
                       title={`${s.rows.length} skill${s.rows.length === 1 ? '' : 's'}, ${total(s)} improves`}
                     >
                       {closed ? <ChevronRightIcon size={8} /> : <ChevronDownIcon size={8} />}
@@ -279,7 +281,7 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
                       <Row
                         key={`${row.pet ?? ''}/${row.record.skill}`}
                         row={row}
-                        showPet={s.id === 'found'}
+                        showPet={!s.label}
                         onOpen={setTarget}
                       />
                     ))}
@@ -316,11 +318,20 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
               setSplit(on);
               localStorage.setItem(SPLIT_KEY, String(on));
             }}
-            close={() => setMoreAt(null)}
+            show={(name) => {
+              setMoreAt(null);
+              setSearch(name);
+            }}
           />
         </PopoverMenu>
       )}
-      {target && <SkillCard target={target} onClose={() => setTarget(null)} />}
+      {target && (
+        <SkillCard
+          key={`${target.pet ?? ''}/${target.skill}`}
+          target={target}
+          onClose={() => setTarget(null)}
+        />
+      )}
     </div>
   );
 });
@@ -343,10 +354,11 @@ const Row = memo(function Row({
   const gold = tier.level >= LEGENDARY;
   return (
     <button
-      onClick={(e) => onOpen({ skill: record.skill, pet, x: e.clientX, y: e.clientY })}
+      data-skill-row={record.skill}
+      onClick={(e) => onOpen({ skill: record.skill, pet, ...menuPoint(e) })}
       className={cn(
         COLUMNS,
-        'relative w-full py-[2.5px] text-left cursor-pointer hover:bg-bg-secondary/60'
+        'group/row relative w-full py-[2.5px] text-left cursor-pointer hover:bg-bg-secondary/60 focus-visible:outline-offset-[-1px]!'
       )}
       title={name}
     >
@@ -361,9 +373,9 @@ const Row = memo(function Row({
       <span className="text-right text-text-dim">{next > 0 ? next.toLocaleString() : ''}</span>
       {/* How far through the rank */}
       {count > 0 && next > 0 && (
-        <span className="absolute left-2.5 right-2.5 bottom-0 h-[2px] rounded-full bg-white/[0.05]">
+        <span className="absolute left-2.5 right-2.5 bottom-0 h-px bg-white/[0.06] group-hover/row:h-[2px]">
           <span
-            className={cn('block h-full rounded-full', gold ? 'bg-amber/60' : 'bg-green/60')}
+            className={cn('block h-full', gold ? 'bg-amber/60' : 'bg-green/50')}
             style={{ width: `${getTierProgress(count)}%` }}
           />
         </span>
@@ -375,16 +387,20 @@ const Row = memo(function Row({
 function Options({
   split,
   onSplit,
-  close,
+  show,
 }: {
   split: boolean;
   onSplit: (on: boolean) => void;
-  close: () => void;
+  /** Close the menu and find this skill in the list */
+  show: (skill: string) => void;
 }) {
-  const { addSkill } = useSkillTrackerContext();
+  const { addSkill, skillData } = useSkillTrackerContext();
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [count, setCount] = useState('');
+  const skill = name.trim().toLowerCase();
+  const known = skillData.skills[skill];
+  const typed = count.trim() ? typedCount(count, 0) : 0;
   return (
     <>
       <div className="flex items-center justify-between gap-2 px-2 py-1 text-text-label">
@@ -396,9 +412,9 @@ function Options({
           className="flex flex-col gap-1.5 px-2 py-1"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!name.trim()) return;
-            addSkill(name.trim(), parseInt(count, 10) || 0);
-            close();
+            if (!skill || (!known && typed === null)) return;
+            if (!known) addSkill(skill, typed ?? 0);
+            show(skill);
           }}
         >
           <MudInput
@@ -408,17 +424,28 @@ function Options({
             onChange={(e) => setName(e.target.value)}
             placeholder="Skill, as the game names it"
           />
+          {known && (
+            <span className="text-text-dim">
+              You have it already: {known.count.toLocaleString()} improves.
+            </span>
+          )}
           <span className="flex gap-1.5">
             <MudInput
               size="sm"
               inputMode="numeric"
               value={count}
               onChange={(e) => setCount(e.target.value)}
+              disabled={!!known}
               placeholder="Improves"
-              className="flex-1 min-w-0"
+              className="flex-1 min-w-0 disabled:opacity-40"
             />
-            <MudButton type="submit" size="sm" accent="green" disabled={!name.trim()}>
-              Add
+            <MudButton
+              type="submit"
+              size="sm"
+              accent="green"
+              disabled={!skill || (!known && typed === null)}
+            >
+              {known ? 'Show it' : 'Add'}
             </MudButton>
           </span>
         </form>
@@ -441,12 +468,14 @@ function SkillCard({ target, onClose }: { target: Target; onClose: () => void })
   if (!record) return null;
   const tier = getTierForCount(record.count);
   const next = SKILL_TIERS[SKILL_TIERS.indexOf(tier) + 1];
-  const typed = draft === null ? NaN : parseInt(draft, 10);
+  const typed = draft === null ? null : typedCount(draft, record.count);
+  const improved = new Date(record.lastImproveAt);
   return (
     <PopoverMenu
       x={target.x}
       y={target.y}
       onClose={onClose}
+      through="[data-skill-row]"
       className={cn(menuClass, 'w-[230px] max-w-none font-mono')}
     >
       <div className="px-2 pb-1">
@@ -473,29 +502,32 @@ function SkillCard({ target, onClose }: { target: Target; onClose: () => void })
             </div>
           </>
         )}
-        <div className="text-text-dim">
-          Last improved{' '}
-          {new Date(record.lastImproveAt).toLocaleDateString(undefined, {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          })}
-        </div>
+        {!isNaN(improved.getTime()) && (
+          <div className="text-text-dim">
+            Last improved{' '}
+            {improved.toLocaleDateString([], {
+              month: 'short',
+              day: 'numeric',
+              ...(improved.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }),
+            })}
+          </div>
+        )}
       </div>
       <div className={menuLineClass} />
       <form
         className="flex items-center gap-1.5 px-2 py-1 text-text-label"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!isNaN(typed)) updateSkillCount(skill, typed, pet);
-          onClose();
+          if (typed !== null) updateSkillCount(skill, typed, pet);
+          if (typed !== null || draft === null) onClose();
         }}
       >
         Improves
         <MudInput
           size="sm"
           inputMode="numeric"
-          value={draft ?? String(record.count)}
+          value={draft ?? record.count.toLocaleString()}
+          title="A number, or +3 or -1 to change it by that"
           onChange={(e) => setDraft(e.target.value)}
           className="flex-1 min-w-0 text-right"
         />
@@ -503,9 +535,10 @@ function SkillCard({ target, onClose }: { target: Target; onClose: () => void })
           type="submit"
           size="sm"
           accent="green"
-          disabled={isNaN(typed) || typed === record.count}
+          disabled={typed === null || typed === record.count}
         >
-          Set
+          {/* ("+3": to what) */}
+          Set{typed !== null && /^[+-]/.test(draft!.trim()) && ` ${typed.toLocaleString()}`}
         </MudButton>
       </form>
       <MenuDeleteItem

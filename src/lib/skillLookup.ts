@@ -13,7 +13,7 @@ import { getSpellByAbbr, SPELL_DATA } from './spellData';
 const MIN_START = 3;
 
 /** "Lirrin's_glow" -> "lirrins glow" */
-const plain = (s: string) =>
+export const plain = (s: string) =>
   s
     .toLowerCase()
     .replace(/'/g, '')

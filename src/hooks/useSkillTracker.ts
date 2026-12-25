@@ -53,9 +53,15 @@ export function useSkillTracker(
     skillDataRef.current = change(skillDataRef.current);
     setSkillData(skillDataRef.current);
   }, []);
-  const lastImproveRef = useRef<{ who: 'self' | string; skill: string; prevCount: number } | null>(
-    null
-  );
+  const lastImproveRef = useRef<{
+    who: 'self' | string;
+    skill: string;
+    /** What was counted before it, when anything was */
+    before: SkillRecord | undefined;
+  } | null>(null);
+  /** What came in while a character's file was read */
+  const heldRef = useRef<SkillMatchResult[]>([]);
+  const handleMatchRef = useRef<(match: SkillMatchResult) => void>(() => {});
 
   /** Improved skills whose rank is still to come */
   const rankWaitsRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -68,7 +74,7 @@ export function useSkillTracker(
   const correctCounts = useCallback(
     (list: readonly ListedSkill[]) => {
       const { skills } = skillDataRef.current;
-      const next = applySkillList(skills, list, new Date().toISOString());
+      const next = applySkillList(skills, list);
       if (next === skills) return;
       for (const note of correctionNotes(skills, next)) echoLine(`\x1b[33m${note}\x1b[0m\r\n`);
       changeSkills((prev) => ({ ...prev, skills: next }));
@@ -186,6 +192,7 @@ export function useSkillTracker(
       setSkillData(skillDataRef.current);
     }
     loadingRef.current = false;
+    for (const match of heldRef.current.splice(0)) handleMatchRef.current(match);
     applyGameListRef.current();
   }
 
@@ -253,16 +260,21 @@ export function useSkillTracker(
 
   const handleSkillMatch = useCallback(
     (match: SkillMatchResult) => {
+      if (loadingRef.current) {
+        heldRef.current.push(match);
+        return;
+      }
       const charName = activeCharacterRef.current;
       if (!charName && match.type !== 'mistake') return;
 
       if (match.type === 'self-improve') {
         // Read current count from ref for inline display
-        const prevCount = skillDataRef.current.skills[match.skill]?.count ?? 0;
+        const before = skillDataRef.current.skills[match.skill];
+        const prevCount = before?.count ?? 0;
         const newCount = prevCount + 1;
 
         // Set ref outside updater
-        lastImproveRef.current = { who: 'self', skill: match.skill, prevCount };
+        lastImproveRef.current = { who: 'self', skill: match.skill, before };
 
         // Write inline outside updater (executes once)
         if (showInlineImprovesRef.current) {
@@ -307,10 +319,11 @@ export function useSkillTracker(
         });
       } else if (match.type === 'pet-improve') {
         const petSkills = skillDataRef.current.pets[match.pet] ?? {};
-        const prevCount = petSkills[match.skill]?.count ?? 0;
+        const before = petSkills[match.skill];
+        const prevCount = before?.count ?? 0;
         const newCount = prevCount + 1;
 
-        lastImproveRef.current = { who: match.pet, skill: match.skill, prevCount };
+        lastImproveRef.current = { who: match.pet, skill: match.skill, before };
 
         if (showInlineImprovesRef.current) {
           const tier = getTierForCount(newCount);
@@ -341,37 +354,41 @@ export function useSkillTracker(
         if (!last) return;
         lastImproveRef.current = null;
 
+        const { who, skill, before } = last;
+        const owned = (data: CharacterSkillFile) =>
+          (who === 'self' ? data.skills : data.pets[who]) ?? {};
+        const now = owned(skillDataRef.current)[skill];
+        if (!now) return;
+        // One less than now, which can have been corrected since. A skill
+        // that was new with it goes again
+        const count = Math.max(0, now.count - 1);
+
         // Write inline correction outside updater
         if (showInlineImprovesRef.current) {
-          const tier = getTierForCount(last.prevCount);
-          const label = last.who === 'self' ? last.skill : `${last.who}: ${last.skill}`;
-          const line = `\x1b[33m[${label} -1 (mistake) \u2192 ${last.prevCount} (${tier.abbr})]\x1b[0m\r\n`;
+          const label = who === 'self' ? skill : `${who}: ${skill}`;
+          const line = `\x1b[33m[${label} -1 (mistake) \u2192 ${count} (${getTierForCount(count).abbr})]\x1b[0m\r\n`;
           echoLine(line);
         }
 
-        // Pure state update using captured `last`
         changeSkills((prev) => {
-          if (last.who === 'self') {
-            const existing = prev.skills[last.skill];
-            if (!existing) return prev;
-            return {
-              ...prev,
-              skills: { ...prev.skills, [last.skill]: { ...existing, count: last.prevCount } },
-            };
-          } else {
-            const petSkills = prev.pets[last.who];
-            if (!petSkills?.[last.skill]) return prev;
-            return {
-              ...prev,
-              pets: {
-                ...prev.pets,
-                [last.who]: {
-                  ...petSkills,
-                  [last.skill]: { ...petSkills[last.skill], count: last.prevCount },
-                },
-              },
-            };
-          }
+          const { [skill]: _, ...rest } = owned(prev);
+          const next =
+            !before && count === 0
+              ? rest
+              : {
+                  ...rest,
+                  [skill]: {
+                    ...now,
+                    count,
+                    lastImproveAt: before?.lastImproveAt ?? now.lastImproveAt,
+                  },
+                };
+          if (who === 'self') return { ...prev, skills: next };
+          const { [who]: _pet, ...pets } = prev.pets;
+          return {
+            ...prev,
+            pets: Object.keys(next).length > 0 ? { ...pets, [who]: next } : pets,
+          };
         });
       } else if (match.type === 'shown-skill') {
         if (getTierByName(match.level)) {
@@ -383,6 +400,7 @@ export function useSkillTracker(
     },
     [sendCommandRef, processorRef, echoLine, announceImprove, changeSkills, checkRank]
   );
+  handleMatchRef.current = handleSkillMatch;
 
   const addSkill = useCallback(
     (skill: string, count = 0) => {
@@ -393,7 +411,7 @@ export function useSkillTracker(
         const record: SkillRecord = {
           skill: lower,
           count: clamped,
-          lastImproveAt: new Date().toISOString(),
+          lastImproveAt: '', // (not known)
         };
         return { ...prev, skills: { ...prev.skills, [lower]: record } };
       });

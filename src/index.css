@@ -47,6 +47,11 @@
   }
 }
 
+/* The browser's white triangle in a field that suggests names */
+input::-webkit-calendar-picker-indicator {
+  display: none !important;
+}
+
 /* Slim scrollbars for panels */
 ::-webkit-scrollbar {
   width: 6px;

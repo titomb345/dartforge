@@ -11,6 +11,7 @@ import {
   ListReader,
   postIn,
   sanitizeBook,
+  typedName,
   type ListRead,
   type SocialBook,
 } from '../src/lib/social';
@@ -130,6 +131,18 @@ same(
 );
 same(read(`${PLAQUE}\nZorp is not currently logged in.`), plaque, 'ended by the next line');
 same(read('The golden plaque reads:\n\nNothing much.'), null, 'an empty one is not taken');
+same(
+  read(PLAQUE.replace('\n     Dismal', '\nA bell tolls.\n     Dismal')),
+  plaque,
+  'a line in the middle of the plaque changes nothing'
+);
+const both = new ListReader();
+const three = `${PLAQUE}\n${MAGES}`.split('\n').map((l) => both.feed(l, 1000));
+same(three.find(Boolean), plaque, 'a guild list right after it is no noble');
+const busy = new ListReader();
+PLAQUE.split('\n').forEach((l) => busy.feed(l, 1000));
+busy.feed('Bort growls.', 2500);
+same(busy.feed('Bort growls.', 3500)?.kind, 'plaque', 'other lines do not keep it open');
 
 // Who list
 const who = (day: string, ...lines: string[]) => ({
@@ -139,6 +152,12 @@ const who = (day: string, ...lines: string[]) => ({
 const titles: Record<string, string> = { 'a silver insomniac': 'Annie', 'a black soul': 'Neo' };
 const learn = (book: SocialBook, day: string, ...lines: string[]) =>
   learnFromWho(book, who(day, ...lines), (t) => titles[t] ?? null);
+
+same(
+  who('2026-11-01', '[MG] Dimitri the human').players.map((p) => [p.guild, p.name, p.state]),
+  [['MG', 'Dimitri the human', 'vibrant']],
+  'a name that begins like a state'
+);
 
 let book = learn(
   EMPTY_BOOK,
@@ -234,6 +253,31 @@ same(
   houseView(mine, 'MG').groups.some((g) => g.members.some((m) => m.name === 'Neo')),
   false,
   'over a guild list too'
+);
+// What is cut short never replaces what is whole
+const cut = MAGES.split('\n').slice(0, 20).join('\n');
+same(read(cut)?.kind, 'guild', 'a list cut off late looks like one');
+same(applyList(book, read(cut)!) === book, true, 'but is not put over the whole one');
+const oneCastle = read(PLAQUE.split('\n').slice(0, 6).join('\n'))!;
+same(applyList(book, oneCastle) === book, true, 'nor a plaque with only its first castle');
+
+// Titles that went, and flags of both kinds
+const later2 = learn(book, '2026-12-25', '[BH] Kraxx the spyder', '[HG] Annie the human');
+same(titled(later2, 'BH')[2], 'Master Rukthar', 'Kraxx is on without his "Sir": it is gone');
+same(
+  [castleOf(later2, 'Annie')?.tag, guildOf(later2, 'Annie')?.tag, likelyFlag(later2, 'Annie')],
+  ['SR', 'HG', 'HG'],
+  "a guild's flag flown later leaves her in the castle"
+);
+same(
+  titled(changePerson(book, 'Merkle', { castle: 'DK' }), 'DK').at(-1),
+  '- Merkle',
+  'the title of the old castle does not come along'
+);
+same(
+  ['Baron Merkle', 'merkle', 'Lady Rowena the elf', '  ', 'Master'].map(typedName),
+  ['Merkle', 'Merkle', 'Rowena', null, 'Master'],
+  'a name typed with its title'
 );
 same(sanitizeBook(JSON.parse(JSON.stringify(mine))), mine, 'saved and loaded');
 same(sanitizeBook({ people: { x: 5, y: null }, rosters: { ZZ: {} } }), EMPTY_BOOK, 'junk left out');

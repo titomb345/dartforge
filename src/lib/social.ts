@@ -27,6 +27,8 @@ export interface Person {
   honor?: { text: string; day: number };
   /** The flag last seen on the who list, and when */
   flag?: { tag: string; day: number };
+  /** The last one of the other kind: who is in both flies either */
+  otherFlag?: { tag: string; day: number };
   /** The day they were last on */
   seen?: number;
   /** Said by the player: a castle or guild, or null for none. Left out: worked out */
@@ -68,12 +70,28 @@ export const EMPTY_BOOK: SocialBook = { people: {}, rosters: {}, plaque: null };
 const DAY = 86_400_000;
 const dayStart = (at: number) => new Date(at).setHours(0, 0, 0, 0);
 
+/** The flag of a castle or of a guild they flew last */
+const flownOf = (person: Person | undefined, kind: HouseKind) =>
+  [person?.flag, person?.otherFlag].find((f) => houseOf(f?.tag)?.kind === kind);
+
 const REAL_NAME_RE = /^((?:[A-Z][\w'-]* )*)([A-Z][\w'-]+) the (\w+)$/;
 
 /** "Baron Merkle the braman" in its parts; null for a who title */
 export function readWhoName(listed: string) {
   const m = REAL_NAME_RE.exec(listed);
   return m && { honor: m[1].trim(), name: m[2], race: m[3] };
+}
+
+/** The name in what somebody typed: "Baron Merkle the braman" is Merkle */
+export function typedName(text: string): string | null {
+  const words = text
+    .trim()
+    .replace(/\s+the\s.*$/i, '')
+    .split(/\s+/)
+    .filter(Boolean);
+  const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
+  while (words.length > 1 && TITLES.some((forms) => forms.includes(cap(words[0])))) words.shift();
+  return words.length > 0 ? cap(words[0]) : null;
 }
 
 /** What a person is now with these changes; the same book when nothing is new */
@@ -106,6 +124,9 @@ export function learnFromWho(
   knownAs: (title: string) => string | null
 ): SocialBook {
   const day = dayStart(timestamp);
+  const nobles = new Set(
+    Object.values(book.plaque?.castles ?? {}).flatMap((l) => l.map((n) => n.name.toLowerCase()))
+  );
   let next = book;
   for (const player of players) {
     const real = readWhoName(player.name);
@@ -114,12 +135,21 @@ export function learnFromWho(
       if (name) next = changePerson(next, name, { seen: day });
       continue;
     }
-    const before = next.people[real.name.toLowerCase()];
+    const key = real.name.toLowerCase();
+    const before = next.people[key];
+    const kind = houseOf(player.guild)?.kind;
+    const last = before?.flag;
     next = changePerson(next, real.name, {
       race: real.race,
       seen: day,
-      ...((real.honor || before?.honor?.text) && { honor: { text: real.honor, day } }),
+      // (No title is news of someone who had one, on who or on the plaque)
+      ...((real.honor || before?.honor?.text || nobles.has(key)) && {
+        honor: { text: real.honor, day },
+      }),
       ...(player.guild && { flag: { tag: player.guild, day } }),
+      ...(kind && last && houseOf(last.tag) && houseOf(last.tag)!.kind !== kind
+        ? { otherFlag: last }
+        : {}),
     });
   }
   return next;
@@ -144,21 +174,26 @@ export interface Belonging {
 }
 
 export function castleOf(book: SocialBook, name: string): Belonging | null {
-  const key = name.toLowerCase();
-  const person = book.people[key];
+  const person = book.people[name.toLowerCase()];
   if (person?.castle !== undefined) return person.castle && { tag: person.castle, from: 'you' };
-  const flown = houseOf(person?.flag?.tag);
-  const who = flown?.kind === 'castle' ? flown.tag : null;
+  return seenCastle(book, name);
+}
+
+/** The castle the game shows them in, whatever the player says */
+function seenCastle(book: SocialBook, name: string): Belonging | null {
+  const key = name.toLowerCase();
+  const flag = flownOf(book.people[key], 'castle');
+  const who = houseOf(flag?.tag)?.tag;
   const plaque = HOUSES.find((h) =>
     book.plaque?.castles[h.tag]?.some((n) => n.name.toLowerCase() === key)
   )?.tag;
   if (who && plaque && who !== plaque) {
-    return person!.flag!.day >= dayStart(book.plaque!.at)
+    return flag!.day >= dayStart(book.plaque!.at)
       ? { tag: who, from: 'who' }
       : { tag: plaque, from: 'plaque' };
   }
   if (plaque) return { tag: plaque, from: 'plaque' };
-  return who && { tag: who, from: 'who' };
+  return who ? { tag: who, from: 'who' } : null;
 }
 
 export function guildOf(book: SocialBook, name: string): Belonging | null {
@@ -166,11 +201,12 @@ export function guildOf(book: SocialBook, name: string): Belonging | null {
   const person = book.people[key];
   if (person?.guild !== undefined) return person.guild && { tag: person.guild, from: 'you' };
   const listed = HOUSES.filter((h) => h.kind === 'guild' && onRoster(book, h.tag, key));
-  const flown = houseOf(person?.flag?.tag);
-  if (flown?.kind === 'guild') {
+  const flag = flownOf(person, 'guild');
+  const flown = houseOf(flag?.tag);
+  if (flag && flown) {
     // A list read since then that leaves them out: they are no longer in it
     const list = book.rosters[flown.tag];
-    const current = !list || person!.flag!.day + DAY > list.at;
+    const current = !list || flag.day + DAY > list.at;
     if (listed.some((h) => h.tag === flown.tag)) return { tag: flown.tag, from: 'list' };
     if (current) return { tag: flown.tag, from: 'who' };
   }
@@ -231,6 +267,8 @@ function castleTitles(book: SocialBook, tag: HouseTag, names: Iterable<string>) 
       if (mine) titles.set(key, mine);
       continue;
     }
+    // Put in another castle by the player: the title was the old one's
+    if (book.people[key]?.castle && (seenCastle(book, key)?.tag ?? tag) !== tag) continue;
     const noble = nobles.find((n) => n.name.toLowerCase() === key);
     const newer = honor !== undefined && honor.day >= readOn;
     const title = newer ? honor.text : noble?.honor;
@@ -394,11 +432,6 @@ export class ListReader {
     if (!this.reading && !/Guild|Eris|plaque/.test(raw)) return null;
     const done = this.reading && now - this.lastAt > LIST_IDLE_MS ? this.finish() : null;
     const line = cleanLine(raw);
-    if (this.guild) this.feedGuild(line);
-    else if (this.plaque) {
-      const read = this.feedPlaque(line);
-      if (read) return read;
-    }
     // A new one can start at any time (the same command sent twice)
     const head = GUILD_HEADS.find(([re]) => re.test(line));
     if (head) {
@@ -408,11 +441,16 @@ export class ListReader {
       return done ?? before;
     }
     if (PLAQUE_HEAD.test(line)) {
-      this.finish();
+      const before = this.finish();
       this.plaque = {};
       this.castle = null;
+      this.lastAt = now;
+      return done ?? before;
     }
-    if (this.reading) this.lastAt = now;
+    // Only its own lines keep it open: on a busy screen others never stop
+    if (this.guild ? this.feedGuild(line) : this.plaque && this.feedPlaque(line)) {
+      this.lastAt = now;
+    }
     return done;
   }
 
@@ -434,21 +472,22 @@ export class ListReader {
     return null;
   }
 
-  private feedGuild(line: string): void {
+  /** Whether the line was part of the list */
+  private feedGuild(line: string): boolean {
     const guild = this.guild!;
     const text = line.trim();
     if (!guild.begun) {
       // The line under the name: without it this was only somebody's words
       if (/^={10,}$/.test(text)) guild.begun = this.afterBlank = true;
       else this.guild = null;
-      return;
+      return guild.begun;
     }
     if (!text) {
       this.afterBlank = true;
-      return;
+      return false;
     }
     const indent = line.length - line.trimStart().length;
-    if (indent === 0) return; // something else that happened meanwhile
+    if (indent === 0) return false; // something else that happened meanwhile
     const last = guild.groups[guild.groups.length - 1];
     if (this.afterBlank) {
       this.afterBlank = false;
@@ -456,9 +495,10 @@ export class ListReader {
         guild.groups.push({ rank: text, text: '' });
       }
     } else if (last) last.text = `${last.text} ${text}`.trim();
+    return true;
   }
 
-  private feedPlaque(line: string): ListRead | null {
+  private feedPlaque(line: string): boolean {
     const castles = this.plaque!;
     const text = line.trim();
     const m = /^([A-Z][A-Za-z' ]+):(?: (.*))?$/.exec(text);
@@ -472,12 +512,18 @@ export class ListReader {
         ? readNoble(house ? (m[2] ?? '') : text)
         : null;
     if (noble && this.castle) castles[this.castle]!.push(noble);
-    else if (!house && this.castle) return this.finish();
-    return null;
+    // (Any other line is something that happened meanwhile)
+    return !!house || !!noble;
   }
 }
 
 export function applyList(book: SocialBook, read: ListRead): SocialBook {
+  // One that stops short of the ranks or castles known before was cut off
+  const [now, known] =
+    read.kind === 'guild'
+      ? [read.roster, book.rosters[read.tag]].map((r) => r?.groups.map((g) => g.rank) ?? [])
+      : [read.plaque, book.plaque].map((p) => Object.keys(p?.castles ?? {}));
+  if (now.length < known.length && now.every((part, i) => part === known[i])) return book;
   return read.kind === 'plaque'
     ? { ...book, plaque: read.plaque }
     : { ...book, rosters: { ...book.rosters, [read.tag]: read.roster } };

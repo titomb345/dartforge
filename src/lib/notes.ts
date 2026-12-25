@@ -74,12 +74,39 @@ export const writeNote = (store: DataStore, character: string, note: Note, text:
 export const deleteNote = (store: DataStore, character: string, note: Note) =>
   inTurn(() => store.deleteText(noteFile(note, character)));
 
-/** Give a note's file its new place: renamed, or shared from now on (or no longer) */
+/** `note`, with a number in its name when it would get the file of another one,
+ *  or one with something in it that no list names. `from`: the note it was */
+export const freeNote = (
+  store: DataStore,
+  character: string,
+  note: Note,
+  others: readonly Note[],
+  from?: Note
+) =>
+  inTurn(async (): Promise<Note> => {
+    const taken = [...others];
+    for (;;) {
+      const free = { name: freeName(note.name, taken), shared: note.shared };
+      const file = noteFile(free, character);
+      if (from && file === noteFile(from, character)) return free;
+      if (!(await store.readText(file)) && (store.canWrite?.(file) ?? true)) return free;
+      taken.push(free);
+    }
+  });
+
+/** Give a note's file its new place: renamed, or shared from now on (or no
+ *  longer). The old file only goes when the new one holds its text */
 export const moveNote = (store: DataStore, character: string, from: Note, to: Note) =>
   inTurn(async () => {
     const [old, next] = [noteFile(from, character), noteFile(to, character)];
     if (old === next) return;
-    await store.writeText(next, (await store.readText(old)) ?? '');
+    const text = await store.readText(old);
+    if (text === null && !(store.canWrite?.(old) ?? true)) throw new Error(`Could not read ${old}`);
+    if (!text) await store.writeText(next, '');
+    else {
+      await store.writeText(next, text);
+      if ((await store.readText(next)) !== text) throw new Error(`Could not write ${next}`);
+    }
     await store.deleteText(old);
   });
 
@@ -109,15 +136,19 @@ export const saveNotes = (
   store: DataStore,
   character: string,
   notes: readonly Note[],
-  current: Note
+  current: Note,
+  /** The list before. Shared names are only written when they changed here:
+   *  another window can have added some */
+  before: readonly Note[]
 ) =>
   inTurn(async () => {
-    const names = (shared: boolean) => notes.filter((n) => n.shared === shared).map((n) => n.name);
+    const named = (list: readonly Note[], shared: boolean) =>
+      list.filter((n) => n.shared === shared).map((n) => n.name);
+    const names = (shared: boolean) => named(notes, shared);
     await store.set(metaFile(character), 'tabs', names(false));
     await store.set(metaFile(character), 'activeTab', current.name);
     await store.set(metaFile(character), 'activeShared', current.shared);
-    // (No file before the first shared note)
-    if (names(true).length > 0 || (await store.get(metaFile(SHARED), 'tabs')) !== null) {
+    if (names(true).join('\n') !== named(before, true).join('\n')) {
       await store.set(metaFile(SHARED), 'tabs', names(true));
     }
   });
@@ -137,7 +168,9 @@ export type NoteLine =
       lead: number;
     };
 
-const BOX = /^(\s*)(?:[-*] )?\[([ xX]?)\]( ?)/;
+// (Empty ones before it: Enter gave the line a box, and one was typed too)
+const BOX = /^(\s*)(?:[-*] )?(?:\[ ?\] ?)*\[([ xX]?)\]( ?)/;
+const HEADING = /^(?:#+ +(.*?)|(\S.*?)):?\s*$/;
 
 export function readLine(line: string): NoteLine {
   const box = BOX.exec(line);
@@ -146,7 +179,10 @@ export function readLine(line: string): NoteLine {
     const done = box[2].toLowerCase() === 'x';
     return { kind: 'box', done, text: line.slice(lead), indent: box[1].length, lead };
   }
-  if (/^\S.*:\s*$/.test(line)) return { kind: 'heading', text: line.replace(/:\s*$/, '') };
+  if (/^#+ +\S/.test(line) || /^\S.*:\s*$/.test(line)) {
+    const m = HEADING.exec(line)!;
+    return { kind: 'heading', text: m[1] ?? m[2] };
+  }
   return { kind: 'text', text: line };
 }
 
@@ -155,7 +191,10 @@ export function tick(text: string, index: number): string {
   const lines = text.split('\n');
   const line = readLine(lines[index] ?? '');
   if (line.kind !== 'box') return text;
-  lines[index] = lines[index].replace(/\[[ xX]?\]/, line.done ? '[ ]' : '[x]');
+  lines[index] = lines[index].replace(
+    BOX,
+    (all) => `${/^\s*(?:[-*] )?/.exec(all)![0]}${line.done ? '[ ]' : '[x]'}${/ $/.exec(all) ?? ''}`
+  );
   return lines.join('\n');
 }
 

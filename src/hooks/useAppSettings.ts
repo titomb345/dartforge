@@ -296,7 +296,7 @@ export function useAppSettings() {
         await ds.set(SETTINGS_FILE, 'portraitMode', on);
         if (old != null) await ds.delete(SETTINGS_FILE, 'dockLayout');
       }
-      await load('babelEnabled', setBabelEnabled);
+      // (babelEnabled is not read: Babel never starts to speak by itself)
       await load('selectOnSend', setSelectOnSend);
       await load('showSkillCounts', setShowSkillCounts);
       await load('companionEnabled', setCompanionEnabled);

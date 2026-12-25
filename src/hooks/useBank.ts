@@ -35,6 +35,10 @@ export function useBank(dataStore: DataStore, character: string | null) {
 
   const readerRef = useRef(new TellerReader());
   const placeRef = useRef<string | null>(null);
+  // (Another character stands somewhere else)
+  useEffect(() => {
+    placeRef.current = null;
+  }, [character]);
 
   const feedRoom = useCallback((data: string) => {
     const info = parseRoomInfo(data);
