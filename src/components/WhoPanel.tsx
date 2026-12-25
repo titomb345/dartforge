@@ -196,7 +196,7 @@ function PlayerRow({
       <span className="w-8 shrink-0 flex justify-end">
         {flag && (
           <span
-            className={cn('flex', !player.guild && 'opacity-55')}
+            className="flex"
             title={player.guild ? undefined : 'Not flying it now: known from before'}
           >
             <GuildFlag tag={flag} drawn={player.flag} />

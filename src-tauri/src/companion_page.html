@@ -1174,10 +1174,8 @@
   };
 
   // The flag of someone who is not flying it: known from before
-  function faintFlag(p) {
-    return p.likelyFlag
-      ? '<span style="opacity:.55">' + guildTagHtml(p.likelyFlag, null) + '</span>'
-      : '';
+  function likelyFlagHtml(p) {
+    return p.likelyFlag ? guildTagHtml(p.likelyFlag, null) : '';
   }
 
   function renderWho(d) {
@@ -1198,7 +1196,7 @@
     for (var i = 0; i < players.length; i++) {
       var p = players[i];
       if (p.isTitle) {
-        html += '<div class="who-row title-row">' + faintFlag(p) +
+        html += '<div class="who-row title-row">' + likelyFlagHtml(p) +
           (p.knownAs ? '<b>' + esc(p.knownAs) + '</b> ' : '') + drawnTitle(p) + '</div>';
         continue;
       }
@@ -1206,7 +1204,7 @@
       var stateKey = WHO_STATE_COLORS[p.state];
       var stateColor = stateKey && (currentTheme[stateKey] || stateKey);
       html += '<div class="who-row">' +
-        (p.guild ? guildTagHtml(p.guild, p.flag) : faintFlag(p)) +
+        (p.guild ? guildTagHtml(p.guild, p.flag) : likelyFlagHtml(p)) +
         '<span style="color:' + color + '">' + esc(p.name) + '</span>' +
         (stateColor ? '<span class="who-state" style="background:' + stateColor + '"></span>' : '') +
         '</div>';
