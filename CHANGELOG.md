@@ -22,7 +22,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - "Just went off", behind the small pulse in the title of Aliases, Triggers and Timers: what ran last, newest first, with one button that stops all triggers and timers at once, also what they have running, until you start them again. The same button is in the Automation menu at the top
 - Choose several aliases, triggers or timers with Ctrl+click or Shift+click, and move, switch or delete them together. What you delete can be brought back with Undo
 - Town maps show the way out. Rooms that lead to the hexes have a green outline, with a green arrow on the exit that goes there, and hovering tells what terrain is outside
-- Improve counters can be corrected. Click a skill's count to type a new one, or "+2" or "-1"; 0 takes the skill off the list. "Add imps to a skill" under the list adds one that isn't on it. And clearing a counter can be undone, from under the list right after or later from the gear menu: you get back what it held, together with what came since
+- Improve counters can be corrected. Click a skill's count to type a new one, or "+2" or "-1"; 0 takes the skill off the list. "Add imps to a skill" under the list adds one that isn't on it. And clearing a counter can be undone, from under the list right after or later from the gear menu: you get back what it held, together with what came since, and it goes on counting if it was. A name typed there shows which skill it means before you press Enter
 - A fountain icon for both maps. A place on the world map without an icon of its own gets one by its name, so the Fountain of Renewal shows it by itself
 - Find a map icon by typing. Shift+click a room or a hex and type a few letters: the list narrows down, and Enter picks the first one. Other words for a place work too, like "blacksmith" for the smithy
 - Fill gaps in the world map by hand. Right-click a gap and pick its terrain, for one hex or for the whole gap, then Shift+drag to set more of the same. What the game shows later takes its place, and DartForge never uses your guesses to work out where you are
@@ -31,6 +31,8 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `/skill` and `/apt` take the start of a word in a skill's name: "multi" is multiple attacks, "split" is split defense, "theory" is magic theory. When several skills fit, they are named
 - Castles and guilds. The Who panel is now the Social panel, with a second tab for the four castles and three guilds: who is in each, their rank, title or office, and who is on right now. It fills itself in when you read a guild's member list or the golden plaque in the palace of Soriktos, and from the flags on the who list. Titles keep themselves up to date: a castle has a ruler, at most one consort with the same title, a knight and a mage, and anyone the plaque no longer names loses theirs. You can add people who never show themselves, and correct or clear anything
 - People on under a title show as themselves once you say who they are, with their flag: "Annie" with the SR flag instead of "a silver insomniac". The Mobile Companion shows it too
+- Search chat for a name and a word together, like "gaborn bug"
+- Looking at one person's chat, a search or a filter, you are told when somebody else sends you a tell. Muting someone from their message offers an Undo right there
 - Click a name on the who list or a roster to see your chat with them, set their castle, guild or title, keep a note, or pick their color
 - A note in the game window at the end of each counter period, like `[Counter "Session" 10m: 12 imps, 70.4/hr, 254 total]`. Turn it on for each counter in the Counters panel's gear menu
 - Open a town's map from the world map. Every hex that leads to a place with a room map now has a gold rim, and the bigger places show their name. Click the hex to open its map, and "Back to you" to go back. If two places share a hex, you choose which
@@ -55,6 +57,12 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Changed
 
+- Gray text in every panel is a little lighter, so it can be read, and menus stand out from the panel under them
+- The kinds of chat above the messages are plain words now, and only the one you picked is colored. A time is shown once when several messages in a row have the same
+- A filter or a search in chat starts with the newest message it has, whatever day that was. It used to show an empty panel when there was nothing today
+- "Only Neo and me" also shows what you said to the room while the two of you talked, and "To me" includes SZ
+- A new counter starts counting as soon as you make it. Rates show a dash until the counter has run for two minutes: one improve in the first second used to read as thousands an hour
+- Changing the period length of the counters keeps the bars of the old length, and they are back when you set it back
 - Settings is new. Its front page says in a line how everything is set now, and each line opens a page of its own. The Appearance panel is the page "Look" in it (Alt+P still opens it), with a sample of the game screen that changes as you pick colors
 - Macros, Variables and the shared script are one panel with three tabs. The number pad is drawn under the macros with what each key sends: click a key to change it. It was in Settings before
 - The session logs window is new. Sessions are listed by day, with how long each took and who you played. Improves are green, tells purple and what you typed amber, and a strip at the side marks where the improves and tells are: click one to go there. The search goes through all logs at once and takes you to the line it found; a log opens whole, however long it is
@@ -107,6 +115,14 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Fixed
 
+- OOC lines with a plus in them ("anyone have 2+ ropes to spare?") show in chat. They were taken for improve announcements
+- A long chat message that the game broke right after an apostrophe came in cut off
+- Chat messages and improves that came in while your history or counters were loading were lost
+- For up to half a minute after midnight, new chat messages went under all of the evening's
+- Clearing a counter twice, deleting one, or making one after moving the names around no longer loses counts, runs an archived counter or puts the new one in the middle
+- Canceling a change to a muted name saved it all the same, and a signature was deleted without asking. Naming someone by a signature their message does not end in now says so
+- `getCounter(name)` in scripts and `/counter switch` could pick an archived counter with the same name
+- A number field (like the counters' period length) takes what you typed when you press Enter
 - Searching the session logs finds a word whatever its capitals, and no longer lists the data messages and the copies of your commands that a log keeps for itself
 - An alias written as a script no longer swallows the lines after it when a timer, trigger or login list calls it
 - A script that turns a trigger, alias or timer on and off again in one go no longer leaves it on

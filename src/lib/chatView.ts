@@ -43,7 +43,7 @@ export function spokenTo(msg: ChatMessage): string | null {
 /** Said to the player, or with their name in it */
 export function concernsMe(msg: ChatMessage, me: string | null): boolean {
   if (msg.isOwn) return false;
-  if (msg.type === 'tell' || msg.directed) return true;
+  if (msg.type === 'tell' || msg.type === 'sz' || msg.directed) return true;
   return me != null && new RegExp(`\\b${me.replace(/[^\w'-]/g, '')}\\b`, 'i').test(msg.message);
 }
 
@@ -65,19 +65,54 @@ export interface ChatViewRules {
   me: string | null;
 }
 
+/** A line to the whole room belongs to a talk with someone who spoke this near to it */
+const TALK_MS = 5 * 60_000;
+
+/**
+ * What goes on between the player and one person: theirs to the player or to
+ * everyone, the player's to them, and what the player said to everyone around
+ * the time they spoke, which is mostly the answer.
+ */
+function talkWith(messages: readonly ChatMessage[], person: string): Set<ChatMessage> {
+  const talk = new Set<ChatMessage>();
+  const open: ChatMessage[] = [];
+  const spoke = new Map<ChatType, number[]>();
+  for (const msg of messages) {
+    const to = spokenTo(msg)?.toLowerCase() ?? null;
+    if (msg.isOwn) {
+      if (to === person) talk.add(msg);
+      else if (!to && (msg.type === 'say' || msg.type === 'ooc')) open.push(msg);
+    } else if (msg.sender.toLowerCase() === person && (!to || to === 'you')) {
+      talk.add(msg);
+      if (!spoke.has(msg.type)) spoke.set(msg.type, []);
+      spoke.get(msg.type)!.push(msg.timestamp.getTime());
+    }
+  }
+  // (Both lists are oldest first)
+  const next = new Map<ChatType, number>();
+  for (const msg of open) {
+    const times = spoke.get(msg.type) ?? [];
+    const at = msg.timestamp.getTime();
+    let i = next.get(msg.type) ?? 0;
+    while (i < times.length && times[i] < at - TALK_MS) i++;
+    next.set(msg.type, i);
+    if (i < times.length && times[i] <= at + TALK_MS) talk.add(msg);
+  }
+  return talk;
+}
+
 export function visibleChat(messages: ChatMessage[], rules: ChatViewRules): ChatMessage[] {
   const { filters, focus, hideOwn, hiddenLanguages, me } = rules;
   const muted = new Set(rules.muted.map((name) => name.toLowerCase()));
-  const q = rules.search.trim().toLowerCase();
-  const person = focus?.kind === 'person' ? focus.name.toLowerCase() : null;
+  // "gaborn bug": each word, in the name or in what was said
+  const words = rules.search.toLowerCase().split(/\s+/).filter(Boolean);
+  const talk = focus?.kind === 'person' ? talkWith(messages, focus.name.toLowerCase()) : null;
   return messages.filter((msg) => {
     if (isHiddenLanguage(msg, hiddenLanguages)) return false;
     const sender = msg.sender.toLowerCase();
-    if (person) {
-      // Theirs to the player or to everyone, and the player's to them, whoever
-      // is muted and whatever is hidden: it was asked for
-      const to = spokenTo(msg)?.toLowerCase() ?? null;
-      if (msg.isOwn ? to !== person : sender !== person || (to && to !== 'you')) return false;
+    if (talk) {
+      // Whoever is muted and whatever is hidden: it was asked for
+      if (!talk.has(msg)) return false;
     } else {
       if (focus?.kind === 'type' ? msg.type !== focus.type : !focus && !filters[msg.type])
         return false;
@@ -85,7 +120,9 @@ export function visibleChat(messages: ChatMessage[], rules: ChatViewRules): Chat
       if (hideOwn && msg.isOwn) return false;
       if (muted.has(sender)) return false;
     }
-    return !q || msg.message.toLowerCase().includes(q) || sender.includes(q);
+    if (words.length === 0) return true;
+    const text = `${sender} ${(msg.isOwn && msg.to) || ''} ${msg.message}`.toLowerCase();
+    return words.every((word) => text.includes(word));
   });
 }
 

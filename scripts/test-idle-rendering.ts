@@ -364,22 +364,22 @@ console.log('5. Chat times');
 {
   const at = new Date(2026, 0, 5, 0, 7, 9);
   for (const hour12 of [true, false]) {
-    const short = { hour: '2-digit', minute: '2-digit', hour12 } as const;
+    const short = { hour: hour12 ? 'numeric' : '2-digit', minute: '2-digit', hour12 } as const;
     const full = {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
+      weekday: 'short',
+      month: 'short',
       day: 'numeric',
       second: '2-digit',
       ...short,
     } as const;
+    const otherYear = at.getFullYear() === new Date().getFullYear() ? '' : `, ${at.getFullYear()}`;
     check(
       `time of day, ${hour12 ? 12 : 24}h`,
       formatChatTime(at, hour12, now) === at.toLocaleTimeString([], short)
     );
     check(
       `tooltip, ${hour12 ? 12 : 24}h`,
-      formatFullTimestamp(at, hour12) === at.toLocaleString([], full)
+      formatFullTimestamp(at, hour12) === at.toLocaleString([], full) + otherYear
     );
   }
   const ago = (ms: number) => formatChatTime(new Date(now - ms), true, now);

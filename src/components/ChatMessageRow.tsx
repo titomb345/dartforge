@@ -2,7 +2,7 @@ import { memo } from 'react';
 import type { ChatMessage } from '../types/chat';
 import { cn } from '../lib/cn';
 import { formatFullTimestamp } from '../lib/chatTime';
-import { messageColor, OWN_NAME_COLOR, spokenTo, typeTag } from '../lib/chatView';
+import { CHAT_TYPES, messageColor, OWN_NAME_COLOR, spokenTo, typeTag } from '../lib/chatView';
 
 /** A color for each language other than common */
 const LANG_COLORS: Record<string, string> = {
@@ -49,22 +49,26 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   time,
   nameColor,
   forMe,
+  plain,
   hour12,
   onMenu,
   onIdentify,
 }: {
   msg: ChatMessage;
   head: boolean;
-  /** What formatChatTime says for it now (shown on a head) */
+  /** What formatChatTime says for it now; empty when the row above said the same */
   time: string;
   nameColor: string;
   /** Said to the player, or with their name in it */
   forMe: boolean;
+  /** Only its kind is shown: no need to mark it */
+  plain: boolean;
   hour12: boolean;
   onMenu: OpenMessageMenu;
   onIdentify: (msgId: number) => void;
 }) {
-  const tag = typeTag(msg);
+  const said = typeTag(msg);
+  const tag = plain && said === CHAT_TYPES[msg.type].label.toUpperCase() ? null : said;
   const typeColor = messageColor(msg);
   const to = spokenTo(msg);
   const language = msg.type === 'say' || msg.type === 'shout' ? msg.language?.toLowerCase() : null;
@@ -77,14 +81,14 @@ export const ChatMessageRow = memo(function ChatMessageRow({
         e.preventDefault();
         onMenu(msg, e.clientX, e.clientY);
       }}
-      title={head ? undefined : formatFullTimestamp(msg.timestamp, hour12)}
+      title={head && time ? undefined : formatFullTimestamp(msg.timestamp, hour12)}
       className={cn(
         'pl-[1.7em] pr-2.5 py-px border-l-2 hover:bg-bg-secondary/60 transition-colors duration-100 min-w-0',
         head && 'mt-[4px]'
       )}
       style={{
-        borderColor: forMe || tag ? typeColor : 'transparent',
-        ...(forMe && { background: `${typeColor}14` }),
+        borderColor: forMe && !plain ? typeColor : 'transparent',
+        ...(forMe && !plain && { background: `${typeColor}14` }),
       }}
     >
       {/* Where the one before it in the same turn ends */}
@@ -102,13 +106,15 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       >
         {head && (
           <>
-            <span
-              className="float-right pl-2 text-text-dim tabular-nums select-none"
-              style={{ ...small, textIndent: 0 }}
-              title={formatFullTimestamp(msg.timestamp, hour12)}
-            >
-              {time}
-            </span>
+            {time && (
+              <span
+                className="float-right pl-2 text-text-dim tabular-nums select-none"
+                style={{ ...small, textIndent: 0 }}
+                title={formatFullTimestamp(msg.timestamp, hour12)}
+              >
+                {time}
+              </span>
+            )}
             {msg.sender !== 'Unknown' ? (
               <button
                 onClick={(e) => onMenu(msg, e.clientX, e.clientY)}

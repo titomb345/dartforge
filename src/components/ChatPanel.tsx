@@ -127,16 +127,17 @@ const SentRow = memo(function SentRow({
 
 /**
  * The scrolling list: the newest `items` on the page, more as the player
- * scrolls to the end of them, with a line at each new day. Today fills the
- * panel, so older days are reached by scrolling. Stays at the newest message
- * unless the player scrolled away from it, then says how many are new.
+ * scrolls to the end of them, with a line at each new day. Stays at the newest
+ * message unless the player scrolled away from it, then says how many are new.
  */
 function ChatList<T extends { id: number; timestamp: Date }>({
   items,
   newestFirst,
-  now,
+  now: clock,
   resetKey,
   empty,
+  wholeToday = false,
+  timeOf,
   children,
 }: {
   /** Oldest first */
@@ -146,8 +147,14 @@ function ChatList<T extends { id: number; timestamp: Date }>({
   /** Another view of the messages starts at the newest again */
   resetKey: string;
   empty: string;
-  /** Draws one; `above` is the item over it on the page, the same day */
-  children: (item: T, above: T | null) => React.ReactNode;
+  /** Today fills the panel, and older days are reached by scrolling. Not when
+   *  the player looks for something: what there is follows at once */
+  wholeToday?: boolean;
+  /** The time to write on it; empty when it needs none */
+  timeOf: (item: T, above: T | null) => string;
+  /** Draws one; `above` is the item over it on the page, the same day, and
+   *  `time` is empty when the last one written is the same */
+  children: (item: T, above: T | null, time: string) => React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const atNewest = useRef(true);
@@ -211,30 +218,36 @@ function ChatList<T extends { id: number; timestamp: Date }>({
   let unseen = 0;
   while (unseen < items.length && items[items.length - 1 - unseen].id > seenId) unseen++;
 
+  // (The clock ticks twice a minute: a message from after midnight is ahead of it)
+  const newest = items[items.length - 1];
+  const now = Math.max(clock, newest?.timestamp.getTime() ?? 0);
   const today = dayKey(new Date(now));
   const shown = items.slice(-rows);
   if (newestFirst) shown.reverse();
   const todays: React.ReactNode[] = [];
   const older: React.ReactNode[] = [];
   let above: T | null = null;
+  let said = '';
   for (const item of shown) {
     const day = dayKey(item.timestamp);
     const list = day === today ? todays : older;
-    if (above && dayKey(above.timestamp) !== day) above = null;
-    if (!above && list === older)
-      older.push(<DaySeparator key={day} label={dayName(item.timestamp, now)} />);
-    list.push(children(item, above));
+    if (!above || dayKey(above.timestamp) !== day) {
+      above = null;
+      said = '';
+      // On top it would only take a line to say that today is today
+      if (list === older || !newestFirst)
+        list.push(<DaySeparator key={day} label={dayName(item.timestamp, now)} />);
+    }
+    const time = timeOf(item, above);
+    list.push(children(item, above, time === said ? '' : time));
+    said = time || said;
     above = item;
   }
-
   const todaySection = (
-    <div key="today" className="min-h-[100cqh] flex flex-col">
-      {/* On top it would only take a line to say that today is today */}
-      {!newestFirst && <DaySeparator label="Today" />}
-      {todays.length > 0 ? (
-        todays
-      ) : (
-        <div className="flex-1 flex items-center justify-center px-6 text-center text-text-dim">
+    <div key="today" className={cn(wholeToday && 'min-h-[100cqh] flex flex-col')}>
+      {todays}
+      {todays.length === 0 && (wholeToday || items.length === 0) && (
+        <div className="min-h-[100cqh] flex items-center justify-center px-6 text-center text-text-dim">
           {items.length === 0
             ? empty
             : `Nothing today. Scroll ${newestFirst ? 'down' : 'up'} for earlier days.`}
@@ -268,7 +281,7 @@ function ChatList<T extends { id: number; timestamp: Date }>({
   );
 }
 
-/** A filter button. One look for "part of what you see", one for "only this" */
+/** A filter button. Colored only while it is the one thing shown */
 function Chip({
   label,
   color,
@@ -296,22 +309,22 @@ function Chip({
       aria-pressed={only || on}
       title={title}
       className={cn(
-        'relative flex items-center h-[22px] px-[5px] rounded text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors',
-        !only && 'hover:bg-bg-secondary',
+        'relative flex items-center h-[22px] px-[5px] rounded text-[10.5px] whitespace-nowrap cursor-pointer transition-colors',
+        only ? 'font-semibold' : 'hover:bg-bg-secondary',
         !on && !only && 'line-through decoration-1'
       )}
       style={
         only
-          ? { color: '#0d0d0d', background: color }
-          : { color: on ? color : 'var(--color-text-dim)' }
+          ? { color, background: `color-mix(in srgb, ${color} 14%, transparent)` }
+          : { color: `var(--color-text-${on ? 'label' : 'dim'})` }
       }
     >
       {label}
-      {/* Over the corner, so turning sounds off never widens the row */}
       {muted && (
-        <span className="absolute -top-px -right-0.5 opacity-80">
-          <VolumeOffIcon size={7} />
-        </span>
+        <span
+          data-silent
+          className="absolute inset-x-[5px] bottom-[2px] border-b border-dotted border-text-dim"
+        />
       )}
     </button>
   );
@@ -323,6 +336,20 @@ const SECTION_NAMES: Record<Section, string> = {
   signatures: 'Signatures',
   languages: 'Languages',
 };
+
+/** How long "Bob is muted" stands there, with its Undo */
+const NOTICE_MS = 7000;
+
+/** Something to say at the edge of the list, above the messages */
+function Pill({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-2 max-w-full px-2.5 py-1 rounded-full bg-[#181818] border border-border text-[10px] text-text-label shadow-lg">
+      {children}
+    </div>
+  );
+}
+const pillButtonClass =
+  'shrink-0 font-semibold text-cyan hover:text-text-primary cursor-pointer transition-colors';
 
 export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const chat = useChatContext();
@@ -349,6 +376,12 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
   const [identifying, setIdentifying] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ msg: ChatMessage; x: number; y: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), notice.undo ? NOTICE_MS : 1500);
+    return () => clearTimeout(id);
+  }, [notice]);
 
   // Asked for from the Social panel
   const { personToShow, showPerson } = chat;
@@ -472,11 +505,44 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
   /** Something else is shown in place of the chat */
   const covered = section !== null || tab === 'sent';
 
+  // A tell that came in while something else is shown
+  const viewKey = JSON.stringify([activeCharacter, covered, focus, !!search]);
+  const [view, setView] = useState({ key: viewKey, at: Date.now() });
+  if (view.key !== viewKey) setView({ key: viewKey, at: Date.now() });
+  const missed = useMemo(() => {
+    if (!covered && !focus && !search) return null;
+    const quiet = new Set([...mutedSenders, ...gaggedNpcs].map((name) => name.toLowerCase()));
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (msg.timestamp.getTime() <= view.at) return null;
+      if (msg.isOwn || (msg.type !== 'tell' && msg.type !== 'sz') || !filters[msg.type]) continue;
+      if (quiet.has(msg.sender.toLowerCase())) continue;
+      if (covered || !visible.includes(msg)) return msg;
+    }
+    return null;
+  }, [messages, visible, view.at, covered, focus, search, filters, mutedSenders, gaggedNpcs]);
+  const showAll = () => {
+    setTab('chat');
+    setSection(null);
+    setFocus(null);
+    closeSearch();
+  };
+
   const language = menu ? messageLanguage(menu.msg) : null;
   const person = menu && !menu.msg.isOwn && menu.msg.sender !== 'Unknown' ? menu.msg.sender : null;
 
   return (
-    <div className={panelRootClass(mode === 'pinned')}>
+    <div
+      className={panelRootClass(mode === 'pinned')}
+      onKeyDown={(e) => {
+        // One step back, before the panel itself closes
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        if (section) setSection(null);
+        else if (focus?.kind === 'person') setFocus(null);
+        else return;
+        e.preventDefault();
+      }}
+    >
       <PanelHeader
         icon={<ChatIcon size={12} />}
         title={
@@ -510,8 +576,10 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
       <div className="flex items-start gap-0.5 pl-1 pr-1.5 py-[3px] border-b border-border-subtle shrink-0">
         {section ? (
           <button
+            key={section}
+            autoFocus // for Escape
             onClick={() => setSection(null)}
-            className="flex-1 flex items-center gap-1.5 h-[22px] px-1 text-[11px] font-semibold text-text-label hover:text-text-primary cursor-pointer"
+            className="flex-1 flex items-center gap-1.5 h-[22px] px-1 text-[11px] font-semibold text-text-label hover:text-text-primary cursor-pointer outline-none"
             title="Back to chat"
           >
             <ChevronLeftIcon size={9} /> {SECTION_NAMES[section]}
@@ -527,14 +595,18 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') closeSearch();
+                if (e.key !== 'Escape') return;
+                e.preventDefault(); // only the search, not the panel too
+                closeSearch();
               }}
               placeholder={
                 tab === 'sent'
                   ? 'Search what you sent'
                   : focus?.kind === 'type'
                     ? `Search ${CHAT_TYPES[focus.type].plural}`
-                    : 'Search names and messages'
+                    : focus?.kind === 'person'
+                      ? `Search you and ${focus.name}`
+                      : 'Search names and messages'
               }
               className="flex-1 min-w-0 bg-transparent text-[11px] text-text-primary placeholder:text-text-dim outline-none"
             />
@@ -548,11 +620,26 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
           <span className="flex-1 h-[22px] flex items-center px-1.5 text-[10.5px] text-text-dim">
             Your chat commands
           </span>
+        ) : focus?.kind === 'person' ? (
+          <button
+            autoFocus // for Escape
+            onClick={() => setFocus(null)}
+            className="flex-1 min-w-0 flex items-center gap-1.5 h-[22px] px-1 text-[11px] text-text-label hover:text-text-primary cursor-pointer outline-none"
+            title="Show everyone again"
+          >
+            <ChevronLeftIcon size={9} />
+            <span className="truncate">
+              You and{' '}
+              <span className="font-bold" style={{ color: speakerColors.of(focus.name) }}>
+                {focus.name}
+              </span>
+            </span>
+          </button>
         ) : (
           <div data-help-id="chat-filters" className="flex-1 min-w-0 flex flex-wrap items-center">
             <Chip
               label="All"
-              color="#8be9fd"
+              color="#e0e0e0"
               on
               only={everything}
               title="Show every kind of chat"
@@ -627,7 +714,10 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
                   />
                 </div>
                 <div className={menuLineClass} />
-                <div className="px-2 pt-0.5 pb-1 text-text-dim">Play a sound for</div>
+                <div className="px-2 pt-0.5 pb-1 text-text-dim">
+                  Play a sound for
+                  {!pingEvery && ' (in the languages you picked)'}
+                </div>
                 <div className="flex px-1 pb-0.5">
                   {CHAT_TYPE_LIST.map((type) => (
                     <button
@@ -648,13 +738,18 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
                 <div className={menuLineClass} />
                 {(
                   [
-                    ['muted', mutedSenders.length],
-                    ['signatures', sortedMappings.length],
-                    ['languages', 0],
+                    ['muted', mutedSenders.length, 'Whom you keep out of chat'],
+                    ['signatures', sortedMappings.length, 'Whose tells end in what, like "-Neo"'],
+                    [
+                      'languages',
+                      hiddenLanguages.length > 0 && `${hiddenLanguages.length} hidden`,
+                      'Which make a sound, and which are kept out of chat',
+                    ],
                   ] as const
-                ).map(([s, count]) => (
+                ).map(([s, count, about]) => (
                   <button
                     key={s}
+                    title={about}
                     onClick={() => {
                       openSection(s);
                       close();
@@ -662,7 +757,7 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
                     className={menuItemClass}
                   >
                     <span className="flex-1">{SECTION_NAMES[s]}</span>
-                    {count > 0 && <span className="text-text-dim">{count}</span>}
+                    {count !== 0 && <span className="text-text-dim">{count}</span>}
                     <ChevronRightSmallIcon size={8} />
                   </button>
                 ))}
@@ -671,23 +766,6 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
           </MenuButton>
         </span>
       </div>
-
-      {/* Following one person */}
-      {focus?.kind === 'person' && !section && tab === 'chat' && (
-        <button
-          onClick={() => setFocus(null)}
-          className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-left text-text-label border-b border-border-subtle bg-bg-secondary/40 hover:bg-bg-secondary cursor-pointer shrink-0"
-          title="Show everyone again"
-        >
-          <span className="flex-1 truncate">
-            Only you and{' '}
-            <span className="font-bold" style={{ color: speakerColors.of(focus.name) }}>
-              {focus.name}
-            </span>
-          </span>
-          <XIcon size={10} />
-        </button>
-      )}
 
       {identifyingMsg && !section && tab === 'chat' && (
         <div className="px-2 py-1 border-b border-border-subtle shrink-0">
@@ -720,17 +798,22 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
             now={now}
             resetKey={JSON.stringify([activeCharacter, focus, filters, search, newestFirst])}
             empty={emptyText}
+            wholeToday={!focus && !search}
+            timeOf={(msg, above) =>
+              above && sameTurn(above, msg) ? '' : formatChatTime(msg.timestamp, hour12, now)
+            }
           >
-            {(msg, above) => {
+            {(msg, above, time) => {
               const head = !above || !sameTurn(above, msg);
               return (
                 <ChatMessageRow
                   key={msg.id}
                   msg={msg}
                   head={head}
-                  time={head ? formatChatTime(msg.timestamp, hour12, now) : ''}
+                  time={time}
                   nameColor={speakerColors.of(msg.sender)}
                   forMe={concernsMe(msg, activeCharacter)}
+                  plain={focus?.kind === 'type'}
                   hour12={hour12}
                   onMenu={openMenu}
                   onIdentify={identify}
@@ -779,12 +862,13 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
                 empty={
                   search ? 'Nothing found.' : 'What you say, tell, shout and send shows up here.'
                 }
+                timeOf={(msg) => formatChatTime(msg.timestamp, hour12, now)}
               >
-                {(msg) => (
+                {(msg, _above, time) => (
                   <SentRow
                     key={msg.id}
                     msg={msg}
-                    time={formatChatTime(msg.timestamp, hour12, now)}
+                    time={time}
                     hour12={hour12}
                     onDelete={chat.deleteOutgoingMessage}
                   />
@@ -792,6 +876,42 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
               </ChatList>
             </div>
           )
+        )}
+        {(notice || missed) && (
+          // (Where "3 new" is not)
+          <div
+            className={cn(
+              'absolute inset-x-2 z-20 flex flex-col items-center gap-1',
+              newestFirst ? 'bottom-2' : 'top-2'
+            )}
+          >
+            {missed && (
+              <Pill>
+                <span className="truncate">
+                  {missed.sender === 'Unknown' ? 'Someone' : missed.sender} told you something
+                </span>
+                <button onClick={showAll} className={pillButtonClass}>
+                  Show
+                </button>
+              </Pill>
+            )}
+            {notice && (
+              <Pill>
+                <span className="truncate">{notice.text}</span>
+                {notice.undo && (
+                  <button
+                    onClick={() => {
+                      notice.undo?.();
+                      setNotice(null);
+                    }}
+                    className={pillButtonClass}
+                  >
+                    Undo
+                  </button>
+                )}
+              </Pill>
+            )}
+          </div>
         )}
       </div>
 
@@ -814,6 +934,10 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
               <button
                 onClick={() => {
                   chat.muteSender(person);
+                  setNotice({
+                    text: `${person} is muted, tells too`,
+                    undo: () => chat.unmuteSender(person),
+                  });
                   closeMenu();
                 }}
                 className={menuItemClass}
@@ -857,6 +981,10 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
               <button
                 onClick={() => {
                   chat.toggleHiddenLanguage(language);
+                  setNotice({
+                    text: `${language} is kept out of chat`,
+                    undo: () => chat.toggleHiddenLanguage(language),
+                  });
                   closeMenu();
                 }}
                 className={menuItemClass}
@@ -867,7 +995,10 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
           )}
           <button
             onClick={() => {
-              navigator.clipboard.writeText(menu.msg.raw).catch(console.error);
+              navigator.clipboard
+                .writeText(menu.msg.raw)
+                .then(() => setNotice({ text: 'Copied' }))
+                .catch(console.error);
               closeMenu();
             }}
             className={menuItemClass}

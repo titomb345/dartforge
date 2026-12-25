@@ -50,14 +50,12 @@ export function ChatLanguagesSection({
   return (
     <div className="bg-bg-canvas/50">
       <label className="flex items-center justify-between px-2 pt-1.5 text-[11px] text-text-label">
-        Every language pings
+        A sound for every language
         <ToggleSwitch checked={pingEvery} onChange={onPingEvery} accent="#a78bfa" />
       </label>
       <div className="px-2 py-1 text-[10px] text-text-dim leading-snug">
-        {pingEvery
-          ? 'The speakers are your own list, for when this is off.'
-          : 'Only those with the speaker lit make a sound.'}{' '}
-        The eye keeps a language out of chat, and out of its history.
+        {pingEvery ? 'Turn this off to pick them below.' : 'Speaker: makes a sound.'} Eye: shown in
+        chat. What is said in a hidden one is not kept.
       </div>
       <form onSubmit={handleAdd} className="flex items-center gap-1.5 px-2 pb-1">
         <MudInput
@@ -65,18 +63,14 @@ export function ChatLanguagesSection({
           size="sm"
           value={addValue}
           onChange={(e) => setAddValue(e.target.value)}
-          placeholder="Add a language that should ping"
+          placeholder="Add a language that makes a sound"
           className="flex-1 min-w-0"
         />
-        <MudButton
-          type="submit"
-          accent="purple"
-          size="sm"
-          disabled={!addValue.trim()}
-          className="shrink-0"
-        >
-          Add
-        </MudButton>
+        {addValue.trim() && (
+          <MudButton type="submit" accent="purple" size="sm" className="shrink-0">
+            Add
+          </MudButton>
+        )}
       </form>
       <div className="pb-1">
         {languages.map((lang) => {
@@ -103,10 +97,10 @@ export function ChatLanguagesSection({
                 onClick={() => onTogglePing(lang)}
                 title={
                   pingEvery
-                    ? `${lang} is ${onList ? 'on' : 'off'} your ping list (used when "Every language pings" is off). Click to change`
+                    ? `${lang} ${onList ? 'is' : 'is not'} on your own list, used when "A sound for every language" is off. Click to change`
                     : onList
-                      ? `${lang} pings. Click to silence it`
-                      : `${lang} is silent. Click to ping`
+                      ? `${lang} makes a sound. Click to silence it`
+                      : `${lang} is silent. Click for a sound`
                 }
                 className={cn(
                   'p-0.5 rounded cursor-pointer transition-colors',

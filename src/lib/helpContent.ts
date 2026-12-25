@@ -109,7 +109,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Chat panel',
         description:
-          'Everything said around you, with each speaker in a color of their own and what is said to you standing out. The row of filters shows one kind of chat (Say, Tell, OOC, Shout, SZ) or only what is said to you. The gear holds the rest: your own lines, order, sounds, muted people, signatures, languages and text size. "Sent" lists the chat commands you sent. Staff announcements show under OOC. Each character keeps its own chat; filters, sounds and muted people are shared.',
+          'Everything said around you, with each speaker in a color of their own and what is said to you standing out. The row of filters shows one kind of chat (Say, Tell, OOC, Shout, SZ) or only what is said to you. A dotted line under a kind means its sound is off. The gear holds the rest: your own lines, order, sounds, muted people, signatures, languages and text size. "Sent" lists the chat commands you sent. Staff announcements show under OOC. Each character keeps its own chat; filters, sounds and muted people are shared.',
         helpId: 'toolbar-chat',
       },
       {
@@ -351,7 +351,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Language tags',
         description:
-          'Right-click a chat message to stop its language pinging, or to keep that language out of the chat window. "Languages" under the gear in Chat lists every language.',
+          'Right-click a chat message to silence its language, or to keep that language out of the chat window. "Languages" under the gear in Chat lists every language.',
         helpId: 'chat-options',
         interaction: 'click',
       },
@@ -746,7 +746,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Languages',
         description:
-          '"Languages" under the gear in Chat sets which languages ping and which are kept out of chat. Turn off "Every language pings" and only common and magic play a sound; light the speaker on any other language you want to hear, or type one in. Your list is kept while every language pings, ready for when you switch back. Languages appear in the list once someone speaks them; hover a typed-in one to delete it. A hidden language is not saved to chat at all, which keeps language practice from filling the window. Speech with no language (Creators, and also animals and NPCs) shows as Say and is not affected; mute a noisy animal by name.',
+          '"Languages" under the gear in Chat sets which languages make a sound and which are kept out of chat. Turn off "A sound for every language" and only common and magic play a sound; light the speaker on any other language you want to hear, or type one in. Your list is kept while every language has a sound, ready for when you switch back. Languages appear in the list once someone speaks them; hover a typed-in one to delete it. A hidden language is not saved to chat at all, which keeps language practice from filling the window. Speech with no language (Creators, and also animals and NPCs) shows as Say and is not affected; mute a noisy animal by name.',
         helpId: 'chat-options',
         interaction: 'click',
       },
@@ -758,7 +758,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Search messages',
         description:
-          'Click the magnifying glass icon in the chat toolbar to search through message history. Matches sender names and message text. Press Escape to close.',
+          'Click the magnifying glass icon in the chat toolbar to search through message history. Type words from the message, a name, or both: "gaborn bug". Press Escape to close.',
         interaction: 'click',
       },
       {

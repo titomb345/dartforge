@@ -1,7 +1,16 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useDataStore } from '../contexts/DataStoreContext';
 import type { ImproveCounter, CounterStatus } from '../types/counter';
-import { clearCounts, endedPeriod, rollPeriod, undoClear, withCount } from '../lib/counterPeriods';
+import {
+  clearCounts,
+  counterAfter,
+  endedPeriod,
+  lastOrder,
+  rollPeriod,
+  undoClear,
+  withCount,
+  withPeriodLength,
+} from '../lib/counterPeriods';
 import type { SkillMatchResult } from '../types/skills';
 
 const COUNTERS_FILE = 'counters.json';
@@ -104,6 +113,7 @@ function migrateCounter(c: ImproveCounter & Record<string, unknown>): ImproveCou
     periodSkills: c.periodSkills ?? {},
     recentPeriods: c.recentPeriods ?? [],
     recentPeriodMinutes: c.recentPeriodMinutes,
+    otherPeriods: c.otherPeriods,
     cleared: c.cleared,
     notePeriods: c.notePeriods === true,
     autoPaused: c.autoPaused === true,
@@ -158,6 +168,8 @@ export function useImproveCounters(
   /** Character key the in-memory counters belong to. */
   const loadedCharRef = useRef<string | null>(null);
   const lastImproveRef = useRef<{ skill: string } | null>(null);
+  /** What came in while the counters were loading */
+  const heldRef = useRef<SkillMatchResult[]>([]);
   const dataStoreRef = useRef(dataStore);
   dataStoreRef.current = dataStore;
   const loggedInRef = useRef(loggedIn);
@@ -229,6 +241,7 @@ export function useImproveCounters(
 
     loaded.current = false;
     loadedCharRef.current = charKey;
+    heldRef.current = [];
 
     if (!charKey) {
       setCounters([]);
@@ -284,7 +297,8 @@ export function useImproveCounters(
         });
 
         setCounters(resumed);
-        setActiveCounterId(savedActiveId ?? resumed[0]?.id ?? null);
+        const shown = resumed.find((c) => c.id === savedActiveId && !c.archived);
+        setActiveCounterId(shown?.id ?? resumed.find((c) => !c.archived)?.id ?? null);
       } catch (e) {
         console.error('Failed to load counter data:', e);
         if (!cancelled) {
@@ -292,7 +306,9 @@ export function useImproveCounters(
           setActiveCounterId(null);
         }
       }
-      if (!cancelled) loaded.current = true;
+      if (cancelled) return;
+      loaded.current = true;
+      for (const match of heldRef.current.splice(0)) matchRef.current(match);
     })();
 
     return () => {
@@ -432,7 +448,7 @@ export function useImproveCounters(
   // --- CRUD ---
   const createCounter = useCallback((name: string): string => {
     const counter = makeCounter(name);
-    setCounters((prev) => [...prev, counter]);
+    setCounters((prev) => [...prev, { ...counter, order: lastOrder(prev) }]);
     setActiveCounterId(counter.id);
     return counter.id;
   }, []);
@@ -443,14 +459,9 @@ export function useImproveCounters(
         const next = prev.filter((c) => c.id !== id);
         return next;
       });
-      setActiveCounterId((prevActive) => {
-        if (prevActive === id) {
-          // Switch to another counter
-          const remaining = counters.filter((c) => c.id !== id);
-          return remaining[0]?.id ?? null;
-        }
-        return prevActive;
-      });
+      setActiveCounterId((prevActive) =>
+        prevActive === id ? counterAfter(counters, id) : prevActive
+      );
     },
     [counters]
   );
@@ -533,7 +544,9 @@ export function useImproveCounters(
   }, []);
 
   const undoClearCounter = useCallback((id: string) => {
-    setCounters((prev) => prev.map((c) => (c.id === id ? undoClear(c) : c)));
+    const now = Date.now();
+    const online = loggedInRef.current;
+    setCounters((prev) => prev.map((c) => (c.id === id ? undoClear(c, now, online) : c)));
   }, []);
 
   const setSkillCount = useCallback((id: string, skill: string, count: number) => {
@@ -563,19 +576,17 @@ export function useImproveCounters(
         })
       );
       // Switch active to another non-archived counter if needed
-      setActiveCounterId((prevActive) => {
-        if (prevActive === id) {
-          const remaining = counters.filter((c) => c.id !== id && !c.archived);
-          return remaining[0]?.id ?? null;
-        }
-        return prevActive;
-      });
+      setActiveCounterId((prevActive) =>
+        prevActive === id ? counterAfter(counters, id) : prevActive
+      );
     },
     [counters]
   );
 
   const unarchiveCounter = useCallback((id: string) => {
-    setCounters((prev) => prev.map((c) => (c.id === id ? { ...c, archived: false } : c)));
+    setCounters((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, archived: false, order: lastOrder(prev) } : c))
+    );
     setActiveCounterId(id);
   }, []);
 
@@ -592,6 +603,10 @@ export function useImproveCounters(
   const handleCounterMatch = useCallback(
     (match: SkillMatchResult) => {
       if (match.type === 'shown-skill') return;
+      if (!loaded.current && loadedCharRef.current) {
+        heldRef.current.push(match);
+        return;
+      }
 
       if (match.type === 'self-improve' || match.type === 'pet-improve') {
         const skill = match.skill;
@@ -643,11 +658,14 @@ export function useImproveCounters(
               ...c,
               skills: newSkills,
               totalImps: Math.max(0, c.totalImps - 1),
-              impsInCurrentPeriod: Math.max(0, c.impsInCurrentPeriod - 1),
-              periodSkills: {
-                ...c.periodSkills,
-                [last.skill]: Math.max(0, (c.periodSkills?.[last.skill] ?? 0) - 1),
-              },
+              // (It can have come in the period before)
+              ...((c.periodSkills?.[last.skill] ?? 0) > 0 && {
+                impsInCurrentPeriod: Math.max(0, c.impsInCurrentPeriod - 1),
+                periodSkills: {
+                  ...c.periodSkills,
+                  [last.skill]: c.periodSkills![last.skill] - 1,
+                },
+              }),
             };
           })
         );
@@ -655,6 +673,9 @@ export function useImproveCounters(
     },
     [periodLengthMinutes]
   );
+
+  const matchRef = useRef(handleCounterMatch);
+  matchRef.current = handleCounterMatch;
 
   // --- Computed helpers ---
   const getElapsedMs = useCallback((counter: ImproveCounter): number => {
@@ -735,7 +756,12 @@ export function useImproveCounters(
 
   const setPeriodLength = useCallback(async (minutes: number) => {
     const clamped = Math.max(1, Math.min(60, minutes));
+    const now = Date.now();
     setPeriodLengthMinutesState(clamped);
+    setCounters((prev) => {
+      const next = prev.map((c) => withPeriodLength(c, activeElapsed(c, now), clamped));
+      return next.some((c, i) => c !== prev[i]) ? next : prev;
+    });
     try {
       const ds = dataStoreRef.current;
       await ds.set(SETTINGS_FILE, 'counterPeriodLength', clamped);

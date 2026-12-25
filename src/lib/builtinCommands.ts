@@ -1026,7 +1026,6 @@ const handleCounter: Handler = async (trimmed, ctx) => {
   const ic = ctx.improveCounters();
   const cv = ctx.counterValue();
   const {
-    counters,
     activeCounterId,
     getElapsedMs,
     getPerMinuteRate,
@@ -1035,6 +1034,9 @@ const handleCounter: Handler = async (trimmed, ctx) => {
     getSkillsSorted,
     periodLengthMinutes,
   } = ic;
+
+  // (An archived one would run where nobody sees it)
+  const counters = ic.counters.filter((c) => !c.archived);
 
   /** Find the active counter or show an error. */
   const requireActive = (): ImproveCounter | null => {

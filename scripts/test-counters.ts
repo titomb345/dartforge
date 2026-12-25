@@ -10,14 +10,18 @@
 import {
   MAX_RECENT_PERIODS,
   clearCounts,
+  counterAfter,
   endedPeriod,
   fitTabs,
+  lastOrder,
   pastPeriods,
   periodNote,
+  rateText,
   readCount,
   rollPeriod,
   undoClear,
   withCount,
+  withPeriodLength,
 } from '../src/lib/counterPeriods';
 import type { ImproveCounter } from '../src/types/counter';
 
@@ -76,6 +80,19 @@ check(
 check('a huge gap is no trouble', rollPeriod(c, 1e12, 1).recentPeriods!.length, MAX_RECENT_PERIODS);
 check('those of another length are not shown', pastPeriods(one, 15), []);
 check('nor joined with new ones', rollPeriod(one, 25 * MIN, 15).recentPeriods, [0]);
+const five = rollPeriod(one, 15 * MIN, 5);
+check('back at the old length its periods are there', pastPeriods(five, 10), [5]);
+check('and go on', rollPeriod(five, 25 * MIN, 10).recentPeriods, [5, 0]);
+check('with the others put aside', pastPeriods(rollPeriod(five, 25 * MIN, 10), 5), [0]);
+check('a longer period goes on', withPeriodLength(c, 9 * MIN, 30) === c, true);
+check('so does a shorter one with time left', withPeriodLength(c, 4 * MIN, 5) === c, true);
+const shorter = withPeriodLength(c, 9 * MIN, 2);
+check(
+  'what came in 9 minutes is no period of 2',
+  [shorter.periodStartActiveMs, shorter.impsInCurrentPeriod, shorter.totalImps],
+  [9 * MIN, 0, 5]
+);
+check('and no note says so', endedPeriod(c, shorter), null);
 const older = counter({ recentPeriods: undefined, periodSkills: undefined });
 check(
   'a counter from an older version starts its list',
@@ -145,7 +162,7 @@ check('fewer than the period had', facts(withCount(c, 'parry', 3)), [
 check('none: off the list', facts(withCount(c, 'parry', 0)), [{}, 0, {}, 0]);
 check('a new one', facts(withCount(c, 'dodge', 2))[0], { parry: 5, dodge: 2 });
 check('no note of a period for it', endedPeriod(c, withCount(c, 'parry', 9)), null);
-const gone = clearCounts({ ...one, startedAt: 'then' }, 14 * MIN);
+const gone = clearCounts({ ...one, impsInCurrentPeriod: 2, startedAt: 'then' }, 14 * MIN);
 check('cleared', [gone.totalImps, gone.skills, gone.accumulatedMs], [0, {}, 0]);
 const back = undoClear(gone);
 check(
@@ -154,6 +171,32 @@ check(
   [5, { parry: 5 }, 14 * MIN, [5], 'then']
 );
 check('once', undoClear(back) === back, true);
+check(
+  'it runs on in the same period',
+  [undoClear(gone, 777).status, undoClear(gone, 777).lastResumedAt, back.impsInCurrentPeriod],
+  ['running', 777, 2]
+);
+check(
+  'logged out: when you are back',
+  [undoClear(gone, 777, false).status, undoClear(gone, 777, false).autoPaused],
+  ['paused', true]
+);
+check(
+  'a paused one stays paused',
+  undoClear(clearCounts({ ...one, status: 'paused' }, 0)).status,
+  'paused'
+);
+check(
+  'no note of a period for an undo',
+  endedPeriod({ ...gone, periodStartActiveMs: 0 }, back),
+  null
+);
+const twice = clearCounts(withCount(gone, 'dodge', 1), MIN);
+check(
+  'cleared twice: one after the other comes back',
+  [undoClear(twice).totalImps, undoClear(undoClear(twice)).skills],
+  [1, { parry: 5, dodge: 1 }]
+);
 check('clearing the empty one again loses nothing', clearCounts(gone, 0).cleared, gone.cleared);
 const since = undoClear({
   ...withCount(gone, 'parry', 2),
@@ -165,6 +208,30 @@ check(
   [since.totalImps, since.skills, since.accumulatedMs, since.periodStartActiveMs],
   [7, { parry: 7 }, 17 * MIN, 14 * MIN]
 );
+
+console.log('5. Rates and places');
+check(
+  'nothing in the first moments, then always about as wide',
+  [
+    rateText(3600, 1000),
+    rateText(0.4, 3 * MIN),
+    rateText(0.444, 3 * MIN, 2),
+    rateText(12.34, 3 * MIN, 2),
+    rateText(149.6, 3 * MIN),
+  ],
+  ['–', '0.4', '0.44', '12.3', '150']
+);
+const tabs = [
+  counter({ id: 'old', archived: true, order: 0 }),
+  counter({ id: 'b', order: 2 }),
+  counter({ id: 'a', order: 1 }),
+];
+check(
+  'one gone: the tab beside it, never an archived one',
+  [counterAfter(tabs, 'a'), counterAfter(tabs, 'b'), counterAfter(tabs.slice(0, 2), 'b')],
+  ['b', 'a', null]
+);
+check('a new one goes last', lastOrder(tabs), 3);
 
 console.log(failed ? `${failed} FAILED` : 'All passed');
 process.exit(failed ? 1 : 0);

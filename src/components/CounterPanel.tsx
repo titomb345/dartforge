@@ -4,7 +4,7 @@ import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { useSkillTrackerContext } from '../contexts/SkillTrackerContext';
 import { useSecondTick } from '../hooks/useSecondTick';
 import { cn } from '../lib/cn';
-import { pastPeriods, readCount } from '../lib/counterPeriods';
+import { pastPeriods, rateText, readCount } from '../lib/counterPeriods';
 import { lookUpSkill } from '../lib/skillLookup';
 import { panelRootClass, shortTime } from '../lib/panelUtils';
 import type { PinnablePanelProps } from '../types';
@@ -32,6 +32,11 @@ const STRIP_BARS = 24;
 /** The mouse wheel over the bars moves them by this many */
 const WHEEL_BARS = 3;
 const STRIP_HEIGHT = 20;
+const BAR_HEIGHT = 16;
+/** A full bar holds at least so many: one improve must not look like a record */
+const FULL_BAR = 4;
+/** The same for the ground behind a skill's name */
+const FULL_ROW = 10;
 
 type Rate = 'period' | 'hour';
 const RATE_KEY = 'counterListRate';
@@ -90,7 +95,12 @@ export const CounterPanel = memo(function CounterPanel({ mode = 'slideout' }: Pi
   };
   const add = () => {
     setOld(null);
-    setRenaming(ctx.createCounter(`Counter ${counters.length + 1}`));
+    let n = live.length + 1;
+    while (counters.some((c) => c.name === `Counter ${n}`)) n++;
+    const id = ctx.createCounter(`Counter ${n}`);
+    // One is made to count what comes next
+    ctx.startCounter(id);
+    setRenaming(id);
   };
   const pickRate = (next: Rate) => {
     setRate(next);
@@ -197,7 +207,14 @@ export const CounterPanel = memo(function CounterPanel({ mode = 'slideout' }: Pi
   );
 
   return (
-    <div className={panelRootClass(mode === 'pinned')}>
+    <div
+      className={panelRootClass(mode === 'pinned')}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.defaultPrevented || old === null) return;
+        e.preventDefault();
+        setOld(viewed ? 'list' : null);
+      }}
+    >
       <PanelHeader
         icon={
           <span className="shrink-0">
@@ -221,7 +238,11 @@ export const CounterPanel = memo(function CounterPanel({ mode = 'slideout' }: Pi
               tabs={live.map((c) => ({
                 id: c.id,
                 name: c.name,
-                mark: c.status !== 'running' && <PauseIcon size={7} />,
+                // (The current one's button says it)
+                mark: c.status !== 'running' && (old || c.id !== activeCounterId) && (
+                  <PauseIcon size={7} />
+                ),
+                running: c.status === 'running',
                 title: `${c.name}${c.status === 'running' ? '' : ` (${c.status})`}\nDouble-click to rename, drag to move`,
                 extra: c.totalImps.toLocaleString(),
               }))}
@@ -287,7 +308,9 @@ export const CounterPanel = memo(function CounterPanel({ mode = 'slideout' }: Pi
             'Log in to use counters. They are kept per character.'
           ) : (
             <>
-              {live.length > 0 ? 'Pick a counter above.' : 'No counters yet.'}
+              {live.length > 0
+                ? 'Pick a counter above.'
+                : 'A counter counts your improves, skill by skill, and how many you get in an hour.'}
               <button
                 onClick={add}
                 className="text-amber border border-amber/40 rounded px-2 py-1 cursor-pointer hover:bg-amber/10 transition-colors"
@@ -337,6 +360,8 @@ function Readout({
   const period = ctx.getPeriodProgress(counter);
   const running = counter.status === 'running';
   const start = counter.status === 'paused' ? ctx.resumeCounter : ctx.startCounter;
+  const past = pastPeriods(counter, minutes);
+  const hasBars = past.length > 0;
 
   return (
     <>
@@ -346,27 +371,32 @@ function Readout({
             onClick={() => (running ? ctx.pauseCounter : start)(counter.id)}
             title={running ? 'Pause' : counter.status === 'paused' ? 'Resume' : 'Start'}
             className={cn(
-              'shrink-0 flex items-center justify-center w-5 h-5 rounded border cursor-pointer transition-colors',
+              'shrink-0 flex items-center justify-center w-5 h-5 rounded cursor-pointer transition-colors',
               running
-                ? 'text-amber border-amber/30 hover:bg-amber/10'
-                : 'text-green border-green/30 hover:bg-green/10'
+                ? 'text-text-label hover:text-text-primary hover:bg-bg-secondary'
+                : 'text-green hover:bg-green/10'
             )}
           >
             {running ? <PauseIcon size={8} /> : <PlayIcon size={8} />}
           </button>
         )}
         <div className="flex-1 min-w-0 overflow-hidden flex items-center font-mono">
-          <Stat value={counter.totalImps.toLocaleString()} unit="imps" amber />
           <Stat
-            value={ctx.getPerPeriodRate(counter).toFixed(1)}
+            value={counter.totalImps.toLocaleString()}
+            unit={counter.totalImps === 1 ? 'imp' : 'imps'}
+          />
+          <Stat
+            value={rateText(ctx.getPerPeriodRate(counter), elapsed)}
             unit={`/${minutes}m`}
+            width="min-w-[56px]"
             title={`Average per ${minutes} minutes. Click to show it for each skill`}
             on={rate === 'period'}
             onClick={() => onRate('period')}
           />
           <Stat
-            value={ctx.getPerHourRate(counter).toFixed(1)}
+            value={rateText(ctx.getPerHourRate(counter), elapsed)}
             unit="/hr"
+            width="min-w-[50px]"
             title="Average per hour. Click to show it for each skill"
             on={rate === 'hour'}
             onClick={() => onRate('hour')}
@@ -380,29 +410,49 @@ function Readout({
             confirmText="Clear?"
             title="Clear: back to zero"
             variant="fixed"
+            className="h-[22px]! text-[10px]! px-0.5! border-transparent!"
           />
+        )}
+        {!menu && !hasBars && (
+          <span className="text-[10px] font-mono text-text-label pr-1" title="Time it has counted">
+            {shortTime(elapsed)}
+          </span>
         )}
         {menu}
       </div>
 
-      <div className="flex items-end gap-2 px-2.5 pt-0.5 pb-[5px] border-b border-border-subtle shrink-0 text-[10px] leading-[1.2] font-mono tabular-nums whitespace-nowrap">
-        <span className="text-text-label" title="Time it has counted">
-          {shortTime(elapsed)}
-        </span>
-        <PeriodStrip
-          key={counter.id}
-          past={pastPeriods(counter, minutes)}
-          now={period.active ? period.imps : null}
-          minutes={minutes}
-        />
-        {period.active && (
-          <span title={`This period: ${period.imps} so far, ${clock(period.remainingMs)} to go`}>
-            <span className="font-semibold text-amber">{period.imps}</span>
-            <span className="text-text-dim"> now · </span>
-            <span className="text-text-label">{clock(period.remainingMs)}</span>
+      {menu || hasBars ? (
+        <div className="flex items-end gap-2 px-2.5 pt-0.5 pb-[5px] border-b border-border-subtle shrink-0 text-[10px] leading-[1.2] font-mono tabular-nums whitespace-nowrap">
+          <span className="text-text-label" title="Time it has counted">
+            {shortTime(elapsed)}
           </span>
-        )}
-      </div>
+          <PeriodStrip
+            key={`${counter.id} ${minutes}`}
+            past={past}
+            now={period.active ? period.imps : null}
+            minutes={minutes}
+            keptMinutes={
+              past.length === 0 && counter.recentPeriods?.length
+                ? counter.recentPeriodMinutes
+                : undefined
+            }
+          >
+            {period.active && (
+              <span
+                title={`This period: ${period.imps} so far, ${clock(period.remainingMs)} to go`}
+              >
+                <span className={period.imps > 0 ? 'font-semibold text-amber' : 'text-text-dim'}>
+                  {period.imps}
+                </span>
+                <span className="text-text-dim"> now · </span>
+                <span className="text-text-label">{clock(period.remainingMs)}</span>
+              </span>
+            )}
+          </PeriodStrip>
+        </div>
+      ) : (
+        <div className="h-[5px] border-b border-border-subtle shrink-0" />
+      )}
 
       <div
         className="panel-content flex-1 min-h-0 overflow-y-auto"
@@ -421,7 +471,7 @@ function Readout({
           <button
             onClick={() => ctx.undoClearCounter(counter.id)}
             title="Back to what it held before you cleared it, together with what came since"
-            className={listButton}
+            className={cn(listButton, 'text-text-heading!')}
           >
             Undo clear ({impsText(counter.cleared.totalImps)})
           </button>
@@ -435,14 +485,15 @@ function Readout({
 function Stat({
   value,
   unit,
-  amber,
+  width,
   title,
   on,
   onClick,
 }: {
   value: string;
   unit: string;
-  amber?: boolean;
+  /** Room for its digits, so that nothing beside it moves */
+  width?: string;
   title?: string;
   on?: boolean;
   onClick?: () => void;
@@ -455,19 +506,13 @@ function Stat({
       aria-pressed={on}
       className={cn(
         'shrink-0 inline-flex items-baseline gap-[3px] px-[5px] py-px rounded',
+        width,
         onClick && 'cursor-pointer',
         on ? 'bg-amber/10' : onClick && 'hover:bg-bg-secondary/60'
       )}
     >
-      <span
-        className={cn(
-          'text-[14px] font-bold tabular-nums',
-          amber ? 'text-amber' : 'text-text-primary'
-        )}
-      >
-        {value}
-      </span>
-      <span className={cn('text-[9px]', on ? 'text-amber' : 'text-text-dim')}>{unit}</span>
+      <span className="text-[14px] font-bold tabular-nums text-text-primary">{value}</span>
+      <span className={cn('text-[9px]', on ? 'text-text-label' : 'text-text-dim')}>{unit}</span>
     </Tag>
   );
 }
@@ -477,10 +522,16 @@ function PeriodStrip({
   past,
   now,
   minutes,
+  keptMinutes,
+  children,
 }: {
   past: number[];
   now: number | null;
   minutes: number;
+  /** There are only bars of another length: this one */
+  keptMinutes?: number;
+  /** After the bars, while they show the present */
+  children: React.ReactNode;
 }) {
   /** Looked back by this many bars */
   const [wanted, setBack] = useState(0);
@@ -491,7 +542,8 @@ function PeriodStrip({
     setBack((b) => Math.max(0, Math.min(furthest, Math.min(b, furthest) + by)));
   const end = all.length - back;
   const bars = all.slice(Math.max(0, end - STRIP_BARS), end);
-  const top = Math.max(1, ...bars);
+  const top = Math.max(FULL_BAR, ...bars);
+  const agoOf = (i: number) => bars.length - 1 - i + back + (now === null ? 1 : 0);
   const step = (by: number, label: string, icon: React.ReactNode) => (
     <button
       type="button"
@@ -499,7 +551,7 @@ function PeriodStrip({
       aria-label={label}
       onClick={() => look(by)}
       className={cn(
-        'absolute bottom-0 h-full w-3 items-center justify-center bg-bg-primary text-text-label hover:text-text-primary cursor-pointer',
+        'absolute bottom-0 h-full w-4 items-center justify-center bg-bg-primary text-text-label hover:text-text-primary cursor-pointer',
         by > 0 ? 'left-0' : 'right-0',
         // (While one looks back, both show that there is more)
         back > 0 ? 'flex' : 'hidden group-hover/strip:flex'
@@ -508,19 +560,27 @@ function PeriodStrip({
       {icon}
     </button>
   );
-  return (
+  const strip = (
     <span
       className={cn(
         'group/strip relative flex-1 min-w-0 flex items-end gap-[2px] border-b border-border-dim',
-        back > 0 && 'px-3'
+        back > 0 && 'px-4'
       )}
       style={{ height: STRIP_HEIGHT }}
       onWheel={(e) => look((e.deltaY || e.deltaX) < 0 ? WHEEL_BARS : -WHEEL_BARS)}
     >
-      {back < furthest && step(STRIP_BARS / 2, 'Earlier periods', <ChevronLeftIcon size={8} />)}
-      {back > 0 && step(-STRIP_BARS / 2, 'Later periods', <ChevronRightIcon size={8} />)}
+      {back < furthest && step(STRIP_BARS / 2, 'Earlier periods', <ChevronLeftIcon size={10} />)}
+      {back > 0 && step(-STRIP_BARS / 2, 'Later periods', <ChevronRightIcon size={10} />)}
+      {keptMinutes !== undefined && (
+        <span
+          className="truncate text-[9px] text-text-dim"
+          title={`Bars of ${minutes} minutes start now. Set the period length back to ${keptMinutes} to see the ones before`}
+        >
+          {keptMinutes} min bars are kept
+        </span>
+      )}
       {bars.map((imps, i) => {
-        const ago = bars.length - 1 - i + back + (now === null ? 1 : 0);
+        const ago = agoOf(i);
         return (
           <span
             key={ago}
@@ -535,63 +595,114 @@ function PeriodStrip({
             <span
               className={cn(
                 'w-full rounded-t-[2px]',
-                ago === 0 ? 'bg-amber' : imps > 0 ? 'bg-amber/40' : 'bg-text-dim/40'
+                ago === 0 ? 'bg-amber' : imps > 0 ? 'bg-amber/55' : 'bg-[#313131]'
               )}
-              style={{ height: imps > 0 ? Math.max(2, (imps / top) * (STRIP_HEIGHT - 1)) : 1 }}
+              style={{ height: imps > 0 ? Math.max(2, (imps / top) * BAR_HEIGHT) : 1 }}
             />
           </span>
         );
       })}
     </span>
   );
+  return (
+    <>
+      {strip}
+      {back > 0 ? (
+        <button
+          onClick={() => setBack(0)}
+          title={`Periods of ${minutes} minutes, so many ago. Click to see the latest again`}
+          className="text-text-label hover:text-text-primary cursor-pointer"
+        >
+          {agoOf(bars.length - 1)}-{agoOf(0)} ago
+        </button>
+      ) : (
+        children
+      )}
+    </>
+  );
 }
 
 const listButton =
   'block px-2.5 py-0.5 text-[11px] text-text-dim hover:text-text-label cursor-pointer transition-colors';
 
+/** Names offered at most while one is typed */
+const OFFERED = 6;
+
 /** Improves of a skill that is not on the list */
 function AddSkill({ counter }: { counter: ImproveCounter }) {
   const { setSkillCount } = useImproveCounterContext();
   const { skillData } = useSkillTrackerContext();
-  const [open, setOpen] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const done = (text: string | null) => {
-    const m = text && /^(.*?)(?:[\s+]+(\d{1,7}))?$/.exec(text);
-    if (m) {
-      const owned = [...Object.keys(counter.skills), ...Object.keys(skillData.skills)];
-      const { name, several } = lookUpSkill(m[1], owned);
-      if (!name) {
-        setProblem(
-          several.length > 0
-            ? `Which one: ${several.slice(0, 4).join(', ')}${several.length > 4 ? '...' : '?'}`
-            : `No skill called "${m[1]}".`
-        );
-        return;
-      }
-      setSkillCount(counter.id, name, (counter.skills[name] ?? 0) + Number(m[2] ?? 1));
-    }
-    setProblem(null);
-    setOpen(false);
-  };
-  if (!open) {
+  /** What is typed; null while the field is closed */
+  const [text, setText] = useState<string | null>(null);
+  /** Enter was pressed on a name that means nothing */
+  const [unknown, setUnknown] = useState(false);
+
+  if (text === null) {
     return (
-      <button onClick={() => setOpen(true)} className={listButton}>
+      <button onClick={() => setText('')} className={listButton}>
         + Add imps to a skill
       </button>
     );
   }
+
+  const [, typed, number] = /^\s*(.*?)(?:[\s+]+(\d{1,7}))?\s*$/.exec(text)!;
+  const imps = Number(number ?? 1);
+  const { name, several } = lookUpSkill(typed, [
+    ...Object.keys(counter.skills),
+    ...Object.keys(skillData.skills),
+  ]);
+  const close = () => {
+    setText(null);
+    setUnknown(false);
+  };
+  const add = (skill: string) => {
+    setSkillCount(counter.id, skill, (counter.skills[skill] ?? 0) + imps);
+    close();
+  };
+  const offered = name ? [name] : several.slice(0, OFFERED);
   return (
     <div className="px-1.5 py-0.5 text-[11px]">
-      <div className="flex">
-        <RenameInput
-          value=""
-          label="Skill and how many improves"
-          placeholder="Skill and imps, like parry 2"
-          className="border-amber/40"
-          onDone={done}
-        />
-      </div>
-      {problem && <div className="px-1 pt-0.5 text-text-dim">{problem}</div>}
+      <input
+        autoFocus
+        type="text"
+        aria-label="Skill and how many improves"
+        placeholder="Skill and imps, like parry 2"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setUnknown(false);
+        }}
+        onBlur={close}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            if (name) add(name);
+            else if (!typed) close();
+            else setUnknown(several.length === 0);
+          } else if (e.key === 'Escape') {
+            e.preventDefault(); // (it closes the panel otherwise)
+            close();
+          }
+        }}
+        className="w-full h-6 px-1.5 bg-bg-secondary border border-amber/40 rounded outline-none text-text-heading"
+      />
+      {offered.map((skill) => (
+        <button
+          key={skill}
+          // (Before the field loses the focus and closes)
+          onMouseDown={(e) => {
+            e.preventDefault();
+            add(skill);
+          }}
+          className="flex w-full px-1.5 py-0.5 rounded-[2px] text-left text-text-heading hover:bg-bg-secondary cursor-pointer"
+        >
+          <span className="flex-1 min-w-0 truncate">{skill}</span>
+          <span className="text-amber font-mono">+{imps}</span>
+        </button>
+      ))}
+      {!name && several.length > OFFERED && (
+        <div className="px-1.5 text-text-dim">and {several.length - OFFERED} more</div>
+      )}
+      {unknown && <div className="px-1.5 pt-0.5 text-text-dim">No skill called "{typed}".</div>}
     </div>
   );
 }
@@ -641,21 +752,22 @@ function SkillList({
 
   if (skills.length === 0) {
     return (
-      <div className="px-3 py-2.5 text-[11px] text-text-dim">
+      <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] text-text-dim">
         {counter.status === 'running' ? 'No improves yet.' : 'Not counting. Press play to start.'}
       </div>
     );
   }
 
+  const enough = rateText(1, elapsed) !== '–';
   const periods = elapsed / (periodLengthMinutes * 60_000);
   const hours = elapsed / 3_600_000;
-  const top = Math.max(...skills.map((s) => s.count));
+  const top = Math.max(FULL_ROW, ...skills.map((s) => s.count));
   const head = (key: SortKey, label: string, width: string) => (
     <button
       onClick={() => onSort(key)}
       title={`Sort by ${{ name: 'name', now: 'this period', count: 'improves', rate: 'rate' }[key]}`}
       className={cn(
-        'flex items-center gap-0.5 cursor-pointer transition-colors hover:text-text-label',
+        'flex items-center gap-0.5 h-[18px] cursor-pointer transition-colors hover:text-text-label',
         key === 'name' ? 'flex-1 min-w-0' : 'shrink-0 justify-end',
         width,
         sort.key === key ? 'text-text-label' : 'text-text-dim'
@@ -669,7 +781,7 @@ function SkillList({
 
   return (
     <div className="pb-1">
-      <div className="sticky top-0 z-10 flex items-center px-2.5 pt-[3px] pb-0.5 bg-bg-primary text-[9px]">
+      <div className="sticky top-0 z-10 flex items-center px-2.5 bg-bg-primary text-[9px]">
         {head('name', 'Skill', '')}
         {showNow && head('now', 'Now', COLUMN.now)}
         {head('count', 'Imps', COLUMN.count)}
@@ -683,16 +795,18 @@ function SkillList({
             key={name}
             data-skill-row
             className={cn(
-              'relative flex items-center mx-1.5 px-1 py-0.5 rounded-[3px] hover:bg-bg-secondary/50 text-[11px]',
-              hot > 0 && perPeriod >= hot
-                ? 'skill-hot'
-                : cold > 0 && perPeriod > 0 && perPeriod <= cold && 'skill-cold'
+              'relative flex items-center mx-1.5 px-1 h-[round(1.82em,1px)] rounded-[2px] hover:bg-bg-secondary/50 text-[11px]',
+              !enough
+                ? null
+                : hot > 0 && perPeriod >= hot
+                  ? 'skill-hot'
+                  : cold > 0 && perPeriod > 0 && perPeriod <= cold && 'skill-cold'
             )}
           >
             {/* Against the skill with the most */}
             <span
               aria-hidden
-              className="absolute inset-y-px left-0 rounded-[3px] bg-amber/[0.08] pointer-events-none"
+              className="absolute inset-y-px left-0 rounded-[2px] bg-amber/[0.08] pointer-events-none"
               style={{ width: `${(count / top) * 100}%` }}
             />
             <span
@@ -701,17 +815,16 @@ function SkillList({
             >
               {name}
             </span>
-            {showNow && (
-              <span className={cn(NUMBER_CELL, COLUMN.now, 'text-amber')}>
-                {now > 0 && `+${now}`}
-              </span>
+            {/* (With nothing to say here, a long name may use the room) */}
+            {showNow && now > 0 && (
+              <span className={cn(NUMBER_CELL, COLUMN.now, 'text-amber')}>+{now}</span>
             )}
             {editable && editing === name ? (
               <span className={cn('relative shrink-0 flex', COLUMN.count)}>
                 <RenameInput
                   value={String(count)}
                   label={`Improves of ${name}`}
-                  className="h-[18px]! px-1! text-right font-mono border-amber/40"
+                  className="flex-none! w-[52px] h-[16px]! -mr-1 px-[3px]! text-right font-mono border-amber/40"
                   onDone={(text) => {
                     const next = text === null ? null : readCount(text, count);
                     if (next !== null && next !== count) setSkillCount(counter.id, name, next);
@@ -737,7 +850,7 @@ function SkillList({
               </span>
             )}
             <span className={cn('skill-rate', NUMBER_CELL, COLUMN.rate, 'text-text-label')}>
-              {rate === 'hour' ? perHour.toFixed(1) : perPeriod.toFixed(2)}
+              {rate === 'hour' ? rateText(perHour, elapsed) : rateText(perPeriod, elapsed, 2)}
             </span>
           </div>
         );
@@ -787,7 +900,7 @@ function OldCounters({
               {c.totalImps.toLocaleString()}
             </span>
             <span className={cn(NUMBER_CELL, 'w-[44px] text-text-label')}>
-              {getPerHourRate(c).toFixed(1)}
+              {rateText(getPerHourRate(c), c.accumulatedMs)}
             </span>
             <span className={cn(NUMBER_CELL, 'w-[50px] text-text-dim')}>
               {c.accumulatedMs >= 36_000_000

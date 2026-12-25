@@ -15,8 +15,8 @@ export function FontSizeControl({
   /** The global default font size — with it there is a reset button, disabled at that size. */
   globalValue?: number;
 }) {
-  // Always there, never popping in: it would land under the pointer of someone
-  // clicking + twice where the control sits against the right edge
+  // Its place is always there: popping in, it would land under the pointer of
+  // someone clicking + twice where the control sits against the right edge
   const canReset = onReset !== undefined && value !== globalValue;
 
   return (
@@ -24,7 +24,7 @@ export function FontSizeControl({
       <button
         onClick={() => onChange(value - 1)}
         disabled={value <= min}
-        className="w-[18px] h-[18px] flex items-center justify-center rounded text-[10px] font-mono text-text-label hover:bg-bg-secondary/60 cursor-pointer disabled:text-text-dim/30 disabled:cursor-default transition-colors"
+        className="w-[22px] h-[22px] flex items-center justify-center rounded text-[10px] font-mono text-text-label hover:bg-bg-secondary/60 cursor-pointer disabled:text-text-dim/30 disabled:cursor-default transition-colors"
         title="Decrease font size"
       >
         -
@@ -35,7 +35,7 @@ export function FontSizeControl({
       <button
         onClick={() => onChange(value + 1)}
         disabled={value >= max}
-        className="w-[18px] h-[18px] flex items-center justify-center rounded text-[10px] font-mono text-text-label hover:bg-bg-secondary/60 cursor-pointer disabled:text-text-dim/30 disabled:cursor-default transition-colors"
+        className="w-[22px] h-[22px] flex items-center justify-center rounded text-[10px] font-mono text-text-label hover:bg-bg-secondary/60 cursor-pointer disabled:text-text-dim/30 disabled:cursor-default transition-colors"
         title="Increase font size"
       >
         +
@@ -44,8 +44,8 @@ export function FontSizeControl({
         <button
           onClick={onReset}
           disabled={!canReset}
-          className="w-[18px] h-[18px] flex items-center justify-center rounded text-text-dim hover:text-cyan hover:bg-bg-secondary/60 cursor-pointer disabled:text-text-dim/30 disabled:bg-transparent disabled:cursor-default transition-colors ml-0.5"
-          title={canReset ? 'Reset to global panel font size' : 'At the global panel font size'}
+          className="w-[22px] h-[22px] flex items-center justify-center rounded text-text-dim hover:text-cyan hover:bg-bg-secondary/60 cursor-pointer disabled:invisible transition-colors ml-0.5"
+          title="Reset to global panel font size"
         >
           <svg
             width="10"

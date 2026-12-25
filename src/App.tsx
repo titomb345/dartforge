@@ -1745,7 +1745,8 @@ function AppMain() {
     getCounter: (name: string) => {
       const ic = improveCountersRef.current;
       const lower = name.toLowerCase();
-      const counter = ic.counters.find((c) => c.name.toLowerCase() === lower);
+      const named = ic.counters.filter((c) => c.name.toLowerCase() === lower);
+      const counter = named.find((c) => !c.archived) ?? named[0];
       if (!counter) return null;
       return {
         status: counter.status,

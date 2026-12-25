@@ -32,8 +32,9 @@ export function matchAnnouncement(line: string): ChatMessage | null {
 export const isAnnouncement = (msg: ChatMessage) =>
   msg.type === 'ooc' && msg.raw.startsWith('[announcement]');
 
-// Improve announcements: OOC messages containing "+" (e.g. "+", "spell casting +", "teaching+")
-const OOC_IMPROVE_RE = /\+/;
+// Improve announcements on OOC: "+", "spell casting +", "teaching+", "parry ++ (212)".
+// Not every line with a plus in it: "anyone have 2+ ropes to spare?" is talk
+const OOC_IMPROVE_RE = /^(?=.*\+)\+? ?[\w#' -]{0,35} ?\+*(?: \(?\d+\)?)?$/;
 
 // Tell (mental touch): "A mental touch tells you: 'msg -Sender'." — single or double quotes
 const TELL_RE = /^A mental touch tells you:\s*['"](.+?)['"]\.?$/;
@@ -79,6 +80,13 @@ export function isYell(msg: Pick<ChatMessage, 'type' | 'raw'>): boolean {
   return msg.type === 'shout' && YELL_RE.test(msg.raw);
 }
 
+/** Does a message end in this signature? One of letters only is a word of its own. */
+export function signedWith(message: string, signature: string): boolean {
+  if (!signature || !message.endsWith(signature)) return false;
+  const before = message[message.length - signature.length - 1] ?? ' ';
+  return !(/\w/.test(signature[0]) && /\w/.test(before));
+}
+
 let nextId = 1;
 
 /** Reset the ID counter (for tests or reconnect) */
@@ -114,7 +122,7 @@ export function makeChatMessage(
 
 /** OOC that only announces an improvement ("parry+"): kept out of chat */
 export function isImproveAnnouncement(message: string): boolean {
-  return OOC_IMPROVE_RE.test(message);
+  return OOC_IMPROVE_RE.test(message.trim());
 }
 
 /** Read a line known to be someone else's speech (a say or shout from GMCP) */
@@ -139,6 +147,20 @@ export function isIncompleteChatLine(line: string): boolean {
   const cleaned = cleanLine(line);
   if (!cleaned || cleaned.endsWith("'")) return false;
   return INCOMPLETE_CHAT_RE.test(cleaned);
+}
+
+/** The game breaks its lines at about this width */
+const LINE_WIDTH = 78;
+
+/**
+ * Is `next` the rest of a message whose line happened to end in an apostrophe
+ * ("...got stolen from Healers'" / "Hall last month.'")? Only where the next
+ * word had no room on the line, which is why the game broke it.
+ */
+export function goesOnAfter(line: string, next: string, activeCharacter: string | null): boolean {
+  if (!next.endsWith("'")) return false;
+  if (line.length + 1 + next.split(' ')[0].length <= LINE_WIDTH) return false;
+  return !matchChatLine(next, activeCharacter) && !isIncompleteChatLine(next);
 }
 
 /**
@@ -176,7 +198,7 @@ export function matchChatLine(line: string, activeCharacter: string | null): Cha
 
   m = cleaned.match(OWN_OOC_RE);
   if (m) {
-    if (OOC_IMPROVE_RE.test(m[1])) return null; // skip improve announcements
+    if (isImproveAnnouncement(m[1])) return null; // skip improve announcements
     return makeChatMessage('ooc', activeCharacter ?? 'You', m[1], cleaned, { isOwn: true });
   }
 
@@ -203,7 +225,7 @@ export function matchChatLine(line: string, activeCharacter: string | null): Cha
 
   m = cleaned.match(OOC_RE);
   if (m) {
-    if (OOC_IMPROVE_RE.test(m[2])) return null; // skip improve announcements
+    if (isImproveAnnouncement(m[2])) return null; // skip improve announcements
     return makeChatMessage('ooc', m[1], m[2], cleaned);
   }
 

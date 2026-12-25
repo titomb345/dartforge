@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useDataStore } from '../contexts/DataStoreContext';
 import { alertUser } from '../lib/platform';
-import { setChatIdCounter } from '../lib/chatPatterns';
+import { setChatIdCounter, signedWith } from '../lib/chatPatterns';
 import type { ChatMessage, ChatType, ChatFilters, OutgoingMessage } from '../types/chat';
 import type { SoundLibrary } from './useSoundLibrary';
 import {
@@ -117,6 +117,10 @@ export function useChatMessages(
   /** Saves happen one after the other, and a load waits for them */
   const saving = useRef<Promise<void>>(Promise.resolve());
   const outgoingLoaded = useRef(false);
+  /** What came in while the history was loading */
+  const heldRef = useRef<ChatMessage[]>([]);
+  /** Deleted, and perhaps still in a list that is about to be written */
+  const deletedIds = useRef(new Set<number>());
   /** Character key the in-memory history belongs to. */
   const historyCharRef = useRef<string | null>(null);
   const dataStoreRef = useRef(dataStore);
@@ -181,6 +185,7 @@ export function useChatMessages(
     historyLoaded.current = false;
     outgoingLoaded.current = false;
     historyCharRef.current = charKey;
+    heldRef.current = [];
 
     if (!charKey) return;
 
@@ -232,12 +237,15 @@ export function useChatMessages(
         // restored ID so new messages can't collide with the loaded log.
         const recent = deserializeMessages(rawRecent);
         const trimmed = trimChat(joinRecent(deserializeMessages(raw), recent), max);
+        const lastId = trimmed.reduce((m, msg) => Math.max(m, msg.id), 0);
+        // What came in meanwhile, after it (saved with the next save, as new)
+        const held = heldRef.current.splice(0).map((msg, i) => ({ ...msg, id: lastId + 1 + i }));
         // Fold what the last session left in the recent file into the history
         rewrite.current = recent.length > 0;
         recentCount.current = recent.length;
-        writtenId.current = trimmed.reduce((m, msg) => Math.max(m, msg.id), 0);
-        setChatIdCounter(trimmed.reduce((m, msg) => Math.max(m, msg.id), 0) + 1);
-        setMessages(trimmed);
+        writtenId.current = lastId;
+        setChatIdCounter(lastId + held.length + 1);
+        setMessages(held.length > 0 ? [...trimmed, ...held] : trimmed);
 
         const restoredOut = deserializeOutgoing(rawOut);
         const trimmedOut = restoredOut.slice(-Math.min(max, MAX_SENT));
@@ -272,7 +280,10 @@ export function useChatMessages(
     const whole = rewrite.current || fresh.length > MAX_RECENT;
     if (!whole && fresh.length === 0) return;
     if (whole) {
-      rewrite.current = false;
+      // (This can still be the list from just before a delete)
+      const stale = messages.some((m) => deletedIds.current.has(m.id));
+      rewrite.current = stale;
+      if (!stale) deletedIds.current.clear();
       writtenId.current = messages.reduce((m, msg) => Math.max(m, msg.id), 0);
     }
     const clearRecent = whole && recentCount.current > 0;
@@ -389,6 +400,7 @@ export function useChatMessages(
       // Cap at the current Chat history setting. This callback is created
       // once, so it reads the ref: a captured value stays the first render's 500
       const max = maxMessagesRef.current;
+      if (historyCharRef.current && !historyLoaded.current) heldRef.current.push(msg);
       setMessages((prev) => trimChat([...prev, msg], max));
     },
     [gaggedNpcsRef, notificationsRef, soundLibraryRef]
@@ -458,6 +470,7 @@ export function useChatMessages(
 
   const deleteMessage = useCallback((id: number) => {
     rewrite.current = true;
+    deletedIds.current.add(id);
     setMessages((prev) => prev.filter((m) => m.id !== id));
   }, []);
 
@@ -490,7 +503,7 @@ export function useChatMessages(
       let changed = false;
       const next = prev.map((msg) => {
         if (msg.sender !== 'Unknown') return msg;
-        if (msg.message.endsWith(signature)) {
+        if (signedWith(msg.message, signature)) {
           changed = true;
           return {
             ...msg,

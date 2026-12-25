@@ -7,7 +7,7 @@
   --color-bg-input: #111111;
   --color-text-primary: #e0e0e0;
   --color-text-muted: #888888;
-  --color-text-dim: #666666;
+  --color-text-dim: #808080;
   --color-text-label: #aaaaaa;
   --color-text-heading: #cccccc;
   --color-text-disabled: #333333;
@@ -39,6 +39,11 @@
     background: var(--color-bg-primary);
     color: var(--color-text-primary);
     font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+  }
+  /* The browser's own is a thick white frame, also after closing a menu */
+  button:focus-visible {
+    outline: 1px solid var(--color-text-dim);
+    outline-offset: 0;
   }
 }
 
@@ -370,6 +375,13 @@ input[type='number'] {
 }
 
 /* ── Panel content font-size scaling ──────────────────── */
+/* A menu lies on the panel it belongs to, and must not look like part of it */
+[data-popover-menu] {
+  --color-bg-primary: #181818;
+  --color-bg-secondary: #2a2a2a;
+  --color-border-dim: #2c2c2c;
+}
+
 /* Override Tailwind's hardcoded text-[Npx] utilities inside panel content
    areas so they scale with the global panelFontSize setting. */
 .panel-content [class*='text-\[11px\]'] {

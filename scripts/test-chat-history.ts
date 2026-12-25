@@ -29,9 +29,13 @@ const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 let disk: Files = {};
 let states: Files[] = [];
 let writes: Record<string, number> = {};
+let duringLoad: (() => Promise<void> | void) | null = null;
 const store = {
   ready: true,
-  get: async (f: string, k: string) => copy(disk[f]?.[k] ?? null),
+  get: async (f: string, k: string) => {
+    if (f === 'chat-history.json') await duringLoad?.();
+    return copy(disk[f]?.[k] ?? null);
+  },
   set: async (f: string, k: string, v: unknown) => {
     disk = { ...disk, [f]: { ...disk[f], [k]: copy(v) } };
     writes[f] = (writes[f] ?? 0) + 1;
@@ -177,6 +181,21 @@ await start(disk, 'Trilok');
 same(texts(), ['for trilok'], 'theirs is saved');
 await start(disk, 'Mazorn', 100);
 same([texts().length, texts().at(-1)], [100, 'm649'], 'a lower limit keeps the newest');
+
+// A message that comes in while the history is read
+let told = false;
+duringLoad = () => {
+  if (told || !chat) return;
+  told = true;
+  const m = matchChatLine("Sora says in common, 'meanwhile'", 'mazorn')!;
+  chat.handleChatMessage(m);
+};
+await start({ 'chat-history.json': { 'messages:mazorn': [old(1), old(2)] } });
+duringLoad = null;
+await settle();
+same([told, texts(), unique()], [true, ['old1', 'old2', 'meanwhile'], true], 'is kept, last');
+await start(disk);
+same(texts(), ['old1', 'old2', 'meanwhile'], 'and saved');
 
 console.log(`${checks - failures}/${checks} chat history checks passed`);
 process.exit(failures ? 1 : 0);

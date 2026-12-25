@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { signedWith } from '../lib/chatPatterns';
 import { MudInput, MudButton } from './shared';
 
 /** Heuristic: extract a trailing signature pattern from a message body */
@@ -35,6 +36,9 @@ export function IdentifyForm({
   const [signature, setSignature] = useState(guessedSig);
   const [playerName, setPlayerName] = useState(guessPlayerName(guessedSig));
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const sig = signature.trim();
+  const name = playerName.trim();
+  const fits = signedWith(message, sig);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -42,15 +46,13 @@ export function IdentifyForm({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const sig = signature.trim();
-    const name = playerName.trim();
-    if (sig && name) onSave(sig, name);
+    if (fits && name) onSave(sig, name);
   };
 
   return (
     <form
       onSubmit={handleSubmit}
-      className="flex items-center gap-1 px-2 py-1 bg-bg-secondary/50 rounded mt-0.5"
+      className="flex flex-wrap items-center gap-1 px-2 py-1 bg-bg-secondary/50 rounded mt-0.5"
       onClick={(e) => e.stopPropagation()}
     >
       <MudInput
@@ -68,12 +70,17 @@ export function IdentifyForm({
         placeholder="Player name"
         className="w-20"
       />
-      <MudButton type="submit" size="sm" disabled={!signature.trim() || !playerName.trim()}>
+      <MudButton type="submit" size="sm" disabled={!fits || !name}>
         Save
       </MudButton>
       <MudButton type="button" variant="ghost" size="sm" onClick={onCancel}>
         Cancel
       </MudButton>
+      {sig && !fits && (
+        <span className="w-full text-[10px] text-text-label">
+          The message has to end with the signature.
+        </span>
+      )}
     </form>
   );
 }

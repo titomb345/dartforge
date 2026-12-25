@@ -189,7 +189,10 @@ export const MudNumberInput = forwardRef<HTMLInputElement, MudNumberInputProps>(
           const field = e.target;
           setTimeout(() => document.activeElement === field && field.select());
         }}
-        onKeyDown={onKeyDown}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit();
+          onKeyDown?.(e);
+        }}
         disabled={disabled}
         spellCheck={false}
         autoComplete="off"

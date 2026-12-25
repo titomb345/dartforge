@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useSignatureContext } from '../contexts/SignatureContext';
 import type { SignatureId } from '../types/signatureMap';
+import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { MudInput, MudButton } from './shared';
 
 export function SignaturesSection() {
@@ -47,6 +48,7 @@ export function SignaturesSection() {
       e.preventDefault();
       commitEdit();
     } else if (e.key === 'Escape') {
+      e.preventDefault(); // only this, not the panel too
       cancelEdit();
     }
   };
@@ -73,15 +75,11 @@ export function SignaturesSection() {
           placeholder="Player name"
           className="flex-1 min-w-0"
         />
-        <MudButton
-          type="submit"
-          accent="cyan"
-          size="sm"
-          disabled={!sigValue.trim() || !nameValue.trim()}
-          className="shrink-0"
-        >
-          Add
-        </MudButton>
+        {sigValue.trim() && nameValue.trim() && (
+          <MudButton type="submit" accent="cyan" size="sm" className="shrink-0">
+            Add
+          </MudButton>
+        )}
       </form>
 
       {/* List */}
@@ -132,23 +130,17 @@ export function SignaturesSection() {
             <div
               key={mapping.id}
               onClick={() => startEdit(mapping.id, mapping.signature, mapping.playerName)}
-              className="group/row flex items-center justify-between gap-2 px-2 py-0.5 hover:bg-cyan/5 cursor-pointer transition-colors duration-100"
+              className="group flex items-center justify-between gap-2 px-2 py-0.5 hover:bg-cyan/5 cursor-pointer transition-colors duration-100"
             >
               <div className="flex items-center gap-1.5 min-w-0 truncate">
                 <span className="text-[11px] text-text-dim shrink-0">{mapping.signature}</span>
                 <span className="text-[10px] text-text-dim/60 shrink-0">&rarr;</span>
                 <span className="text-[11px] text-text-label truncate">{mapping.playerName}</span>
               </div>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  deleteMapping(mapping.id);
-                }}
-                className="text-[11px] text-text-dim hover:text-red cursor-pointer shrink-0 opacity-0 group-hover/row:opacity-100 transition-all duration-150"
-                title="Delete mapping"
-              >
-                &times;
-              </button>
+              <ConfirmDeleteButton
+                onDelete={() => deleteMapping(mapping.id)}
+                title="Delete this signature"
+              />
             </div>
           )
         )}

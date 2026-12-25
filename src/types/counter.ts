@@ -3,8 +3,27 @@ export type CounterStatus = 'stopped' | 'running' | 'paused';
 /** What clearing a counter takes away */
 export type ClearedCounts = Pick<
   ImproveCounter,
-  'skills' | 'totalImps' | 'startedAt' | 'accumulatedMs' | 'recentPeriods' | 'recentPeriodMinutes'
->;
+  | 'skills'
+  | 'totalImps'
+  | 'startedAt'
+  | 'accumulatedMs'
+  | 'recentPeriods'
+  | 'recentPeriodMinutes'
+  | 'otherPeriods'
+> &
+  // (Left out by versions before 2.0)
+  Partial<
+    Pick<
+      ImproveCounter,
+      | 'status'
+      | 'autoPaused'
+      | 'periodStartActiveMs'
+      | 'impsInCurrentPeriod'
+      | 'periodSkills'
+      // What a clearing before this one took
+      | 'cleared'
+    >
+  >;
 
 export interface ImproveCounter {
   id: string;
@@ -35,6 +54,8 @@ export interface ImproveCounter {
   recentPeriods?: number[];
   /** How long those were */
   recentPeriodMinutes?: number;
+  /** Those of other lengths, by their minutes: for when the length is set back */
+  otherPeriods?: Record<string, number[]>;
   /** What it held when it was last cleared (undoClear) */
   cleared?: ClearedCounts;
   /** Write a note in the game window at the end of each period */

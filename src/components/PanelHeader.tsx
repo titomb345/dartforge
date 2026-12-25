@@ -175,7 +175,7 @@ export function PanelHeader({
     <>
       {/* Row 1: Title + standard controls. py-2 + 24px controls keeps the
           row at the same 40px it had with py-2.5 + 20px controls. */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle shrink-0">
+      <div className="flex items-center justify-between pl-3 pr-1 py-2 border-b border-border-subtle shrink-0">
         <span className="flex-1 min-w-0 text-[13px] font-semibold text-text-heading flex items-center gap-1.5">
           {isPinned ? <FoldIcon icon={icon} /> : icon}{' '}
           {folded ? <span className="text-text-muted">{PANEL_INFO[panel].label}</span> : title}

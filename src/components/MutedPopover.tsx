@@ -16,12 +16,14 @@ export function MutedSection({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const editRef = useRef<HTMLInputElement | null>(null);
 
+  const mute = () => {
+    onMute(addValue.trim());
+    setAddValue('');
+  };
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    const name = addValue.trim();
-    if (!name) return;
-    onMute(name);
-    setAddValue('');
+    // Enter while finding one of the list must not mute "Lui"
+    if (typed && filtered.length === 0) mute();
   };
 
   const startEdit = (name: string) => {
@@ -47,13 +49,15 @@ export function MutedSection({
       e.preventDefault();
       commitEdit();
     } else if (e.key === 'Escape') {
+      e.preventDefault(); // only this, not the panel too
       cancelEdit();
     }
   };
 
   // Typing a name also finds it in the list
   const typed = addValue.trim().toLowerCase();
-  const filtered = mutedSenders.filter((s) => s.toLowerCase().includes(typed));
+  // Newest first: the one muted by mistake is the one looked for
+  const filtered = mutedSenders.filter((s) => s.toLowerCase().includes(typed)).reverse();
   const isMuted = mutedSenders.some((s) => s.toLowerCase() === typed);
 
   return (
@@ -69,15 +73,17 @@ export function MutedSection({
           placeholder="Find or mute a name"
           className="flex-1 min-w-0"
         />
-        <MudButton
-          type="submit"
-          accent="red"
-          size="sm"
-          disabled={!typed || isMuted}
-          className="shrink-0"
-        >
-          Mute
-        </MudButton>
+        {typed && !isMuted && (
+          <MudButton
+            type={filtered.length > 0 ? 'button' : 'submit'}
+            onClick={filtered.length > 0 ? mute : undefined}
+            accent="red"
+            size="sm"
+            className="shrink-0"
+          >
+            Mute
+          </MudButton>
+        )}
       </form>
 
       {/* List */}
@@ -101,6 +107,8 @@ export function MutedSection({
                 className="flex-1 min-w-0 py-0.5"
               />
               <button
+                // (Leaving the field saves, so these must not take the focus)
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={commitEdit}
                 className="text-[11px] font-mono text-red hover:text-red/80 cursor-pointer shrink-0"
                 title="Save"
@@ -108,6 +116,7 @@ export function MutedSection({
                 &#10003;
               </button>
               <button
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={cancelEdit}
                 className="text-[11px] font-mono text-text-dim hover:text-red cursor-pointer shrink-0"
                 title="Cancel"

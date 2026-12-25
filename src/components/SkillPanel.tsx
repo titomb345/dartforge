@@ -204,7 +204,9 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') setSearch(null);
+                  if (e.key !== 'Escape') return;
+                  e.preventDefault(); // only this, not the panel too
+                  setSearch(null);
                 }}
                 placeholder="Name or short form, like 2hs"
                 className="flex-1 min-w-0"

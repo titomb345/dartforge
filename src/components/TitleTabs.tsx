@@ -32,6 +32,8 @@ export interface TitleTab {
   title: string;
   /** Beside the name in the list behind "+3" */
   extra?: React.ReactNode;
+  /** Runs: "+3" says so when it is behind it */
+  running?: boolean;
 }
 
 function TabLabel({ tab }: { tab: TitleTab }) {
@@ -156,6 +158,8 @@ export function TitleTabs({
     return [tabs.filter((_, i) => fit.has(i)), tabs.filter((_, i) => !fit.has(i))];
   }, [tabs, currentId, widths, room]);
 
+  const runs = hidden.filter((c) => c.running).map((c) => c.name);
+
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
@@ -196,8 +200,11 @@ export function TitleTabs({
             const at = e.currentTarget.getBoundingClientRect();
             setMore({ x: at.left, y: at.bottom + 2 });
           }}
-          title={`${hidden.length} more: ${hidden.map((c) => c.name).join(', ')}`}
-          className="shrink-0 text-[11px] text-text-dim hover:text-text-primary cursor-pointer"
+          title={`${hidden.length} more: ${hidden.map((c) => c.name).join(', ')}${runs.length > 0 ? `\nRunning: ${runs.join(', ')}` : ''}`}
+          className={cn(
+            'shrink-0 text-[11px] hover:text-text-primary cursor-pointer',
+            runs.length > 0 ? 'text-green' : 'text-text-dim'
+          )}
         >
           +{hidden.length}
         </button>
@@ -223,7 +230,8 @@ export function TitleTabs({
   );
 }
 
-/** The title while a tab is renamed. `onDone` with null: leave the name */
+/** The title while a tab is renamed. `onDone` with null: nothing else was
+ *  typed, leave it as it is (it may have changed meanwhile) */
 export function RenameInput({
   value,
   label,
@@ -241,6 +249,7 @@ export function RenameInput({
   onDone: (name: string | null) => void;
 }) {
   const [draft, setDraft] = useState(value);
+  const [start] = useState(value);
   return (
     <input
       autoFocus
@@ -251,7 +260,7 @@ export function RenameInput({
       value={draft}
       onFocus={(e) => e.target.select()}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => onDone(draft.trim() || null)}
+      onBlur={() => onDone(draft === start ? null : draft.trim() || null)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur();
         else if (e.key === 'Escape') {

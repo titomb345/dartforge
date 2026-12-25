@@ -5,7 +5,7 @@ import { matchAuraLine, type AuraMatch } from './auraPatterns';
 import { matchEncumbranceLine, type EncumbranceMatch } from './encumbrancePatterns';
 import { matchMovementLine, type MovementMatch } from './movementPatterns';
 import { matchAlignmentLine, type AlignmentMatch } from './alignmentPatterns';
-import { matchChatLine, isIncompleteChatLine } from './chatPatterns';
+import { goesOnAfter, isIncompleteChatLine, matchChatLine } from './chatPatterns';
 import { chatTwinKey, parseGmcpChat } from './gmcpChat';
 import { TwinFilter, type TwinSource } from './twinFilter';
 import { transformBoardDateLine } from './boardDatePatterns';
@@ -232,8 +232,12 @@ export class OutputFilter {
 
   /* ---- Multi-line chat buffering ---- */
   private chatLineBuffer: string[] | null = null;
+  /** A message whose line may only have broken after an apostrophe */
+  private heldChat: ChatMessage | null = null;
   /** Max continuation lines before discarding an incomplete chat buffer. */
   private static readonly CHAT_BUFFER_MAX = 5;
+  /** Shorter lines than this are never broken by the game */
+  private static readonly HOLD_CHAT_FROM = 55;
 
   /* ---- Passive who tracking (captures manual `who` output without gagging) ---- */
   private passiveWhoActive = false;
@@ -807,10 +811,19 @@ export class OutputFilter {
           this.chatLineBuffer = null;
         }
       } else {
-        const chatMatch = matchChatLine(stripped, this.activeCharacter);
+        const held = this.heldChat;
+        this.heldChat = null;
+        const whole =
+          held && goesOnAfter(held.raw, stripped, this.activeCharacter)
+            ? matchChatLine(`${held.raw} ${stripped}`, this.activeCharacter)
+            : null;
+        if (held) this.receiveChat(whole ?? held, 'text');
+        const chatMatch = whole ? null : matchChatLine(stripped, this.activeCharacter);
         if (chatMatch) {
-          this.receiveChat(chatMatch, 'text');
-        } else if (isIncompleteChatLine(stripped)) {
+          // A full line may only have broken after an apostrophe: see the next one
+          if (stripped.length > OutputFilter.HOLD_CHAT_FROM) this.heldChat = chatMatch;
+          else this.receiveChat(chatMatch, 'text');
+        } else if (!whole && isIncompleteChatLine(stripped)) {
           this.chatLineBuffer = [stripped];
         }
       }
@@ -963,6 +976,13 @@ export class OutputFilter {
       }
     }
 
+    // No next line is on its way: what is held was all of it
+    const rest = this.buffer && stripAnsi(this.buffer).trim();
+    if (this.heldChat && (!rest || rest === '>')) {
+      this.receiveChat(this.heldChat, 'text');
+      this.heldChat = null;
+    }
+
     return output;
   }
 
@@ -992,6 +1012,7 @@ export class OutputFilter {
   reset(): void {
     this.buffer = '';
     this.chatLineBuffer = null;
+    this.heldChat = null;
     this.chatTwins.reset();
     this.equipQueue = [];
     this.equipExpectGaggedAt = 0;

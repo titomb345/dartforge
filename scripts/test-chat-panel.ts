@@ -5,7 +5,8 @@
 import { parseHTML } from 'linkedom';
 import type { ChatFilters, ChatMessage } from '../src/types/chat';
 import type { ChatState } from '../src/contexts/ChatContext';
-import { matchChatLine } from '../src/lib/chatPatterns';
+import { matchChatLine, signedWith } from '../src/lib/chatPatterns';
+import { OutputFilter } from '../src/lib/outputFilter';
 import {
   concernsMe,
   sameTurn,
@@ -159,6 +160,73 @@ same(
 );
 same(shows({ search: ' BINGO ' }), [tell], 'search');
 same(shows({ search: 'nyer' }), [ooc], 'search a name');
+same(shows({ search: 'gaborn bin' }), [tell], 'a name and a word');
+same(shows({ search: 'gaborn wrapping' }), [], 'both have to be in it');
+
+// A talk: what I say to the room around the time they speak belongs to it
+const asks = line("Destiny says in common, 'are you coming?'");
+const answer = line("You say in common, 'yes, in a minute'");
+const early = { ...answer, timestamp: new Date(asks.timestamp.getTime() - 9 * 60_000) };
+const later = { ...answer, timestamp: new Date(asks.timestamp.getTime() + 9 * 60_000) };
+const toBob = line("You say to Bob in common, 'not you'");
+same(
+  visibleChat([early, asks, answer, toBob, later], {
+    ...rules,
+    focus: { kind: 'person', name: 'Destiny' },
+  }),
+  [asks, answer],
+  'one person: my answers to the room too, not all I ever said'
+);
+
+// Improve announcements stay out, talk with a plus in it does not
+const plus = (text: string) => !!matchChatLine(`Kliesta says (OOC), '${text}'`, 'mazorn');
+same(
+  ['+', 'parry+', 'spell casting +', '+hafted', 'magic theory ++', 'multi + (212)'].map(plus),
+  [false, false, false, false, false, false],
+  'announced improvements'
+);
+same(
+  ['anyone have 2+ ropes to spare?', "My hands can't handle that much typing at 50+, really!"].map(
+    plus
+  ),
+  [true, true],
+  'talk with a plus in it'
+);
+same(
+  [
+    signedWith('hi there -Neo', '-Neo'),
+    signedWith('hello-Neo', '-Neo'),
+    signedWith('come here now', 'w'),
+    signedWith('see you, W', 'W'),
+    signedWith('hi', ''),
+  ],
+  [true, true, false, true, false],
+  'a signature of letters is a word of its own'
+);
+
+// A line of the game that breaks right after an apostrophe
+{
+  const heard: string[] = [];
+  const filter = new OutputFilter({ onChat: (m) => void heard.push(m.message) });
+  const first = "Dislith says in spyder, 'Some orc told me some amulets got stolen from Healers'";
+  filter.filter(`${first}\r\nHall last month.'\r\n`);
+  same(
+    heard.splice(0),
+    ["Some orc told me some amulets got stolen from Healers' Hall last month."],
+    'joined with the rest of it'
+  );
+  filter.filter(`${first}\r\nBob says in common, 'hi'\r\n`);
+  same(heard.splice(0).length, 2, 'the next one is a message of its own');
+  filter.filter(`${first}\r\n> `);
+  same(heard.splice(0).length, 1, 'nothing follows: told at once');
+  filter.filter("Dislith says in spyder, 'Some orc told me that they were at the old gate'\r\n");
+  filter.filter("A sign says 'Healers'\r\n");
+  same(
+    heard.splice(0),
+    ['Some orc told me that they were at the old gate'],
+    'a line with room left was not broken'
+  );
+}
 same(
   concernsMe(line("Sora says in common, 'Mazornite is a stone'"), 'mazorn'),
   false,
@@ -301,7 +369,7 @@ same(
   [true, null],
   'asked for from the Social panel: only that person, and only once'
 );
-await click('All');
+await click('Show everyone again');
 await click('To me');
 same(holds('about it', 'bingo'), true, 'to me');
 await click('All');
@@ -354,6 +422,8 @@ await fire(all('[title="Always show Destiny in this color"]')[1], 'click', 'a co
 same(calls.splice(0), [['pickNameColor', 'Destiny', '#ffb86c']], 'pick a color for a name');
 await click('Mute Destiny');
 same(calls.splice(0), [['muteSender', 'Destiny']], 'mute from the menu');
+await click('Undo');
+same(calls.splice(0), [['unmuteSender', 'Destiny']], 'and take it back at once');
 
 await click('Search');
 await type('input[placeholder="Search names and messages"]', 'bingo');
@@ -374,9 +444,63 @@ same(
   [true, false],
   'find a muted name'
 );
+const enter = () => fire(all('form')[0], 'submit', 'form');
+await enter();
+same(calls.splice(0), [], 'Enter while finding a name mutes nobody');
 await click('Unmute Carrion');
 same(calls.splice(0), [['unmuteSender', 'Carrion']], 'unmute');
-await click('Back to chat');
+await type('input[placeholder="Find or mute a name"]', 'Bob');
+await enter();
+same(calls.splice(0), [['muteSender', 'Bob']], 'a new name it does mute');
+await fire(all('input')[0], 'keydown', 'Escape', { key: 'Escape' });
+same(!!button('Say'), true, 'Escape goes back to the chat');
+
+// A tell that comes in while something else is shown
+await click('OOC');
+const wasThere = chat.messages;
+const secretly = { ...line("Gaborn tells you 'psst'"), timestamp: new Date(Date.now() + 1000) };
+chat = { ...chat, messages: [...wasThere, secretly] };
+await render();
+same(
+  [host.textContent!.includes('Gaborn told you something'), rows().length],
+  [true, 1],
+  'is mentioned'
+);
+await click('Show');
+same([rows().length, holds('psst', 'about it', 'bingo', 'wrapping', 'Hiya')], [5, true], 'shown');
+await click('Tell');
+same(host.textContent!.includes('told you something'), false, 'not when it is on the page');
+await click('Tell');
+chat = { ...chat, messages: wasThere };
+await render();
+
+// Days: older ones follow at once, and a message ahead of the clock is today's
+const days = () => all('.h-px.flex-1').map((d) => d.parentElement!.textContent!.trim());
+const ago = (n: number) => new Date(Date.now() - n * 86_400_000);
+chat = {
+  ...chat,
+  messages: [
+    { ...tell, id: 9001, timestamp: ago(1) },
+    { ...says, id: 9002, timestamp: ago(1) },
+    { ...ooc, id: 9003, timestamp: new Date(Date.now() + 86_400_000) },
+  ],
+};
+await render();
+same(
+  [rows()[0].includes('wrapping'), days().length],
+  [true, 1],
+  'after midnight the new day is on top, though the clock is behind'
+);
+await click('Tell');
+same(
+  [rows().length, days(), host.textContent!.includes('Nothing')],
+  [1, ['Yesterday'], false],
+  'nothing today: yesterday stands right there'
+);
+await click('Tell');
+chat = { ...chat, messages: wasThere };
+await render();
+
 await click('Sent');
 same(host.textContent!.includes('say hello'), true, 'what you sent');
 await click('Chat');
