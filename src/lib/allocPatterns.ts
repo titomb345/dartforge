@@ -142,9 +142,12 @@ export function calcNull(alloc: LimbAllocation): number {
 
 /**
  * Build the MUD command to set a single limb's allocation.
- * Format: set combat allocation = <limb>,b,<val>,d,<val>,s,<val>,a,<val>,p,<val>,c,<val>,n,<null>
+ * Format: set combat allocation = <limb>,<slot>,<val>,...,n,300
  *
- * Defensively ensures all 7 values sum to exactly POINTS_PER_LIMB.
+ * Slots at zero are left out: "n,300" at the end takes every point the named
+ * slots do not hold, so the game empties the others (checked in the logs).
+ *
+ * Defensively keeps the slots within POINTS_PER_LIMB.
  * If the 6 slots already exceed the limit, they're proportionally scaled down.
  */
 export function buildAllocCommand(limb: string, alloc: LimbAllocation): string {
@@ -166,8 +169,10 @@ export function buildAllocCommand(limb: string, alloc: LimbAllocation): string {
       safe[largest] += remainder;
     }
   }
-  const parts = ALLOC_SLOTS.map((slot) => `${SLOT_SHORT[slot]},${safe[slot]}`);
-  return `set combat allocation = ${limb},${parts.join(',')},n,${POINTS_PER_LIMB}`;
+  const parts = ALLOC_SLOTS.filter((slot) => safe[slot] > 0).map(
+    (slot) => `${SLOT_SHORT[slot]},${safe[slot]}`
+  );
+  return `set combat allocation = ${[limb, ...parts, 'n', POINTS_PER_LIMB].join(',')}`;
 }
 
 /**
@@ -182,6 +187,8 @@ export interface SlotUpdate {
 export interface ParsedAllocCommand {
   limb: string;
   updates: SlotUpdate[];
+  /** Ends in "n,300": the slots it does not name go to zero */
+  reset: boolean;
 }
 
 /**
@@ -217,6 +224,7 @@ export function parseAllocCommand(cmd: string): ParsedAllocCommand | null {
   if (limbParts.length === 0) return null;
   const limb = limbParts.join(' ').toLowerCase();
   const updates: SlotUpdate[] = [];
+  let reset = false;
   // Parse slot,value pairs — value can be "140", "+1", "-5"
   while (i < parts.length - 1) {
     const key = parts[i].toLowerCase();
@@ -229,19 +237,28 @@ export function parseAllocCommand(cmd: string): ParsedAllocCommand | null {
         updates.push({ slot, value, relative });
       }
     }
-    // skip 'n' (null) — we don't track it
+    // Null itself is not tracked, only that all of it pushes the rest out
+    reset = key === 'n' && parseInt(rawVal, 10) >= POINTS_PER_LIMB && !/^[+-]/.test(rawVal);
     i += 2;
   }
-  if (updates.length === 0) return null;
-  return { limb, updates };
+  if (updates.length === 0 && !reset) return null;
+  return { limb, updates, reset };
 }
 
 /**
  * Apply parsed slot updates to an existing allocation.
  * Absolute values replace, relative values add. Result is clamped to POINTS_PER_LIMB.
+ * With `reset`, slots without an update go to zero.
  */
-export function applyAllocUpdates(base: LimbAllocation, updates: SlotUpdate[]): LimbAllocation {
+export function applyAllocUpdates(
+  base: LimbAllocation,
+  updates: SlotUpdate[],
+  reset = false
+): LimbAllocation {
   const result = { ...base };
+  if (reset) {
+    for (const s of ALLOC_SLOTS) if (!updates.some((u) => u.slot === s)) result[s] = 0;
+  }
   for (const u of updates) {
     result[u.slot] = u.relative ? result[u.slot] + u.value : u.value;
     result[u.slot] = Math.max(0, result[u.slot]);
@@ -462,7 +479,9 @@ export function calcArcane(alloc: MagicAllocation): number {
 
 /**
  * Build the MUD command to set magic allocation.
- * Format: set magic allocation = a,<val>,f,<val>,w,<val>,e,<val>
+ * Format: set magic allocation = <element>,<val>,...,n
+ * Elements at zero are left out: ",n" resets them all first. One is always
+ * named, as the game's help shows it.
  */
 export function buildMagicAllocCommand(alloc: MagicAllocation): string {
   const safe = { ...alloc };
@@ -480,7 +499,10 @@ export function buildMagicAllocCommand(alloc: MagicAllocation): string {
       safe[largest] += remainder;
     }
   }
-  const parts = MAGIC_SLOTS.map((slot) => `${MAGIC_SLOT_SHORT[slot]},${safe[slot]}`);
+  const used = MAGIC_SLOTS.filter((slot) => safe[slot] > 0);
+  const parts = (used.length > 0 ? used : MAGIC_SLOTS.slice(0, 1)).map(
+    (slot) => `${MAGIC_SLOT_SHORT[slot]},${safe[slot]}`
+  );
   return `set magic allocation = ${parts.join(',')},n`;
 }
 

@@ -12,8 +12,10 @@ import { ImproveCounterProvider, useImproveCounterContext } from './ImproveCount
 import { MapProvider, useMapContext } from './MapContext';
 import { AllocProvider, useAllocContext } from './AllocContext';
 import { LoadoutProvider, useLoadoutContext } from './LoadoutContext';
+import { BodyFightProvider, useBodyFightContext } from './BodyFightContext';
 import { WhoProvider, useWhoContext } from './WhoContext';
 import { WhoTitleProvider, useWhoTitleContext } from './WhoTitleContext';
+import { SocialProvider, useSocialContext } from './SocialContext';
 
 /**
  * While `frozen`, everything inside keeps the elements and the app's context
@@ -40,8 +42,10 @@ export function FrozenContexts({ frozen, children }: { frozen: boolean; children
     map: useMapContext(),
     alloc: useAllocContext(),
     loadout: useLoadoutContext(),
+    bodyFight: useBodyFightContext(),
     who: useWhoContext(),
     whoTitles: useWhoTitleContext(),
+    social: useSocialContext(),
   };
   const heldRef = useRef(live);
   if (!frozen) heldRef.current = live;
@@ -61,11 +65,13 @@ export function FrozenContexts({ frozen, children }: { frozen: boolean; children
                         <MapProvider value={c.map}>
                           <AllocProvider value={c.alloc}>
                             <LoadoutProvider value={c.loadout}>
-                              <WhoProvider value={c.who}>
-                                <WhoTitleProvider value={c.whoTitles}>
-                                  {c.children}
-                                </WhoTitleProvider>
-                              </WhoProvider>
+                              <BodyFightProvider value={c.bodyFight}>
+                                <WhoProvider value={c.who}>
+                                  <WhoTitleProvider value={c.whoTitles}>
+                                    <SocialProvider value={c.social}>{c.children}</SocialProvider>
+                                  </WhoTitleProvider>
+                                </WhoProvider>
+                              </BodyFightProvider>
                             </LoadoutProvider>
                           </AllocProvider>
                         </MapProvider>

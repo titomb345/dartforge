@@ -321,6 +321,12 @@ export const Terminal = memo(function Terminal({
       .xterm .xterm-cursor-outline { display: none !important; }
       .xterm .xterm-cursor-bar { display: none !important; }
       .xterm .xterm-cursor-underline { display: none !important; }
+      /* xterm shows its scrollbar at every new line. Here it shows while
+         scrolled back, or with the pointer over it */
+      [data-at-bottom] .xterm-scrollable-element > .scrollbar.vertical:not(:hover) {
+        opacity: 0 !important;
+        transition: none !important;
+      }
     `;
     innerRef.current.appendChild(style);
 
@@ -553,6 +559,7 @@ export const Terminal = memo(function Terminal({
           not a narrower screen, so long lines don't re-wrap while you look */}
       <div
         ref={innerRef}
+        data-at-bottom={isScrolledUp ? undefined : ''}
         className="w-full h-full overflow-hidden"
         style={{
           transform: showTimes && timeShift > 0 ? `translateX(${timeShift}px)` : undefined,

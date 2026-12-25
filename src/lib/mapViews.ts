@@ -9,7 +9,8 @@
  *   they stood when they dragged it (or is not on that map at all): once
  *   they move, the map follows them.
  *
- * Kept on this device (localStorage), per character: town ids are.
+ * Kept on this device (localStorage), for all characters: they share one
+ * map (sharedMap.ts).
  */
 
 interface SavedPan {
@@ -26,6 +27,8 @@ interface Saved {
 
 const STORAGE_KEY = 'dartforge:map-views';
 export const MIN_ZOOM = 0.2;
+/** The world map: far enough out to have all of it in a pinned panel */
+export const WORLD_MIN_ZOOM = 0.04;
 export const MAX_ZOOM = 4;
 /** Most maps remembered of each kind: the oldest go first */
 const MAX_KEPT = 300;
@@ -34,7 +37,24 @@ type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-export const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+export const clampZoom = (z: number, min = MIN_ZOOM) => Math.max(min, Math.min(MAX_ZOOM, z));
+
+/**
+ * Zooming out, no empty space comes in at one side while map is cut off at the
+ * other: the pan along one axis that keeps a map from `from` to `to` in a
+ * `view` pixels wide, once it fits all of it.
+ */
+export function keepInView(
+  pan: number,
+  [from, to]: readonly [number, number],
+  view: number,
+  zoom: number
+): number {
+  const half = view / 2 / zoom;
+  const a = -half - from; // its start at the view's start
+  const b = half - to; // its end at the view's end
+  return Math.max(Math.min(a, b), Math.min(Math.max(a, b), pan));
+}
 
 export class MapViews {
   private data: Saved | null = null;
@@ -47,7 +67,7 @@ export class MapViews {
     try {
       const raw = JSON.parse(this.storage()?.getItem(STORAGE_KEY) ?? '{}') as Partial<Saved>;
       for (const [k, z] of Object.entries(raw.zoom ?? {}))
-        if (isNum(z)) data.zoom[k] = clampZoom(z);
+        if (isNum(z)) data.zoom[k] = clampZoom(z, WORLD_MIN_ZOOM);
       for (const [k, p] of Object.entries(raw.pan ?? {})) {
         if (p && isNum(p.x) && isNum(p.y) && typeof p.at === 'string') data.pan[k] = p;
       }

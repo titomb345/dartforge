@@ -667,11 +667,6 @@
         <path class="sound-off" d="M22 9l-6 6M16 9l6 6"/>
       </svg>
     </button>
-    <button class="subbar-btn icon-only" id="notif-btn" title="Tell notifications">
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-      </svg>
-    </button>
     <button class="subbar-btn icon-only" id="clear-btn" title="Clear output">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M20 20H7L3 16l10-10 8 8-6 6"/><line x1="6" y1="11" x2="13" y2="18"/>
@@ -971,7 +966,14 @@
     SR: { color: 'brightGreen', bracketColor: 'white' }
   };
 
-  function guildTagHtml(guild) {
+  function guildTagHtml(guild, flag) {
+    // As the game drew it
+    if (flag) {
+      return '<span class="who-guild-tag">' + flag.map(function (part) {
+        return '<span style="color:' + esc(part.color) +
+          (part.bg ? ';background:' + esc(part.bg) : '') + '">' + esc(part.text) + '</span>';
+      }).join('') + '</span>';
+    }
     var style = GUILD_STYLES[guild];
     if (!style) {
       // Unknown guild: the theme's dim (bright black) slot, not a fixed grey.
@@ -1009,7 +1011,6 @@
   var sendBtn = document.getElementById('send-btn');
   var statusDot = document.getElementById('status-dot');
   var statusText = document.getElementById('status-text');
-  var notifBtn = document.getElementById('notif-btn');
   var clearBtn = document.getElementById('clear-btn');
   var reconnectBanner = document.getElementById('reconnect-banner');
   var scrollNotice = document.getElementById('scroll-notice');
@@ -1117,7 +1118,6 @@
     else if (key === 'counters') renderCounters(data);
     else if (key === 'quickbuttons') renderQuickButtons(data);
     else if (key === 'input') setPasswordMode(!!(data && data.passwordMode));
-    else if (key === 'tell') handleTell(data);
     else if (key === 'sounds') loadSounds(data);
   }
 
@@ -1144,54 +1144,7 @@
     if (on) { historyIndex = -1; searchPrefix = ''; }
   }
 
-  // ── Tell notifications (bell toggle, persisted) ───────────────
-  var notifEnabled = false;
-  try { notifEnabled = localStorage.getItem('df-notify') === '1'; } catch (e) {}
-
-  function renderNotifBtn() {
-    notifBtn.classList.toggle('active', notifEnabled);
-    notifBtn.title = notifEnabled ? 'Tell notifications on' : 'Tell notifications off';
-  }
-  renderNotifBtn();
-
-  function setNotifEnabled(on) {
-    notifEnabled = !!on;
-    try { localStorage.setItem('df-notify', notifEnabled ? '1' : '0'); } catch (e) {}
-    renderNotifBtn();
-    if (notifEnabled) {
-      haptic(15);
-      try {
-        if (window.Notification && Notification.permission === 'default' &&
-            typeof Notification.requestPermission === 'function') {
-          var p = Notification.requestPermission();
-          if (p && typeof p.catch === 'function') p.catch(function() {});
-        }
-      } catch (e) {}
-    }
-  }
-  notifBtn.addEventListener('click', function() { setNotifEnabled(!notifEnabled); });
-
-  function handleTell(t) {
-    if (!notifEnabled || !t || typeof t !== 'object') return;
-    // Replayed state on reconnect carries old tells; only react to fresh ones.
-    var at = Number(t.at);
-    if (!isNaN(at) && at > 0) {
-      if (at < 1e12) at *= 1000; // seconds -> ms
-      if (Date.now() - at > 10000) return;
-    }
-    try { if (navigator.vibrate) navigator.vibrate([60, 40, 60]); } catch (e) {}
-    if (!document.hidden) return;
-    try {
-      if (window.Notification && Notification.permission === 'granted') {
-        var n = new Notification(String(t.from || 'Tell'), {
-          body: String(t.text || ''),
-          tag: 'df-tell',
-          silent: false
-        });
-        n.onclick = function() { try { window.focus(); n.close(); } catch (e) {} };
-      }
-    } catch (e) {}
-  }
+  try { localStorage.removeItem('df-notify'); } catch (e) {}  // an old setting
 
   function fmtHour(h) {
     var ampm = h < 12 ? 'am' : 'pm';
@@ -1220,6 +1173,13 @@
     dim: 'brightRed'
   };
 
+  // The flag of someone who is not flying it: known from before
+  function faintFlag(p) {
+    return p.likelyFlag
+      ? '<span style="opacity:.55">' + guildTagHtml(p.likelyFlag, null) + '</span>'
+      : '';
+  }
+
   function renderWho(d) {
     lastWhoData = d;
     var players = d && d.players ? d.players : [];
@@ -1238,19 +1198,32 @@
     for (var i = 0; i < players.length; i++) {
       var p = players[i];
       if (p.isTitle) {
-        html += '<div class="who-row title-row">' + esc(p.name) + '</div>';
+        html += '<div class="who-row title-row">' + faintFlag(p) +
+          (p.knownAs ? '<b>' + esc(p.knownAs) + '</b> ' : '') + drawnTitle(p) + '</div>';
         continue;
       }
       var color = p.color ? ('' + p.color).replace(/"/g, '') : 'var(--out-fg)';
       var stateKey = WHO_STATE_COLORS[p.state];
       var stateColor = stateKey && (currentTheme[stateKey] || stateKey);
       html += '<div class="who-row">' +
-        (p.guild ? guildTagHtml(p.guild) : '') +
+        (p.guild ? guildTagHtml(p.guild, p.flag) : faintFlag(p)) +
         '<span style="color:' + color + '">' + esc(p.name) + '</span>' +
         (stateColor ? '<span class="who-state" style="background:' + stateColor + '"></span>' : '') +
         '</div>';
     }
     whoPanel.innerHTML = html;
+  }
+
+  // In the colors its owner gave it
+  function drawnTitle(p) {
+    if (!p.drawn) return esc(p.name);
+    var html = '';
+    for (var i = 0; i < p.drawn.length; i++) {
+      var part = p.drawn[i];
+      html += '<span style="' + (part.color ? 'color:' + esc(part.color) + ';' : '') +
+        (part.bg ? 'background:' + esc(part.bg) : '') + '">' + esc(part.text) + '</span>';
+    }
+    return html;
   }
 
   function renderCounters(d) {
@@ -1312,7 +1285,8 @@
   var AudioCtx = window.AudioContext || window.webkitAudioContext;
   var audioCtx = null;
   try { if (AudioCtx) audioCtx = new AudioCtx(); } catch (e) {}
-  var soundBuffers = {};  // name -> AudioBuffer
+  var soundBuffers = {};  // name -> { buffer, gain }
+  var soundNames = [];
   var soundLoads = {};    // name -> callbacks waiting on a load in progress
   var soundRev = null;
   var soundLastAt = {};
@@ -1325,12 +1299,25 @@
     soundBtn.title = !soundOn ? 'Sounds off' : audioReady() ? 'Sounds on' : 'Tap to start sounds';
   }
 
-  function startAudio() {
-    if (!audioCtx || !soundOn || audioReady()) return;
+  function startAudio(then) {
+    if (!audioCtx || !soundOn) return;
+    if (audioReady()) { if (then) then(); return; }
     try {
       var p = audioCtx.resume();
-      if (p && typeof p.catch === 'function') p.catch(function() {});
+      if (p && typeof p.then === 'function') p.then(then, function() {});
     } catch (e) {}
+  }
+
+  // How much louder a sound can go before it distorts. The chimes are recorded
+  // very quietly: fine from a computer's speakers, not heard from a phone's.
+  // (The phone's own volume still decides how loud that is.)
+  function fullVolume(buffer) {
+    var peak = 0;
+    for (var c = 0; c < buffer.numberOfChannels; c++) {
+      var data = buffer.getChannelData(c);
+      for (var i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]));
+    }
+    return peak > 0 ? Math.min(20, Math.max(1, 0.9 / peak)) : 1;
   }
 
   function fetchSound(name, done) {
@@ -1341,7 +1328,7 @@
     function finish(buffer) {
       if (soundLoads[name] === waiting) delete soundLoads[name];
       if (!buffer || rev !== soundRev) return;
-      soundBuffers[name] = buffer;
+      soundBuffers[name] = { buffer: buffer, gain: fullVolume(buffer) };
       waiting.forEach(function(cb) { cb(); });
     }
     fetch('/sound/' + encodeURIComponent(name)).then(function(r) {
@@ -1360,6 +1347,7 @@
       soundBuffers = {};
       soundLoads = {};
     }
+    soundNames = d.names;
     d.names.forEach(function(name) { if (!soundBuffers[name]) fetchSound(name); });
   }
 
@@ -1367,8 +1355,8 @@
     // Not queued while the audio is stopped: a late alert is a wrong one.
     if (!soundOn || !name || !audioReady()) return;
     var now = Date.now();
-    var buffer = soundBuffers[name];
-    if (!buffer) {
+    var sound = soundBuffers[name];
+    if (!sound) {
       fetchSound(name, function() { if (Date.now() - now < 2000) playSound(name); });
       return;
     }
@@ -1376,8 +1364,11 @@
     if (now - (soundLastAt[name] || 0) < 80) return;
     soundLastAt[name] = now;
     var src = audioCtx.createBufferSource();
-    src.buffer = buffer;
-    src.connect(audioCtx.destination);
+    src.buffer = sound.buffer;
+    var volume = audioCtx.createGain();
+    volume.gain.value = sound.gain;
+    src.connect(volume);
+    volume.connect(audioCtx.destination);
     src.start();
   }
 
@@ -1399,7 +1390,8 @@
       soundOn = !soundOn;
       try { localStorage.setItem('df-sound', soundOn ? '1' : '0'); } catch (e) {}
     }
-    startAudio();
+    // Turned on: play one, so you hear that it works and how loud it is
+    startAudio(function() { playSound(soundNames[0]); });
     renderSoundBtn();
   });
   renderSoundBtn();

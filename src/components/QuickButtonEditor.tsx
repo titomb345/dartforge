@@ -1,118 +1,169 @@
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import type { QuickButton, QuickButtonToggle } from '../types';
-import { MudInput, MudButton, ColorPicker, COLOR_PRESETS } from './shared';
+import type { QuickButton, QuickButtonStep } from '../types';
+import { toggleFromSteps, toggleSteps } from '../lib/quickButtons';
+import { cn } from '../lib/cn';
+import { MudInput, ColorPicker, COLOR_PRESETS } from './shared';
+import { QuickButtonFace, quickButtonClass } from './QuickButtonFace';
 import { ScriptEditor } from './ScriptEditor';
+import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+import { PlusIcon } from './icons';
 
 interface QuickButtonEditorProps {
   button: QuickButton | null;
   anchorRect: DOMRect | null;
+  /** The step of a toggle to open on */
+  startStep?: number | null;
   onSave: (data: Omit<QuickButton, 'id'>) => void;
   onCancel: () => void;
 }
 
-/* ── Shared body mode toggle + editor ─────────────────────────── */
-
-function BodyEditor({
-  body,
-  bodyMode,
-  onBodyChange,
-  onModeChange,
-  accentColor,
-  canSave,
-  onSave,
-  placeholder,
-  compact,
+/** Two choices side by side, the one that holds underlined */
+function Choice<T extends string | boolean>({
+  options,
+  value,
+  onChange,
 }: {
-  body: string;
-  bodyMode: 'commands' | 'script';
-  onBodyChange: (v: string) => void;
-  onModeChange: (m: 'commands' | 'script') => void;
-  accentColor: string;
-  canSave: boolean;
-  onSave?: () => void;
-  placeholder?: string;
-  compact?: boolean;
+  options: readonly (readonly [T, string])[];
+  value: T;
+  onChange: (value: T) => void;
 }) {
   return (
-    <div>
-      <div className="flex items-center gap-1 mb-0.5">
-        <label className="text-[10px] text-text-dim">Body</label>
-        <div className="flex gap-0.5 ml-1">
-          <button
-            type="button"
-            onClick={() => onModeChange('commands')}
-            className={`text-[9px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
-              bodyMode === 'commands'
-                ? 'border-cyan/40 bg-cyan/10'
-                : 'text-text-dim border-border-dim bg-transparent hover:text-text-label'
-            }`}
-            style={bodyMode === 'commands' ? { color: accentColor } : undefined}
-          >
-            Commands
-          </button>
-          <button
-            type="button"
-            onClick={() => onModeChange('script')}
-            className={`text-[9px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
-              bodyMode === 'script'
-                ? 'text-[#8be9fd] border-[#8be9fd]/40 bg-[#8be9fd]/10'
-                : 'text-text-dim border-border-dim bg-transparent hover:text-text-label'
-            }`}
-          >
-            Script
-          </button>
-        </div>
-      </div>
-      {bodyMode === 'script' ? (
-        <div style={{ height: compact ? 80 : 150 }}>
-          <ScriptEditor
-            value={body}
-            onChange={onBodyChange}
-            placeholder={placeholder ?? "await send('cast heal');"}
-            onSave={canSave ? onSave : undefined}
-          />
-        </div>
-      ) : (
-        <textarea
-          value={body}
-          onChange={(e) => onBodyChange(e.target.value)}
-          placeholder={placeholder ?? 'cast heal\nlook'}
-          spellCheck={false}
-          rows={compact ? 2 : 5}
-          className="w-full font-mono text-[11px] bg-bg-input border border-border-dim rounded px-2 py-1 text-text-primary placeholder:text-text-dim focus:outline-none focus:border-cyan/40 resize-y"
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && e.ctrlKey && canSave && onSave) onSave();
-          }}
-        />
-      )}
+    <div className="flex gap-3">
+      {options.map(([option, name]) => (
+        <button
+          key={name}
+          type="button"
+          aria-pressed={value === option}
+          onClick={() => onChange(option)}
+          className={cn(
+            'text-[11px] pb-0.5 border-b cursor-pointer transition-colors',
+            value === option
+              ? 'text-text-primary border-cyan'
+              : 'text-text-muted border-transparent hover:text-text-primary'
+          )}
+        >
+          {name}
+        </button>
+      ))}
     </div>
   );
 }
 
-/* ── Preview pill ─────────────────────────────────────────────── */
-
-function PreviewPill({ label, color }: { label: string; color: string }) {
-  if (!label) return null;
+function Field({ name, children }: { name: string; children: React.ReactNode }) {
   return (
-    <span
-      className="text-[10px] font-mono font-semibold px-2 py-px rounded-full border"
-      style={{
-        color,
-        borderColor: `color-mix(in srgb, ${color} 40%, transparent)`,
-        background: `color-mix(in srgb, ${color} 8%, transparent)`,
-      }}
-    >
-      {label}
-    </span>
+    <div className="flex gap-2">
+      <span className="shrink-0 w-[62px] pt-[5px] text-[11px] text-text-muted">{name}</span>
+      <div className="flex-1 min-w-0">{children}</div>
+    </div>
   );
 }
+
+/** What a button says, its color and what it does: a plain one, or one step */
+function FaceFields({
+  label,
+  color,
+  body,
+  bodyMode,
+  labelName,
+  labelHint,
+  labelRef,
+  bodyHint,
+  onChange,
+  onSave,
+}: Pick<QuickButtonStep, 'label' | 'color' | 'body' | 'bodyMode'> & {
+  labelName: string;
+  labelHint: string;
+  labelRef: React.Ref<HTMLInputElement>;
+  bodyHint: string;
+  onChange: (change: Partial<QuickButtonStep>) => void;
+  onSave: () => void;
+}) {
+  return (
+    <>
+      <Field name="Label">
+        <MudInput
+          ref={labelRef}
+          value={label}
+          onChange={(e) => onChange({ label: e.target.value })}
+          placeholder={labelHint}
+          aria-label={labelName}
+          size="sm"
+          className="w-full"
+          maxLength={20}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') onSave();
+          }}
+        />
+      </Field>
+      <Field name="Color">
+        <div className="pt-[3px]">
+          <ColorPicker value={color} onChange={(hex) => onChange({ color: hex })} />
+        </div>
+      </Field>
+      <Field name="Do this">
+        <div className="flex items-baseline justify-between gap-2 pt-1 mb-1.5">
+          <Choice
+            options={
+              [
+                ['commands', 'Commands'],
+                ['script', 'Script'],
+              ] as const
+            }
+            value={bodyMode}
+            onChange={(mode) => onChange({ bodyMode: mode })}
+          />
+          <span className="text-[10px] text-text-dim truncate">
+            {bodyMode === 'commands' ? 'One per line' : 'send(), echo(), delay()'}
+          </span>
+        </div>
+        {bodyMode === 'script' ? (
+          <div style={{ height: 150 }}>
+            <ScriptEditor
+              value={body}
+              onChange={(text) => onChange({ body: text })}
+              placeholder={bodyHint}
+              onSave={onSave}
+            />
+          </div>
+        ) : (
+          <textarea
+            value={body}
+            onChange={(e) => onChange({ body: e.target.value })}
+            placeholder={bodyHint}
+            spellCheck={false}
+            rows={4}
+            className="block w-full font-mono text-[11px] bg-bg-input border border-border-dim rounded px-2 py-1 text-text-primary placeholder:text-text-dim focus:outline-none focus:border-cyan/40 resize-y"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && e.ctrlKey) onSave();
+            }}
+          />
+        )}
+      </Field>
+    </>
+  );
+}
+
+/* ── Steps of a toggle ────────────────────────────────────────── */
+
+type EditedStep = QuickButtonStep & { key: number };
+let lastStepKey = 0;
+const editedStep = (step: QuickButtonStep): EditedStep => ({ ...step, key: ++lastStepKey });
+const blankStep = (color: string) =>
+  editedStep({ label: '', color, body: '', bodyMode: 'commands' });
+
+/** Off and on, as a new toggle starts */
+const newSteps = () => [blankStep(COLOR_PRESETS[1].hex), blankStep(COLOR_PRESETS[0].hex)];
+
+const smallClass =
+  'text-[11px] text-text-muted hover:text-text-primary cursor-pointer disabled:opacity-30 disabled:cursor-default transition-colors';
 
 /* ── Main Editor ──────────────────────────────────────────────── */
 
 export function QuickButtonEditor({
   button,
   anchorRect,
+  startStep,
   onSave,
   onCancel,
 }: QuickButtonEditorProps) {
@@ -125,21 +176,36 @@ export function QuickButtonEditor({
   // Toggle mode
   const [isToggle, setIsToggle] = useState(!!button?.toggle);
   const [variable, setVariable] = useState(button?.toggle?.variable ?? '');
-  const [onLabel, setOnLabel] = useState(button?.toggle?.onLabel ?? '');
-  const [onColor, setOnColor] = useState(button?.toggle?.onColor ?? COLOR_PRESETS[0].hex);
-  const [onBody, setOnBody] = useState(button?.toggle?.onBody ?? '');
-  const [onBodyMode, setOnBodyMode] = useState<'commands' | 'script'>(
-    button?.toggle?.onBodyMode ?? 'commands'
+  const [steps, setSteps] = useState<EditedStep[]>(() =>
+    button?.toggle ? toggleSteps(button.toggle).map(editedStep) : newSteps()
   );
-  const [offLabel, setOffLabel] = useState(button?.toggle?.offLabel ?? '');
-  const [offColor, setOffColor] = useState(button?.toggle?.offColor ?? COLOR_PRESETS[1].hex);
-  const [offBody, setOffBody] = useState(button?.toggle?.offBody ?? '');
-  const [offBodyMode, setOffBodyMode] = useState<'commands' | 'script'>(
-    button?.toggle?.offBodyMode ?? 'commands'
+  const [shownKey, setShownKey] = useState((steps[startStep ?? 0] ?? steps[0]).key);
+  const shown = Math.max(
+    0,
+    steps.findIndex((s) => s.key === shownKey)
   );
+  const current = steps[shown];
+  const editStep = (key: number, change: Partial<QuickButtonStep>) =>
+    setSteps((all) => all.map((s) => (s.key === key ? { ...s, ...change } : s)));
+  const moveStep = (from: number, by: 1 | -1) =>
+    setSteps((all) => {
+      const next = [...all];
+      [next[from], next[from + by]] = [next[from + by], next[from]];
+      return next;
+    });
+  const labelRef = useRef<HTMLInputElement>(null);
+  const showStep = (key: number) => {
+    setShownKey(key);
+    setTimeout(() => labelRef.current?.focus(), 0);
+  };
+  const addStep = () => {
+    const unused = COLOR_PRESETS.find((c) => !steps.some((s) => s.color === c.hex));
+    const step = blankStep((unused ?? COLOR_PRESETS[0]).hex);
+    setSteps([...steps, step]);
+    showStep(step.key);
+  };
 
   const popoverRef = useRef<HTMLDivElement>(null);
-  const labelRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setTimeout(() => labelRef.current?.focus(), 50);
@@ -163,28 +229,29 @@ export function QuickButtonEditor({
     return () => document.removeEventListener('keydown', handler);
   }, [onCancel]);
 
+  const canSave = isToggle
+    ? variable.trim().length > 0 && steps.every((s) => s.label.trim().length > 0)
+    : label.trim().length > 0;
+  const editorWidth = 360;
+
   const handleSave = () => {
     if (isToggle) {
-      if (!onLabel.trim() || !offLabel.trim() || !variable.trim()) return;
-      const toggle: QuickButtonToggle = {
-        variable: variable.trim(),
-        onLabel: onLabel.trim(),
-        offLabel: offLabel.trim(),
-        onColor,
-        offColor,
-        onBody,
-        offBody,
-        onBodyMode,
-        offBodyMode,
-      };
-      // Use offLabel/offColor as root label/color (default/off state)
+      if (!canSave) return;
+      const saved = steps.map(
+        ({ key: _, ...s }): QuickButtonStep => ({
+          ...s,
+          label: s.label.trim(),
+          when: s.when?.trim() || undefined,
+        })
+      );
+      // The root label and color are the first step's
       onSave({
-        label: offLabel.trim(),
-        color: offColor,
+        label: saved[0].label,
+        color: saved[0].color,
         body: '',
         bodyMode: 'commands',
         enabled: button?.enabled ?? true,
-        toggle,
+        toggle: toggleFromSteps(variable.trim(), saved),
       });
     } else {
       if (!label.trim()) return;
@@ -194,6 +261,7 @@ export function QuickButtonEditor({
         body,
         bodyMode,
         enabled: button?.enabled ?? true,
+        toggle: undefined, // (it may have been one)
       });
     }
   };
@@ -204,222 +272,211 @@ export function QuickButtonEditor({
     const spaceBelow = window.innerHeight - anchorRect.bottom;
     if (spaceBelow > 380) {
       style.top = anchorRect.bottom + 4;
+      style.maxHeight = spaceBelow - 12;
     } else {
       style.bottom = window.innerHeight - anchorRect.top + 4;
+      style.maxHeight = anchorRect.top - 12;
     }
-    style.left = Math.max(8, Math.min(anchorRect.left, window.innerWidth - 310));
+    style.left = Math.max(8, Math.min(anchorRect.left, window.innerWidth - editorWidth - 8));
   } else {
     style.top = '50%';
     style.left = '50%';
     style.transform = 'translate(-50%, -50%)';
+    style.maxHeight = 'calc(100vh - 40px)';
   }
-
-  const canSave = isToggle
-    ? onLabel.trim().length > 0 && offLabel.trim().length > 0 && variable.trim().length > 0
-    : label.trim().length > 0;
-
-  const editorWidth = isToggle ? 340 : 310;
 
   return createPortal(
     <div
       ref={popoverRef}
-      style={{
-        ...style,
-        width: editorWidth,
-        borderColor: `color-mix(in srgb, ${isToggle ? onColor : color} 30%, transparent)`,
-        boxShadow: `0 8px 32px rgba(0,0,0,0.6), 0 0 1px ${isToggle ? onColor : color}22`,
-        maxHeight: 'calc(100vh - 40px)',
-        overflowY: 'auto',
-      }}
-      className="bg-bg-secondary border rounded-lg p-3 flex flex-col gap-2.5"
+      style={{ ...style, width: editorWidth }}
+      className="bg-bg-primary border border-border rounded-lg shadow-lg overflow-y-auto"
     >
-      {/* Header with toggle switch + preview */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-semibold text-text-label">
-            {button ? 'Edit Button' : 'New Button'}
-          </span>
-          <button
-            type="button"
-            onClick={() => setIsToggle(!isToggle)}
-            className={`text-[9px] font-mono px-1.5 py-px rounded border cursor-pointer transition-colors duration-150 ${
-              isToggle
-                ? 'text-[#ffb86c] border-[#ffb86c]/40 bg-[#ffb86c]/10'
-                : 'text-text-dim border-border-dim bg-transparent hover:text-text-label'
-            }`}
-          >
-            Toggle
-          </button>
-        </div>
+      <div className="flex items-baseline justify-between px-3 pt-2.5 pb-2 border-b border-border-dim">
+        <span className="text-[12px] font-semibold text-text-primary">
+          {button ? 'Edit button' : 'New button'}
+        </span>
+        <Choice
+          options={
+            [
+              [false, 'Button'],
+              [true, 'Toggle'],
+            ] as const
+          }
+          value={isToggle}
+          onChange={setIsToggle}
+        />
+      </div>
+
+      {/* The button as it will stand on the bar; of a toggle every step, to
+          pick the one to edit */}
+      <div className="flex flex-wrap items-center gap-1.5 px-3 py-2.5 border-b border-border-dim">
         {isToggle ? (
-          <div className="flex gap-1">
-            <PreviewPill label={onLabel.trim()} color={onColor} />
-            <PreviewPill label={offLabel.trim()} color={offColor} />
-          </div>
+          <>
+            {steps.map((s, i) => (
+              <button
+                key={s.key}
+                type="button"
+                aria-pressed={i === shown}
+                onClick={() => showStep(s.key)}
+                title={`Step ${i}: sets $${variable || 'variable'} to ${i}`}
+                className={cn(quickButtonClass, i === shown && 'ring-1 ring-text-muted')}
+              >
+                {s.label.trim() ? (
+                  <QuickButtonFace label={s.label.trim()} color={s.color} isToggle />
+                ) : (
+                  <span className="text-text-dim">step {i}</span>
+                )}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={addStep}
+              title="Add step"
+              className="flex items-center justify-center w-5 h-[22px] rounded-[5px] text-text-dim hover:text-text-heading hover:bg-white/5 cursor-pointer"
+            >
+              <PlusIcon size={10} />
+            </button>
+          </>
         ) : (
-          <PreviewPill label={label.trim()} color={color} />
+          <span className={cn(quickButtonClass, '!cursor-default')}>
+            {label.trim() ? (
+              <QuickButtonFace label={label.trim()} color={color} isToggle={false} />
+            ) : (
+              <span className="text-text-dim">label</span>
+            )}
+          </span>
         )}
       </div>
 
       {isToggle ? (
         <>
-          {/* Variable name */}
-          <div>
-            <label className="text-[10px] text-text-dim mb-0.5 block">Variable</label>
-            <MudInput
-              ref={labelRef}
-              value={variable}
-              onChange={(e) => setVariable(e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
-              placeholder="e.g. afk_mode"
-              size="sm"
-              className="w-full"
-              maxLength={30}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && canSave) handleSave();
-              }}
-            />
-            <span className="text-[9px] text-text-dim mt-0.5 block">
-              Stored as $variable — accessible from scripts and triggers
-            </span>
-          </div>
-
-          {/* ON state */}
           <div
-            className="border border-border-dim rounded p-2 flex flex-col gap-2"
-            style={{ borderColor: `color-mix(in srgb, ${onColor} 25%, transparent)` }}
+            key={current.key}
+            data-step={shown}
+            className="flex flex-col gap-2.5 px-3 py-3 border-b border-border-dim"
           >
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-semibold" style={{ color: onColor }}>
-                ON State
-              </span>
-              <span className="text-[9px] text-text-dim">— runs when turning on</span>
-            </div>
-            <div className="flex gap-2 items-end">
-              <div className="flex-1">
-                <label className="text-[10px] text-text-dim mb-0.5 block">Label</label>
-                <MudInput
-                  value={onLabel}
-                  onChange={(e) => setOnLabel(e.target.value)}
-                  placeholder="e.g. AFK On"
-                  size="sm"
-                  className="w-full"
-                  maxLength={20}
-                />
-              </div>
-              <div>
-                <label className="text-[10px] text-text-dim mb-0.5 block">Color</label>
-                <ColorPicker value={onColor} onChange={setOnColor} />
-              </div>
-            </div>
-            <BodyEditor
-              body={onBody}
-              bodyMode={onBodyMode}
-              onBodyChange={setOnBody}
-              onModeChange={setOnBodyMode}
-              accentColor={onColor}
-              canSave={canSave}
+            <FaceFields
+              label={current.label}
+              color={current.color}
+              body={current.body}
+              bodyMode={current.bodyMode}
+              labelName={`Label of step ${shown}`}
+              labelHint={['e.g. AFK: off', 'e.g. AFK: on'][shown] ?? 'Name: value'}
+              labelRef={labelRef}
+              bodyHint={current.bodyMode === 'script' ? "echo('AFK mode on');" : 'set who to on'}
+              onChange={(change) => editStep(current.key, change)}
               onSave={handleSave}
-              placeholder="echo('AFK mode enabled');"
-              compact
             />
+            <Field name="Shown if">
+              <MudInput
+                value={current.when ?? ''}
+                onChange={(e) => editStep(current.key, { when: e.target.value })}
+                placeholder="the game says this (optional)"
+                aria-label={`Text that means step ${shown}`}
+                title="When a line from the game contains this text, the button shows this step, without running it. * stands for any one word"
+                size="sm"
+                className="w-full"
+              />
+            </Field>
+            <div className="flex items-center gap-3 pl-[70px]">
+              <button
+                type="button"
+                className={smallClass}
+                disabled={shown === 0}
+                onClick={() => moveStep(shown, -1)}
+              >
+                Move left
+              </button>
+              <button
+                type="button"
+                className={smallClass}
+                disabled={shown === steps.length - 1}
+                onClick={() => moveStep(shown, 1)}
+              >
+                Move right
+              </button>
+              {steps.length > 2 && (
+                <span className="ml-auto">
+                  <ConfirmDeleteButton
+                    onDelete={() => {
+                      setShownKey(steps[shown === 0 ? 1 : shown - 1].key);
+                      setSteps(steps.filter((s) => s.key !== current.key));
+                    }}
+                    variant="fixed"
+                    size={11}
+                    title="Delete this step"
+                  />
+                </span>
+              )}
+            </div>
           </div>
-
-          {/* OFF state */}
-          <div
-            className="border border-border-dim rounded p-2 flex flex-col gap-2"
-            style={{ borderColor: `color-mix(in srgb, ${offColor} 25%, transparent)` }}
-          >
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-semibold" style={{ color: offColor }}>
-                OFF State
+          <div className="px-3 pt-3">
+            <Field name="Variable">
+              <MudInput
+                value={variable}
+                onChange={(e) => setVariable(e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
+                placeholder="e.g. afk_mode"
+                size="sm"
+                className="w-full"
+                maxLength={30}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSave();
+                }}
+              />
+              <span className="block mt-1 text-[10px] leading-snug text-text-dim">
+                Each click goes to the next step, runs it, and sets ${variable || 'variable'} to its
+                number, 0 to {steps.length - 1}
               </span>
-              <span className="text-[9px] text-text-dim">— runs when turning off</span>
-            </div>
-            <div className="flex gap-2 items-end">
-              <div className="flex-1">
-                <label className="text-[10px] text-text-dim mb-0.5 block">Label</label>
-                <MudInput
-                  value={offLabel}
-                  onChange={(e) => setOffLabel(e.target.value)}
-                  placeholder="e.g. AFK Off"
-                  size="sm"
-                  className="w-full"
-                  maxLength={20}
-                />
-              </div>
-              <div>
-                <label className="text-[10px] text-text-dim mb-0.5 block">Color</label>
-                <ColorPicker value={offColor} onChange={setOffColor} />
-              </div>
-            </div>
-            <BodyEditor
-              body={offBody}
-              bodyMode={offBodyMode}
-              onBodyChange={setOffBody}
-              onModeChange={setOffBodyMode}
-              accentColor={offColor}
-              canSave={canSave}
-              onSave={handleSave}
-              placeholder="echo('AFK mode disabled');"
-              compact
-            />
+            </Field>
           </div>
         </>
       ) : (
-        <>
-          {/* Simple button: Label + Color */}
-          <div className="flex gap-2 items-end">
-            <div className="flex-1">
-              <label className="text-[10px] text-text-dim mb-0.5 block">Label</label>
-              <MudInput
-                ref={labelRef}
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                placeholder="e.g. Heal"
-                size="sm"
-                className="w-full"
-                maxLength={20}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && canSave) handleSave();
-                }}
-              />
-            </div>
-            <div>
-              <label className="text-[10px] text-text-dim mb-0.5 block">Color</label>
-              <ColorPicker value={color} onChange={setColor} />
-            </div>
-          </div>
-
-          {/* Simple button: Body */}
-          <BodyEditor
+        <div className="flex flex-col gap-2.5 px-3 pt-3">
+          <FaceFields
+            label={label}
+            color={color}
             body={body}
             bodyMode={bodyMode}
-            onBodyChange={setBody}
-            onModeChange={setBodyMode}
-            accentColor={color}
-            canSave={canSave}
+            labelName="Label"
+            labelHint="e.g. Heal"
+            labelRef={labelRef}
+            bodyHint={bodyMode === 'script' ? "await send('cast heal');" : 'cast heal\nlook'}
+            onChange={(change) => {
+              if (change.label !== undefined) setLabel(change.label);
+              if (change.color !== undefined) setColor(change.color);
+              if (change.body !== undefined) setBody(change.body);
+              if (change.bodyMode !== undefined) setBodyMode(change.bodyMode);
+            }}
             onSave={handleSave}
           />
-        </>
+        </div>
       )}
 
-      {/* Actions */}
-      <div className="flex items-center justify-between pt-0.5">
-        <span className="text-[9px] text-text-dim">
-          {isToggle
-            ? 'Variable toggles between "1" and "0"'
-            : bodyMode === 'commands'
-              ? 'One command per line'
-              : 'JS with send(), echo(), delay()'}
-        </span>
-        <div className="flex gap-1.5">
-          <MudButton variant="ghost" size="sm" onClick={onCancel}>
-            Cancel
-          </MudButton>
-          <MudButton size="sm" onClick={handleSave} disabled={!canSave}>
-            {button ? 'Save' : 'Add'}
-          </MudButton>
-        </div>
+      <div className="flex items-center justify-end gap-1.5 px-3 py-3">
+        {!canSave && (
+          <span className="mr-auto text-[10px] text-text-dim">
+            {!isToggle
+              ? 'Needs a label'
+              : steps.every((s) => s.label.trim())
+                ? 'Needs a variable'
+                : 'Every step needs a label'}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={onCancel}
+          className="h-6 px-3 rounded-[5px] text-[11px] text-text-label bg-white/5 hover:bg-white/10 cursor-pointer"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={!canSave}
+          className="h-6 px-3 rounded-[5px] text-[11px] font-semibold text-bg-primary bg-cyan hover:brightness-110 disabled:opacity-30 disabled:cursor-default cursor-pointer"
+        >
+          {button ? 'Save' : 'Add'}
+        </button>
       </div>
     </div>,
     document.body

@@ -52,23 +52,13 @@ export function SignaturesSection() {
   };
 
   return (
-    <div className="border-b border-border-faint shrink-0 bg-bg-canvas/50">
-      {/* Section header */}
-      <div className="flex items-center px-3 py-1.5 border-b border-border-dim">
-        <span className="text-[11px] font-mono text-cyan/80 uppercase tracking-wider">
-          Signatures
-          {sortedMappings.length > 0 && (
-            <span className="text-cyan/50 ml-1.5">({sortedMappings.length})</span>
-          )}
-        </span>
-      </div>
-
+    <div className="bg-bg-canvas/50">
       {/* Add form */}
-      <form onSubmit={handleAdd} className="flex items-center gap-1.5 px-3 py-2">
+      <form onSubmit={handleAdd} className="flex items-center gap-1.5 px-2 py-1.5">
         <MudInput
           ref={inputRef}
           accent="cyan"
-          size="lg"
+          size="sm"
           value={sigValue}
           onChange={(e) => setSigValue(e.target.value)}
           placeholder="*Signature*"
@@ -77,7 +67,7 @@ export function SignaturesSection() {
         <span className="text-[11px] text-text-dim shrink-0">&rarr;</span>
         <MudInput
           accent="cyan"
-          size="lg"
+          size="sm"
           value={nameValue}
           onChange={(e) => setNameValue(e.target.value)}
           placeholder="Player name"
@@ -95,20 +85,20 @@ export function SignaturesSection() {
       </form>
 
       {/* List */}
-      <div className="max-h-[160px] overflow-y-auto">
+      <div>
         {sortedMappings.length === 0 && (
           <div className="px-3 py-2.5 text-[11px] text-text-dim text-center">
-            No signatures yet. Use <span className="text-amber">?</span> on anonymous messages or
-            add above.
+            No signatures yet. Click <span className="text-amber">who?</span> on a message, or add
+            one above.
           </div>
         )}
         {sortedMappings.map((mapping) =>
           editingId === mapping.id ? (
-            <div key={mapping.id} className="flex items-center gap-1.5 px-3 py-1 bg-cyan/5">
+            <div key={mapping.id} className="flex items-center gap-1.5 px-2 py-0.5 bg-cyan/5">
               <MudInput
                 ref={editSigRef}
                 accent="cyan"
-                size="lg"
+                size="sm"
                 value={editSig}
                 onChange={(e) => setEditSig(e.target.value)}
                 onKeyDown={handleEditKeyDown}
@@ -117,7 +107,7 @@ export function SignaturesSection() {
               <span className="text-[10px] text-text-dim/60 shrink-0">&rarr;</span>
               <MudInput
                 accent="cyan"
-                size="lg"
+                size="sm"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
                 onKeyDown={handleEditKeyDown}
@@ -142,23 +132,19 @@ export function SignaturesSection() {
             <div
               key={mapping.id}
               onClick={() => startEdit(mapping.id, mapping.signature, mapping.playerName)}
-              className="group/row flex items-center justify-between gap-2 px-3 py-1 hover:bg-cyan/5 cursor-pointer transition-colors duration-100"
+              className="group/row flex items-center justify-between gap-2 px-2 py-0.5 hover:bg-cyan/5 cursor-pointer transition-colors duration-100"
             >
               <div className="flex items-center gap-1.5 min-w-0 truncate">
-                <span className="text-[12px] font-mono text-text-dim shrink-0">
-                  {mapping.signature}
-                </span>
+                <span className="text-[11px] text-text-dim shrink-0">{mapping.signature}</span>
                 <span className="text-[10px] text-text-dim/60 shrink-0">&rarr;</span>
-                <span className="text-[12px] font-mono text-text-label truncate">
-                  {mapping.playerName}
-                </span>
+                <span className="text-[11px] text-text-label truncate">{mapping.playerName}</span>
               </div>
               <button
                 onClick={(e) => {
                   e.stopPropagation();
                   deleteMapping(mapping.id);
                 }}
-                className="text-[12px] font-mono text-text-dim hover:text-red cursor-pointer shrink-0 opacity-0 group-hover/row:opacity-100 transition-all duration-150"
+                className="text-[11px] text-text-dim hover:text-red cursor-pointer shrink-0 opacity-0 group-hover/row:opacity-100 transition-all duration-150"
                 title="Delete mapping"
               >
                 &times;

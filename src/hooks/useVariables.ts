@@ -80,13 +80,17 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
   // --- CRUD ---
 
   const createVariable = useCallback(
-    (partial: { name: string; value: string }, scope: VariableScope): VariableId => {
+    (
+      partial: { name: string; value: string },
+      scope: VariableScope,
+      enabled = true
+    ): VariableId => {
       const now = new Date().toISOString();
       const variable: Variable = {
         id: generateId(),
         name: partial.name,
         value: partial.value,
-        enabled: true,
+        enabled,
         createdAt: now,
         updatedAt: now,
       };
@@ -158,21 +162,22 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
    * Set a variable by name (create or update). Used by the /var command.
    * If a variable with the same name already exists in the given scope, updates it.
    */
-  const setVariable = useCallback(
-    (name: string, value: string, scope: VariableScope): void => {
-      const source = scope === 'character' ? characterVariables : globalVariables;
-      const existing = Object.values(source).find(
+  const setVariable = useCallback((name: string, value: string, scope: VariableScope): void => {
+    // Looked up in the state being updated, not in the last render's: one
+    // read from the game can set the same variable several times
+    const id = generateId();
+    const now = new Date().toISOString();
+    (scope === 'character' ? setCharacterVariables : setGlobalVariables)((prev) => {
+      const existing = Object.values(prev).find(
         (v) => typeof v?.name === 'string' && v.name.toLowerCase() === name.toLowerCase()
       );
-
-      if (existing) {
-        updateVariable(existing.id, { value }, scope);
-      } else {
-        createVariable({ name, value }, scope);
-      }
-    },
-    [characterVariables, globalVariables, updateVariable, createVariable]
-  );
+      if (existing?.value === value) return prev;
+      const next = existing
+        ? { ...existing, value, updatedAt: now }
+        : { id, name, value, enabled: true, createdAt: now, updatedAt: now };
+      return { ...prev, [next.id]: next };
+    });
+  }, []);
 
   /**
    * Delete a variable by name. Used by the /var -d command.

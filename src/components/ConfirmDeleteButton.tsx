@@ -8,7 +8,7 @@ import { TrashIcon } from './icons';
  * it this soon after it appears are ignored (Windows' double-click window is
  * 500ms).
  */
-const CONFIRM_GUARD_MS = 500;
+export const CONFIRM_GUARD_MS = 500;
 
 interface ConfirmDeleteButtonProps {
   onDelete: () => void;

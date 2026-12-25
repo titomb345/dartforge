@@ -243,14 +243,6 @@ export function ChevronRightIcon({ size = 10 }: IconProps) {
   );
 }
 
-export function HeartIcon({ size = 11 }: IconProps) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" stroke="none">
-      <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
-    </svg>
-  );
-}
-
 export function FocusIcon({ size = 11 }: IconProps) {
   return (
     <svg
@@ -266,52 +258,6 @@ export function FocusIcon({ size = 11 }: IconProps) {
       <circle cx="12" cy="12" r="10" />
       <circle cx="12" cy="12" r="6" />
       <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-export function FoodIcon({ size = 11 }: IconProps) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M18 8h1a4 4 0 0 1 0 8h-1" />
-      <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z" />
-      <line x1="6" y1="1" x2="6" y2="4" />
-      <line x1="10" y1="1" x2="10" y2="4" />
-      <line x1="14" y1="1" x2="14" y2="4" />
-    </svg>
-  );
-}
-
-export function WeightIcon({ size = 11 }: IconProps) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M12 2a3 3 0 0 0-3 3c0 1.1.6 2.1 1.5 2.6L9 22h6l-1.5-14.4A3 3 0 0 0 15 5a3 3 0 0 0-3-3z" />
-    </svg>
-  );
-}
-
-export function BootIcon({ size = 11 }: IconProps) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" stroke="none">
-      <path d="M7 20h10v2H7zM15 4l-1 4h3l-1 4h3v6H5v-6h3l-1-4h3L9 4z" />
     </svg>
   );
 }
@@ -347,27 +293,6 @@ export function CompressIcon({ size = 12 }: IconProps) {
       <line x1="4" y1="6" x2="20" y2="6" />
       <line x1="4" y1="12" x2="20" y2="12" />
       <line x1="4" y1="18" x2="20" y2="18" />
-    </svg>
-  );
-}
-
-export function AuraIcon({ size = 11 }: IconProps) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" stroke="none">
-      <path d="M12 2l1.09 3.36L16.36 4l-1.36 3.27L18.36 8.36l-3.36 1.09L16 12.73l-3.27-1.36L11.64 14.73l-1.09-3.36L7.27 12.73l1.36-3.27L5.27 8.36l3.36-1.09L7.27 4l3.27 1.36z" />
-      <path
-        d="M19 15l.54 1.66 1.66.54-1.66.54L19 19.4l-.54-1.66-1.66-.54 1.66-.54z"
-        opacity="0.7"
-      />
-      <path d="M5 17l.36 1.1 1.1.36-1.1.36L5 19.92l-.36-1.1-1.1-.36 1.1-.36z" opacity="0.5" />
-    </svg>
-  );
-}
-
-export function DropletIcon({ size = 11 }: IconProps) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" stroke="none">
-      <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
     </svg>
   );
 }
@@ -606,22 +531,12 @@ export function ChevronUpIcon({ size = 10 }: IconProps) {
   );
 }
 
-export function SwapHorizontalIcon({ size = 10 }: IconProps) {
+export function MoreVerticalIcon({ size = 12 }: IconProps) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M16 3l4 4-4 4" />
-      <path d="M20 7H4" />
-      <path d="M8 21l-4-4 4-4" />
-      <path d="M4 17h16" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
+      <circle cx="12" cy="4.5" r="2.2" />
+      <circle cx="12" cy="12" r="2.2" />
+      <circle cx="12" cy="19.5" r="2.2" />
     </svg>
   );
 }
@@ -1308,29 +1223,6 @@ export function SearchIcon({ size = 12 }: IconProps) {
   );
 }
 
-export function AlignmentIcon({ size = 11 }: IconProps) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <line x1="12" y1="3" x2="12" y2="15" />
-      <polygon points="12,3 4,9 20,9" fill="none" />
-      <line x1="4" y1="9" x2="3" y2="17" />
-      <line x1="20" y1="9" x2="21" y2="17" />
-      <ellipse cx="3" cy="18" rx="1.5" ry="1" fill="currentColor" stroke="none" />
-      <ellipse cx="21" cy="18" rx="1.5" ry="1" fill="currentColor" stroke="none" />
-      <line x1="8" y1="21" x2="16" y2="21" />
-    </svg>
-  );
-}
-
 export function ArchiveIcon({ size = 12 }: IconProps) {
   return (
     <svg
@@ -1446,6 +1338,26 @@ export function HouseIcon({ size = 16 }: IconProps) {
   );
 }
 
+export function BodyIcon({ size = 16 }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="12" cy="4.5" r="2.5" />
+      <path d="M4.5 9.5 12 11l7.5-1.5" />
+      <path d="M12 11v4" />
+      <path d="M8 22l4-7 4 7" />
+    </svg>
+  );
+}
+
 export function LoadoutIcon({ size = 16 }: IconProps) {
   return (
     <svg
@@ -1499,6 +1411,24 @@ export function EyeOffIcon({ size = 12 }: IconProps) {
       <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
       <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
       <line x1="1" y1="1" x2="23" y2="23" />
+    </svg>
+  );
+}
+
+/** A heartbeat: what just went off */
+export function PulseIcon({ size = 12 }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M2 12h4l3-8 5 16 3-8h5" />
     </svg>
   );
 }

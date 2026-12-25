@@ -10,7 +10,8 @@ import { cn } from '../lib/cn';
 const FREEZE_DELAY_MS = 350;
 
 interface SlideOutProps {
-  panel: Panel;
+  /** Several: one panel for all of them */
+  panel: Panel | readonly Panel[];
   pinnable?: PinnablePanel;
   /** Mounted from launch and never frozen: for a panel that works while closed */
   alwaysLive?: boolean;
@@ -32,7 +33,8 @@ export function SlideOut({ panel, pinnable, alwaysLive = false, children }: Slid
   const { activePanel, isPinned } = usePanelContext();
   const { active: spotlight } = useSpotlight();
   const isPinnedPanel = pinnable != null && isPinned(pinnable);
-  const isOpen = !isPinnedPanel && activePanel === panel;
+  const panels = typeof panel === 'string' ? [panel] : panel;
+  const isOpen = !isPinnedPanel && activePanel !== null && panels.includes(activePanel);
 
   const [holds, setHolds] = useState(0);
   const hold = useCallback(() => {
@@ -41,8 +43,8 @@ export function SlideOut({ panel, pinnable, alwaysLive = false, children }: Slid
   }, []);
 
   // The guide's "Show me" looks its target up on the page, and targets inside
-  // a panel are named after it (chat-filters, map-town-edit)
-  const spotlit = spotlight?.helpId.startsWith(`${panel}-`) ?? false;
+  // a panel are named after it (chat-filters, map-options)
+  const spotlit = panels.some((p) => spotlight?.helpId.startsWith(`${p}-`));
   const live = !isPinnedPanel && (isOpen || alwaysLive || holds > 0 || spotlit);
 
   const [mounted, setMounted] = useState(false);

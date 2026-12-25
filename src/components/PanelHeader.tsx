@@ -1,21 +1,22 @@
 import { useCallback, useState, type MouseEvent, type ReactNode } from 'react';
 import type { PinnablePanel } from '../types';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
+import { usePinnedControls } from '../contexts/PinnedControlsContext';
 import { cn } from '../lib/cn';
-import { PinnedControls, DockPlaceArrow } from './PinnedControls';
+import { PANEL_INFO, PinnedControls, DockPlaceArrow } from './PinnedControls';
 import { PopoverMenu } from './PopoverMenu';
-import { PinIcon, XIcon } from './icons';
+import { ChevronDownIcon, ChevronRightIcon, PinIcon, XIcon } from './icons';
 import { dockCapacity, dockPlace, dockPlaceLabel } from '../lib/dockPlace';
 
 export interface PanelHeaderProps {
   icon: ReactNode;
-  title: string;
+  title: ReactNode;
   /** Optional badge rendered after the title (e.g. player count) */
   badge?: ReactNode;
   /** Pinnable panel ID — enables the pin control in slideout mode */
   panel?: PinnablePanel;
   mode?: 'slideout' | 'pinned';
-  /** Close handler — enables the close button (for slideout-only panels) */
+  /** Close handler, for panels that cannot be pinned (the others have `panel`) */
   onClose?: () => void;
   /** Toolbar contents rendered in a second row below the title */
   children?: ReactNode;
@@ -56,14 +57,24 @@ function HeaderControl({
   );
 }
 
+/** Pinnable panels close themselves; the others are given `onClose` */
+function CloseControl({ onClose }: { onClose?: () => void }) {
+  const { closePanel } = usePanelContext();
+  return (
+    <HeaderControl title="Close" onClick={onClose ?? closePanel}>
+      <XIcon size={12} />
+    </HeaderControl>
+  );
+}
+
 function PinControl({ panel }: { panel: PinnablePanel }) {
   const { layout, pinPanel, portrait } = usePanelContext();
   // Each dock's place around the game screen: left (top in portrait mode), right
   const leftPlace = dockPlace('left', portrait);
   const rightPlace = dockPlace('right', portrait);
   const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null);
-  const leftFull = layout.left.length >= dockCapacity('left', portrait, layout.right.length);
-  const rightFull = layout.right.length >= dockCapacity('right', portrait, layout.left.length);
+  const leftFull = layout.left.length >= dockCapacity('left', portrait);
+  const rightFull = layout.right.length >= dockCapacity('right', portrait);
 
   const closeMenu = useCallback(() => setMenuPos(null), []);
 
@@ -126,6 +137,27 @@ function PinControl({ panel }: { panel: PinnablePanel }) {
   );
 }
 
+/** A pinned panel's icon folds it to its title line, and opens it again */
+function FoldIcon({ icon }: { icon: ReactNode }) {
+  const pinned = usePinnedControls();
+  if (!pinned?.onToggleFold) return icon;
+  return (
+    <button
+      type="button"
+      onClick={pinned.onToggleFold}
+      data-fold
+      aria-expanded={!pinned.folded}
+      title={pinned.folded ? 'Open' : 'Fold to its title'}
+      className="group/fold flex shrink-0 -m-1 p-1 cursor-pointer"
+    >
+      <span className={cn('group-hover/fold:hidden', pinned.folded && 'opacity-60')}>{icon}</span>
+      <span className="hidden group-hover/fold:block">
+        {pinned.folded ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
+      </span>
+    </button>
+  );
+}
+
 export function PanelHeader({
   icon,
   title,
@@ -136,24 +168,23 @@ export function PanelHeader({
   children,
 }: PanelHeaderProps) {
   const isPinned = mode === 'pinned';
+  // Folded to this line: the panel's name, not its tabs
+  const folded = !!usePinnedControls()?.folded && isPinned && !!panel;
 
   return (
     <>
       {/* Row 1: Title + standard controls. py-2 + 24px controls keeps the
           row at the same 40px it had with py-2.5 + 20px controls. */}
       <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle shrink-0">
-        <span className="text-[13px] font-semibold text-text-heading flex items-center gap-1.5">
-          {icon} {title}
+        <span className="flex-1 min-w-0 text-[13px] font-semibold text-text-heading flex items-center gap-1.5">
+          {isPinned ? <FoldIcon icon={icon} /> : icon}{' '}
+          {folded ? <span className="text-text-muted">{PANEL_INFO[panel].label}</span> : title}
         </span>
         <div className="flex items-center gap-1.5 shrink-0 min-h-6">
-          {badge}
+          {!folded && badge}
           {isPinned && panel && <PinnedControls />}
           {!isPinned && panel && <PinControl panel={panel} />}
-          {onClose && (
-            <HeaderControl title="Close" onClick={onClose}>
-              <XIcon size={12} />
-            </HeaderControl>
-          )}
+          {!isPinned && (panel || onClose) && <CloseControl onClose={onClose} />}
         </div>
       </div>
 

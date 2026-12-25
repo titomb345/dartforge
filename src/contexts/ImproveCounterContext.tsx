@@ -16,6 +16,11 @@ export interface ImproveCounterState {
   resumeCounter: (id: string) => void;
   stopCounter: (id: string) => void;
   clearCounter: (id: string) => void;
+  /** Back to what it held before the last clearing, plus what came since */
+  undoClearCounter: (id: string) => void;
+  /** Set a skill's count by hand (0: off the list) */
+  setSkillCount: (id: string, skill: string, count: number) => void;
+  setNotePeriods: (id: string, on: boolean) => void;
   archiveCounter: (id: string) => void;
   unarchiveCounter: (id: string) => void;
   reorderCounters: (ids: string[]) => void;

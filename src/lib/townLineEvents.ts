@@ -29,6 +29,7 @@
  * walk; a dark step is confirmed or ends it), the replay counts them.
  */
 
+import { PORTAL_SHUT_RE } from './portals';
 import type { DarkArrival, TownLocalizer } from './townLocalizer';
 import {
   BOAT_BOARD_RE,
@@ -44,6 +45,8 @@ export type TownLineEvent =
   /** A portal transit: the next room block is a fresh entry. `dirWord`
    *  names the portal ("north"; null on the spoke side) */
   | { kind: 'portal'; dirWord: string | null }
+  /** "The portal has not been activated.", or there is none here */
+  | { kind: 'portal-shut' }
   /** A messaged teleport (plane shift, temple pool) */
   | { kind: 'teleport' }
   /** A group leader moved the player; `queued`: the town engine took the
@@ -77,6 +80,7 @@ export function dispatchTownLine(
     localizer.onPortalTransit(dirWord);
     events.push({ kind: 'portal', dirWord });
   }
+  if (PORTAL_SHUT_RE.test(line)) events.push({ kind: 'portal-shut' });
   if (TELEPORT_TRANSIT_RE.test(line)) {
     localizer.onTeleport();
     events.push({ kind: 'teleport' });

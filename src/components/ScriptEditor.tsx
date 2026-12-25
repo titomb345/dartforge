@@ -1,50 +1,52 @@
 import { useRef, useEffect, useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view';
-import { EditorState } from '@codemirror/state';
+import { Decoration, EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view';
+import { Compartment, EditorState, Prec } from '@codemirror/state';
 import { indentWithTab } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
 import { basicSetup } from 'codemirror';
-import { oneDark } from '@codemirror/theme-one-dark';
-import { ExpandIcon, CollapseIcon, ChevronDownIcon, ChevronUpIcon } from './icons';
-import { SyntaxHelpTable, SCRIPT_API_HELP_ROWS, SCRIPT_ACCENT } from './SyntaxHelpTable';
+import { syntaxHighlighting } from '@codemirror/language';
+import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark';
+import { ExpandIcon } from './icons';
+import { SyntaxHelpTable, SCRIPT_API_HELP_ROWS } from './SyntaxHelpTable';
 import type { HelpRow } from './SyntaxHelpTable';
 import { useKeepPanelLive } from '../contexts/PanelLiveContext';
 
-const cyanTheme = EditorView.theme({
-  '&': {
-    fontSize: '12px',
-    backgroundColor: '#1a1a2e',
-  },
-  '.cm-content': {
-    fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace',
-    caretColor: '#8be9fd',
-  },
-  '.cm-cursor': {
-    borderLeftColor: '#8be9fd',
-  },
-  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
-    backgroundColor: '#8be9fd30 !important',
-  },
-  '.cm-gutters': {
-    backgroundColor: '#151525',
-    color: '#8be9fd50',
-    border: 'none',
-    minWidth: '32px',
-  },
-  '.cm-activeLineGutter': {
-    backgroundColor: '#8be9fd15',
-  },
-  '.cm-activeLine': {
-    backgroundColor: '#8be9fd08',
-  },
-  '&.cm-focused': {
-    outline: 'none',
-  },
-  '.cm-line': {
-    padding: '0 4px',
-  },
-});
+/** One Dark's colors for the code, on the client's own dark gray */
+const editorTheme = [
+  EditorView.theme(
+    {
+      '&': { fontSize: '12px', backgroundColor: '#141414', color: '#e8e2d8' },
+      '.cm-content': {
+        fontFamily: "'Cascadia Code', ui-monospace, Consolas, monospace",
+        caretColor: '#e8e2d8',
+      },
+      '.cm-cursor': { borderLeftColor: '#e8e2d8' },
+      '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
+        backgroundColor: '#5a534b88 !important',
+      },
+      '.cm-gutters': {
+        backgroundColor: '#141414',
+        color: '#6d675f',
+        border: 'none',
+        minWidth: '32px',
+      },
+      '.cm-activeLineGutter': { backgroundColor: '#ffffff0a' },
+      '.cm-activeLine': { backgroundColor: '#ffffff08' },
+      '&.cm-focused': { outline: 'none' },
+      '.cm-line': { padding: '0 4px' },
+      '.cm-placeholder': { color: '#8a847a' },
+      '.cm-panels': { backgroundColor: '#1d1b19', color: '#e8e2d8' },
+      '.cm-tooltip': { backgroundColor: '#1d1b19', borderColor: '#4a443e' },
+      '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+        backgroundColor: '#3a352f',
+        color: '#e8e2d8',
+      },
+    },
+    { dark: true }
+  ),
+  syntaxHighlighting(oneDarkHighlightStyle),
+];
 
 interface ScriptEditorProps {
   value: string;
@@ -57,6 +59,27 @@ interface ScriptEditorProps {
   popout?: boolean;
   /** Extra help rows to show in popout (panel-specific variables like $0-$9) */
   extraHelpRows?: HelpRow[];
+  /** The large window's title */
+  title?: React.ReactNode;
+  /** The large window's last rows, under the text */
+  below?: React.ReactNode;
+  /** A line with an error in it (the first is 1) */
+  errorLine?: number | null;
+  /** As tall as its text, up to this CSS height; without it, as tall as its place */
+  grow?: string;
+  /** Commands, not JavaScript */
+  plain?: boolean;
+  /** The keyboard goes to it when it opens */
+  focus?: boolean;
+  /** Each new object puts the cursor on its line (the first is 1), at the top */
+  goTo?: { line: number } | null;
+}
+
+/** The line with an error, in red */
+function markLine(state: EditorState, line: number | null | undefined) {
+  if (!line || line > state.doc.lines) return [];
+  const mark = Decoration.line({ attributes: { style: 'background: rgba(255,123,114,.14)' } });
+  return EditorView.decorations.of(Decoration.set([mark.range(state.doc.line(line).from)]));
 }
 
 function InnerEditor({
@@ -65,7 +88,12 @@ function InnerEditor({
   placeholder,
   className,
   onSave,
-}: Omit<ScriptEditorProps, 'popout' | 'extraHelpRows'>) {
+  errorLine,
+  plain,
+  grow,
+  focus,
+  goTo,
+}: Omit<ScriptEditorProps, 'popout' | 'extraHelpRows' | 'title' | 'below'>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -81,6 +109,10 @@ function InnerEditor({
   placeholderRef.current = placeholder;
 
   const externalUpdate = useRef(false);
+  const plainRef = useRef(plain);
+  const growRef = useRef(grow);
+  const focusRef = useRef(focus);
+  const marks = useRef(new Compartment());
 
   const createView = useCallback(() => {
     if (!containerRef.current) return;
@@ -99,6 +131,19 @@ function InnerEditor({
       },
     ]);
 
+    // (The editor itself would start a new line on it)
+    const saveOnEnter = Prec.highest(
+      keymap.of([
+        {
+          key: 'Mod-Enter',
+          run: () => {
+            onSaveRef.current?.();
+            return true;
+          },
+        },
+      ])
+    );
+
     const updateListener = EditorView.updateListener.of((update) => {
       if (update.docChanged && !externalUpdate.current) {
         onChangeRef.current(update.state.doc.toString());
@@ -106,8 +151,9 @@ function InnerEditor({
     });
 
     const sizeTheme = EditorView.theme({
-      '&': { height: '100%' },
+      '&': growRef.current ? { maxHeight: growRef.current } : { height: '100%' },
       '.cm-scroller': { overflow: 'auto' },
+      ...(growRef.current && { '.cm-content, .cm-gutter': { minHeight: '92px' } }),
     });
 
     const initialPlaceholder = placeholderRef.current;
@@ -116,11 +162,12 @@ function InnerEditor({
       extensions: [
         basicSetup,
         keymap.of([indentWithTab]),
-        javascript(),
-        oneDark,
-        cyanTheme,
+        marks.current.of([]),
+        ...(plainRef.current ? [] : [javascript()]),
+        editorTheme,
         sizeTheme,
         saveKeymap,
+        saveOnEnter,
         updateListener,
         EditorView.lineWrapping,
         ...(initialPlaceholder ? [cmPlaceholder(initialPlaceholder)] : []),
@@ -131,6 +178,10 @@ function InnerEditor({
       state,
       parent: containerRef.current,
     });
+    if (focusRef.current) {
+      viewRef.current.dispatch({ selection: { anchor: state.doc.length } });
+      viewRef.current.focus();
+    }
   }, []); // Only create once
 
   useEffect(() => {
@@ -154,6 +205,22 @@ function InnerEditor({
     }
   }, [value]);
 
+  useEffect(() => {
+    const view = viewRef.current;
+    view?.dispatch({ effects: marks.current.reconfigure(markLine(view.state, errorLine)) });
+  }, [errorLine, value]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !goTo || goTo.line > view.state.doc.lines) return;
+    const { from } = view.state.doc.line(goTo.line);
+    view.dispatch({
+      selection: { anchor: from },
+      effects: EditorView.scrollIntoView(from, { y: 'start' }),
+    });
+    view.focus();
+  }, [goTo]);
+
   return (
     <div
       ref={containerRef}
@@ -161,8 +228,8 @@ function InnerEditor({
       style={{
         borderRadius: '4px',
         overflow: 'hidden',
-        border: '1px solid rgba(139, 233, 253, 0.2)',
-        height: '100%',
+        border: '1px solid #4a443e',
+        height: growRef.current ? undefined : '100%',
       }}
     />
   );
@@ -170,13 +237,21 @@ function InnerEditor({
 
 /* ── Popout Modal ── */
 
-function PopoutModal({
+const modalButtonClass =
+  'h-[25px] px-3.5 rounded border border-[#4a443e] text-[12px] text-[#e8e2d8] hover:bg-white/5 cursor-pointer shrink-0';
+
+/** The large window. Escape closes it and nothing else. */
+export function PopoutModal({
   value,
   onChange,
   placeholder,
   onSave,
   onClose,
   extraHelpRows,
+  title = 'Script Editor',
+  below,
+  errorLine,
+  plain,
 }: Omit<ScriptEditorProps, 'popout' | 'className'> & { onClose: () => void }) {
   useKeepPanelLive();
   const modalRef = useRef<HTMLDivElement>(null);
@@ -188,15 +263,25 @@ function PopoutModal({
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      // (The editor's own search box closes on it first)
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[data-popover-menu]')) return; // closes that one
+      e.preventDefault();
+      onClose();
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [onClose]);
 
+  // (Asked while it is drawn: by the time of an effect its own editor has the focus)
+  const [before] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => () => before?.focus({ preventScroll: true }), [before]);
+
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (modalRef.current && !modalRef.current.contains(e.target as Node)) {
+      const at = e.target as Element;
+      if (at.closest?.('[data-popover-menu]')) return;
+      if (modalRef.current && !modalRef.current.contains(at)) {
         onClose();
       }
     };
@@ -204,81 +289,56 @@ function PopoutModal({
     return () => document.removeEventListener('mousedown', handler);
   }, [onClose]);
 
-  const helpRows = [...(extraHelpRows ?? []), ...SCRIPT_API_HELP_ROWS];
+  const helpRows = [...(extraHelpRows ?? []), ...(plain ? [] : SCRIPT_API_HELP_ROWS)];
 
   return createPortal(
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[9999]">
       <div
         ref={modalRef}
-        className="w-[70vw] min-w-[480px] border border-cyan/30 rounded-lg bg-bg-primary flex flex-col overflow-hidden"
+        className="w-[70vw] min-w-[480px] border border-[#4a443e] rounded-lg bg-bg-primary flex flex-col overflow-hidden"
         style={{ height: '60vh', minHeight: '320px' }}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle shrink-0">
-          <span className="text-[11px] font-semibold text-text-heading font-mono">
-            Script Editor
-          </span>
-          <div className="flex items-center gap-1.5">
-            {onSave && (
-              <button
-                onClick={handleSave}
-                className="font-mono font-semibold rounded border cursor-pointer transition-colors duration-150 text-[10px] px-1.5 py-0.5 bg-cyan/15 border-cyan/30 text-cyan hover:bg-cyan/25"
-              >
-                Save
-              </button>
-            )}
-            <button
-              onClick={onClose}
-              className="font-mono font-semibold rounded border cursor-pointer transition-colors duration-150 text-[10px] px-1.5 py-0.5 border-border-dim text-text-dim hover:text-text-label"
-              title="Close (Esc)"
-            >
-              <CollapseIcon size={11} />
-            </button>
-          </div>
-        </div>
-
-        {/* Editor */}
-        <div className="flex-1 overflow-hidden">
-          <InnerEditor
-            value={value}
-            onChange={onChange}
-            placeholder={placeholder}
-            onSave={onSave ? handleSave : undefined}
-          />
-        </div>
-
-        {/* Footer */}
-        <div className="relative flex items-center justify-between px-3 py-1.5 border-t border-border-subtle shrink-0">
-          <span className="text-[10px] text-text-dim font-mono">
-            {value.split('\n').length} lines
+        <div className="flex items-center gap-3 h-10 pl-3 pr-2 border-b border-[#2a2724] shrink-0 font-sans">
+          <span className="flex-1 min-w-0 truncate text-[13px] font-semibold text-text-heading">
+            {title}
           </span>
           <button
             onClick={() => setShowHelp((v) => !v)}
-            className="flex items-center gap-0.5 text-[9px] text-cyan/70 hover:text-cyan cursor-pointer transition-colors duration-150"
+            className="text-[12px] text-[#b5aea4] underline decoration-[#4a443e] underline-offset-2 hover:text-white cursor-pointer"
           >
-            {showHelp ? 'hide help' : 'syntax help'}
-            {showHelp ? <ChevronDownIcon size={7} /> : <ChevronUpIcon size={7} />}
+            {showHelp ? 'Hide the help' : 'What can I write?'}
           </button>
-
-          {/* Syntax help popover — floats above footer */}
+          {onSave && (
+            <button onClick={handleSave} className={modalButtonClass} title="Ctrl+S">
+              Save
+            </button>
+          )}
+          <button onClick={onClose} className={modalButtonClass} title="Close (Esc)">
+            {below ? 'Done' : 'Close'}
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 flex">
+          <div className="flex-1 min-w-0 overflow-hidden">
+            <InnerEditor
+              value={value}
+              onChange={onChange}
+              placeholder={placeholder}
+              onSave={onSave ? handleSave : undefined}
+              errorLine={errorLine}
+              plain={plain}
+              focus
+            />
+          </div>
           {showHelp && (
-            <div className="absolute bottom-full right-0 mb-1 mr-1 w-[380px] max-h-[280px] overflow-y-auto rounded-lg border border-cyan/25 bg-bg-primary shadow-lg">
-              <div className="p-2">
-                <SyntaxHelpTable
-                  rows={helpRows}
-                  accentColor={SCRIPT_ACCENT}
-                  footer={
-                    <span>
-                      Script bodies run as <code className="font-mono text-cyan">async</code>{' '}
-                      functions. Use <code className="font-mono text-cyan">await</code> before
-                      send/delay/spam.
-                    </span>
-                  }
-                />
-              </div>
+            <div className="w-[300px] shrink-0 overflow-y-auto border-l border-[#2a2724]">
+              <SyntaxHelpTable
+                rows={helpRows}
+                footer={plain ? null : 'Write await before send, delay and spam.'}
+              />
             </div>
           )}
         </div>
+        {below}
       </div>
     </div>,
     document.body
@@ -295,6 +355,11 @@ export function ScriptEditor({
   onSave,
   popout = true,
   extraHelpRows,
+  title,
+  below,
+  errorLine,
+  grow,
+  goTo,
 }: ScriptEditorProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -306,6 +371,9 @@ export function ScriptEditor({
         placeholder={placeholder}
         className={className}
         onSave={onSave}
+        errorLine={errorLine}
+        grow={grow}
+        goTo={goTo}
       />
     );
   }
@@ -327,6 +395,7 @@ export function ScriptEditor({
         placeholder={placeholder}
         className={className}
         onSave={onSave}
+        errorLine={errorLine}
       />
       <button
         onClick={() => setExpanded(true)}
@@ -343,6 +412,9 @@ export function ScriptEditor({
           onSave={onSave}
           onClose={() => setExpanded(false)}
           extraHelpRows={extraHelpRows}
+          title={title}
+          below={below}
+          errorLine={errorLine}
         />
       )}
     </div>

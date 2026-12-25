@@ -17,20 +17,33 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { QuickButton } from '../types';
+import { cn } from '../lib/cn';
+import { nextStep, quickButtonFace, toggleSteps } from '../lib/quickButtons';
 import { QuickButtonEditor } from './QuickButtonEditor';
+import { QuickButtonFace, quickButtonClass } from './QuickButtonFace';
 import { PopoverMenu } from './PopoverMenu';
-import { PlusIcon } from './icons';
+import { CheckIcon, PlusIcon } from './icons';
 
 const EDIT_HINT = 'Right click to edit';
 
+/** `toStep`: a toggle's step to go to, instead of the next one */
+type FireQuickButton = (
+  body: string,
+  bodyMode: 'commands' | 'script',
+  toggleBtn?: QuickButton,
+  toStep?: number
+) => void;
+
 interface QuickButtonBarProps {
   buttons: QuickButton[];
-  onFire: (body: string, bodyMode: 'commands' | 'script', toggleBtn?: QuickButton) => void;
+  onFire: FireQuickButton;
   onAdd: (data: Omit<QuickButton, 'id'>) => void;
   onUpdate: (id: string, data: Partial<QuickButton>) => void;
   onDelete: (id: string) => void;
   onReorder: (newButtons: QuickButton[]) => void;
   getVariable: (name: string) => string;
+  /** At the right end of the line */
+  children?: React.ReactNode;
 }
 
 function SortableQuickButton({
@@ -41,7 +54,7 @@ function SortableQuickButton({
   getVariable,
 }: {
   btn: QuickButton;
-  onFire: (body: string, bodyMode: 'commands' | 'script', toggleBtn?: QuickButton) => void;
+  onFire: FireQuickButton;
   onContextMenu: (e: React.MouseEvent, btn: QuickButton) => void;
   isDragging: boolean;
   getVariable: (name: string) => string;
@@ -55,12 +68,8 @@ function SortableQuickButton({
     isDragging: isSelfDragging,
   } = useSortable({ id: btn.id });
 
-  // Resolve toggle state for display
-  const isToggle = !!btn.toggle;
-  const varVal = isToggle ? getVariable(btn.toggle!.variable) : '';
-  const isOn = !!varVal && varVal !== '0';
-  const displayLabel = isToggle ? (isOn ? btn.toggle!.onLabel : btn.toggle!.offLabel) : btn.label;
-  const displayColor = isToggle ? (isOn ? btn.toggle!.onColor : btn.toggle!.offColor) : btn.color;
+  const { label: displayLabel, color: displayColor, step } = quickButtonFace(btn, getVariable);
+  const isToggle = step !== null;
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -73,24 +82,12 @@ function SortableQuickButton({
   const enabled = btn.enabled;
   const summary = enabled
     ? isToggle
-      ? `Toggle: ${btn.toggle!.variable} (${isOn ? 'ON' : 'OFF'})`
+      ? `$${btn.toggle!.variable} is ${step}. Next: ${toggleSteps(btn.toggle!)[nextStep(btn.toggle!, String(step))].label}`
       : btn.body.split('\n')[0]
     : `${displayLabel} (disabled)`;
 
-  // Enabled pills take their color inline; disabled pills fall back to
-  // theme tokens (dim text, faint dashed border) plus a strike-through
-  // label and an "off" tag so the state reads without relying on opacity.
-  const pillStyle: React.CSSProperties = enabled
-    ? ({
-        '--qb-color': displayColor,
-        borderColor: `color-mix(in srgb, ${displayColor} 40%, transparent)`,
-        color: displayColor,
-        background: `color-mix(in srgb, ${displayColor} 6%, transparent)`,
-      } as React.CSSProperties)
-    : ({ '--qb-color': 'var(--color-text-dim)' } as React.CSSProperties);
-
   return (
-    <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
+    <div ref={setNodeRef} style={style} className="flex" {...attributes} {...listeners}>
       <button
         data-qb-id={btn.id}
         aria-disabled={!enabled}
@@ -104,17 +101,13 @@ function SortableQuickButton({
           }
         }}
         onContextMenu={(e) => onContextMenu(e, btn)}
-        className={`qb-pill inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full border cursor-pointer transition-all duration-150 active:scale-95 ${
-          enabled ? '' : 'text-text-dim border-border-faint border-dashed bg-transparent'
-        }`}
-        style={pillStyle}
+        className={cn(quickButtonClass, !enabled && 'qb-key-off')}
         title={`${summary}\n${EDIT_HINT}`}
       >
-        <span className={enabled ? undefined : 'line-through decoration-1'}>{displayLabel}</span>
-        {!enabled && (
-          <span className="text-[8px] font-bold uppercase tracking-wider text-text-muted leading-none">
-            off
-          </span>
+        {enabled ? (
+          <QuickButtonFace label={displayLabel} color={displayColor} isToggle={isToggle} />
+        ) : (
+          <span className="line-through decoration-1">{displayLabel}</span>
         )}
       </button>
     </div>
@@ -129,6 +122,7 @@ export const QuickButtonBar = memo(function QuickButtonBar({
   onDelete,
   onReorder,
   getVariable,
+  children,
 }: QuickButtonBarProps) {
   const [editorState, setEditorState] = useState<{
     mode: 'add' | 'edit';
@@ -193,36 +187,39 @@ export const QuickButtonBar = memo(function QuickButtonBar({
   const buttonIds = buttons.map((b) => b.id);
 
   return (
-    <div className="flex flex-wrap items-center shrink-0 gap-1 px-2 py-1">
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
-      >
-        <SortableContext items={buttonIds} strategy={horizontalListSortingStrategy}>
-          {buttons.map((btn) => (
-            <SortableQuickButton
-              key={btn.id}
-              btn={btn}
-              onFire={onFire}
-              onContextMenu={handleContextMenu}
-              isDragging={draggingId != null}
-              getVariable={getVariable}
-            />
-          ))}
-        </SortableContext>
-      </DndContext>
+    <div className="flex flex-wrap items-start shrink-0 gap-x-2 gap-y-1 px-[5px] pt-1">
+      <div data-help-id="quick-buttons" className="flex flex-wrap items-center gap-1 max-w-full">
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+        >
+          <SortableContext items={buttonIds} strategy={horizontalListSortingStrategy}>
+            {buttons.map((btn) => (
+              <SortableQuickButton
+                key={btn.id}
+                btn={btn}
+                onFire={onFire}
+                onContextMenu={handleContextMenu}
+                isDragging={draggingId != null}
+                getVariable={getVariable}
+              />
+            ))}
+          </SortableContext>
+        </DndContext>
 
-      {/* Add button — same size whether the row is empty or not */}
-      <button
-        ref={addBtnRef}
-        onClick={openAdd}
-        className="w-6 h-6 text-text-dim hover:text-cyan border border-border-dim hover:border-cyan/30 rounded-full flex items-center justify-center cursor-pointer transition-all duration-150"
-        title="Add quick button"
-      >
-        <PlusIcon size={11} />
-      </button>
+        {/* Add button */}
+        <button
+          ref={addBtnRef}
+          onClick={openAdd}
+          className="w-5 h-[22px] rounded-[5px] text-text-dim hover:text-text-heading hover:bg-white/5 flex items-center justify-center cursor-pointer"
+          title="Add quick button"
+        >
+          <PlusIcon size={10} />
+        </button>
+      </div>
+      {children}
 
       {/* Context menu */}
       {contextMenu && (
@@ -237,6 +234,8 @@ export const QuickButtonBar = memo(function QuickButtonBar({
             openEdit(btn, rect);
           }}
           onDelete={onDelete}
+          onFire={onFire}
+          getVariable={getVariable}
           onToggleEnabled={(btn) => onUpdate(btn.id, { enabled: !btn.enabled })}
         />
       )}
@@ -246,6 +245,7 @@ export const QuickButtonBar = memo(function QuickButtonBar({
         <QuickButtonEditor
           button={editorState.button}
           anchorRect={editorState.anchorRect}
+          startStep={editorState.button && quickButtonFace(editorState.button, getVariable).step}
           onSave={(data) => {
             if (editorState.mode === 'edit' && editorState.button) {
               onUpdate(editorState.button.id, data);
@@ -270,6 +270,8 @@ interface ContextMenuOverlayProps {
   onClose: () => void;
   onEdit: (btn: QuickButton) => void;
   onDelete: (id: string) => void;
+  onFire: FireQuickButton;
+  getVariable: (name: string) => string;
   onToggleEnabled: (btn: QuickButton) => void;
 }
 
@@ -280,11 +282,17 @@ function ContextMenuOverlay({
   onClose,
   onEdit,
   onDelete,
+  onFire,
+  getVariable,
   onToggleEnabled,
 }: ContextMenuOverlayProps) {
   // Two-step delete, mirroring ConfirmDeleteButton: first click arms the
   // row as "Delete?", second click deletes. Closing the menu disarms it.
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  const face = quickButtonFace(button, getVariable);
+  // With two steps a click goes to the other one anyway
+  const steps = button.toggle && button.enabled ? toggleSteps(button.toggle) : [];
 
   const itemClass = 'w-full px-3 py-1.5 text-[11px] text-left transition-colors cursor-pointer';
   const activeClass = `${itemClass} text-text-label hover:bg-bg-secondary/60`;
@@ -301,10 +309,30 @@ function ContextMenuOverlay({
       {/* Header — button name */}
       <div
         className="px-3 py-1 text-[10px] font-mono font-semibold truncate border-b border-border-dim mb-0.5"
-        style={{ color: button.color }}
+        style={{ color: face.color }}
       >
-        {button.label}
+        {face.label}
       </div>
+      {steps.length > 2 && (
+        <>
+          {steps.map((s, i) => (
+            <button
+              key={i}
+              onClick={() => {
+                onFire('', 'commands', button, i);
+                onClose();
+              }}
+              className={`${activeClass} flex items-center gap-1.5`}
+              title={`Go straight to ${s.label}`}
+            >
+              <span className="shrink-0 w-2 h-2 rounded-full" style={{ background: s.color }} />
+              <span className="flex-1">{s.label}</span>
+              {i === face.step && <CheckIcon size={10} />}
+            </button>
+          ))}
+          <div className="h-px bg-border-dim mx-1.5 my-0.5" />
+        </>
+      )}
       <button
         onClick={() => {
           onEdit(button);

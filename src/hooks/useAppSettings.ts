@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { useDataStore } from '../contexts/DataStoreContext';
 import { getPlatform } from '../lib/platform';
 import type { ChatFilters } from '../types/chat';
-import { DEFAULT_GAG_GROUPS, type GagGroupSettings } from '../lib/gagPatterns';
+import { DEFAULT_GAG_GROUPS, type GagGroupId, type GagGroupSettings } from '../lib/gagPatterns';
 import type { AnnounceMode } from '../types';
 import type { CustomSoundEntry } from './useSoundLibrary';
 
@@ -45,6 +45,8 @@ const DEFAULT_NOTIFICATIONS: ChatFilters = {
 };
 
 export type TimestampFormat = '12h' | '24h';
+/** The countdown chips beside the quick buttons */
+export type TimerBadgeKind = 'alignment' | 'who' | 'equip' | 'antiIdle' | 'custom';
 
 export interface CharacterProfile {
   name: string;
@@ -89,6 +91,7 @@ export function useAppSettings() {
 
   // Timer badge display
   const [showTimerBadges, setShowTimerBadges] = useState(true);
+  const [hiddenTimerBadges, setHiddenTimerBadges] = useState<TimerBadgeKind[]>([]);
 
   // Session logging
   const [sessionLoggingEnabled, setSessionLoggingEnabled] = useState(false);
@@ -129,11 +132,12 @@ export function useAppSettings() {
   // Map panel view options
   const [mapShowFog, setMapShowFog] = useState(false);
   const [mapShowLabels, setMapShowLabels] = useState(false);
+  const [mapShowTerrainArt, setMapShowTerrainArt] = useState(true);
 
   // /door command — keyring slots to try when unlocking/locking
   const [doorKeys, setDoorKeys] = useState(5);
 
-  // Town mapper kill switch (off = hex map only, IN TOWN badge indoors)
+  // Town mapper kill switch (off = hex map only)
   const [townMapperEnabled, setTownMapperEnabled] = useState(true);
 
   // Who list
@@ -156,6 +160,9 @@ export function useAppSettings() {
   const [babelLanguage, setBabelLanguage] = useState('');
   const [babelIntervalSeconds, setBabelIntervalSeconds] = useState(30);
   const [babelPhrases, setBabelPhrases] = useState<string[]>([]);
+  /** The one line Babel says; empty: any of its lines */
+  const [babelLine, setBabelLine] = useState('');
+  const [babelStopAtFluent, setBabelStopAtFluent] = useState(true);
 
   // Gag groups
   const [gagGroups, setGagGroups] = useState<GagGroupSettings>({ ...DEFAULT_GAG_GROUPS });
@@ -184,6 +191,9 @@ export function useAppSettings() {
   // Collapsed groups in trigger/alias panels
   const [collapsedTriggerGroups, setCollapsedTriggerGroups] = useState<string[]>(['Gags']);
   const [collapsedAliasGroups, setCollapsedAliasGroups] = useState<string[]>([]);
+  const [collapsedTimerGroups, setCollapsedTimerGroups] = useState<string[]>([]);
+  /** The gag groups that were on when all of them were switched off at once */
+  const [heldGagGroups, setHeldGagGroups] = useState<GagGroupId[]>([]);
 
   // Post-sync commands
   const [postSyncEnabled, setPostSyncEnabled] = useState(false);
@@ -257,12 +267,14 @@ export function useAppSettings() {
       await load('antiSpamEnabled', setAntiSpamEnabled);
       await load('commandEchoEnabled', setCommandEchoEnabled);
       await load('showTimerBadges', setShowTimerBadges);
+      await load('hiddenTimerBadges', setHiddenTimerBadges, Array.isArray);
       await load('sessionLoggingEnabled', setSessionLoggingEnabled);
       await load('autoBackupEnabled', setAutoBackupEnabled);
       await load('hasSeenGuide', setHasSeenGuide);
       await load('actionBlockingEnabled', setActionBlockingEnabled);
       await load('mapShowFog', setMapShowFog);
       await load('mapShowLabels', setMapShowLabels);
+      await load('mapShowTerrainArt', setMapShowTerrainArt);
       await load('doorKeys', setDoorKeys, (v) => v >= 1 && v <= 10);
       await load('townMapperEnabled', setTownMapperEnabled);
       await load('whoAutoRefreshEnabled', setWhoAutoRefreshEnabled);
@@ -297,6 +309,8 @@ export function useAppSettings() {
       await load('antiIdleCommand', setAntiIdleCommand);
       await load('autoConcAction', setAutoConcAction);
       await load('babelLanguage', setBabelLanguage);
+      await load('babelLine', setBabelLine);
+      await load('babelStopAtFluent', setBabelStopAtFluent);
       await load('postSyncCommands', setPostSyncCommands);
       await load('announceMode', setAnnounceMode);
       await load('announcePetMode', setAnnouncePetMode);
@@ -327,6 +341,8 @@ export function useAppSettings() {
       await load('babelPhrases', setBabelPhrases, (v) => Array.isArray(v) && v.length > 0);
       await load('collapsedTriggerGroups', setCollapsedTriggerGroups, (v) => Array.isArray(v));
       await load('collapsedAliasGroups', setCollapsedAliasGroups, (v) => Array.isArray(v));
+      await load('collapsedTimerGroups', setCollapsedTimerGroups, (v) => Array.isArray(v));
+      await load('heldGagGroups', setHeldGagGroups, (v) => Array.isArray(v));
 
       // Nullable settings (null is a valid stored value)
       await loadNullable('customChime1', setCustomChime1);
@@ -412,6 +428,7 @@ export function useAppSettings() {
       updateTimestampFormat: make<TimestampFormat>(setTimestampFormat, 'timestampFormat'),
       updateCommandEchoEnabled: make(setCommandEchoEnabled, 'commandEchoEnabled'),
       updateShowTimerBadges: make(setShowTimerBadges, 'showTimerBadges'),
+      updateHiddenTimerBadges: make(setHiddenTimerBadges, 'hiddenTimerBadges'),
       updateSessionLoggingEnabled: make(setSessionLoggingEnabled, 'sessionLoggingEnabled'),
       // Numpad / backups
       updateNumpadMappings: make(setNumpadMappings, 'numpadMappings'),
@@ -430,6 +447,7 @@ export function useAppSettings() {
       // Map panel view options
       updateMapShowFog: make(setMapShowFog, 'mapShowFog'),
       updateMapShowLabels: make(setMapShowLabels, 'mapShowLabels'),
+      updateMapShowTerrainArt: make(setMapShowTerrainArt, 'mapShowTerrainArt'),
       // /door keyring slots
       updateDoorKeys: make(setDoorKeys, 'doorKeys'),
       // Town mapper kill switch
@@ -452,6 +470,8 @@ export function useAppSettings() {
       updateBabelLanguage: make(setBabelLanguage, 'babelLanguage'),
       updateBabelIntervalSeconds: make(setBabelIntervalSeconds, 'babelIntervalSeconds'),
       updateBabelPhrases: make(setBabelPhrases, 'babelPhrases'),
+      updateBabelLine: make(setBabelLine, 'babelLine'),
+      updateBabelStopAtFluent: make(setBabelStopAtFluent, 'babelStopAtFluent'),
       // Post-sync
       updatePostSyncEnabled: make(setPostSyncEnabled, 'postSyncEnabled'),
       updatePostSyncCommands: make(setPostSyncCommands, 'postSyncCommands'),
@@ -469,6 +489,8 @@ export function useAppSettings() {
       updateShowSkillCounts: make(setShowSkillCounts, 'showSkillCounts'),
       updateCollapsedTriggerGroups: make(setCollapsedTriggerGroups, 'collapsedTriggerGroups'),
       updateCollapsedAliasGroups: make(setCollapsedAliasGroups, 'collapsedAliasGroups'),
+      updateCollapsedTimerGroups: make(setCollapsedTimerGroups, 'collapsedTimerGroups'),
+      updateHeldGagGroups: make(setHeldGagGroups, 'heldGagGroups'),
       // Mobile companion
       updateCompanionEnabled: make(setCompanionEnabled, 'companionEnabled'),
       updateCompanionPort: make(setCompanionPort, 'companionPort'),
@@ -591,6 +613,7 @@ export function useAppSettings() {
       commandEchoEnabled,
       // Timer badges
       showTimerBadges,
+      hiddenTimerBadges,
       // Session logging
       sessionLoggingEnabled,
       // Numpad
@@ -617,6 +640,7 @@ export function useAppSettings() {
       // Map panel view options
       mapShowFog,
       mapShowLabels,
+      mapShowTerrainArt,
       // /door keyring slots
       doorKeys,
       // Town mapper kill switch
@@ -645,6 +669,8 @@ export function useAppSettings() {
       babelLanguage,
       babelIntervalSeconds,
       babelPhrases,
+      babelLine,
+      babelStopAtFluent,
       // Post-sync commands
       postSyncEnabled,
       postSyncCommands,
@@ -665,6 +691,8 @@ export function useAppSettings() {
       // Collapsed panel groups
       collapsedTriggerGroups,
       collapsedAliasGroups,
+      collapsedTimerGroups,
+      heldGagGroups,
       // Mobile companion
       companionEnabled,
       companionPort,
@@ -690,6 +718,7 @@ export function useAppSettings() {
       timestampFormat,
       commandEchoEnabled,
       showTimerBadges,
+      hiddenTimerBadges,
       sessionLoggingEnabled,
       numpadMappings,
       autoBackupEnabled,
@@ -706,6 +735,7 @@ export function useAppSettings() {
       updatePanelFontSize,
       mapShowFog,
       mapShowLabels,
+      mapShowTerrainArt,
       doorKeys,
       townMapperEnabled,
       whoAutoRefreshEnabled,
@@ -727,6 +757,8 @@ export function useAppSettings() {
       babelLanguage,
       babelIntervalSeconds,
       babelPhrases,
+      babelLine,
+      babelStopAtFluent,
       postSyncEnabled,
       postSyncCommands,
       autoLoginEnabled,
@@ -740,6 +772,8 @@ export function useAppSettings() {
       showSkillCounts,
       collapsedTriggerGroups,
       collapsedAliasGroups,
+      collapsedTimerGroups,
+      heldGagGroups,
       companionEnabled,
       companionPort,
       updateAlignmentTrackingEnabled,

@@ -1,11 +1,13 @@
 import { matchConcentrationLine, type ConcentrationMatch } from './concentrationPatterns';
-import { matchHealthLine, type HealthMatch } from './healthPatterns';
+import { isOnlyHealth, matchHealthLine, type HealthMatch } from './healthPatterns';
 import { matchNeedsLine, type NeedLevel } from './needsPatterns';
 import { matchAuraLine, type AuraMatch } from './auraPatterns';
 import { matchEncumbranceLine, type EncumbranceMatch } from './encumbrancePatterns';
 import { matchMovementLine, type MovementMatch } from './movementPatterns';
 import { matchAlignmentLine, type AlignmentMatch } from './alignmentPatterns';
 import { matchChatLine, isIncompleteChatLine } from './chatPatterns';
+import { chatTwinKey, parseGmcpChat } from './gmcpChat';
+import { TwinFilter, type TwinSource } from './twinFilter';
 import { transformBoardDateLine } from './boardDatePatterns';
 import { isWhoHeaderLine, isWhoFinalLine, buildWhoSnapshot, type WhoSnapshot } from './whoPatterns';
 import { isEquipHeldLine, isEquipNotHoldingLine } from './loadout';
@@ -129,6 +131,7 @@ export interface OutputFilterCallbacks {
 
 /** Per-status filter flags — controls which status types get stripped from terminal. */
 export interface FilterFlags {
+  health: boolean;
   concentration: boolean;
   hunger: boolean;
   thirst: boolean;
@@ -139,6 +142,7 @@ export interface FilterFlags {
 }
 
 export const DEFAULT_FILTER_FLAGS: FilterFlags = {
+  health: false,
   concentration: false,
   hunger: false,
   thirst: false,
@@ -222,6 +226,9 @@ export class OutputFilter {
   private syncWhoRawLines: string[] = [];
   /** Safety timer to auto-end sync. */
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Chat comes as text and as GMCP: each message once */
+  private chatTwins = new TwinFilter();
 
   /* ---- Multi-line chat buffering ---- */
   private chatLineBuffer: string[] | null = null;
@@ -486,7 +493,7 @@ export class OutputFilter {
   }
 
   /**
-   * Begin a silent `equip held` re-sync — the Loadout panel's background
+   * Begin a silent `equip held` re-sync — the Body panel's background
    * timer, delta auto-verify, and re-sync button. The caller MUST send the
    * equip command immediately after (same tick): this arms a handshake
    * that tags the next observed equip send as app-initiated ('gag').
@@ -795,14 +802,14 @@ export class OutputFilter {
           const chatMatch = matchChatLine(combined, this.activeCharacter);
           if (chatMatch) {
             chatMatch.raw = combined;
-            this.fireChatCallback(chatMatch);
+            this.receiveChat(chatMatch, 'text');
           }
           this.chatLineBuffer = null;
         }
       } else {
         const chatMatch = matchChatLine(stripped, this.activeCharacter);
         if (chatMatch) {
-          this.fireChatCallback(chatMatch);
+          this.receiveChat(chatMatch, 'text');
         } else if (isIncompleteChatLine(stripped)) {
           this.chatLineBuffer = [stripped];
         }
@@ -843,7 +850,9 @@ export class OutputFilter {
 
       if (
         !isScoreBlockLine(stripped) &&
-        ((this.filterFlags.concentration && concMatch) ||
+        // (A heal that ends in your health is shown, and so is your death)
+        ((this.filterFlags.health && healthMatch && isOnlyHealth(stripped)) ||
+          (this.filterFlags.concentration && concMatch) ||
           (this.filterFlags.hunger && needsMatch?.hunger) ||
           (this.filterFlags.thirst && needsMatch?.thirst) ||
           (this.filterFlags.aura && auraMatch) ||
@@ -957,8 +966,18 @@ export class OutputFilter {
     return output;
   }
 
-  /** Resolve anonymous sender and fire onChat callback. */
-  private fireChatCallback(chatMatch: ChatMessage): void {
+  /** Chat from the game's GMCP side channel (Comm.Channel.Text) */
+  gmcpChat(data: string): void {
+    const msg = parseGmcpChat(data, this.activeCharacter);
+    if (msg) this.receiveChat(msg, 'gmcp');
+  }
+
+  /**
+   * A chat message from the text or from GMCP: the first telling goes through,
+   * its anonymous sender resolved. Own messages only come from the text.
+   */
+  private receiveChat(chatMatch: ChatMessage, source: TwinSource): void {
+    if (!chatMatch.isOwn && this.chatTwins.isTwin(source, chatTwinKey(chatMatch))) return;
     if (chatMatch.sender === 'Unknown' && this.signatureResolver) {
       const resolved = this.signatureResolver(chatMatch.message);
       if (resolved) {
@@ -973,6 +992,7 @@ export class OutputFilter {
   reset(): void {
     this.buffer = '';
     this.chatLineBuffer = null;
+    this.chatTwins.reset();
     this.equipQueue = [];
     this.equipExpectGaggedAt = 0;
     this.equipBlockLimbs = null;

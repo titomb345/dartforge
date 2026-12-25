@@ -39,6 +39,7 @@ export type HexMarkerType =
   | 'mine'
   | 'mountain'
   | 'palm'
+  | 'fountain'
   | 'boat'
   | PersonalMark;
 
@@ -48,6 +49,24 @@ type PersonalMark = 'portal' | 'danger' | 'treasure' | 'star' | 'flag';
 export interface IconOption<T extends MarkerGlyph> {
   type: T;
   label: string;
+}
+
+/**
+ * The icons typed letters mean: the start of a word of the label or type,
+ * then the one a place of that name would get (`guess`: "blacksmith" is the
+ * smithy). Nothing typed: all.
+ */
+export function findIcons<T extends MarkerGlyph>(
+  options: readonly IconOption<T>[],
+  typed: string,
+  guess: (text: string) => T | null
+): IconOption<T>[] {
+  const q = typed.trim().toLowerCase();
+  if (!q) return [...options];
+  const words = ({ type, label }: IconOption<T>) => [type, label, ...label.split(/[\s/]+/)];
+  const found = options.filter((o) => words(o).some((w) => w.toLowerCase().startsWith(q)));
+  const meant = guess(q);
+  return [...found, ...options.filter((o) => o.type === meant && !found.includes(o))];
 }
 
 const PERSONAL_MARKS: IconOption<PersonalMark>[] = [
@@ -73,6 +92,7 @@ export const HEX_MARKER_TYPES: IconOption<HexMarkerType>[] = [
   { type: 'camp', label: 'Camp' },
   { type: 'farm', label: 'Farm' },
   { type: 'palm', label: 'Oasis/Island' },
+  { type: 'fountain', label: 'Fountain' },
   { type: 'boat', label: 'Boat/Dock' },
   ...PERSONAL_MARKS,
 ];
@@ -96,6 +116,7 @@ const HEX_MARKER_RULES: [HexMarkerType, RegExp][] = [
   ['ruins', /\b(?:ruins?|rubble)\b/i],
   ['palm', /\b(?:oasis|palm trees?|island)\b/i],
   ['mountain', /\bvolcano\b/i],
+  ['fountain', /\bfountain\b/i],
   ['house', /\b(?:cabin|cottage|shack|house in the woods)\b/i],
 ];
 
@@ -110,6 +131,36 @@ const VESSEL_RE = /\b(?:rowboat|boat|barge|dhow|ship|galley|sloop|canoe|raft|ski
 const MOORING_RE = /\b(?:landing|dock|pier|wharf|harbou?r|port|shipyard)\b/i;
 export function isVesselLandmark(text: string): boolean {
   return VESSEL_RE.test(text) && !MOORING_RE.test(text);
+}
+
+/**
+ * Something to look at, not a place to go: smoke in the distance, a view of
+ * the horizon, the lie of the land. A hex with nothing else gets no diamond
+ * (hovering still tells). Only whole descriptions count: "wisps of smoke,
+ * and a structure near the stream" names a place.
+ */
+const SCENERY_RE = new RegExp(
+  '^(?:' +
+    [
+      'wisps of smoke',
+      'a (?:tall )?(?:pillar|trail|column) of (?:black )?smoke\\b.*',
+      'a patch of green on the horizon',
+      'part of the horizon is not flat',
+      'a weird object in the sky',
+      'signs of farming activity',
+      'a cluster of very low clouds',
+      'a range of mountains\\b.*',
+      'a dark wavy spot in the water',
+      'a splotch of darker green\\b.*',
+      'the hills end abruptly',
+      '(?:the )?edge of the cliff',
+      '(?:an extremely|a very(?: very)?) small pond',
+    ].join('|') +
+    ')$',
+  'i'
+);
+export function isSceneryLandmark(text: string): boolean {
+  return SCENERY_RE.test(text);
 }
 
 /** Classify a landmark description → marker type, or null (generic diamond). */
@@ -163,6 +214,7 @@ export type RoomIconType =
   | 'bed'
   | 'garden'
   | 'water'
+  | 'fountain'
   | 'mine'
   | 'jail'
   | 'grave'
@@ -197,6 +249,7 @@ export const ROOM_ICON_TYPES: IconOption<RoomIconType>[] = [
   { type: 'bed', label: 'Bedroom' },
   { type: 'garden', label: 'Garden' },
   { type: 'water', label: 'Water' },
+  { type: 'fountain', label: 'Fountain' },
   { type: 'mine', label: 'Mine' },
   { type: 'jail', label: 'Jail' },
   { type: 'grave', label: 'Graveyard' },
@@ -240,7 +293,8 @@ const ROOM_ICON_NAME_RULES: [RoomIconType, RegExp][] = [
   ['treasure', /\b(?:treasure|vault)\b/i],
   ['grave', /\b(?:graveyard|cemetery|crypt|tomb|sepulch(?:er|re)|necropolis|mausoleum)\b/i],
   ['hall', /\b(?:town hall|council chamber)\b/i],
-  ['water', /\b(?:fountain|well|hot spring|mountain spring|bathhouse)\b/i],
+  ['fountain', /\bfountain\b/i],
+  ['water', /\b(?:well|hot spring|mountain spring|bathhouse)\b/i],
   ['garden', /\b(?:garden|greenhouse|grove)\b/i],
 ];
 
@@ -260,9 +314,9 @@ export function classifyRoomIcon(name: string, desc: string): RoomIconType | nul
  * icon without how it got there, so a save from before these rules is
  * brought up to date once (upgradeRoomIcon).
  */
-export const ROOM_ICON_RULES = 2;
+export const ROOM_ICON_RULES = 3;
 
-/** The room rules of v1.31 and before, only to tell their icons from chosen ones */
+/** Generation 1: the room rules of v1.31 and before, only to tell their icons from chosen ones */
 const OLD_ROOM_RULES: [RoomIconType, RegExp][] = [
   ['bank', /\bbank\b/i],
   ['inn', /\b(?:inn|tavern|taproom|pub|alehouse|common room)\b/i],
@@ -280,8 +334,12 @@ const OLD_ROOM_RULES: [RoomIconType, RegExp][] = [
 export function upgradeRoomIcon(
   icon: RoomIconType | 'none' | null,
   name: string,
-  desc: string
+  desc: string,
+  /** The generation it was saved under */
+  rules: number
 ): RoomIconType | 'none' | null {
+  // Generation 2 gave fountains the drop of water
+  if (rules === 2) return icon === 'water' && /\bfountain\b/i.test(name) ? 'fountain' : icon;
   const old =
     OLD_ROOM_RULES.find(([, re]) => re.test(name))?.[0] ??
     (/\bbulletin board\b/i.test(`${name}\n${desc}`) ? 'board' : null);

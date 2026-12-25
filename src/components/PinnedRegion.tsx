@@ -13,7 +13,7 @@ import { AllocPanel } from './AllocPanel';
 import { CurrencyPanel } from './CurrencyPanel';
 import { BabelPanel } from './BabelPanel';
 import { WhoPanel } from './WhoPanel';
-import { LoadoutPanel } from './LoadoutPanel';
+import { BodyPanel } from './BodyPanel';
 import {
   ChatIcon,
   CounterIcon,
@@ -24,7 +24,7 @@ import {
   CoinIcon,
   BabelIcon,
   WhoIcon,
-  LoadoutIcon,
+  BodyIcon,
 } from './icons';
 import { useVerticalResize } from '../hooks/useVerticalResize';
 import { VerticalResizeHandle } from './VerticalResizeHandle';
@@ -90,18 +90,20 @@ export const PANEL_META: Record<
     render: () => <WhoPanel mode="pinned" />,
     icon: (s) => <WhoIcon size={s} />,
     accent: '#61afef',
-    label: 'Who',
+    label: 'Social',
   },
-  loadout: {
-    render: () => <LoadoutPanel mode="pinned" />,
-    icon: (s) => <LoadoutIcon size={s} />,
-    accent: '#bd93f9',
-    label: 'Loadout',
+  body: {
+    render: () => <BodyPanel mode="pinned" />,
+    icon: (s) => <BodyIcon size={s} />,
+    accent: '#50fa7b',
+    label: 'Body',
   },
 };
 
 /** Thickness in px of each handle between panels (h-1 / w-1 = 4px, same as ResizeHandle) */
 const HANDLE_SIZE = 4;
+/** Height in px of a folded panel: its header without the line under it */
+const FOLDED_SIZE = 40;
 
 interface PinnedRegionProps {
   side: DockSide;
@@ -113,6 +115,9 @@ interface PinnedRegionProps {
   onSwapSide: (panel: PinnablePanel) => void;
   onSwapWith: (panel: PinnablePanel, target: PinnablePanel) => void;
   onMovePanel: (panel: PinnablePanel, direction: 'up' | 'down') => void;
+  /** Panels folded to their title line (of both sides) */
+  folded: PinnablePanel[];
+  onToggleFold: (panel: PinnablePanel) => void;
   heightRatios?: number[];
   onHeightRatiosChange?: (ratios: number[]) => void;
 }
@@ -126,6 +131,8 @@ export const PinnedRegion = memo(function PinnedRegion({
   onSwapSide,
   onSwapWith,
   onMovePanel,
+  folded,
+  onToggleFold,
   heightRatios,
   onHeightRatiosChange,
 }: PinnedRegionProps) {
@@ -134,16 +141,19 @@ export const PinnedRegion = memo(function PinnedRegion({
   const row = dockIsRow(side, portrait);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const handleCount = Math.max(0, panels.length - 1);
-  const totalHandleGap = handleCount * HANDLE_SIZE;
+  // (Side by side a title line saves nothing)
+  const isFolded = (panel: PinnablePanel) => !row && folded.includes(panel);
+  const taken =
+    Math.max(0, panels.length - 1) * HANDLE_SIZE + panels.filter(isFolded).length * FOLDED_SIZE;
 
   // Stacked in a dock beside the game screen; side by side in the top row.
   // The same split ratios serve both.
   const { ratios, handleMouseDown, isDragging, dragIndex } = useVerticalResize({
     axis: row ? 'x' : 'y',
-    panelCount: panels.length,
+    panels,
+    isFolded,
     containerRef,
-    handleGap: totalHandleGap,
+    taken,
     savedRatios: heightRatios,
     onRatiosChange: onHeightRatiosChange,
   });
@@ -160,17 +170,11 @@ export const PinnedRegion = memo(function PinnedRegion({
     >
       {panels.map((panelId, i) => {
         const { render } = PANEL_META[panelId];
-        // For a single panel, use flex-1. For multiple, size each from the ratios.
-        const useFlex = panels.length === 1;
-        const style: React.CSSProperties = useFlex
-          ? { flex: 1, minHeight: 0, minWidth: 0 }
-          : {
-              flex: 'none',
-              [row ? 'width' : 'height']:
-                `calc((100% - ${totalHandleGap}px) * ${ratios[i] ?? 1 / panels.length})`,
-              minHeight: 0,
-              minWidth: 0,
-            };
+        const shut = isFolded(panelId);
+        // The open ones share what the folded ones leave
+        const style: React.CSSProperties = shut
+          ? { flex: 'none', height: FOLDED_SIZE }
+          : { flex: `${(ratios[i] ?? 1 / panels.length) * 100} 1 0`, minHeight: 0, minWidth: 0 };
         return (
           <React.Fragment key={panelId}>
             {i > 0 && (
@@ -181,11 +185,23 @@ export const PinnedRegion = memo(function PinnedRegion({
                 isDragging={isDragging && dragIndex === i - 1}
               />
             )}
-            <div className="flex flex-col overflow-hidden rounded-lg bg-bg-primary" style={style}>
+            <div
+              className="flex flex-col overflow-hidden rounded-lg bg-bg-primary"
+              style={style}
+              onClick={(e) => {
+                // A folded one opens at a click anywhere on it, but its menu
+                // (menus are elsewhere on the page) and its icon do their own
+                const at = e.target as Element;
+                if (!shut || !e.currentTarget.contains(at)) return;
+                if (!at.closest('[data-pinned-menu],[data-fold]')) onToggleFold(panelId);
+              }}
+            >
               <PinnedControlsProvider
                 value={{
                   side,
                   onUnpin: () => onUnpin(panelId),
+                  folded: shut,
+                  onToggleFold: row ? undefined : () => onToggleFold(panelId),
                   onSwapSide: canSwapSide ? () => onSwapSide(panelId) : undefined,
                   onMoveUp: i > 0 ? () => onMovePanel(panelId, 'up') : undefined,
                   onMoveDown:

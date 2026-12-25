@@ -1,40 +1,173 @@
-import { memo, useState, useRef, useEffect, useCallback } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { PinnablePanelProps } from '../types';
+import { cn } from '../lib/cn';
 import { panelRootClass } from '../lib/panelUtils';
 import { PanelHeader } from './PanelHeader';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
+import { useBanks } from '../contexts/BankContext';
+import { bankName, saidWhen } from '../lib/bank';
 import { CoinIcon } from './icons';
+import { MudInput } from './shared';
 import {
   ALL_SYSTEMS,
+  coinWord,
+  convertFromBase,
+  fromBase,
   parseCoins,
   toBase,
-  convertFromBase,
+  unknownCoins,
   type CoinBreakdown,
+  type Denomination,
 } from '../lib/currency';
 
-const METAL_COLORS: Record<string, string> = {
+const METAL_COLORS: Record<Denomination['metal'], string> = {
   copper: '#cd7f32',
   bronze: '#cd7f32',
   silver: '#c0c0c0',
   gold: '#ffd700',
 };
 
-function BreakdownRow({ breakdown }: { breakdown: CoinBreakdown }) {
-  if (breakdown.coins.length === 0) {
-    return <div className="text-[10px] text-text-dim italic">less than 1 of smallest coin</div>;
-  }
+type Tab = 'convert' | 'bank';
+const TABS: Record<Tab, { label: string; title: string }> = {
+  convert: { label: 'Convert', title: 'What coins are worth in every currency' },
+  bank: { label: 'Bank', title: 'What the tellers last said you have' },
+};
+const TAB_KEY = 'currencyTab';
+
+function Coin({ denom, count }: { denom: Denomination; count: number }) {
   return (
-    <div className="flex flex-wrap gap-x-2 gap-y-0.5">
-      {breakdown.coins.map(({ denom, count }) => (
-        <span
-          key={denom.abbr}
-          className="text-[11px] font-mono whitespace-nowrap"
-          title={count === 1 ? denom.name : denom.plural}
-        >
-          <span style={{ color: METAL_COLORS[denom.metal] }}>{count}</span>
-          <span className="text-text-dim ml-0.5">{denom.abbr}</span>
-        </span>
+    <span className="whitespace-nowrap" title={`${denom.name} (${denom.abbr})`}>
+      <span style={{ color: METAL_COLORS[denom.metal] }}>{count.toLocaleString('en-US')}</span>{' '}
+      <span className="text-text-label">{coinWord(denom, count)}</span>
+    </span>
+  );
+}
+
+function Coins({ breakdown }: { breakdown: CoinBreakdown }) {
+  const { coins, system } = breakdown;
+  const smallest = system.denominations[system.denominations.length - 1];
+  return (
+    <div className="flex flex-wrap gap-x-2.5">
+      {coins.length === 0 && <Coin denom={smallest} count={0} />}
+      {coins.map(({ denom, count }) => (
+        <Coin key={denom.abbr} denom={denom} count={count} />
       ))}
+    </div>
+  );
+}
+
+const headClass = 'text-[0.9em] text-text-dim';
+
+/** With nothing typed: how many of each coin make the largest one */
+function CoinTable() {
+  return ALL_SYSTEMS.map(({ id, name, denominations }) => (
+    <div key={id}>
+      <div className={headClass}>{name}</div>
+      <div className="flex flex-wrap gap-x-1.5">
+        {denominations.map((d, i) => (
+          <span key={d.abbr} className="whitespace-nowrap">
+            {i > 0 && <span className="text-text-dim">= </span>}
+            <Coin denom={d} count={denominations[0].baseValue / d.baseValue} />
+          </span>
+        ))}
+      </div>
+    </div>
+  ));
+}
+
+function ConvertTab({
+  input,
+  setInput,
+  focus,
+}: {
+  input: string;
+  setInput: (v: string) => void;
+  focus: boolean;
+}) {
+  const parsed = useMemo(() => parseCoins(input), [input]);
+  const unknown = useMemo(() => unknownCoins(input), [input]);
+  const total = Array.isArray(parsed)
+    ? parsed.reduce((sum, e) => sum + toBase(e.amount, e.denom), 0)
+    : null;
+  return (
+    <>
+      <MudInput
+        accent="orange"
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        placeholder="3 rials 5 dinars, or 3ri 5dn"
+        aria-label="Coins to convert"
+        autoFocus={focus}
+        className="w-full mb-2"
+      />
+      <div className="space-y-1.5">
+        {input.trim() && unknown && (
+          <div className="text-text-dim">Not a number and a coin: {unknown}</div>
+        )}
+        {total !== null ? (
+          convertFromBase(total).map((b) => (
+            <div key={b.system.id}>
+              <div className={headClass}>{b.system.name}</div>
+              <Coins breakdown={b} />
+            </div>
+          ))
+        ) : (
+          <CoinTable />
+        )}
+      </div>
+    </>
+  );
+}
+
+function BankTab() {
+  const banks = useBanks();
+  const hour12 = useAppSettingsContext().timestampFormat === '12h';
+  const now = Date.now();
+  if (banks.length === 0) {
+    return (
+      <div className="text-text-dim">
+        Ask a teller for your balance ("say balance, teller") and it is kept here.
+      </div>
+    );
+  }
+  const total = banks.reduce((sum, b) => sum + b.base, 0);
+  // Its worth in each currency the banks deal in, in the largest coin
+  const worth = ALL_SYSTEMS.filter((s) => banks.some((b) => b.system === s.id)).map((s) => ({
+    denom: s.denominations[0],
+    count: Math.floor(total / s.denominations[0].baseValue),
+  }));
+  return (
+    <div className="space-y-2.5">
+      {banks.map((bank) => (
+        <div key={`${bank.place}/${bank.teller}/${bank.system}`}>
+          <div className="flex items-baseline gap-2">
+            <span className="flex-1 min-w-0 truncate text-text-heading">{bankName(bank)}</span>
+            <span
+              className={cn(headClass, 'shrink-0')}
+              title={`${bank.teller} said so: ${new Date(bank.at).toLocaleString()}`}
+            >
+              {saidWhen(bank.at, now, hour12)}
+            </span>
+          </div>
+          <Coins breakdown={fromBase(bank.base, ALL_SYSTEMS.find((s) => s.id === bank.system)!)} />
+          {bank.nothingAt !== undefined && (
+            <div className="text-amber">
+              {bank.teller} said "nothing" {saidWhen(bank.nothingAt, now, hour12)}
+            </div>
+          )}
+        </div>
+      ))}
+      {banks.length > 1 && (
+        <div className="border-t border-border-subtle pt-2">
+          <div className={headClass}>{banks.length === 2 ? 'Both' : 'All'} together</div>
+          {worth.map(({ denom, count }, i) => (
+            <span key={denom.abbr}>
+              {i > 0 && <span className="text-text-label">, or </span>}
+              <Coin denom={denom} count={count} />
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -42,129 +175,52 @@ function BreakdownRow({ breakdown }: { breakdown: CoinBreakdown }) {
 export const CurrencyPanel = memo(function CurrencyPanel({
   mode = 'slideout',
 }: PinnablePanelProps) {
-  const isPinned = mode === 'pinned';
   const { panelFontSize } = useAppSettingsContext();
-  const [input, setInput] = useState('1 Su');
-  const [result, setResult] = useState<{ totalBase: number; breakdowns: CoinBreakdown[] } | null>(
-    null
+  const [tab, setTab] = useState<Tab>(() =>
+    localStorage.getItem(TAB_KEY) === 'bank' ? 'bank' : 'convert'
   );
-  const [error, setError] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  // Focus input on mount
-  useEffect(() => {
-    inputRef.current?.select();
-  }, []);
-
-  const doConvert = useCallback(() => {
-    if (!input.trim()) {
-      setError(null);
-      setResult(null);
-      return;
-    }
-    const parsed = parseCoins(input);
-    if (typeof parsed === 'string') {
-      setError(parsed);
-      setResult(null);
-      return;
-    }
-    const totalBase = parsed.reduce((sum, e) => sum + toBase(e.amount, e.denom), 0);
-    const breakdowns = convertFromBase(totalBase);
-    setError(null);
-    setResult({ totalBase, breakdowns });
-  }, [input]);
-
-  // Auto-convert on input change
-  useEffect(() => {
-    doConvert();
-  }, [doConvert]);
-
-  const denomOptions = ALL_SYSTEMS.map((sys) => ({
-    system: sys,
-    denoms: sys.denominations.map((d) => d),
-  }));
+  const [input, setInput] = useState('');
 
   return (
-    <div className={panelRootClass(isPinned)}>
+    <div className={panelRootClass(mode === 'pinned')}>
       <PanelHeader
         icon={<CoinIcon size={12} />}
-        title="Currency Converter"
+        title={
+          <span className="flex items-center gap-2.5">
+            {(Object.keys(TABS) as Tab[]).map((t) => (
+              <button
+                key={t}
+                onClick={() => {
+                  setTab(t);
+                  localStorage.setItem(TAB_KEY, t);
+                }}
+                aria-pressed={tab === t}
+                title={TABS[t].title}
+                className={cn(
+                  'border-b cursor-pointer',
+                  tab === t
+                    ? 'text-text-heading border-amber'
+                    : 'text-text-dim border-transparent hover:text-text-label'
+                )}
+              >
+                {TABS[t].label}
+              </button>
+            ))}
+          </span>
+        }
         panel="currency"
         mode={mode}
       />
-
-      {/* Content */}
       <div
-        className="panel-content flex-1 overflow-auto"
+        className="panel-content flex-1 overflow-y-auto px-3 py-2 font-mono leading-[1.45]"
         style={{ fontSize: panelFontSize + 'px' }}
       >
-        {/* Freeform input */}
-        <div className="px-3 py-2.5">
-          <label className="block text-[9px] text-text-dim uppercase tracking-wide mb-1">
-            Coins{' '}
-            <span className="normal-case opacity-60">
-              — abbr or full names, e.g. 3Ri, 3 rials, 1,000 gold suns
-            </span>
-          </label>
-          <input
-            ref={inputRef}
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="3 rials 5dn, 1,000 gold suns"
-            className="w-full bg-bg-input border border-border-dim rounded px-2 py-1.5 text-[12px] font-mono text-text-primary focus:outline-none focus:border-[#cd7f32]/40 transition-colors"
-          />
-        </div>
-
-        {/* Error */}
-        {error && <div className="px-3 pb-1 text-[10px] text-red">{error}</div>}
-
-        {/* Results */}
-        {result && (
-          <div className="px-3 pb-3">
-            <div className="text-[9px] text-text-dim mb-2">
-              = {result.totalBase.toLocaleString()} base units
-            </div>
-
-            <div className="space-y-1.5">
-              {result.breakdowns.map((bd) => (
-                <div key={bd.system.id}>
-                  <div className="text-[9px] text-text-dim uppercase tracking-wide mb-0.5">
-                    {bd.system.name}
-                  </div>
-                  <BreakdownRow breakdown={bd} />
-                </div>
-              ))}
-            </div>
-          </div>
+        {tab === 'convert' ? (
+          // (A pinned one must not take the keyboard from the command line)
+          <ConvertTab input={input} setInput={setInput} focus={mode !== 'pinned'} />
+        ) : (
+          <BankTab />
         )}
-
-        {/* Quick reference */}
-        <div
-          className="px-3 py-2 border-t border-border-subtle"
-          style={{ background: 'rgba(0,0,0,0.15)' }}
-        >
-          <div className="text-[9px] text-text-dim uppercase tracking-wide mb-1">
-            Denominations <span className="normal-case opacity-50">— hover for full names</span>
-          </div>
-          <div className="space-y-0.5">
-            {denomOptions.map(({ system, denoms }) => (
-              <div key={system.id} className="flex items-center gap-1.5 text-[10px]">
-                <span className="text-text-dim w-[72px] shrink-0">{system.name}</span>
-                <span className="font-mono text-text-label">
-                  {denoms.map((d, i) => (
-                    <span key={d.abbr}>
-                      {i > 0 && <span className="text-text-dim opacity-40"> · </span>}
-                      <span title={d.name} style={{ color: METAL_COLORS[d.metal] }}>
-                        {d.abbr}
-                      </span>
-                    </span>
-                  ))}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
       </div>
     </div>
   );

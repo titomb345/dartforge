@@ -41,10 +41,7 @@ const textSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height
 </svg>`;
 
 // Generate the OG image
-const background = sharp(Buffer.from(backgroundSvg), { density: 150 }).resize(
-  WIDTH,
-  HEIGHT,
-);
+const background = sharp(Buffer.from(backgroundSvg), { density: 150 }).resize(WIDTH, HEIGHT);
 
 // Resize the logo to fit nicely (about 300px tall, centered vertically)
 const logoSize = 320;

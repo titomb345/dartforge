@@ -3,21 +3,11 @@ import { useGameClock } from '../hooks/useGameClock';
 import { cn } from '../lib/cn';
 import { SunIcon, MoonIcon, SunriseIcon, SunsetIcon } from './icons';
 
-function TimeIcon({ hour, accent }: { hour: number; accent: string }) {
-  const style = { filter: `drop-shadow(0 0 3px ${accent})` };
-  if (hour >= 4 && hour < 6) return <SunriseIcon size={11} />;
-  if (hour >= 6 && hour < 18)
-    return (
-      <span style={style}>
-        <SunIcon size={11} />
-      </span>
-    );
-  if (hour >= 18 && hour < 20) return <SunsetIcon size={11} />;
-  return (
-    <span style={style}>
-      <MoonIcon size={11} />
-    </span>
-  );
+function TimeIcon({ hour }: { hour: number }) {
+  if (hour >= 4 && hour < 6) return <SunriseIcon size={12} />;
+  if (hour >= 6 && hour < 18) return <SunIcon size={12} />;
+  if (hour >= 18 && hour < 20) return <SunsetIcon size={12} />;
+  return <MoonIcon size={12} />;
 }
 
 interface GameClockProps {
@@ -50,21 +40,14 @@ export const GameClock = memo(function GameClock({ compact, onToggleCompact }: G
       }
       title={`${timeOfDay}\n${allDates}`}
       data-help-id="game-clock"
-      className="game-clock relative flex items-center gap-2.5 h-[20px] rounded-[3px] select-none cursor-pointer border border-transparent transition-all duration-300"
-      style={
-        {
-          '--gc-accent': accent,
-          paddingLeft: compact ? 6 : 10,
-          paddingRight: compact ? 6 : 12,
-          borderLeftWidth: 2,
-          borderLeftColor: accent,
-          borderLeftStyle: 'solid',
-        } as React.CSSProperties
-      }
+      className={cn(
+        'relative flex items-center gap-2.5 h-5 rounded-[5px] select-none cursor-pointer hover:bg-white/5',
+        compact ? 'px-1.5' : 'px-2'
+      )}
     >
       {/* Time of day — always visible */}
       <span className="flex items-center" style={{ color: accent }}>
-        <TimeIcon hour={hour} accent={accent} />
+        <TimeIcon hour={hour} />
       </span>
 
       {/* Collapsible content */}

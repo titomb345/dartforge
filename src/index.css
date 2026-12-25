@@ -82,137 +82,68 @@ input[type='number'] {
   -webkit-text-security: disc;
 }
 
-/* Quick button pill hover glow */
-.qb-pill:not(:disabled):hover {
-  background: color-mix(in srgb, var(--qb-color) 12%, transparent);
-  border-color: color-mix(in srgb, var(--qb-color) 55%, transparent);
-  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--qb-color) 30%, transparent));
+/* Quick buttons */
+.qb-key {
+  background: rgb(255 255 255 / 5%);
+}
+.qb-key:hover {
+  background: rgb(255 255 255 / 10%);
+}
+.qb-key:active {
+  background: rgb(255 255 255 / 15%);
+}
+.qb-key-off {
+  color: var(--color-text-dim);
+  background: transparent;
 }
 
-/* Toolbar: a labeled rack. Each button carries its own name under the icon
-   and a little of its own color at rest, so the bar can be read by word and
-   by color instead of by hovering for tooltips. Group names run vertically
-   at the left edge of each group. */
+/* The bar at the top. Too narrow for every name, it drops those of the game
+   panels first and those of the two menus last; not in portrait, where it
+   takes a second line instead. */
 .toolbar {
   container: toolbar / inline-size;
 }
-.toolbar-label {
-  font-size: 9px;
-  line-height: 1;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  color: inherit;
-  transition: color 200ms ease-in-out;
-}
-.icon-btn-rest {
-  color: color-mix(in srgb, var(--btn-accent) 55%, var(--color-text-dim));
-}
-.icon-btn-rest .toolbar-label {
-  color: var(--color-text-muted);
-}
-.icon-btn-rest:hover .toolbar-label {
-  color: inherit;
-}
-.icon-btn:disabled:not(.icon-btn-pinned) .toolbar-label {
-  color: var(--color-text-disabled);
-}
-/* Every labeled button gets the same icon box and the same minimum width, so
-   icons and labels line up and most buttons come out the same size. Only the
-   longest labels (Appearance, Screenshot, Variables) run wider. */
-.toolbar-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-}
-.icon-btn-labeled {
-  min-width: 58px;
-}
-.toolbar-hint {
-  position: absolute;
-  top: 2px;
-  right: 3px;
-  font-size: 7px;
-  line-height: 1;
-  color: var(--color-text-dim);
-  pointer-events: none;
-}
-/* Too narrow for words: fall back to the compact icon-only bar. Not in
-   portrait, where the bar keeps its words and wraps onto more rows. */
-@container toolbar (max-width: 1500px) {
-  .toolbar:not(.toolbar-stacked) .toolbar-label,
-  .toolbar:not(.toolbar-stacked) .toolbar-hint {
+@container toolbar (max-width: 1180px) {
+  .toolbar-row:not(.toolbar-stacked) .toolbar-label {
     display: none;
   }
-  .toolbar:not(.toolbar-stacked) .icon-btn-labeled {
-    height: 30px;
-    min-width: 30px;
-    width: 30px;
-    padding: 0;
-    gap: 0;
-  }
-  .toolbar:not(.toolbar-stacked) .toolbar-icon {
-    width: auto;
-    height: auto;
-  }
-  .toolbar:not(.toolbar-stacked) .toolbar-rule {
-    height: 18px;
-  }
 }
-/* Portrait: groups wrap as whole runs where they can, and within themselves
-   when a window is too narrow even for one; the gap between groups stands in
-   for the dividers, which would dangle at the end of a wrapped row */
-.toolbar-stacked .toolbar-group {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  row-gap: 4px;
-}
-.toolbar-stacked .toolbar-rule {
-  display: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .toolbar-label {
-    transition: none;
+@container toolbar (max-width: 680px) {
+  .toolbar-row:not(.toolbar-stacked) .toolbar-menu-label {
+    display: none;
   }
 }
 
-/* Status chips beside the command input. Every chip that can be stopped
-   carries the same × so there is one way to stop anything. */
+.icon-btn-rest {
+  color: color-mix(in srgb, var(--btn-accent) 55%, var(--color-text-dim));
+}
+
+/* What runs by itself, on the line with the quick buttons. Everything that
+   can be stopped carries the same × so there is one way to stop anything. */
 .chip-dot {
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
   border-radius: 9999px;
-  background: currentColor;
-  box-shadow: 0 0 4px currentColor;
+  background: var(--chip-color);
+  box-shadow: 0 0 5px var(--chip-color);
   flex-shrink: 0;
 }
 .chip-stop {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 11px;
-  height: 11px;
-  margin-left: 1px;
+  width: 16px;
+  height: 16px;
   padding: 0;
-  border-radius: 3px;
-  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 9px;
+  border-radius: 4px;
+  color: var(--color-text-muted);
+  font-size: 13px;
   line-height: 1;
   cursor: pointer;
-  opacity: 0.7;
-  transition:
-    opacity 150ms,
-    background-color 150ms;
 }
 .chip-stop:hover {
-  opacity: 1;
-  background: color-mix(in srgb, currentColor 22%, transparent);
+  color: var(--color-text-primary);
+  background: rgb(255 255 255 / 12%);
 }
 .chip-stop:focus-visible {
   outline: 1px solid currentColor;
@@ -220,7 +151,7 @@ input[type='number'] {
   opacity: 1;
 }
 
-/* IconButton accent states via CSS custom property */
+/* Panel header buttons: accent states via CSS custom property */
 .icon-btn:not(:disabled):not(.icon-btn-on):hover {
   background: color-mix(in srgb, var(--btn-accent) 7%, transparent);
   color: var(--btn-accent);
@@ -233,26 +164,21 @@ input[type='number'] {
   border-color: color-mix(in srgb, var(--btn-accent) 25%, transparent);
   filter: drop-shadow(0 0 4px color-mix(in srgb, var(--btn-accent) 50%, transparent));
 }
-.icon-btn-pinned {
-  color: color-mix(in srgb, var(--btn-accent) 50%, transparent);
-  border-color: color-mix(in srgb, var(--btn-accent) 15%, transparent);
-  border-style: dashed;
-}
-
-/* Status readout — instrument gauge styling */
+/* The vitals: one that needs you stands on red */
 .status-readout:hover {
-  background: color-mix(in srgb, var(--readout-color) 6%, transparent);
-  border-color: color-mix(in srgb, var(--readout-color) 12%, transparent);
-  border-left-color: var(--readout-color);
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--readout-color) 15%, transparent));
+  background: rgb(255 255 255 / 5%);
 }
-
-/* Game clock — instrument readout styling */
-.game-clock:hover {
-  background: color-mix(in srgb, var(--gc-accent) 4%, transparent);
-  border-color: color-mix(in srgb, var(--gc-accent) 10%, transparent);
-  border-left-color: var(--gc-accent);
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--gc-accent) 12%, transparent));
+.status-readout-danger,
+.status-readout-danger:hover {
+  background: rgb(255 85 85 / 16%);
+}
+.status-gear {
+  opacity: 0;
+}
+.status-bar:hover .status-gear,
+.status-gear:focus-visible,
+.status-gear-open {
+  opacity: 1;
 }
 
 /* Holiday badge slow pulse */
@@ -299,20 +225,6 @@ input[type='number'] {
   50% {
     opacity: 1;
   }
-}
-
-/* Status readout danger pulse — critical severity states */
-@keyframes danger-pulse {
-  0%,
-  100% {
-    border-left-color: var(--readout-color);
-  }
-  50% {
-    border-left-color: transparent;
-  }
-}
-.status-readout-danger {
-  animation: danger-pulse 1.5s ease-in-out infinite;
 }
 
 /* Suppress all transitions during active window resize to prevent layout-switch jank */
@@ -381,12 +293,6 @@ input[type='number'] {
   border: 1px solid rgba(217, 175, 80, 0.2);
   border-radius: 3px;
   box-shadow: 0 1px 0 rgba(217, 175, 80, 0.15);
-}
-
-.show-me-btn:hover {
-  background: rgba(217, 175, 80, 0.15) !important;
-  border-color: rgba(217, 175, 80, 0.5) !important;
-  filter: drop-shadow(0 0 4px rgba(217, 175, 80, 0.25));
 }
 
 /* ── Counter skill hot/cold effects ─────────────────────── */
@@ -474,4 +380,53 @@ input[type='number'] {
 }
 .panel-content [class*='text-\[12px\]'] {
   font-size: calc(1em + 1px) !important;
+}
+
+/* Allocations bar: a part names its slot, by a letter when it is narrow, and
+   shows the old number beside a new one only where both fit */
+.alloc-part {
+  container-type: inline-size;
+}
+.alloc-part .alloc-short,
+.alloc-part .alloc-was {
+  display: none;
+}
+@container (max-width: 3.6em) {
+  .alloc-part .alloc-long {
+    display: none;
+  }
+  .alloc-part .alloc-short {
+    display: inline;
+  }
+}
+@container (min-width: 5.4em) {
+  .alloc-part .alloc-was {
+    display: inline;
+  }
+}
+
+/* Body panel: a hit lights up its part, with the game's word for it beside */
+@keyframes body-hit {
+  0% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes body-hit-word {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.body-hit {
+  pointer-events: none;
+  animation: body-hit 0.9s ease-out forwards;
+}
+.body-hit-word {
+  animation: body-hit-word 3s linear forwards;
 }

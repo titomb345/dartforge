@@ -9,8 +9,7 @@ interface PanelContextValue {
   closePanel: () => void;
   pinPanel: (panel: PinnablePanel, side: DockSide) => void;
   isPinned: (panel: PinnablePanel) => boolean;
-  /** Portrait mode: the left dock is a row above the game screen, sharing
-   *  six panels with the right column (at most three on top) */
+  /** Portrait mode: the left dock is a row above the game screen */
   portrait: boolean;
 }
 

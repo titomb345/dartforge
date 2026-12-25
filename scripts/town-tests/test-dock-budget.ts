@@ -3,18 +3,20 @@
  * (src/hooks/useViewportBudget.ts) and what each dock holds
  * (src/lib/dockPlace.ts). Side by side, two docks that don't fit fold into
  * icon strips. In portrait mode the left dock is a row on top, sized by
- * height, and the right dock a column; the two share six panels, at most
- * three on top. Turning portrait mode off fits the right column back to three.
+ * height, and the right dock a column. Every mode has room for all ten panels,
+ * so changing it moves panels over but unpins none.
  *
  *   npx tsx scripts/town-tests/test-dock-budget.ts
  */
 import { dockBudget, fitDocks } from '../../src/hooks/useViewportBudget';
+import { carryRatios } from '../../src/hooks/useVerticalResize';
 import {
   canMoveAcross,
   dockCapacity,
   dockIsRow,
   dockPlace,
   fitLayoutToMode,
+  withoutLoadout,
 } from '../../src/lib/dockPlace';
 import type { PanelLayout } from '../../src/types';
 
@@ -75,74 +77,78 @@ check(
   'right is always a column',
   dockPlace('right', true) === 'right' && !dockIsRow('right', true)
 );
+const ALL = [
+  'who',
+  'map',
+  'skills',
+  'counter',
+  'notes',
+  'body',
+  'chat',
+  'babel',
+  'alloc',
+  'currency',
+] as const;
+const pinned = (left: number, right: number): PanelLayout => ({
+  left: ALL.slice(0, left),
+  right: ALL.slice(left, left + right),
+});
+const caps = (portrait: boolean) =>
+  `${dockCapacity('left', portrait)} ${dockCapacity('right', portrait)}`;
+check('five a side', caps(false) === '5 5', caps(false));
+check('portrait: three on top, seven beside', caps(true) === '3 7', caps(true));
+for (const portrait of [false, true]) {
+  for (let left = 0; left <= dockCapacity('left', !portrait); left++) {
+    const right = Math.min(ALL.length - left, dockCapacity('right', !portrait));
+    const fit = fitLayoutToMode(pinned(left, right), portrait);
+    const all = [...fit.left, ...fit.right];
+    check(
+      `${portrait ? 'to' : 'from'} portrait with ${left} and ${right}: every panel stays pinned`,
+      all.length === left + right &&
+        new Set(all).size === all.length &&
+        fit.left.length <= dockCapacity('left', portrait) &&
+        fit.right.length <= dockCapacity('right', portrait),
+      JSON.stringify(fit)
+    );
+  }
+}
+const seven = JSON.stringify(fitLayoutToMode(pinned(1, 7), false));
 check(
-  'sides hold 3 each, whatever the other has',
-  dockCapacity('left', false, 3) === 3 && dockCapacity('right', false, 3) === 3
+  'portrait off: the right keeps its first five, the rest go left',
+  seven === JSON.stringify({ left: ['who', 'chat', 'babel'], right: ALL.slice(1, 6) }),
+  seven
 );
-check('portrait: right takes all 6 when the top is empty', dockCapacity('right', true, 0) === 6);
-check('portrait: top holds at most 3', dockCapacity('left', true, 0) === 3);
-check(
-  'portrait: top gets what the right leaves (6 - right, at most 3)',
-  dockCapacity('left', true, 4) === 2 && dockCapacity('left', true, 6) === 0
-);
-check('portrait: right gets what the top leaves', dockCapacity('right', true, 2) === 4);
+const three = pinned(3, 3);
+check('a layout that fits is left alone', fitLayoutToMode(three, true) === three);
+check('a full top takes no more', !canMoveAcross(three, 'right', true));
+check('a top panel can move right', canMoveAcross(three, 'left', true));
+check('a full side takes no more', !canMoveAcross(pinned(5, 5), 'left', false));
+check('one with room does', canMoveAcross(pinned(5, 4), 'left', false));
 
-// Moving a panel across frees its own spot first
-const sixShared: PanelLayout = {
-  left: ['chat', 'babel', 'alloc'],
-  right: ['who', 'map', 'skills'],
-};
-check('portrait: a top panel can move right', canMoveAcross(sixShared, 'left', true));
-check('portrait: a right panel cannot join a full top', !canMoveAcross(sixShared, 'right', true));
-check(
-  'portrait: a right panel can move up when the top has room',
-  canMoveAcross(
-    { left: [], right: ['who', 'map', 'skills', 'counter', 'notes', 'loadout'] },
-    'right',
-    true
-  )
-);
-check('sides: a full side takes no more', !canMoveAcross(sixShared, 'left', false));
+// Heights: each panel keeps its share when the others change
+const shares = (before: string, ratios: number[], after: string) =>
+  carryRatios([...before], ratios, [...after])
+    .map((r) => Math.round(r * 100))
+    .join(' ');
+check('moved: takes its height along', shares('abc', [0.5, 0.3, 0.2], 'bac') === '30 50 20');
+check('one more: an average share', shares('ab', [0.7, 0.3], 'abc') === '53 23 25');
+check('one less: the rest grow alike', shares('abc', [0.5, 0.3, 0.2], 'ac') === '71 29');
+check('swapped: the place keeps its height', shares('abc', [0.5, 0.3, 0.2], 'axc') === '50 30 20');
 
-// Turning portrait mode off: right keeps its first 3, the next go left while
-// it has room, the rest are unpinned
-const fullRight: PanelLayout = {
-  left: [],
-  right: ['who', 'map', 'skills', 'counter', 'notes', 'loadout'],
-};
-const off = fitLayoutToMode(fullRight, false);
+// The Loadout panel became part of the Body panel
+const old = (left: string[], right: string[]) =>
+  JSON.stringify(withoutLoadout({ left, right } as unknown as PanelLayout));
 check(
-  'portrait off: right back to 3, extras to the left',
-  JSON.stringify(off) ===
-    JSON.stringify({ left: ['counter', 'notes', 'loadout'], right: ['who', 'map', 'skills'] }),
-  JSON.stringify(off)
+  'a pinned Loadout panel becomes the Body panel',
+  old(['chat', 'loadout'], ['who']) === JSON.stringify({ left: ['chat', 'body'], right: ['who'] })
 );
-const mixed: PanelLayout = {
-  left: ['chat'],
-  right: ['who', 'map', 'skills', 'counter', 'notes'],
-};
-const mixedOff = fitLayoutToMode(mixed, false);
 check(
-  'portrait off: extras fill the left side after its own panels',
-  JSON.stringify(mixedOff) ===
-    JSON.stringify({ left: ['chat', 'counter', 'notes'], right: ['who', 'map', 'skills'] }),
-  JSON.stringify(mixedOff)
+  'and goes when Body is pinned already',
+  old(['chat', 'loadout'], ['body']) === JSON.stringify({ left: ['chat'], right: ['body'] })
 );
-check('portrait on: a full portrait layout is left alone', fitLayoutToMode(mixed, true) === mixed);
-check('portrait on: any side-by-side layout fits', fitLayoutToMode(sixShared, true) === sixShared);
-const tooMany: PanelLayout = {
-  left: ['chat', 'babel'],
-  right: ['who', 'map', 'skills', 'counter', 'notes'],
-};
-const trimmed = fitLayoutToMode(tooMany, true);
-check(
-  'portrait: more than 6 is trimmed to 6',
-  trimmed.left.length + trimmed.right.length === 6,
-  JSON.stringify(trimmed)
-);
-const fits: PanelLayout = { left: ['chat'], right: ['who', 'map'] };
-check('portrait off: a layout that fits is left alone', fitLayoutToMode(fits, false) === fits);
 
 if (failures === 0)
-  console.log('PASS — dock budget (sides fold, portrait top row and right column, shared six)');
+  console.log(
+    'PASS — dock budget (sides fold, portrait top row and right column, room for all ten)'
+  );
 else process.exit(1);

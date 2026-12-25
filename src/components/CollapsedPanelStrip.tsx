@@ -57,7 +57,7 @@ export const CollapsedPanelStrip = memo(function CollapsedPanelStrip({
 
   const canSwapSide = canMoveAcross(layout, side, portrait);
 
-  // Close overlay on outside click (ignore portal dropdowns like SwapPicker)
+  // Close overlay on outside click (menus opened from it lie outside it: PopoverMenu)
   useEffect(() => {
     if (!openPanel) return;
     const handler = (e: MouseEvent) => {

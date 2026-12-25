@@ -2,13 +2,13 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useLatestRef } from './useLatestRef';
 import type { Timer } from '../types/timer';
 import type { TimerState } from '../contexts/TimerContext';
-import type { Alias } from '../types/alias';
 import type { OutputFilter } from '../lib/outputFilter';
 import type { BackgroundChecks } from '../lib/backgroundChecks';
 import type { CommandRunner } from '../lib/commandUtils';
-import { expandInput } from '../lib/aliasEngine';
 import { executeCommands } from '../lib/commandUtils';
-import { executeTimerScript } from '../lib/scriptEngine';
+import { runScript, timerWords } from '../lib/scriptEngine';
+import { automationRuns } from '../lib/automationRuns';
+import { switched } from '../lib/automationItems';
 import { DEFAULT_BABEL_PHRASES } from '../lib/babelPhrases';
 
 /** Shared hook for the recurring guard → setInterval → cleanup pattern. */
@@ -33,6 +33,9 @@ function usePollingTimer(active: boolean, intervalMs: number, onTick: () => void
   return nextAt;
 }
 
+/** The longest a browser timer can wait; anything longer goes off at once */
+const MAX_INTERVAL_MS = 2 ** 31 - 1;
+
 export interface ActiveTimerBadge {
   id: string;
   name: string;
@@ -54,6 +57,7 @@ interface TimerEnginesDeps {
   babelEnabled: boolean;
   babelLanguage: string;
   babelIntervalSeconds: number;
+  /** What it says, one at random; none: the built-in lines */
   babelPhrases: string[];
   mergedTimers: Timer[];
   timerState: TimerState;
@@ -61,12 +65,9 @@ interface TimerEnginesDeps {
   writeToTermRef: React.RefObject<(text: string) => void>;
   outputFilterRef: React.RefObject<OutputFilter | null>;
   backgroundChecksRef: React.RefObject<BackgroundChecks>;
-  mergedAliasesRef: React.RefObject<Alias[]>;
-  enableSpeedwalkRef: React.RefObject<boolean>;
   activeCharacterRef: React.RefObject<string | null>;
   triggerRunnerRef: React.RefObject<CommandRunner>;
   globalScriptRef: React.RefObject<string>;
-  commandSeparatorRef: React.RefObject<string>;
 }
 
 export function useTimerEngines({
@@ -91,12 +92,9 @@ export function useTimerEngines({
   writeToTermRef,
   outputFilterRef,
   backgroundChecksRef,
-  mergedAliasesRef,
-  enableSpeedwalkRef,
   activeCharacterRef,
   triggerRunnerRef,
   globalScriptRef,
-  commandSeparatorRef,
 }: TimerEnginesDeps) {
   // Anti-idle timer — sends command at interval when connected + logged in + enabled
   const antiIdleEnabledRef = useLatestRef(antiIdleEnabled);
@@ -147,7 +145,7 @@ export function useTimerEngines({
   );
 
   // Shared held-equipment refresh: gag output via sync, then send `equip held`.
-  // Used by the Loadout panel's re-sync button AND the background timer, so
+  // Used by the Body panel's re-sync button AND the background timer, so
   // manual re-syncs are just as silent as automatic ones.
   const refreshEquip = useCallback(() => {
     backgroundChecksRef.current.request('equip held', () => {
@@ -157,7 +155,7 @@ export function useTimerEngines({
     });
   }, [backgroundChecksRef, outputFilterRef, sendCommandRef]);
 
-  // Held-equipment auto-refresh — keeps the Loadout panel's hands verified
+  // Held-equipment auto-refresh — keeps the Body panel's hands verified
   const equipNextAt = usePollingTimer(
     connected && loggedIn && equipAutoRefreshEnabled,
     equipRefreshMinutes * 60_000,
@@ -237,7 +235,7 @@ export function useTimerEngines({
     // (Interval changes are re-added below with a fresh countdown, which is the desired behavior.)
     for (const [id, handle] of running) {
       const want = desired.get(id);
-      const newMs = want ? want.intervalSeconds * 1000 : undefined;
+      const newMs = want ? Math.min(want.intervalSeconds * 1000, MAX_INTERVAL_MS) : undefined;
       if (!want || newMs !== runningMs.get(id)) {
         clearInterval(handle);
         running.delete(id);
@@ -250,7 +248,7 @@ export function useTimerEngines({
     // Timers already running with an unchanged interval are left alone — their countdown continues.
     for (const [id, timer] of desired) {
       if (running.has(id)) continue;
-      const ms = timer.intervalSeconds * 1000;
+      const ms = Math.min(timer.intervalSeconds * 1000, MAX_INTERVAL_MS);
 
       const intervalId = setInterval(() => {
         if (!sendCommandRef.current) return;
@@ -258,25 +256,21 @@ export function useTimerEngines({
         const current = mergedTimersRef.current.find((t) => t.id === id);
         if (!current || !current.enabled) return;
 
-        if (current.bodyMode === 'script') {
-          // Execute JavaScript body via script engine
-          executeTimerScript(
-            current.body,
-            activeCharacterRef.current,
-            triggerRunnerRef.current,
-            globalScriptRef.current
-          );
-        } else {
-          // Expand body through alias engine, then execute via the shared runner
-          const result = expandInput(current.body, mergedAliasesRef.current, {
-            enableSpeedwalk: enableSpeedwalkRef.current,
-            activeCharacter: activeCharacterRef.current,
-            separator: commandSeparatorRef.current,
-          });
-          executeCommands(result.commands, triggerRunnerRef.current);
-        }
-
         setTimerNextFires((prev) => ({ ...prev, [id]: Date.now() + ms }));
+        if (automationRuns.paused) return;
+        automationRuns.went('timer', id);
+        const runner = automationRuns.stoppable(triggerRunnerRef.current);
+        const work =
+          current.bodyMode === 'script'
+            ? runScript(
+                { kind: 'timer', id, name: current.name },
+                current.body,
+                timerWords(activeCharacterRef.current),
+                runner,
+                globalScriptRef.current
+              )
+            : executeCommands(runner.expand(current.body), runner);
+        work.catch(() => {});
       }, ms);
 
       running.set(id, intervalId);
@@ -304,9 +298,6 @@ export function useTimerEngines({
     activeCharacterRef,
     triggerRunnerRef,
     globalScriptRef,
-    mergedAliasesRef,
-    enableSpeedwalkRef,
-    commandSeparatorRef,
   ]);
 
   // Tear everything down on unmount (the reconcile effect intentionally has no per-run cleanup).
@@ -324,10 +315,7 @@ export function useTimerEngines({
 
   // Toggle a timer on/off from the command input badge (double-click or stop button)
   const handleToggleTimer = useCallback(
-    (id: string) => {
-      const scope = id in timerState.characterTimers ? 'character' : 'global';
-      timerState.toggleTimer(id, scope);
-    },
+    (id: string) => timerState.change([id], (t) => switched(t, !t.enabled)),
     [timerState]
   );
 
@@ -337,6 +325,7 @@ export function useTimerEngines({
     whoNextAt,
     equipNextAt,
     babelNextAt,
+    timerNextFires,
     activeTimerBadges,
     handleToggleTimer,
     refreshWho,

@@ -69,7 +69,7 @@ export const SpotlightOverlay = memo(function SpotlightOverlay() {
       return;
     }
 
-    const el = document.querySelector(`[data-help-id="${active.helpId}"]`);
+    const el = document.querySelector(`[data-help-id~="${active.helpId}"]`);
     if (!el) {
       setRect(null);
       setVisible(false);

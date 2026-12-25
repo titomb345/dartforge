@@ -6,7 +6,7 @@
  *
  * Usage: npx tsx scripts/test-loadout.ts
  */
-import { LoadoutTracker, isHandLimb } from '../src/lib/loadout';
+import { LoadoutTracker, isHandLimb, withArticle } from '../src/lib/loadout';
 import { OutputFilter } from '../src/lib/outputFilter';
 
 let t = 0;
@@ -91,6 +91,16 @@ check(
   !tracker.state.wornLoose.some((n) => /^(?:silver|iron|copper|steel|gold)$/.test(n.trim()))
 );
 check('prose: exactly 7 clothing items', tracker.state.wornLoose.length === 7);
+check(
+  'prose: articles are kept',
+  tracker.state.wornLoose.every((n) => /^(?:an?|the|some) /.test(n))
+);
+check(
+  'articles are put back where a name came without one',
+  ['aberrant iron torc', 'pair of leather boots', 'a hood', 'leather gloves', 'glass cap']
+    .map(withArticle)
+    .join() === 'an aberrant iron torc,a pair of leather boots,a hood,leather gloves,a glass cap'
+);
 check('x me: hands not stale', tracker.state.handsStale === false);
 check(
   'x me: limb health captured',

@@ -3,22 +3,34 @@ import { cleanLine } from './lineUtils';
 
 // Say/Ask/Exclaim: "Name says/asks/exclaims [to target] in lang, 'msg'"
 // "says to you", "asks you" (asks omits "to")
-const SAY_RE = /^(\w+) (says|asks|exclaims)(?: (?:to )?(?:you|\w+))? in (\w+), '(.+)'$/;
-const SAY_DIRECTED_RE = /^(\w+) (?:says|asks|exclaims) (?:to )?you in /;
+const SAY_RE = /^([\w'-]+) (says|asks|exclaims)(?: (?:to )?[\w'-]+)? in (\w+), '(.+)'$/;
+const SAY_DIRECTED_RE = /^([\w'-]+) (?:says|asks|exclaims) (?:to )?you in /;
 
 // Shout/Yell: "Name shouts/yells in lang, 'msg'". Both are type 'shout' (one
 // filter); isYell tells them apart for the label.
-const SHOUT_RE = /^(\w+) (shouts|yells) in (\w+), '(.+)'$/;
+const SHOUT_RE = /^([\w'-]+) (shouts|yells) in (\w+), '(.+)'$/;
 
 // Speech with no language: Creators ("Sindri says, 'msg'"), and also animals
 // and NPCs ("Duck says, 'Quack'"); the text can't tell them apart, so noisy
 // ones are muted by name. Players always speak in a language.
-const SAY_NO_LANG_RE = /^(\w+) (?:says|asks|exclaims)(?: (?:to )?(?:you|\w+))?, '(.+)'$/;
-const SAY_NO_LANG_DIRECTED_RE = /^(\w+) (?:says|asks|exclaims) (?:to )?you, /;
-const SHOUT_NO_LANG_RE = /^(\w+) (?:shouts|yells), '(.+)'$/;
+const SAY_NO_LANG_RE = /^([\w'-]+) (?:says|asks|exclaims)(?: (?:to )?[\w'-]+)?, '(.+)'$/;
+const SAY_NO_LANG_DIRECTED_RE = /^([\w'-]+) (?:says|asks|exclaims) (?:to )?you, /;
+const SHOUT_NO_LANG_RE = /^([\w'-]+) (?:shouts|yells), '(.+)'$/;
 
 // OOC: "Name says (OOC), 'msg'" — comma may or may not have trailing space
-const OOC_RE = /^(\w+) says \(OOC\),\s*'(.+)'$/;
+const OOC_RE = /^([\w'-]+) says \(OOC\),\s*'(.+)'$/;
+
+// To the whole game, from a Creator: "[announcement] Gaborn : msg"
+const ANNOUNCEMENT_RE = /^\[announcement\] (?:([\w'-]+) : )?(.+)$/;
+
+/** An announcement, as text or from GMCP: kept as OOC, and shown as what it is */
+export function matchAnnouncement(line: string): ChatMessage | null {
+  const m = line.match(ANNOUNCEMENT_RE);
+  return m && makeChatMessage('ooc', m[1] ?? 'Game', m[2], line);
+}
+
+export const isAnnouncement = (msg: ChatMessage) =>
+  msg.type === 'ooc' && msg.raw.startsWith('[announcement]');
 
 // Improve announcements: OOC messages containing "+" (e.g. "+", "spell casting +", "teaching+")
 const OOC_IMPROVE_RE = /\+/;
@@ -26,11 +38,19 @@ const OOC_IMPROVE_RE = /\+/;
 // Tell (mental touch): "A mental touch tells you: 'msg -Sender'." — single or double quotes
 const TELL_RE = /^A mental touch tells you:\s*['"](.+?)['"]\.?$/;
 
+// Tell by name: "Gaborn tells you 'msg'", and one ending in "?" "Gaborn asks
+// you 'msg?'". A shopkeeper's has a comma ("Felora
+// tells you, 'Here's what I've got:'") and is not one.
+const NAMED_TELL_RE = /^([\w'-]+) (?:tells|asks) you '(.+)'$/;
+const OWN_TELL_RE = /^You (?:tell|ask) ([\w'-]+) '(.+)'$/;
+
 // SZ (voice): "A voice seems to say: 'msg -Sender'"
 const SZ_RE = /^A voice seems to say: '(.+)'$/;
 
 // Own messages
-const OWN_SAY_RE = /^You (say|ask|exclaim) in (\w+), '(.+)'$/;
+// "You say in common, 'hi'", "You ask Sora in common, 'hi?'", "You say, 'hi'"
+const OWN_SAY_RE =
+  /^You (?:say|ask|exclaim)(?:(?: to)? (?!in \w+,)([\w'-]+(?: [\w'-]+)*?))?(?: in (\w+))?, '(.+)'$/;
 const OWN_SHOUT_RE = /^You (shout|yell) in (\w+), '(.+)'$/;
 const OWN_OOC_RE = /^You say \(OOC\),\s*'(.+)'$/;
 
@@ -43,8 +63,13 @@ function extractSender(msg: string): { sender: string; message: string } {
   return { message: msg, sender: 'Unknown' };
 }
 
+// Any speech, by a speaker of any name. Only for a line known to be speech:
+// "The black knight says in common, 'msg'"
+const ANY_SPEECH_RE =
+  /^(.+?) (says|asks|exclaims|shouts|yells)(?: (?:to )?([^,]+?))??(?: in (\w+))?, '(.+)'$/;
+
 /** "Wazir yells ..." / "You yell ..." at the start of a message's line */
-const YELL_RE = /^\w+ yells?\b/;
+const YELL_RE = /^[^,]+? yells?\b/;
 
 /**
  * Was this shout-type message a yell? Read from the line itself, so messages
@@ -66,12 +91,12 @@ export function setChatIdCounter(value: number): void {
   nextId = value;
 }
 
-function make(
+export function makeChatMessage(
   type: ChatType,
   sender: string,
   message: string,
   raw: string,
-  opts?: { language?: string; directed?: boolean; isOwn?: boolean }
+  opts?: { language?: string; directed?: boolean; isOwn?: boolean; to?: string }
 ): ChatMessage {
   return {
     id: nextId++,
@@ -83,7 +108,24 @@ function make(
     language: opts?.language,
     directed: opts?.directed,
     isOwn: opts?.isOwn,
+    ...(opts?.to && { to: opts.to }),
   };
+}
+
+/** OOC that only announces an improvement ("parry+"): kept out of chat */
+export function isImproveAnnouncement(message: string): boolean {
+  return OOC_IMPROVE_RE.test(message);
+}
+
+/** Read a line known to be someone else's speech (a say or shout from GMCP) */
+export function matchSpeech(line: string): ChatMessage | null {
+  const m = line.match(ANY_SPEECH_RE);
+  if (!m || m[1] === 'You') return null;
+  const shout = m[2] === 'shouts' || m[2] === 'yells';
+  return makeChatMessage(shout ? 'shout' : 'say', m[1], m[5], line, {
+    language: m[4],
+    directed: !shout && m[3] === 'you',
+  });
 }
 
 /**
@@ -91,7 +133,7 @@ function make(
  * a say/ask/exclaim/shout/yell/ooc opening but is missing the closing quote.
  */
 const INCOMPLETE_CHAT_RE =
-  /^(?:\w+ (?:says|asks|exclaims|shouts|yells)(?: (?:to )?(?:you|\w+))?(?: in \w+)?,\s*'|You (?:say|ask|exclaim|shout|yell) in \w+,\s*'|\w+ says \(OOC\),\s*'|You say \(OOC\),\s*')/;
+  /^(?:[\w'-]+ (?:says|asks|exclaims|shouts|yells)(?: (?:to )?[\w'-]+)?(?: in \w+)?,\s*'|You (?:say|ask|exclaim|shout|yell)(?:(?: to)? [\w' -]+?)??(?: in \w+)?,\s*'|[\w'-]+ says \(OOC\),\s*'|You say \(OOC\),\s*'|[\w'-]+ (?:tells|asks) you '|You (?:tell|ask) [\w'-]+ ')/;
 
 export function isIncompleteChatLine(line: string): boolean {
   const cleaned = cleanLine(line);
@@ -110,19 +152,23 @@ export function matchChatLine(line: string, activeCharacter: string | null): Cha
 
   let m: RegExpMatchArray | null;
 
+  const announcement = matchAnnouncement(cleaned);
+  if (announcement) return announcement;
+
   // --- Own messages first (so they don't get matched as NPC say) ---
 
   m = cleaned.match(OWN_SAY_RE);
   if (m) {
-    return make('say', activeCharacter ?? 'You', m[3], cleaned, {
+    return makeChatMessage('say', activeCharacter ?? 'You', m[3], cleaned, {
       language: m[2],
       isOwn: true,
+      to: m[1],
     });
   }
 
   m = cleaned.match(OWN_SHOUT_RE);
   if (m) {
-    return make('shout', activeCharacter ?? 'You', m[3], cleaned, {
+    return makeChatMessage('shout', activeCharacter ?? 'You', m[3], cleaned, {
       language: m[2],
       isOwn: true,
     });
@@ -131,7 +177,15 @@ export function matchChatLine(line: string, activeCharacter: string | null): Cha
   m = cleaned.match(OWN_OOC_RE);
   if (m) {
     if (OOC_IMPROVE_RE.test(m[1])) return null; // skip improve announcements
-    return make('ooc', activeCharacter ?? 'You', m[1], cleaned, { isOwn: true });
+    return makeChatMessage('ooc', activeCharacter ?? 'You', m[1], cleaned, { isOwn: true });
+  }
+
+  m = cleaned.match(OWN_TELL_RE);
+  if (m) {
+    return makeChatMessage('tell', activeCharacter ?? 'You', m[2], cleaned, {
+      isOwn: true,
+      to: m[1],
+    });
   }
 
   // --- Other players / NPCs ---
@@ -139,40 +193,47 @@ export function matchChatLine(line: string, activeCharacter: string | null): Cha
   m = cleaned.match(SAY_RE);
   if (m) {
     const directed = SAY_DIRECTED_RE.test(cleaned);
-    return make('say', m[1], m[4], cleaned, { language: m[3], directed });
+    return makeChatMessage('say', m[1], m[4], cleaned, { language: m[3], directed });
   }
 
   m = cleaned.match(SHOUT_RE);
   if (m) {
-    return make('shout', m[1], m[4], cleaned, { language: m[3] });
+    return makeChatMessage('shout', m[1], m[4], cleaned, { language: m[3] });
   }
 
   m = cleaned.match(OOC_RE);
   if (m) {
     if (OOC_IMPROVE_RE.test(m[2])) return null; // skip improve announcements
-    return make('ooc', m[1], m[2], cleaned);
+    return makeChatMessage('ooc', m[1], m[2], cleaned);
   }
 
   m = cleaned.match(SAY_NO_LANG_RE);
   if (m) {
-    return make('say', m[1], m[2], cleaned, { directed: SAY_NO_LANG_DIRECTED_RE.test(cleaned) });
+    return makeChatMessage('say', m[1], m[2], cleaned, {
+      directed: SAY_NO_LANG_DIRECTED_RE.test(cleaned),
+    });
   }
 
   m = cleaned.match(SHOUT_NO_LANG_RE);
   if (m) {
-    return make('shout', m[1], m[2], cleaned);
+    return makeChatMessage('shout', m[1], m[2], cleaned);
+  }
+
+  m = cleaned.match(NAMED_TELL_RE);
+  if (m) {
+    return makeChatMessage('tell', m[1], m[2], cleaned);
   }
 
   m = cleaned.match(TELL_RE);
   if (m) {
     const { sender, message } = extractSender(m[1]);
-    return make('tell', sender, message, cleaned);
+    return makeChatMessage('tell', sender, message, cleaned);
   }
 
   m = cleaned.match(SZ_RE);
   if (m) {
     const { sender, message } = extractSender(m[1]);
-    return make('sz', sender, message, cleaned);
+    return makeChatMessage('sz', sender, message, cleaned);
   }
 
   return null;

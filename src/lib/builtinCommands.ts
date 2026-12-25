@@ -14,9 +14,8 @@ import { MAX_REFRESH_TARGETS, type AutoRefresh } from './autoRefresh';
 import { auraPhrase, formatModifier, type AutoPowercast, type Vitals } from './autoPowercast';
 import { AURA_LEVELS, findAuraLevel } from './auraPatterns';
 import { parseConvertCommand, formatMultiConversion } from './currency';
+import { lookUpSkill } from './skillLookup';
 import { getSpellByAbbr, findSpellFuzzy } from './spellData';
-import { getSkillByAbbr, findSkillFuzzy } from './skillData';
-import { fuzzyMatchKey } from './nameUtils';
 import { SKILL_TIERS, getTierForCount, getImprovesToNextTier } from './skillTiers';
 import type { Variable } from '../types/variable';
 import type { AnnounceMode } from '../types';
@@ -957,18 +956,25 @@ const handleApt: Handler = async (trimmed, ctx) => {
     error(ctx, '[Apt] Usage: /apt <abbreviation or name>');
     return true;
   }
-  const spell = getSpellByAbbr(arg) ?? findSpellFuzzy(arg);
-  const skill = !spell ? findSkill(arg, ctx) : null;
-  const resolved = spell ? spell.name : (skill ?? arg);
+  const resolved = findSkill(arg, ctx, 'Apt', 'spell') ?? arg;
   echo(ctx, `[Aptitude: ${resolved}]`);
   await ctx.sendCommand(`show aptitude:${resolved}`);
   return true;
 };
 
-/** A skill by abbreviation or name: the known list first, then any skill the
- *  character has counts for (languages, instruments, anything the list lacks) */
-function findSkill(arg: string, ctx: BuiltinContext): string | null {
-  return getSkillByAbbr(arg) ?? findSkillFuzzy(arg) ?? fuzzyMatchKey(arg, ctx.skillData().skills);
+/** The skill or spell `arg` means (skillLookup.ts); says so when it could be several */
+function findSkill(
+  arg: string,
+  ctx: BuiltinContext,
+  tag: string,
+  first: 'skill' | 'spell'
+): string | null {
+  const { name, several } = lookUpSkill(arg, Object.keys(ctx.skillData().skills), first);
+  if (several.length > 0) {
+    const more = several.length > 8 ? `, and ${several.length - 8} more` : '';
+    echo(ctx, `[${tag}: "${arg}" could be ${several.slice(0, 8).join(', ')}${more}]`);
+  }
+  return name;
 }
 
 const handleSkill: Handler = async (trimmed, ctx) => {
@@ -978,11 +984,9 @@ const handleSkill: Handler = async (trimmed, ctx) => {
     error(ctx, '[Skill] Usage: /skill <abbreviation or name>');
     return true;
   }
-  const skill = findSkill(arg, ctx);
-  const spell = !skill ? (getSpellByAbbr(arg) ?? findSpellFuzzy(arg)) : null;
-  const resolved = skill ?? (spell ? spell.name : arg);
-  const known = !!(skill || spell);
-  if (known) {
+  const found = findSkill(arg, ctx, 'Skill', 'skill');
+  const resolved = found ?? arg;
+  if (found) {
     const rec = ctx.skillData().skills[resolved];
     if (rec) {
       const tier = getTierForCount(rec.count);

@@ -1,1092 +1,867 @@
-import { memo, useState, useRef, useEffect } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAllocContext } from '../contexts/AllocContext';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
+import type { SlotChange } from '../hooks/useAllocDraft';
 import type { PinnablePanelProps } from '../types';
-import type {
-  AllocView,
-  AllocTab,
-  AllocSlot,
-  MagicSlot,
-  LimbAllocation,
-  MagicAllocation,
-} from '../types/alloc';
+import type { AllocSlot, AllocTab, MagicSlot } from '../types/alloc';
+import { MAGIC_POINTS, MAGIC_SLOT_SHORT, POINTS_PER_LIMB, SLOT_SHORT } from '../types/alloc';
 import {
-  ALLOC_SLOTS,
-  POINTS_PER_LIMB,
-  SLOT_SHORT,
-  EMPTY_LIMB,
-  MAGIC_SLOTS,
-  MAGIC_POINTS,
-  MAGIC_SLOT_SHORT,
-} from '../types/alloc';
-import { calcNull, calcArcane } from '../lib/allocPatterns';
-import { PanelHeader } from './PanelHeader';
-import { FontSizeControl } from './FontSizeControl';
-import {
-  ChevronLeftIcon,
-  PlusIcon,
-  CopyIcon,
-  CheckIcon,
-  AllocIcon,
-  ChevronDownSmallIcon,
-} from './icons';
-import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+  barParts,
+  countChanges,
+  pointsLeft,
+  setupInUse,
+  type Rows,
+  type Setup,
+  type SlotValues,
+} from '../lib/allocBoard';
 import { cn } from '../lib/cn';
+import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+import { FontSizeControl } from './FontSizeControl';
+import { MenuButton, menuItemClass, panelIconClass } from './MenuButton';
+import { PanelHeader } from './PanelHeader';
+import { PopoverMenu } from './PopoverMenu';
+import { MudButton } from './shared';
+import {
+  AllocIcon,
+  CheckIcon,
+  ChevronDownSmallIcon,
+  ChevronLeftIcon,
+  CopyIcon,
+  GearIcon,
+} from './icons';
 
 /* ------------------------------------------------------------------ */
-/*  Slot colors & metadata                                            */
+/*  Slots                                                              */
 /* ------------------------------------------------------------------ */
-
-/**
- * Per-slot accent colors, shared by the header chips, steppers, and the
- * distribution bar. Grouped by intent so the panel reads at a glance:
- * offensive slots (bonus/daring/speed/aiming) use a hot red→gold ramp,
- * defensive slots (parry/control) use cool blues.
- */
-const SLOT_COLORS: Record<AllocSlot, string> = {
-  // Offense — warm
-  bonus: '#ff5555',
-  daring: '#ff8042',
-  speed: '#ffb13d',
-  aiming: '#ffd633',
-  // Defense — cool
-  parry: '#38bdf8',
-  control: '#5b7cfa',
-};
-
-/**
- * Per-element colors for the magic tab — each evokes its element so the
- * chips, steppers, and distribution bar read at a glance: airy pale cyan,
- * a fiery orange-red, ocean blue, and an earthy green. All kept bright/
- * saturated enough to stay legible as filled header chips.
- */
-const MAGIC_SLOT_COLORS: Record<MagicSlot, string> = {
-  air: '#a5f3fc',
-  fire: '#ff5e3a',
-  water: '#2596e8',
-  earth: '#84cc16',
-};
-
-const NULL_COLOR = '#44475a';
-const UNSPENT_COLOR = '#f1fa8c';
-const OVERSPENT_COLOR = '#ff5555';
 
 interface SlotMeta {
   key: string;
-  label: string;
+  name: string;
+  short: string;
   color: string;
 }
 
-const COMBAT_SLOT_META: SlotMeta[] = ALLOC_SLOTS.map((s) => ({
-  key: s,
-  label: SLOT_SHORT[s].toUpperCase(),
-  color: SLOT_COLORS[s],
-}));
+/** Far apart on purpose: two parts side by side must never look alike */
+const COMBAT_META: SlotMeta[] = (
+  [
+    ['bonus', 'Bonus', '#ff6b6b'],
+    ['daring', 'Daring', '#ff9ff3'],
+    ['speed', 'Speed', '#ffd43b'],
+    ['aiming', 'Aim', '#69db7c'],
+    ['parry', 'Parry', '#4dabf7'],
+    ['control', 'Control', '#b197fc'],
+  ] as [AllocSlot, string, string][]
+).map(([key, name, color]) => ({ key, name, color, short: SLOT_SHORT[key].toUpperCase() }));
 
-const MAGIC_SLOT_META: SlotMeta[] = MAGIC_SLOTS.map((s) => ({
-  key: s,
-  label: MAGIC_SLOT_SHORT[s].toUpperCase(),
-  color: MAGIC_SLOT_COLORS[s],
-}));
+const MAGIC_META: SlotMeta[] = (
+  [
+    ['air', 'Air', '#a5f3fc'],
+    ['fire', 'Fire', '#ff7a5c'],
+    ['water', 'Water', '#4dabf7'],
+    ['earth', 'Earth', '#94d82d'],
+  ] as [MagicSlot, string, string][]
+).map(([key, name, color]) => ({ key, name, color, short: MAGIC_SLOT_SHORT[key].toUpperCase() }));
 
-const gridStyle = (cols: number) => ({
-  gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-});
+const MAGIC_ROW = 'elemental';
+const MAGIC_ROWS = [MAGIC_ROW];
 
 /* ------------------------------------------------------------------ */
-/*  Shared sub-components                                              */
+/*  One row: its bar, and the steppers under it once clicked           */
 /* ------------------------------------------------------------------ */
 
-/** Dropdown menu for "Save to Profile" action. */
-function SaveProfileMenu({
-  profiles,
-  onNew,
-  onUpdate,
+function RowBar({
+  slots,
+  total,
+  leftName,
+  now,
+  was,
 }: {
-  profiles: { id: string; name: string }[];
-  onNew: () => void;
-  onUpdate: (id: string) => void;
+  slots: SlotMeta[];
+  total: number;
+  leftName: string;
+  now: SlotValues | undefined;
+  was: SlotValues | undefined;
 }) {
-  const [open, setOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
-
+  const keys = slots.map((s) => s.key);
+  const left = pointsLeft(keys, now, total);
   return (
-    <div className="relative" ref={menuRef}>
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-0.5 px-1.5 py-[2px] rounded text-[10px] font-semibold cursor-pointer transition-all duration-200 border border-border-dim text-text-dim hover:text-text-label hover:border-border"
-        title="Save live allocations to a profile"
-      >
-        Save to Profile <ChevronDownSmallIcon size={8} />
-      </button>
-      {open && (
-        <div className="absolute bottom-full right-0 mb-1 min-w-[140px] max-h-[200px] overflow-auto bg-bg-primary border border-border rounded shadow-lg z-50">
-          <button
-            onClick={() => {
-              onNew();
-              setOpen(false);
+    <div className="flex gap-[2px] h-[2.2em] min-w-0">
+      {barParts(keys, now, was).map((part) => {
+        const slot = slots.find((s) => s.key === part.slot)!;
+        const changed = part.was !== null;
+        return (
+          <div
+            key={part.slot}
+            data-slot={part.slot}
+            className="alloc-part flex flex-col items-center justify-center overflow-hidden rounded-[3px] leading-none whitespace-nowrap"
+            style={{
+              flex: `${part.value} 1 0`,
+              minWidth: '1.9em',
+              // Color where it tells the parts apart, dark behind the number
+              background: `color-mix(in srgb, ${slot.color} 15%, transparent)`,
+              boxShadow: `inset 0 0 0 ${changed ? '2px #fff' : `1px ${slot.color}`}`,
             }}
-            className="flex items-center gap-1 w-full px-2 py-1 text-[10px] text-left text-text-label hover:bg-bg-secondary/60 cursor-pointer transition-colors"
+            title={`${slot.name} ${changed ? `${part.was} → ` : ''}${part.value}`}
           >
-            <PlusIcon size={8} /> New Profile
-          </button>
-          {profiles.length > 0 && <div className="h-px bg-border-dim mx-1" />}
-          {profiles.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => {
-                onUpdate(p.id);
-                setOpen(false);
-              }}
-              className="flex items-center gap-1 w-full px-2 py-1 text-[10px] text-left text-text-label hover:bg-bg-secondary/60 cursor-pointer transition-colors truncate"
-              title={`Overwrite "${p.name}" with live values`}
-            >
-              <span className="truncate">{p.name}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-type AllocPanelProps = PinnablePanelProps;
-
-const ACCENT = '#e06c75';
-const MAGIC_ACCENT = '#bd93f9';
-
-/** Compact inline-editable text field. */
-function InlineField({
-  value,
-  placeholder,
-  onSave,
-  className,
-  accent,
-}: {
-  value: string;
-  placeholder: string;
-  onSave: (v: string) => void;
-  className?: string;
-  accent?: string;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (editing) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [editing]);
-
-  if (!editing) {
-    return (
-      <button
-        onClick={() => {
-          setDraft(value);
-          setEditing(true);
-        }}
-        className={cn(
-          'text-[11px] truncate cursor-pointer transition-colors duration-100',
-          value
-            ? 'text-text-heading hover:text-text-primary'
-            : 'text-text-dim hover:text-text-label italic',
-          className
-        )}
-        title={value || placeholder}
-      >
-        {value || placeholder}
-      </button>
-    );
-  }
-
-  return (
-    <input
-      ref={inputRef}
-      type="text"
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => {
-        const trimmed = draft.trim();
-        if (trimmed !== value) onSave(trimmed);
-        setEditing(false);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          e.currentTarget.blur();
-        }
-        if (e.key === 'Escape') {
-          setDraft(value);
-          setEditing(false);
-        }
-      }}
-      className={cn(
-        'bg-bg-canvas border border-border rounded px-1 py-0 text-[11px] text-text-primary outline-none',
-        className
-      )}
-      style={accent ? { borderColor: `${accent}60` } : undefined}
-      placeholder={placeholder}
-    />
-  );
-}
-
-/** Profile name with dropdown switcher. Click name to rename, chevron to switch. */
-function ProfileSelector({
-  profiles,
-  currentIndex,
-  onSelect,
-  onRename,
-  accent,
-}: {
-  profiles: { id: string; name: string }[];
-  currentIndex: number;
-  onSelect: (idx: number) => void;
-  onRename: (id: string, name: string) => void;
-  accent: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const current = profiles[currentIndex] ?? null;
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
-
-  if (!current) {
-    return <span className="flex-1 text-[11px] text-text-dim italic min-w-0">no profiles</span>;
-  }
-
-  return (
-    <div className="relative flex items-center flex-1 min-w-0 gap-0" ref={menuRef}>
-      <InlineField
-        value={current.name}
-        placeholder="name"
-        onSave={(v) => onRename(current.id, v)}
-        className="flex-1 min-w-0 font-semibold"
-        accent={accent}
-      />
-      {profiles.length > 1 && (
-        <button
-          onClick={() => setOpen((v) => !v)}
-          className={cn(
-            'flex items-center justify-center w-[16px] h-[16px] rounded shrink-0 cursor-pointer transition-colors',
-            open ? 'text-text-primary' : 'text-text-dim hover:text-text-primary'
-          )}
-          title={`Switch profile (${profiles.length})`}
+            <span className="font-bold text-text-label" style={{ fontSize: '0.66em' }}>
+              <span className="alloc-long">{slot.name.toUpperCase()}</span>
+              <span className="alloc-short">{slot.short}</span>
+            </span>
+            <span className="font-bold tabular-nums text-text-primary">
+              {changed && <span className="alloc-was opacity-70">{part.was} → </span>}
+              {part.value}
+            </span>
+          </div>
+        );
+      })}
+      {left > 0 && (
+        <div
+          className="flex flex-col items-center justify-center overflow-hidden rounded-[3px] border border-dashed border-border text-text-dim leading-none whitespace-nowrap"
+          style={{ flex: `${left} 1 0`, minWidth: '1.9em' }}
+          title={`${left} ${leftName}`}
         >
-          <ChevronDownSmallIcon size={10} />
-        </button>
-      )}
-      {open && (
-        <div className="absolute top-full left-0 mt-1 min-w-[160px] max-h-[240px] overflow-auto bg-bg-primary border border-border rounded shadow-lg z-50">
-          {profiles.map((p, idx) => (
-            <button
-              key={p.id}
-              onClick={() => {
-                onSelect(idx);
-                setOpen(false);
-              }}
-              className={cn(
-                'flex items-center w-full px-2 py-1 text-[10px] text-left cursor-pointer transition-colors truncate',
-                idx === currentIndex ? 'font-semibold' : 'text-text-label hover:bg-bg-secondary/60'
-              )}
-              style={
-                idx === currentIndex ? { color: accent, background: `${accent}10` } : undefined
-              }
-            >
-              <span className="truncate">{p.name || 'unnamed'}</span>
-            </button>
-          ))}
+          <span style={{ fontSize: '0.66em' }}>
+            {left >= total / 6 ? leftName.toUpperCase() : ''}
+          </span>
+          <span className="tabular-nums">{left}</span>
         </div>
       )}
     </div>
   );
 }
 
-/**
- * One slot's value control: −/value/+ in a compact box.
- * Click the value to type an exact number; −/+ step by 1 (shift = ×5).
- * The box's bottom border is tinted with the slot color so columns stay
- * identifiable under the sticky letter header.
- */
-function ValueStepper({
+/** −/value/+ of one slot. The value is typed after a click or Tab, Shift steps by 5. */
+function Stepper({
+  slot,
   value,
-  color,
-  readOnly,
+  was,
   onChange,
-  onDelta,
 }: {
+  slot: SlotMeta;
   value: number;
-  color: string;
-  readOnly?: boolean;
-  onChange?: (v: number) => void;
-  onDelta?: (delta: number) => void;
+  /** What the game holds: the number is marked while it is another one */
+  was: number;
+  onChange: (change: SlotChange) => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(String(value));
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (editing) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [editing]);
-
-  const handleDelta = (e: React.MouseEvent, delta: number) => {
-    e.stopPropagation();
-    const mult = e.shiftKey ? 5 : 1;
-    onDelta?.(delta * mult);
+  const [typed, setTyped] = useState<string | null>(null);
+  const cancelled = useRef(false);
+  const startTyping = () => {
+    cancelled.current = false;
+    setTyped(String(value));
   };
-
+  const step = (sign: 1 | -1) => (
+    <button
+      tabIndex={-1} // Tab goes from number to number
+      onClick={(e) => onChange({ by: sign * (e.shiftKey ? 5 : 1) })}
+      className={cn(
+        'w-[22px] shrink-0 self-stretch text-[12px] text-text-label hover:bg-bg-secondary cursor-pointer transition-colors',
+        sign > 0 ? 'hover:text-green' : 'hover:text-red'
+      )}
+      title={sign > 0 ? '+1 (Shift: +5)' : '−1 (Shift: −5)'}
+      aria-label={`${slot.name} ${sign > 0 ? 'up' : 'down'}`}
+    >
+      {sign > 0 ? '+' : '−'}
+    </button>
+  );
   return (
     <div
-      className="flex items-stretch h-[28px] rounded border border-border-dim bg-bg-canvas/40 overflow-hidden"
-      style={{ borderBottomColor: color, borderBottomWidth: 2 }}
+      className="flex items-center min-w-0 h-[2.4em] rounded bg-bg-canvas/60 overflow-hidden"
+      style={{ borderLeft: `3px solid ${slot.color}` }}
     >
-      {!readOnly && (
-        <button
-          onClick={(e) => handleDelta(e, -1)}
-          className="w-[12px] shrink-0 flex items-center justify-center text-[12px] leading-none text-text-dim hover:text-red hover:bg-bg-secondary cursor-pointer transition-colors"
-          title="− 1 (shift: − 5)"
-        >
-          −
-        </button>
-      )}
-      {editing ? (
+      {step(-1)}
+      {typed !== null ? (
         <input
-          ref={inputRef}
+          autoFocus
           type="text"
           inputMode="numeric"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ''))}
+          aria-label={slot.name}
+          value={typed}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setTyped(e.target.value.replace(/[^0-9]/g, ''))}
           onBlur={() => {
-            const num = parseInt(draft, 10);
-            if (!isNaN(num) && num !== value) onChange?.(num);
-            setEditing(false);
+            const n = parseInt(typed, 10);
+            if (!cancelled.current && !isNaN(n) && n !== value) onChange({ to: n });
+            setTyped(null);
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur();
             if (e.key === 'Escape') {
-              setDraft(String(value));
-              setEditing(false);
+              cancelled.current = true;
+              e.currentTarget.blur();
             }
           }}
-          className="flex-1 min-w-0 w-full text-center text-[9px] font-mono tabular-nums tracking-tight bg-bg-canvas text-text-primary outline-none px-0 border-x border-border"
+          className="flex-1 min-w-0 w-full self-stretch text-center text-[11px] font-mono bg-bg-canvas text-text-primary outline-none"
         />
       ) : (
         <button
-          onClick={() => {
-            if (readOnly) return;
-            setDraft(String(value));
-            setEditing(true);
+          onClick={startTyping}
+          onFocus={(e) => {
+            if (e.currentTarget.matches(':focus-visible')) startTyping();
           }}
-          className={cn(
-            'flex-1 min-w-0 text-center text-[9px] font-mono tabular-nums tracking-tight px-0 truncate',
-            readOnly
-              ? 'text-text-dim cursor-default'
-              : 'text-text-primary hover:bg-bg-secondary cursor-text transition-colors'
-          )}
-          title={readOnly ? undefined : 'Click to type an exact value'}
+          className="flex-1 min-w-0 self-stretch flex flex-col items-center justify-center leading-none cursor-text hover:bg-bg-secondary transition-colors"
+          title="Click to type a number, Tab for the next one"
         >
-          {value}
-        </button>
-      )}
-      {!readOnly && (
-        <button
-          onClick={(e) => handleDelta(e, 1)}
-          className="w-[12px] shrink-0 flex items-center justify-center text-[12px] leading-none text-text-dim hover:text-green hover:bg-bg-secondary cursor-pointer transition-colors"
-          title="+ 1 (shift: + 5)"
-        >
-          +
-        </button>
-      )}
-    </div>
-  );
-}
-
-/**
- * Sticky column header: the slot letters (which label every limb row below),
- * with optional bulk −/+ buttons that adjust that slot across all limbs at once.
- */
-function SlotHeaderRow({
-  cols,
-  slots,
-  onSlotDelta,
-}: {
-  cols: number;
-  slots: SlotMeta[];
-  onSlotDelta?: (key: string, delta: number) => void;
-}) {
-  const handleDelta = (e: React.MouseEvent, key: string, delta: number) => {
-    e.stopPropagation();
-    const mult = e.shiftKey ? 5 : 1;
-    onSlotDelta?.(key, delta * mult);
-  };
-
-  return (
-    <div className="shrink-0 px-2 pt-1.5 pb-1 border-b border-border-dim">
-      {onSlotDelta && (
-        <div className="text-[8px] uppercase tracking-wider text-text-dim mb-0.5">
-          Adjust all limbs
-        </div>
-      )}
-      <div className="grid gap-x-[3px]" style={gridStyle(cols)}>
-        {slots.map((s) => (
-          <div key={s.key} className="flex flex-col items-center gap-0.5 min-w-0">
-            <span
-              className="w-full text-center text-[9px] font-bold uppercase leading-none rounded-sm px-1 py-[3px]"
-              style={{ background: s.color, color: '#040404' }}
-              title={s.key}
-            >
-              {s.label}
-            </span>
-            {onSlotDelta && (
-              <div className="flex w-full rounded border border-border-dim overflow-hidden">
-                <button
-                  onClick={(e) => handleDelta(e, s.key, -1)}
-                  className="flex-1 h-[16px] flex items-center justify-center text-[11px] leading-none text-text-dim hover:text-red hover:bg-bg-secondary cursor-pointer transition-colors"
-                  title="All limbs − 1 (shift: − 5)"
-                >
-                  −
-                </button>
-                <div className="w-px bg-border-dim" />
-                <button
-                  onClick={(e) => handleDelta(e, s.key, 1)}
-                  className="flex-1 h-[16px] flex items-center justify-center text-[11px] leading-none text-text-dim hover:text-green hover:bg-bg-secondary cursor-pointer transition-colors"
-                  title="All limbs + 1 (shift: + 5)"
-                >
-                  +
-                </button>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/**
- * One limb (or the magic "elemental" set): name + unspent + Apply on a title
- * line, then a single full-width row of value steppers, then the distribution
- * bar. Columns align with the sticky SlotHeaderRow above.
- */
-function LimbRow({
-  name,
-  cols,
-  slots,
-  getValue,
-  unspent,
-  unspentLabel,
-  bar,
-  readOnly,
-  onApply,
-  onSlotChange,
-  onSlotDelta,
-}: {
-  name: string;
-  cols: number;
-  slots: SlotMeta[];
-  getValue: (key: string) => number;
-  unspent: number;
-  unspentLabel: string;
-  bar: React.ReactNode;
-  readOnly?: boolean;
-  onApply?: () => void;
-  onSlotChange?: (key: string, v: number) => void;
-  onSlotDelta?: (key: string, delta: number) => void;
-}) {
-  return (
-    <div className="py-1.5 border-b border-border-dim/40 last:border-b-0">
-      <div className="flex items-center gap-1.5 mb-1 px-0.5">
-        <span
-          className="flex-1 min-w-0 text-[10px] font-semibold text-text-heading truncate"
-          title={name}
-        >
-          {name}
-        </span>
-        <span className="shrink-0 whitespace-nowrap text-[9px] text-text-dim">
-          {unspentLabel}{' '}
-          <span
-            className="font-mono"
-            style={{
-              color: unspent < 0 ? OVERSPENT_COLOR : unspent > 0 ? UNSPENT_COLOR : undefined,
-            }}
-          >
-            {unspent}
+          <span className="text-text-label" style={{ fontSize: '0.66em' }}>
+            {slot.name}
           </span>
-        </span>
-        {onApply && (
-          <button
-            onClick={onApply}
-            className="shrink-0 flex items-center justify-center w-[22px] h-[18px] rounded text-text-dim hover:text-green hover:bg-green/10 cursor-pointer transition-colors"
-            title={`Apply ${name}`}
+          <span
+            className={cn(
+              'text-[11px] font-semibold tabular-nums',
+              value !== was ? 'text-amber' : value > 0 ? 'text-text-primary' : 'text-text-dim'
+            )}
           >
-            <CheckIcon size={11} />
-          </button>
-        )}
-      </div>
-      <div className="grid gap-x-[3px]" style={gridStyle(cols)}>
-        {slots.map((s) => (
-          <ValueStepper
-            key={s.key}
-            value={getValue(s.key)}
-            color={s.color}
-            readOnly={readOnly}
-            onChange={(v) => onSlotChange?.(s.key, v)}
-            onDelta={(d) => onSlotDelta?.(s.key, d)}
-          />
-        ))}
-      </div>
-      <div className="mt-1">{bar}</div>
-    </div>
-  );
-}
-
-/** Thin colored bar showing point distribution per limb. */
-function PointBar({ alloc }: { alloc: LimbAllocation }) {
-  const n = calcNull(alloc);
-  const segments: { slot: string; value: number; color: string }[] = [
-    ...ALLOC_SLOTS.map((s) => ({ slot: s, value: alloc[s], color: SLOT_COLORS[s] })),
-    { slot: 'n', value: n, color: NULL_COLOR },
-  ];
-
-  return (
-    <div className="flex h-[3px] rounded-full overflow-hidden bg-bg-canvas/50">
-      {segments.map(({ slot, value, color }) =>
-        value > 0 ? (
-          <div
-            key={slot}
-            style={{ width: `${(value / POINTS_PER_LIMB) * 100}%`, backgroundColor: color }}
-          />
-        ) : null
+            {value}
+          </span>
+        </button>
       )}
+      {step(1)}
     </div>
   );
 }
 
-/** Thin colored bar showing magic point distribution. */
-function MagicPointBar({ alloc }: { alloc: MagicAllocation }) {
-  const arcane = calcArcane(alloc);
-  const segments: { slot: string; value: number; color: string }[] = [
-    ...MAGIC_SLOTS.map((s) => ({ slot: s, value: alloc[s], color: MAGIC_SLOT_COLORS[s] })),
-    { slot: 'arcane', value: arcane, color: NULL_COLOR },
-  ];
+/** How long a limb's numbers take to slide open or shut */
+const SLIDE_MS = 180;
 
+/** Slides its contents open and shut; they are gone once shut */
+function Accordion({ open, children }: { open: boolean; children: React.ReactNode }) {
+  const [shown, setShown] = useState(open);
+  useEffect(() => {
+    if (open) return setShown(true);
+    const timer = setTimeout(() => setShown(false), SLIDE_MS);
+    return () => clearTimeout(timer);
+  }, [open]);
   return (
-    <div className="flex h-[3px] rounded-full overflow-hidden bg-bg-canvas/50">
-      {segments.map(({ slot, value, color }) =>
-        value > 0 ? (
-          <div
-            key={slot}
-            style={{ width: `${(value / MAGIC_POINTS) * 100}%`, backgroundColor: color }}
-          />
-        ) : null
-      )}
+    <div
+      className="grid transition-[grid-template-rows,opacity] ease-out motion-reduce:transition-none"
+      style={{
+        gridTemplateRows: open ? '1fr' : '0fr',
+        opacity: open ? 1 : 0,
+        transitionDuration: `${SLIDE_MS}ms`,
+      }}
+    >
+      <div className="min-h-0 overflow-hidden" inert={!open}>
+        {(open || shown) && children}
+      </div>
     </div>
   );
 }
 
-/** View toggle pills (Live / Profiles). */
-function ViewToggle({
-  view,
-  onSetView,
-  accent,
+/* ------------------------------------------------------------------ */
+/*  Picking a setup                                                    */
+/* ------------------------------------------------------------------ */
+
+const chipClass =
+  'flex items-center gap-1.5 h-[2em] px-2 rounded border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors';
+
+/** One button however many setups there are; its list shows them all at once. */
+function SetupPicker({
+  setups,
+  viewed,
+  inUse,
+  onView,
+  onUse,
+  useText,
 }: {
-  view: AllocView;
-  onSetView: (v: AllocView) => void;
-  accent?: string;
+  setups: readonly Setup[];
+  viewed: Setup | null;
+  inUse: Setup | null;
+  onView: (id: string) => void;
+  onUse: (id: string) => void;
+  useText: string;
 }) {
-  const color = accent ?? ACCENT;
+  const [at, setAt] = useState<DOMRect | null>(null);
+  const close = useCallback(() => setAt(null), []);
+  const shown = viewed ?? inUse;
+  const ticked = shown !== null && shown.id === inUse?.id;
   return (
-    <div className="flex rounded overflow-hidden border border-border-dim">
+    <>
       <button
-        onClick={() => onSetView('live')}
+        data-picker
+        disabled={setups.length === 0}
+        aria-expanded={at !== null}
+        onClick={(e) => setAt(e.currentTarget.getBoundingClientRect())}
         className={cn(
-          'px-2 py-[1px] text-[10px] font-semibold cursor-pointer transition-colors duration-100',
-          view === 'live' ? '' : 'text-text-dim hover:text-text-label'
+          chipClass,
+          'flex-1 min-w-0 disabled:cursor-default',
+          ticked || viewed ? 'text-text-primary' : 'text-text-label',
+          viewed ? 'border-text-primary' : 'border-border-dim hover:border-border'
         )}
-        style={view === 'live' ? { background: `${color}15`, color } : undefined}
-      >
-        Live
-      </button>
-      <button
-        onClick={() => onSetView('profiles')}
-        className={cn(
-          'px-2 py-[1px] text-[10px] font-semibold cursor-pointer transition-colors duration-100 border-l border-border-dim',
-          view === 'profiles' ? '' : 'text-text-dim hover:text-text-label'
-        )}
-        style={view === 'profiles' ? { background: `${color}15`, color } : undefined}
-      >
-        Profiles
-      </button>
-    </div>
-  );
-}
-
-/** Top-level Combat / Magic tab toggle. */
-function TabToggle({ tab, onSetTab }: { tab: AllocTab; onSetTab: (t: AllocTab) => void }) {
-  return (
-    <div className="flex rounded overflow-hidden border border-border-dim">
-      <button
-        onClick={() => onSetTab('combat')}
-        className={cn(
-          'px-2 py-[1px] text-[10px] font-semibold cursor-pointer transition-colors duration-100',
-          tab === 'combat' ? '' : 'text-text-dim hover:text-text-label'
-        )}
-        style={tab === 'combat' ? { background: `${ACCENT}15`, color: ACCENT } : undefined}
-      >
-        Combat
-      </button>
-      <button
-        onClick={() => onSetTab('magic')}
-        className={cn(
-          'px-2 py-[1px] text-[10px] font-semibold cursor-pointer transition-colors duration-100 border-l border-border-dim',
-          tab === 'magic' ? '' : 'text-text-dim hover:text-text-label'
-        )}
-        style={
-          tab === 'magic' ? { background: `${MAGIC_ACCENT}15`, color: MAGIC_ACCENT } : undefined
+        title={
+          shown
+            ? `${shown.name}${ticked ? ': set in the game now' : ': not what is set in the game now'}`
+            : 'Your saved profiles'
         }
       >
-        Magic
+        {ticked && (
+          <span className="shrink-0 text-green">
+            <CheckIcon size={10} />
+          </span>
+        )}
+        <span className="flex-1 min-w-0 truncate text-left">
+          {shown ? shown.name || 'unnamed' : setups.length > 0 ? 'Profiles' : 'No profiles yet'}
+        </span>
+        <ChevronDownSmallIcon size={11} />
       </button>
-    </div>
-  );
-}
-
-/** Sticky bottom action bar. */
-function ActionBar({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="shrink-0 flex items-center gap-1 px-2 py-1.5 border-t border-border-dim bg-bg-primary">
-      {children}
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Combat: Live View                                                   */
-/* ------------------------------------------------------------------ */
-
-function LiveView() {
-  const {
-    data,
-    updateLiveLimbSlot,
-    setLiveLimbSlotDelta,
-    setLiveAllLimbsSlotDelta,
-    applyLiveLimb,
-    applyLiveAll,
-    createProfileFromLive,
-    updateProfileFromLive,
-  } = useAllocContext();
-
-  const limbNames = data.detectedLimbs;
-  const live = data.liveAllocations;
-
-  if (limbNames.length === 0) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-text-dim text-[11px] px-4 text-center">
-        No limbs detected yet. Connect and log in to detect your allocations.
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex-1 flex flex-col min-h-0">
-      <SlotHeaderRow
-        cols={6}
-        slots={COMBAT_SLOT_META}
-        onSlotDelta={(slot, delta) => setLiveAllLimbsSlotDelta(slot as AllocSlot, delta)}
-      />
-      <div className="flex-1 overflow-auto px-2">
-        {limbNames.map((limb) => {
-          const alloc = live[limb] ?? EMPTY_LIMB;
-          return (
-            <LimbRow
-              key={limb}
-              name={limb}
-              cols={6}
-              slots={COMBAT_SLOT_META}
-              getValue={(slot) => alloc[slot as AllocSlot]}
-              unspent={calcNull(alloc)}
-              unspentLabel="unspent"
-              bar={<PointBar alloc={alloc} />}
-              onApply={() => applyLiveLimb(limb)}
-              onSlotChange={(slot, v) => updateLiveLimbSlot(limb, slot as AllocSlot, v)}
-              onSlotDelta={(slot, d) => setLiveLimbSlotDelta(limb, slot as AllocSlot, d)}
-            />
-          );
-        })}
-      </div>
-      <ActionBar>
-        <button
-          onClick={() => applyLiveAll()}
-          className="flex items-center gap-0.5 px-1.5 py-[2px] rounded text-[10px] font-semibold cursor-pointer transition-all duration-200 border"
-          style={{ color: ACCENT, borderColor: `${ACCENT}40`, background: `${ACCENT}10` }}
-          title="Apply all limbs to MUD"
+      {at && (
+        <PopoverMenu
+          // (the menu adds its own gap to the pointer it usually opens at)
+          x={at.left - 4}
+          y={at.bottom - 1}
+          onClose={close}
+          className="max-h-[360px] overflow-auto bg-bg-primary border border-border rounded shadow-lg py-1 text-[12px]"
+          style={{ width: Math.max(at.width, 200) }}
         >
-          Apply All
-        </button>
-        <div className="ml-auto">
-          <SaveProfileMenu
-            profiles={data.profiles}
-            onNew={() => createProfileFromLive()}
-            onUpdate={(id) => updateProfileFromLive(id)}
-          />
-        </div>
-      </ActionBar>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Combat: Profile View                                                */
-/* ------------------------------------------------------------------ */
-
-function ProfileView() {
-  const {
-    data,
-    currentProfile,
-    setCurrentProfileIndex,
-    createProfile,
-    deleteProfile,
-    duplicateProfile,
-    renameProfile,
-    updateLimbSlot,
-    setLimbSlotDelta,
-    setAllLimbsSlotDelta,
-    applyLimb,
-    applyAll,
-    loadProfileToLive,
-  } = useAllocContext();
-
-  // Use detectedLimbs for canonical ordering; fall back to profile keys for limbs not yet detected
-  const limbNames =
-    data.detectedLimbs.length > 0
-      ? data.detectedLimbs
-      : currentProfile
-        ? Object.keys(currentProfile.limbs)
-        : [];
-
-  return (
-    <div className="flex-1 flex flex-col min-h-0">
-      {/* Profile navigation row */}
-      <div className="flex items-center gap-1 px-2 py-1 border-b border-border-dim shrink-0">
-        <ProfileSelector
-          profiles={data.profiles}
-          currentIndex={data.currentProfileIndex}
-          onSelect={setCurrentProfileIndex}
-          onRename={renameProfile}
-          accent={ACCENT}
-        />
-
-        <div className="w-px h-3 bg-border-dim mx-0.5" />
-
-        <button
-          onClick={() => createProfile()}
-          className="flex items-center justify-center w-[18px] h-[18px] rounded text-text-dim hover:text-green cursor-pointer transition-colors"
-          title="New profile"
-        >
-          <PlusIcon size={10} />
-        </button>
-        {currentProfile && (
-          <>
-            <button
-              onClick={() => duplicateProfile(currentProfile.id)}
-              className="flex items-center justify-center w-[18px] h-[18px] rounded text-text-dim hover:text-cyan cursor-pointer transition-colors"
-              title="Duplicate profile"
-            >
-              <CopyIcon size={10} />
-            </button>
-            <button
-              onClick={() => loadProfileToLive(currentProfile.id)}
-              className="flex items-center justify-center w-[18px] h-[18px] rounded text-text-dim hover:text-amber cursor-pointer transition-colors"
-              title="Load into Live view"
-            >
-              <ChevronLeftIcon size={10} />
-            </button>
-            <ConfirmDeleteButton
-              key={currentProfile.id}
-              onDelete={() => deleteProfile(currentProfile.id)}
-              size={10}
-              variant="fixed"
-            />
-          </>
-        )}
-      </div>
-
-      {!currentProfile ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-text-dim text-[11px] gap-2">
-          <p>No allocation profiles yet.</p>
-          <button
-            onClick={() => createProfile()}
-            className="flex items-center gap-1 px-2 py-1 rounded text-[10px] cursor-pointer border border-border-dim hover:border-border text-text-label hover:text-text-primary transition-colors"
-          >
-            <PlusIcon size={10} /> Create Profile
-          </button>
-        </div>
-      ) : (
-        <>
-          <SlotHeaderRow
-            cols={6}
-            slots={COMBAT_SLOT_META}
-            onSlotDelta={(slot, delta) =>
-              setAllLimbsSlotDelta(currentProfile.id, slot as AllocSlot, delta)
-            }
-          />
-          <div className="flex-1 overflow-auto px-2">
-            {limbNames.map((limb) => {
-              const alloc = currentProfile.limbs[limb];
-              if (!alloc) return null;
-              return (
-                <LimbRow
-                  key={limb}
-                  name={limb}
-                  cols={6}
-                  slots={COMBAT_SLOT_META}
-                  getValue={(slot) => alloc[slot as AllocSlot]}
-                  unspent={calcNull(alloc)}
-                  unspentLabel="unspent"
-                  bar={<PointBar alloc={alloc} />}
-                  onApply={() => applyLimb(currentProfile.id, limb)}
-                  onSlotChange={(slot, v) =>
-                    updateLimbSlot(currentProfile.id, limb, slot as AllocSlot, v)
-                  }
-                  onSlotDelta={(slot, d) =>
-                    setLimbSlotDelta(currentProfile.id, limb, slot as AllocSlot, d)
-                  }
-                />
-              );
-            })}
-          </div>
-          <ActionBar>
-            {currentProfile.isActive && (
-              <span
-                className="flex items-center gap-1 text-[10px] font-semibold"
-                style={{ color: '#50fa7b' }}
+          {setups.map((s) => {
+            const isSet = s.id === inUse?.id;
+            return (
+              <div
+                key={s.id}
+                className={cn(
+                  'flex items-center gap-1.5 pr-1.5 hover:bg-bg-secondary/60 transition-colors',
+                  s.id === viewed?.id && 'bg-bg-secondary/60'
+                )}
               >
-                <CheckIcon size={9} /> Active
-              </span>
-            )}
-            <button
-              onClick={() => applyAll(currentProfile.id)}
-              className="ml-auto flex items-center gap-0.5 px-1.5 py-[2px] rounded text-[10px] font-semibold cursor-pointer transition-all duration-200 border"
-              style={{ color: ACCENT, borderColor: `${ACCENT}40`, background: `${ACCENT}10` }}
-              title="Apply all limbs"
-            >
-              Apply All
-            </button>
-          </ActionBar>
-        </>
+                <button
+                  data-setup={s.id}
+                  onClick={() => {
+                    onView(s.id);
+                    close();
+                  }}
+                  className={cn(
+                    'flex-1 min-w-0 flex items-center gap-1.5 pl-2 py-1.5 text-left cursor-pointer',
+                    isSet ? 'text-green' : 'text-text-label hover:text-text-primary'
+                  )}
+                  title={`Look at ${s.name}`}
+                >
+                  <span className="shrink-0 w-[11px]">{isSet && <CheckIcon size={10} />}</span>
+                  <span className="truncate">{s.name || 'unnamed'}</span>
+                </button>
+                {!isSet && (
+                  <MudButton
+                    data-use={s.id}
+                    accent="green"
+                    size="sm"
+                    onClick={() => {
+                      onUse(s.id);
+                      close();
+                    }}
+                    title={`Set ${s.name} in the game`}
+                  >
+                    {useText}
+                  </MudButton>
+                )}
+              </div>
+            );
+          })}
+        </PopoverMenu>
       )}
-    </div>
+    </>
+  );
+}
+
+/** A setup's name, renamed after a click */
+function SetupName({ name, onRename }: { name: string; onRename: (name: string) => void }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const cancelled = useRef(false);
+  if (typed === null) {
+    return (
+      <button
+        onClick={() => {
+          cancelled.current = false;
+          setTyped(name);
+        }}
+        className="flex-1 min-w-0 truncate text-left text-[11px] text-text-heading hover:text-text-primary cursor-text"
+        title={`${name || 'unnamed'} (click to rename)`}
+      >
+        {name || 'unnamed'}
+      </button>
+    );
+  }
+  return (
+    <input
+      autoFocus
+      type="text"
+      aria-label="Profile name"
+      value={typed}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setTyped(e.target.value)}
+      onBlur={() => {
+        const next = typed.trim();
+        if (!cancelled.current && next && next !== name) onRename(next);
+        setTyped(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') {
+          cancelled.current = true;
+          e.currentTarget.blur();
+        }
+      }}
+      className="flex-1 min-w-0 w-full px-1 text-[11px] rounded border border-border bg-bg-canvas text-text-primary outline-none"
+    />
   );
 }
 
 /* ------------------------------------------------------------------ */
-/*  Magic: Live View                                                    */
+/*  The board: what is set now, or one setup                           */
 /* ------------------------------------------------------------------ */
 
-function MagicLiveView() {
-  const {
-    magicData,
-    updateMagicLiveSlot,
-    setMagicLiveSlotDelta,
-    applyMagicLive,
-    createMagicProfileFromLive,
-    updateMagicProfileFromLive,
-  } = useAllocContext();
+interface BoardProps {
+  /** Pinned: the bottom line stays at the bottom of the panel, else under the bars */
+  pinned: boolean;
+  slots: SlotMeta[];
+  /** Points a row shares out, and what the rest of them is called */
+  total: number;
+  leftName: string;
+  rows: readonly string[];
+  live: Rows;
+  /** Changes to the live numbers that the game was not told yet */
+  draft: Rows;
+  setups: readonly Setup[];
+  /** The setup looked at; null: what is set now */
+  viewed: Setup | null;
+  emptyText: string;
+  onView: (id: string | null) => void;
+  /** Change a slot on these rows, of the setup looked at or of the live ones */
+  onEdit: (rows: string[], slot: string, change: SlotChange) => void;
+  onUndo: () => void;
+  /** Send the changes, of one row or all; `saveTo`: into that setup too */
+  onSend: (row?: string, saveTo?: string) => void;
+  onUse: (id: string, row?: string) => void;
+  onLoad: (id: string) => void;
+  onCreate: () => void;
+  onSaveNew: () => void;
+  onSaveOver: (id: string) => void;
+  onDuplicate: (id: string) => void;
+  onRename: (id: string, name: string) => void;
+  onDelete: (id: string) => void;
+}
 
-  const alloc = magicData.liveAllocation;
-  const hasValues = MAGIC_SLOTS.some((s) => alloc[s] > 0) || calcArcane(alloc) > 0;
+function Board(p: BoardProps) {
+  const { slots, rows, live, draft, setups, viewed, onEdit } = p;
+  const { allocFontSize, updateAllocFontSize, panelFontSize } = useAppSettingsContext();
+  const keys = useMemo(() => slots.map((s) => s.key), [slots]);
+  const setText = rows.length > 1 ? 'Set all' : 'Set';
+  const [open, setOpen] = useState<string | null>(rows.length === 1 ? rows[0] : null);
+  const [everyRow, setEveryRow] = useState(false);
 
-  if (!hasValues) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-text-dim text-[11px] px-4 text-center">
-        No magic allocations detected yet. Connect and log in to detect your elemental affinity.
-      </div>
-    );
-  }
+  const shown = (row: string): SlotValues | undefined =>
+    viewed ? viewed.rows[row] : (draft[row] ?? live[row]);
+  // What Clear emptied, to put it back: a profile's numbers have no other undo
+  const [cleared, setCleared] = useState<{ from: string | null; rows: Rows } | null>(null);
+  /** The rows a change made on `row` is for */
+  const targets = (row: string) => (everyRow ? [...rows] : [row]);
+  const isEmpty = (row: string) => pointsLeft(keys, shown(row), p.total) === p.total;
+  const canUnclear =
+    cleared !== null &&
+    cleared.from === (viewed?.id ?? null) &&
+    Object.keys(cleared.rows).every(isEmpty);
+  const clear = (which: string[]) => {
+    setCleared({
+      from: viewed?.id ?? null,
+      rows: Object.fromEntries(which.map((row) => [row, shown(row) ?? {}])),
+    });
+    for (const key of keys) onEdit(which, key, { to: 0 });
+  };
+  const unclear = () => {
+    for (const [row, values] of Object.entries(cleared?.rows ?? {}))
+      for (const key of keys) onEdit([row], key, { to: values[key] ?? 0 });
+    setCleared(null);
+  };
+
+  const inUse = useMemo(() => setupInUse(keys, rows, live, setups), [keys, rows, live, setups]);
+  const changes = countChanges(keys, rows, live, draft);
+  // The setup the changes started from: one loaded into Live, or else the one in use
+  const [loadedId, setLoadedId] = useState<string | null>(null);
+  useEffect(() => {
+    if (changes === 0) setLoadedId(null);
+  }, [changes]);
+  const base = setups.find((s) => s.id === loadedId) ?? inUse;
 
   return (
-    <div className="flex-1 flex flex-col min-h-0">
-      <SlotHeaderRow cols={4} slots={MAGIC_SLOT_META} />
-      <div className="flex-1 overflow-auto px-2">
-        <LimbRow
-          name="elemental"
-          cols={4}
-          slots={MAGIC_SLOT_META}
-          getValue={(slot) => alloc[slot as MagicSlot]}
-          unspent={calcArcane(alloc)}
-          unspentLabel="arcane"
-          bar={<MagicPointBar alloc={alloc} />}
-          onApply={() => applyMagicLive()}
-          onSlotChange={(slot, v) => updateMagicLiveSlot(slot as MagicSlot, v)}
-          onSlotDelta={(slot, d) => setMagicLiveSlotDelta(slot as MagicSlot, d)}
-        />
-      </div>
-      <ActionBar>
+    <>
+      <div className="shrink-0 flex items-center gap-1.5 px-2 py-1.5 border-b border-border-subtle">
         <button
-          onClick={() => applyMagicLive()}
-          className="flex items-center gap-0.5 px-1.5 py-[2px] rounded text-[10px] font-semibold cursor-pointer transition-all duration-200 border"
-          style={{
-            color: MAGIC_ACCENT,
-            borderColor: `${MAGIC_ACCENT}40`,
-            background: `${MAGIC_ACCENT}10`,
+          onClick={() => p.onView(null)}
+          className={cn(
+            chipClass,
+            'relative shrink-0',
+            viewed
+              ? 'text-text-label border-border-dim hover:text-text-primary hover:border-border'
+              : 'text-text-primary border-text-primary'
+          )}
+          title="What is set in the game right now"
+        >
+          Live
+          {changes > 0 && (
+            <span className="absolute -top-[3px] -right-[3px] w-[6px] h-[6px] rounded-full bg-amber" />
+          )}
+        </button>
+        <SetupPicker
+          setups={setups}
+          viewed={viewed}
+          inUse={inUse}
+          onView={p.onView}
+          onUse={p.onUse}
+          useText={setText}
+        />
+        <MenuButton icon={<GearIcon size={12} />} title="Save, add a profile, text size">
+          {(close) => {
+            const item = (key: string, label: string, act: () => void) => (
+              <button
+                key={key}
+                className={menuItemClass}
+                onClick={() => {
+                  act();
+                  close();
+                }}
+              >
+                <span className="truncate">{label}</span>
+              </button>
+            );
+            return (
+              <>
+                {item('+live', 'Save Live as a new profile', p.onSaveNew)}
+                {item('+empty', 'New empty profile', p.onCreate)}
+                {setups.length > 0 && (
+                  <div className="mt-1 pt-1 px-2 border-t border-border-dim text-[10px] text-text-dim">
+                    Save Live over
+                  </div>
+                )}
+                {setups.map((s) => item(s.id, s.name || 'unnamed', () => p.onSaveOver(s.id)))}
+                <div className="flex items-center justify-between gap-3 mt-1 pt-1 px-2 border-t border-border-dim text-text-label">
+                  Text size
+                  <FontSizeControl
+                    value={allocFontSize ?? panelFontSize}
+                    onChange={updateAllocFontSize}
+                    onReset={allocFontSize !== null ? () => updateAllocFontSize(null) : undefined}
+                    globalValue={panelFontSize}
+                  />
+                </div>
+              </>
+            );
           }}
-          title="Apply magic allocation to MUD"
-        >
-          Apply
-        </button>
-        <div className="ml-auto">
-          <SaveProfileMenu
-            profiles={magicData.profiles}
-            onNew={() => createMagicProfileFromLive()}
-            onUpdate={(id) => updateMagicProfileFromLive(id)}
-          />
+        </MenuButton>
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="flex-1 flex items-center justify-center px-4 text-center text-text-dim text-[11px]">
+          {p.emptyText}
         </div>
-      </ActionBar>
-    </div>
+      ) : (
+        <div className={cn('min-h-0 overflow-auto px-2 py-1.5', p.pinned && 'flex-1')}>
+          <div className="flex flex-col gap-2.5">
+            {rows.map((row) => (
+              <div key={row}>
+                <button
+                  data-row={row}
+                  aria-expanded={open === row}
+                  onClick={() => setOpen(open === row ? null : row)}
+                  className="group/row block w-full text-left cursor-pointer"
+                  title={open === row ? undefined : `Change ${row}`}
+                >
+                  <span
+                    className={cn(
+                      'block mb-0.5 text-[10px] leading-none group-hover/row:text-text-primary',
+                      open === row ? 'text-text-primary font-semibold' : 'text-text-label'
+                    )}
+                  >
+                    {row}
+                    {!viewed && draft[row] && (
+                      <span
+                        className="inline-block ml-1.5 mb-px w-[6px] h-[6px] rounded-full bg-amber align-middle"
+                        title="Changed, not set in the game yet"
+                      />
+                    )}
+                  </span>
+                  <RowBar
+                    slots={slots}
+                    total={p.total}
+                    leftName={p.leftName}
+                    now={shown(row)}
+                    was={viewed ? undefined : live[row]}
+                  />
+                </button>
+                <Accordion open={open === row}>
+                  <div className="flex flex-col gap-1 pt-1 pb-2">
+                    <div
+                      className="grid gap-1"
+                      style={{
+                        gridTemplateColumns: `repeat(${slots.length > 4 ? 3 : 2}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {slots.map((s) => (
+                        <Stepper
+                          key={s.key}
+                          slot={s}
+                          value={shown(row)?.[s.key] ?? 0}
+                          was={(viewed ? shown(row) : live[row])?.[s.key] ?? 0}
+                          onChange={(c) => onEdit(targets(row), s.key, c)}
+                        />
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {rows.length > 1 && (
+                        <MudButton
+                          size="sm"
+                          variant={everyRow ? 'accent' : 'ghost'}
+                          className={everyRow ? undefined : '!text-text-label'}
+                          aria-pressed={everyRow}
+                          onClick={() => setEveryRow(!everyRow)}
+                          title="Change every limb at once"
+                        >
+                          {everyRow && '✓ '}All limbs
+                        </MudButton>
+                      )}
+                      {canUnclear && row in cleared.rows ? (
+                        <MudButton
+                          size="sm"
+                          variant="ghost"
+                          className="!text-text-label"
+                          onClick={unclear}
+                          title="Put the numbers back"
+                        >
+                          Undo clear
+                        </MudButton>
+                      ) : (
+                        <MudButton
+                          size="sm"
+                          variant="ghost"
+                          className="!text-text-label"
+                          disabled={targets(row).every(isEmpty)}
+                          onClick={() => clear(targets(row))}
+                          title={
+                            everyRow && rows.length > 1
+                              ? 'Every slot of every limb to 0'
+                              : `Every slot of ${row} to 0`
+                          }
+                        >
+                          Clear
+                        </MudButton>
+                      )}
+                      <span className="flex-1" />
+                      {rows.length > 1 &&
+                        (viewed ? (
+                          <MudButton
+                            size="sm"
+                            accent="green"
+                            onClick={() => p.onUse(viewed.id, row)}
+                            title={`Set only ${row} from ${viewed.name}, and leave the others`}
+                          >
+                            Set limb
+                          </MudButton>
+                        ) : (
+                          draft[row] && (
+                            <MudButton
+                              size="sm"
+                              accent="green"
+                              onClick={() => p.onSend(row)}
+                              title={`Set only ${row}, and leave the other changes`}
+                            >
+                              Set limb
+                            </MudButton>
+                          )
+                        ))}
+                    </div>
+                  </div>
+                </Accordion>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {viewed ? (
+        <div className="shrink-0 flex items-center gap-1 px-2 py-1 border-t border-border-dim">
+          <SetupName
+            key={viewed.id}
+            name={viewed.name}
+            onRename={(name) => p.onRename(viewed.id, name)}
+          />
+          <button
+            onClick={() => p.onDuplicate(viewed.id)}
+            className={panelIconClass}
+            title="Copy this profile"
+          >
+            <CopyIcon size={10} />
+          </button>
+          <button
+            onClick={() => {
+              p.onLoad(viewed.id);
+              setLoadedId(viewed.id);
+            }}
+            className={panelIconClass}
+            title="Start from these numbers in Live, without sending them yet"
+          >
+            <ChevronLeftIcon size={10} />
+          </button>
+          <ConfirmDeleteButton
+            key={`del-${viewed.id}`}
+            onDelete={() => p.onDelete(viewed.id)}
+            size={10}
+            variant="fixed"
+          />
+          <MudButton
+            accent="green"
+            size="sm"
+            className="ml-1"
+            onClick={() => p.onUse(viewed.id)}
+            title={`Set every limb from ${viewed.name}`}
+          >
+            {setText}
+          </MudButton>
+        </div>
+      ) : (
+        changes > 0 && (
+          <div className="shrink-0 flex items-center gap-1 px-2 py-1 border-t border-border-dim">
+            <span className="flex-1 min-w-0 truncate text-[10px] text-amber">
+              {changes} changed
+            </span>
+            <MudButton variant="ghost" size="sm" className="!text-text-label" onClick={p.onUndo}>
+              Undo
+            </MudButton>
+            {base && (
+              <MudButton
+                accent="green"
+                size="sm"
+                onClick={() => p.onSend(undefined, base.id)}
+                title={`Set them in the game, and save them in ${base.name}`}
+              >
+                Set + save
+              </MudButton>
+            )}
+            <MudButton
+              accent="green"
+              size="sm"
+              onClick={() => p.onSend()}
+              title="Set them in the game"
+            >
+              {setText}
+            </MudButton>
+          </div>
+        )
+      )}
+    </>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/*  Magic: Profile View                                                 */
+/*  Combat and magic                                                   */
 /* ------------------------------------------------------------------ */
 
-function MagicProfileView() {
-  const {
-    magicData,
-    currentMagicProfile,
-    setCurrentMagicProfileIndex,
-    createMagicProfile,
-    deleteMagicProfile,
-    duplicateMagicProfile,
-    renameMagicProfile,
-    updateMagicProfileSlot,
-    setMagicProfileSlotDelta,
-    applyMagic,
-    loadMagicProfileToLive,
-  } = useAllocContext();
+const asRows = (rows: object) => rows as Rows;
+
+function CombatBoard({ pinned }: { pinned: boolean }) {
+  const a = useAllocContext();
+  const { data, view, setView, currentProfile, draft } = a;
+  const setups = useMemo<Setup[]>(
+    () => data.profiles.map((p) => ({ ...p, rows: asRows(p.limbs) })),
+    [data.profiles]
+  );
+  const viewed = view === 'profiles' ? (setups[data.currentProfileIndex] ?? null) : null;
+  // Before the game has named the limbs, a setup still knows its own
+  const rows =
+    data.detectedLimbs.length > 0 || !viewed ? data.detectedLimbs : Object.keys(viewed.rows);
 
   return (
-    <div className="flex-1 flex flex-col min-h-0">
-      {/* Profile navigation row */}
-      <div className="flex items-center gap-1 px-2 py-1 border-b border-border-dim shrink-0">
-        <ProfileSelector
-          profiles={magicData.profiles}
-          currentIndex={magicData.currentProfileIndex}
-          onSelect={setCurrentMagicProfileIndex}
-          onRename={renameMagicProfile}
-          accent={MAGIC_ACCENT}
-        />
+    <Board
+      pinned={pinned}
+      slots={COMBAT_META}
+      total={POINTS_PER_LIMB}
+      leftName="free"
+      rows={rows}
+      live={asRows(data.liveAllocations)}
+      draft={asRows(draft)}
+      setups={setups}
+      viewed={viewed}
+      emptyText="No limbs seen yet. They show up once you log in."
+      onView={(id) => {
+        if (id) a.setCurrentProfileIndex(setups.findIndex((s) => s.id === id));
+        setView(id ? 'profiles' : 'live');
+      }}
+      onEdit={(limbs, slot, change) => {
+        const s = slot as AllocSlot;
+        if (!viewed || !currentProfile) a.editDraft(limbs, s, change);
+        else if ('to' in change)
+          for (const limb of limbs) a.updateLimbSlot(currentProfile.id, limb, s, change.to);
+        else for (const limb of limbs) a.setLimbSlotDelta(currentProfile.id, limb, s, change.by);
+      }}
+      onUndo={a.undoDraft}
+      onSend={a.sendDraft}
+      onUse={(id, limb) => {
+        if (limb) return a.applyLimb(id, limb);
+        a.applyAll(id);
+        a.undoDraft();
+        setView('live');
+      }}
+      onLoad={a.loadProfileToLive}
+      onCreate={() => a.createProfile()}
+      onSaveNew={() => {
+        a.createProfileFromLive();
+        setView('profiles'); // where its name is typed
+      }}
+      onSaveOver={(id) => a.updateProfileFromLive(id, true)}
+      onDuplicate={a.duplicateProfile}
+      onRename={a.renameProfile}
+      onDelete={a.deleteProfile}
+    />
+  );
+}
 
-        <div className="w-px h-3 bg-border-dim mx-0.5" />
+function MagicBoard({ pinned }: { pinned: boolean }) {
+  const a = useAllocContext();
+  const { magicData, magicView, setMagicView, magicDraft, currentMagicProfile } = a;
+  const setups = useMemo<Setup[]>(
+    () => magicData.profiles.map((p) => ({ ...p, rows: asRows({ [MAGIC_ROW]: p.alloc }) })),
+    [magicData.profiles]
+  );
+  const live = useMemo(
+    () => asRows({ [MAGIC_ROW]: magicData.liveAllocation }),
+    [magicData.liveAllocation]
+  );
+  const draft = useMemo(() => asRows(magicDraft ? { [MAGIC_ROW]: magicDraft } : {}), [magicDraft]);
+  const viewed = magicView === 'profiles' ? (setups[magicData.currentProfileIndex] ?? null) : null;
 
-        <button
-          onClick={() => createMagicProfile()}
-          className="flex items-center justify-center w-[18px] h-[18px] rounded text-text-dim hover:text-green cursor-pointer transition-colors"
-          title="New magic profile"
-        >
-          <PlusIcon size={10} />
-        </button>
-        {currentMagicProfile && (
-          <>
-            <button
-              onClick={() => duplicateMagicProfile(currentMagicProfile.id)}
-              className="flex items-center justify-center w-[18px] h-[18px] rounded text-text-dim hover:text-cyan cursor-pointer transition-colors"
-              title="Duplicate profile"
-            >
-              <CopyIcon size={10} />
-            </button>
-            <button
-              onClick={() => loadMagicProfileToLive(currentMagicProfile.id)}
-              className="flex items-center justify-center w-[18px] h-[18px] rounded text-text-dim hover:text-amber cursor-pointer transition-colors"
-              title="Load into Live view"
-            >
-              <ChevronLeftIcon size={10} />
-            </button>
-            <ConfirmDeleteButton
-              key={currentMagicProfile.id}
-              onDelete={() => deleteMagicProfile(currentMagicProfile.id)}
-              size={10}
-              variant="fixed"
-            />
-          </>
-        )}
-      </div>
-
-      {!currentMagicProfile ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-text-dim text-[11px] gap-2">
-          <p>No magic profiles yet.</p>
-          <button
-            onClick={() => createMagicProfile()}
-            className="flex items-center gap-1 px-2 py-1 rounded text-[10px] cursor-pointer border border-border-dim hover:border-border text-text-label hover:text-text-primary transition-colors"
-          >
-            <PlusIcon size={10} /> Create Profile
-          </button>
-        </div>
-      ) : (
-        <>
-          <SlotHeaderRow cols={4} slots={MAGIC_SLOT_META} />
-          <div className="flex-1 overflow-auto px-2">
-            <LimbRow
-              name="elemental"
-              cols={4}
-              slots={MAGIC_SLOT_META}
-              getValue={(slot) => currentMagicProfile.alloc[slot as MagicSlot]}
-              unspent={calcArcane(currentMagicProfile.alloc)}
-              unspentLabel="arcane"
-              bar={<MagicPointBar alloc={currentMagicProfile.alloc} />}
-              onApply={() => applyMagic(currentMagicProfile.id)}
-              onSlotChange={(slot, v) =>
-                updateMagicProfileSlot(currentMagicProfile.id, slot as MagicSlot, v)
-              }
-              onSlotDelta={(slot, d) =>
-                setMagicProfileSlotDelta(currentMagicProfile.id, slot as MagicSlot, d)
-              }
-            />
-          </div>
-          <ActionBar>
-            {currentMagicProfile.isActive && (
-              <span
-                className="flex items-center gap-1 text-[10px] font-semibold"
-                style={{ color: '#50fa7b' }}
-              >
-                <CheckIcon size={9} /> Active
-              </span>
-            )}
-            <button
-              onClick={() => applyMagic(currentMagicProfile.id)}
-              className="ml-auto flex items-center gap-0.5 px-1.5 py-[2px] rounded text-[10px] font-semibold cursor-pointer transition-all duration-200 border"
-              style={{
-                color: MAGIC_ACCENT,
-                borderColor: `${MAGIC_ACCENT}40`,
-                background: `${MAGIC_ACCENT}10`,
-              }}
-              title="Apply magic allocation"
-            >
-              Apply
-            </button>
-          </ActionBar>
-        </>
-      )}
-    </div>
+  return (
+    <Board
+      pinned={pinned}
+      slots={MAGIC_META}
+      total={MAGIC_POINTS}
+      leftName="arcane"
+      rows={MAGIC_ROWS}
+      live={live}
+      draft={draft}
+      setups={setups}
+      viewed={viewed}
+      emptyText=""
+      onView={(id) => {
+        if (id) a.setCurrentMagicProfileIndex(setups.findIndex((s) => s.id === id));
+        setMagicView(id ? 'profiles' : 'live');
+      }}
+      onEdit={(_, slot, change) => {
+        const s = slot as MagicSlot;
+        if (!viewed || !currentMagicProfile) a.editMagicDraft(s, change);
+        else if ('to' in change) a.updateMagicProfileSlot(currentMagicProfile.id, s, change.to);
+        else a.setMagicProfileSlotDelta(currentMagicProfile.id, s, change.by);
+      }}
+      onUndo={a.undoMagicDraft}
+      onSend={(_, saveTo) => a.sendMagicDraft(saveTo)}
+      onUse={(id) => {
+        a.applyMagic(id);
+        a.undoMagicDraft();
+        setMagicView('live');
+      }}
+      onLoad={a.loadMagicProfileToLive}
+      onCreate={() => a.createMagicProfile()}
+      onSaveNew={() => {
+        a.createMagicProfileFromLive();
+        setMagicView('profiles');
+      }}
+      onSaveOver={a.updateMagicProfileFromLive}
+      onDuplicate={a.duplicateMagicProfile}
+      onRename={a.renameMagicProfile}
+      onDelete={a.deleteMagicProfile}
+    />
   );
 }
 
@@ -1094,11 +869,37 @@ function MagicProfileView() {
 /*  Main Panel                                                         */
 /* ------------------------------------------------------------------ */
 
-export const AllocPanel = memo(function AllocPanel({ mode = 'slideout' }: AllocPanelProps) {
+const TABS: { tab: AllocTab; name: string }[] = [
+  { tab: 'combat', name: 'Combat' },
+  { tab: 'magic', name: 'Magic' },
+];
+
+export const AllocPanel = memo(function AllocPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const isPinned = mode === 'pinned';
-  const { view, setView, allocTab, setAllocTab, magicView, setMagicView } = useAllocContext();
-  const { panelFontSize, allocFontSize, updateAllocFontSize } = useAppSettingsContext();
-  const effectiveAllocFontSize = allocFontSize ?? panelFontSize;
+  const { allocTab, setAllocTab, activeCharacter } = useAllocContext();
+  const { panelFontSize, allocFontSize } = useAppSettingsContext();
+
+  // The title is the switch: the pin controls leave no room for one beside it,
+  // and the line below belongs to the profiles
+  const title = (
+    <span className="flex items-center gap-2.5" title="Allocations">
+      {TABS.map(({ tab, name }) => (
+        <button
+          key={tab}
+          onClick={() => setAllocTab(tab)}
+          aria-pressed={allocTab === tab}
+          className={cn(
+            'cursor-pointer transition-colors border-b-2',
+            allocTab === tab
+              ? 'border-current text-text-heading'
+              : 'border-transparent text-text-dim hover:text-text-label'
+          )}
+        >
+          {name}
+        </button>
+      ))}
+    </span>
+  );
 
   return (
     <div
@@ -1107,37 +908,13 @@ export const AllocPanel = memo(function AllocPanel({ mode = 'slideout' }: AllocP
           ? 'panel-content h-full flex flex-col overflow-hidden'
           : 'panel-content w-[420px] h-full bg-bg-primary border-l border-border-subtle flex flex-col overflow-hidden'
       }
-      style={{ fontSize: effectiveAllocFontSize + 'px' }}
+      style={{ fontSize: (allocFontSize ?? panelFontSize) + 'px' }}
     >
-      <PanelHeader icon={<AllocIcon size={12} />} title="Allocations" panel="alloc" mode={mode}>
-        <FontSizeControl
-          value={effectiveAllocFontSize}
-          onChange={updateAllocFontSize}
-          onReset={allocFontSize !== null ? () => updateAllocFontSize(null) : undefined}
-          globalValue={panelFontSize}
-        />
-      </PanelHeader>
-
-      {/* Tabs & view toggle */}
-      <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border-subtle shrink-0">
-        <TabToggle tab={allocTab} onSetTab={setAllocTab} />
-        {allocTab === 'combat' ? (
-          <ViewToggle view={view} onSetView={setView} accent={ACCENT} />
-        ) : (
-          <ViewToggle view={magicView} onSetView={setMagicView} accent={MAGIC_ACCENT} />
-        )}
-      </div>
-
+      <PanelHeader icon={<AllocIcon size={12} />} title={title} panel="alloc" mode={mode} />
       {allocTab === 'combat' ? (
-        view === 'live' ? (
-          <LiveView />
-        ) : (
-          <ProfileView />
-        )
-      ) : magicView === 'live' ? (
-        <MagicLiveView />
+        <CombatBoard pinned={isPinned} key={`combat-${activeCharacter}`} />
       ) : (
-        <MagicProfileView />
+        <MagicBoard pinned={isPinned} key={`magic-${activeCharacter}`} />
       )}
     </div>
   );

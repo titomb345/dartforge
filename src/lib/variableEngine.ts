@@ -12,6 +12,17 @@ const RESERVED_PREFIXES = [
   'me', // $me
 ];
 
+/** Why a variable cannot have this name; null when it can */
+export function variableNameError(name: string): string | null {
+  const said = name.trim();
+  if (!said) return 'Give it a name first';
+  if (!/^\w+$/.test(said)) return 'Only letters, digits and _ in a name';
+  if (/^\d/.test(said)) return 'A name cannot start with a digit: $1 is the first word typed';
+  if (RESERVED_PREFIXES.includes(said.toLowerCase()) || /^opposite\d$/i.test(said))
+    return `$${said} means something of its own already`;
+  return null;
+}
+
 /** Cache compiled regex patterns keyed by the sorted variable name list */
 let cachedPatternKey = '';
 let cachedPattern: RegExp | null = null;

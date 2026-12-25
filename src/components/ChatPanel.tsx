@@ -1,143 +1,333 @@
-import { memo, useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useChatContext } from '../contexts/ChatContext';
 import { useSignatureContext } from '../contexts/SignatureContext';
 import { useSkillTrackerContext } from '../contexts/SkillTrackerContext';
-import type { ChatType, ChatMessage, OutgoingMessage } from '../types/chat';
+import { useAppSettingsContext } from '../contexts/AppSettingsContext';
+import type { ChatFilters, ChatMessage, ChatType, OutgoingMessage } from '../types/chat';
 import type { PinnablePanelProps } from '../types';
-import { panelRootClass, charDisplayName } from '../lib/panelUtils';
-import { SortAscIcon, SortDescIcon, ChatIcon, ClockIcon, SearchIcon } from './icons';
-import { ConfirmDeleteButton } from './ConfirmDeleteButton';
-import { FilterPill } from './FilterPill';
-import { PanelHeader } from './PanelHeader';
-import { ChatMessageRow } from './ChatMessageRow';
+import { cn } from '../lib/cn';
+import { panelRootClass } from '../lib/panelUtils';
 import { formatChatTime, formatFullTimestamp } from '../lib/chatTime';
+import {
+  CHAT_TYPE_LIST,
+  CHAT_TYPES,
+  concernsMe,
+  dayKey,
+  sameTurn,
+  SpeakerColors,
+  visibleChat,
+  type ChatFocus,
+} from '../lib/chatView';
+import { mudColorToCss } from '../lib/ansiColorExtract';
+import { useTerminalTheme } from '../contexts/TerminalThemeContext';
+import { readableColor } from '../lib/nameColors';
+import {
+  canForgetLanguage,
+  heardLanguages,
+  knownLanguages,
+  messageLanguage,
+  pingsFor,
+} from '../lib/chatLanguages';
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ChatIcon,
+  ChevronLeftIcon,
+  ChevronRightSmallIcon,
+  GearIcon,
+  SearchIcon,
+  VolumeIcon,
+  VolumeOffIcon,
+  XIcon,
+} from './icons';
+import { PanelHeader } from './PanelHeader';
+import { ChatMessageRow, type OpenMessageMenu } from './ChatMessageRow';
+import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { MutedSection } from './MutedPopover';
 import { SignaturesSection } from './SignaturesPopover';
 import { ChatLanguagesSection } from './ChatLanguagesSection';
 import { PopoverMenu } from './PopoverMenu';
 import {
-  canForgetLanguage,
-  heardLanguages,
-  isHiddenLanguage,
-  knownLanguages,
-  pingsFor,
-} from '../lib/chatLanguages';
+  MenuButton,
+  MenuDeleteItem,
+  menuClass,
+  menuItemClass,
+  menuLineClass,
+  panelIconClass,
+} from './MenuButton';
 import { IdentifyForm } from './IdentifyForm';
 import { FontSizeControl } from './FontSizeControl';
-import { useAppSettingsContext } from '../contexts/AppSettingsContext';
+import { NameColorPicker } from './NameColorPicker';
+import { ToggleSwitch } from './shared';
 
-const CHAT_TYPE_LABELS: Record<ChatType, string> = {
-  say: 'Say',
-  shout: 'Shout/Yell',
-  ooc: 'OOC',
-  tell: 'Tell',
-  sz: 'SZ',
-};
+/** Which name has which color, for as long as the app runs */
+const speakerColors = new SpeakerColors();
 
-function getDayKey(date: Date): string {
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-}
+/** Rows put on the page at first, and each time the player scrolls to the end of them */
+const FIRST_ROWS = 150;
+const MORE_ROWS = 300;
+/** Closer to the newest message than this counts as being there */
+const EDGE_PX = 40;
 
-function formatDaySeparator(date: Date, now: number): string {
-  const nowDate = new Date(now);
-  const todayKey = getDayKey(nowDate);
-  const yesterdayKey = getDayKey(new Date(now - 86_400_000));
-  const msgKey = getDayKey(date);
+const NO_MESSAGES: never[] = [];
 
-  if (msgKey === todayKey) return 'Today';
-  if (msgKey === yesterdayKey) return 'Yesterday';
-
-  return date.toLocaleDateString([], {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  });
+function dayName(date: Date, now: number): string {
+  const key = dayKey(date);
+  if (key === dayKey(new Date(now))) return 'Today';
+  if (key === dayKey(new Date(now - 86_400_000))) return 'Yesterday';
+  return date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
 }
 
 function DaySeparator({ label }: { label: string }) {
   return (
-    <div className="flex items-center gap-1.5 px-2 py-1">
-      <div className="h-px flex-1 bg-border-subtle" />
-      <span className="text-[9px] font-mono text-text-dim select-none whitespace-nowrap">
+    <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-0.5 select-none">
+      <span className="text-text-dim whitespace-nowrap" style={{ fontSize: '0.82em' }}>
         {label}
       </span>
-      <div className="h-px flex-1 bg-border-subtle" />
+      <div className="h-px flex-1 bg-border-faint" />
     </div>
   );
 }
 
-const OutgoingMessageRow = memo(function OutgoingMessageRow({
+const SentRow = memo(function SentRow({
   msg,
   time,
   hour12,
-  fontSize,
   onDelete,
 }: {
   msg: OutgoingMessage;
   time: string;
   hour12: boolean;
-  fontSize?: number;
-  onDelete?: (id: number) => void;
+  onDelete: (id: number) => void;
 }) {
+  // The delete button is only built for rows the mouse has been on
   const [hovered, setHovered] = useState(false);
-
   return (
     <div
       onMouseEnter={hovered ? undefined : () => setHovered(true)}
-      className="group relative flex items-start gap-1.5 px-2 py-0.5 hover:bg-bg-secondary/50 transition-colors duration-100 min-w-0"
+      className="group relative flex items-baseline gap-1.5 px-2.5 py-px leading-[1.4] hover:bg-bg-secondary/60"
+      title={formatFullTimestamp(msg.timestamp, hour12)}
     >
-      <span
-        className="text-[10px] text-text-dim font-mono shrink-0 pt-px select-none"
-        title={formatFullTimestamp(msg.timestamp, hour12)}
-      >
+      <span className="flex-1 min-w-0 break-words text-text-primary">{msg.command}</span>
+      <span className="shrink-0 text-text-dim tabular-nums" style={{ fontSize: '0.82em' }}>
         {time}
       </span>
-      <div
-        className="flex-1 min-w-0 text-text-primary break-words font-mono"
-        style={{ fontSize: `${fontSize ?? 11}px` }}
-      >
-        <span className="text-green font-semibold">{'> '}</span>
-        <span className="text-text-label">{msg.command}</span>
-      </div>
-      {hovered && onDelete && (
-        <div className="absolute right-1 top-0.5 hidden group-hover:flex items-center">
-          <ConfirmDeleteButton onDelete={() => onDelete(msg.id)} size={9} title="Delete message" />
+      {hovered && (
+        <div className="absolute right-1 top-0 hidden group-hover:flex items-center bg-bg-secondary rounded">
+          <ConfirmDeleteButton
+            onDelete={() => onDelete(msg.id)}
+            size={9}
+            title="Delete this line"
+          />
         </div>
       )}
     </div>
   );
 });
 
-type ChatTab = 'incoming' | 'outgoing';
+/**
+ * The scrolling list: the newest `items` on the page, more as the player
+ * scrolls to the end of them, with a line at each new day. Today fills the
+ * panel, so older days are reached by scrolling. Stays at the newest message
+ * unless the player scrolled away from it, then says how many are new.
+ */
+function ChatList<T extends { id: number; timestamp: Date }>({
+  items,
+  newestFirst,
+  now,
+  resetKey,
+  empty,
+  children,
+}: {
+  /** Oldest first */
+  items: readonly T[];
+  newestFirst: boolean;
+  now: number;
+  /** Another view of the messages starts at the newest again */
+  resetKey: string;
+  empty: string;
+  /** Draws one; `above` is the item over it on the page, the same day */
+  children: (item: T, above: T | null) => React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const atNewest = useRef(true);
+  const [rows, setRows] = useState(FIRST_ROWS);
+  const newestId = items.length > 0 ? items[items.length - 1].id : 0;
+  /** The newest message the player has been shown */
+  const [seenId, setSeenId] = useState(newestId);
+  /** Distance to the bottom before older rows were put on top */
+  const keepFromBottom = useRef<number | null>(null);
+
+  const toNewest = useCallback(() => {
+    const el = ref.current;
+    if (el) el.scrollTop = newestFirst ? 0 : el.scrollHeight;
+    atNewest.current = true;
+  }, [newestFirst]);
+
+  const lastKey = useRef(resetKey);
+  useLayoutEffect(() => {
+    if (lastKey.current !== resetKey) {
+      lastKey.current = resetKey;
+      setRows(FIRST_ROWS);
+      atNewest.current = true;
+    }
+    if (!atNewest.current) return;
+    toNewest();
+    setSeenId(newestId);
+  }, [resetKey, newestId, items.length, toNewest]);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && keepFromBottom.current !== null) {
+      el.scrollTop = el.scrollHeight - keepFromBottom.current;
+    }
+    keepFromBottom.current = null;
+  }, [rows]);
+
+  // Another text size or a resized dock must not leave the newest behind
+  const content = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!ref.current || !content.current) return;
+    const sizes = new ResizeObserver(() => {
+      if (atNewest.current) toNewest();
+    });
+    sizes.observe(ref.current);
+    sizes.observe(content.current);
+    return () => sizes.disconnect();
+  }, [toNewest]);
+
+  const onScroll = () => {
+    const el = ref.current;
+    if (!el) return;
+    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    atNewest.current = (newestFirst ? el.scrollTop : fromBottom) < EDGE_PX;
+    if (atNewest.current && seenId !== newestId) setSeenId(newestId);
+    if ((newestFirst ? fromBottom : el.scrollTop) < 400 && rows < items.length) {
+      if (!newestFirst) keepFromBottom.current = el.scrollHeight - el.scrollTop;
+      setRows((n) => Math.min(n + MORE_ROWS, items.length));
+    }
+  };
+
+  let unseen = 0;
+  while (unseen < items.length && items[items.length - 1 - unseen].id > seenId) unseen++;
+
+  const today = dayKey(new Date(now));
+  const shown = items.slice(-rows);
+  if (newestFirst) shown.reverse();
+  const todays: React.ReactNode[] = [];
+  const older: React.ReactNode[] = [];
+  let above: T | null = null;
+  for (const item of shown) {
+    const day = dayKey(item.timestamp);
+    const list = day === today ? todays : older;
+    if (above && dayKey(above.timestamp) !== day) above = null;
+    if (!above && list === older)
+      older.push(<DaySeparator key={day} label={dayName(item.timestamp, now)} />);
+    list.push(children(item, above));
+    above = item;
+  }
+
+  const todaySection = (
+    <div key="today" className="min-h-[100cqh] flex flex-col">
+      {/* On top it would only take a line to say that today is today */}
+      {!newestFirst && <DaySeparator label="Today" />}
+      {todays.length > 0 ? (
+        todays
+      ) : (
+        <div className="flex-1 flex items-center justify-center px-6 text-center text-text-dim">
+          {items.length === 0
+            ? empty
+            : `Nothing today. Scroll ${newestFirst ? 'down' : 'up'} for earlier days.`}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="relative flex-1 min-h-0 [container-type:size]">
+      <div ref={ref} onScroll={onScroll} className="h-full overflow-y-auto pt-px pb-1.5">
+        <div ref={content}>{newestFirst ? [todaySection, ...older] : [...older, todaySection]}</div>
+      </div>
+      {unseen > 0 && (
+        <button
+          onClick={() => {
+            toNewest();
+            setSeenId(newestId);
+          }}
+          className={cn(
+            'absolute left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 px-2.5 py-1 rounded-full',
+            'bg-bg-secondary border border-cyan/40 text-cyan text-[10px] font-semibold shadow-lg cursor-pointer hover:border-cyan/70',
+            newestFirst ? 'top-2' : 'bottom-2'
+          )}
+        >
+          {newestFirst ? <ArrowUpIcon size={8} /> : <ArrowDownIcon size={8} />}
+          {unseen} new
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A filter button. One look for "part of what you see", one for "only this" */
+function Chip({
+  label,
+  color,
+  on,
+  only,
+  muted,
+  title,
+  onClick,
+  onContextMenu,
+}: {
+  label: string;
+  color: string;
+  on: boolean;
+  only: boolean;
+  /** Has its sound off */
+  muted?: boolean;
+  title: string;
+  onClick: (e: React.MouseEvent) => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      aria-pressed={only || on}
+      title={title}
+      className={cn(
+        'relative flex items-center h-[22px] px-[5px] rounded text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors',
+        !only && 'hover:bg-bg-secondary',
+        !on && !only && 'line-through decoration-1'
+      )}
+      style={
+        only
+          ? { color: '#0d0d0d', background: color }
+          : { color: on ? color : 'var(--color-text-dim)' }
+      }
+    >
+      {label}
+      {/* Over the corner, so turning sounds off never widens the row */}
+      {muted && (
+        <span className="absolute -top-px -right-0.5 opacity-80">
+          <VolumeOffIcon size={7} />
+        </span>
+      )}
+    </button>
+  );
+}
+
+type Section = 'muted' | 'signatures' | 'languages';
+const SECTION_NAMES: Record<Section, string> = {
+  muted: 'Muted people',
+  signatures: 'Signatures',
+  languages: 'Languages',
+};
 
 export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: PinnablePanelProps) {
-  const {
-    messages,
-    filters,
-    mutedSenders,
-    soundAlerts,
-    newestFirst,
-    toggleFilter,
-    setAllFilters,
-    toggleSoundAlert,
-    toggleNewestFirst,
-    hideOwnMessages,
-    toggleHideOwnMessages,
-    muteSender,
-    unmuteSender,
-    updateSender,
-    deleteMessage,
-    outgoingMessages,
-    deleteOutgoingMessage,
-    pingEvery,
-    pingLanguages,
-    hiddenLanguages,
-    setPingEveryLanguage,
-    togglePingLanguage,
-    addPingLanguage,
-    toggleHiddenLanguage,
-    forgetLanguage,
-  } = useChatContext();
+  const chat = useChatContext();
+  const { messages, filters, soundAlerts, newestFirst, hideOwnMessages, outgoingMessages } = chat;
+  const { mutedSenders, hiddenLanguages, pingEvery, pingLanguages } = chat;
   const { sortedMappings, createMapping } = useSignatureContext();
   const { activeCharacter } = useSkillTrackerContext();
   const {
@@ -148,730 +338,550 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
     updateTimestampFormat,
     gaggedNpcs,
   } = useAppSettingsContext();
-  const effectiveChatFontSize = chatFontSize ?? panelFontSize;
+  const fontSize = chatFontSize ?? panelFontSize;
   const hour12 = timestampFormat === '12h';
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const isNearEdgeRef = useRef(true);
-  const [exclusiveFilter, setExclusiveFilter] = useState<ChatType | null>(null);
-  const [identifyingMsgId, setIdentifyingMsgId] = useState<number | null>(null);
-  const [showMuted, setShowMuted] = useState(false);
-  const [showSigs, setShowSigs] = useState(false);
-  const [showLangs, setShowLangs] = useState(false);
-  /** Menu for a clicked language tag */
-  const [langMenu, setLangMenu] = useState<{ lang: string; x: number; y: number } | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const [activeTab, setActiveTab] = useState<ChatTab>('incoming');
 
-  const isPinned = mode === 'pinned';
+  const [tab, setTab] = useState<'chat' | 'sent'>('chat');
+  const [focus, setFocus] = useState<ChatFocus | null>(null);
+  const [section, setSection] = useState<Section | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [search, setSearch] = useState('');
+  const [identifying, setIdentifying] = useState<number | null>(null);
+  const [menu, setMenu] = useState<{ msg: ChatMessage; x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
 
-  // Tick every 30s so relative timestamps stay fresh
+  // Asked for from the Social panel
+  const { personToShow, showPerson } = chat;
+  useEffect(() => {
+    if (!personToShow) return;
+    setTab('chat');
+    setSection(null);
+    setSearching(false);
+    setSearch('');
+    setFocus({ kind: 'person', name: personToShow });
+    showPerson(null);
+  }, [personToShow, showPerson]);
+
+  // Tick every 30s so relative times stay fresh
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
 
-  // Filter and sort messages
-  const visibleMessages = useMemo(() => {
-    const q = searchQuery.toLowerCase();
-    const filtered = messages.filter((msg) => {
-      if (!filters[msg.type]) return false;
-      if (hideOwnMessages && msg.isOwn) return false;
-      if (isHiddenLanguage(msg, hiddenLanguages)) return false;
-      const senderLower = msg.sender.toLowerCase();
-      if (mutedSenders.some((s) => s.toLowerCase() === senderLower)) return false;
-      if (gaggedNpcs.some((s) => s.toLowerCase() === senderLower)) return false;
-      if (q && !msg.message.toLowerCase().includes(q) && !senderLower.includes(q)) return false;
-      return true;
+  // Picked by the player, else as on the who list; the rest get one here
+  const theme = useTerminalTheme();
+  const { nameColors } = chat;
+  const fixedColors = useMemo(() => {
+    const colors = new Map<string, string>();
+    for (const [name, color] of Object.entries(nameColors.who)) {
+      const css = mudColorToCss(color, theme);
+      if (css) colors.set(name, readableColor(css));
+    }
+    for (const [name, color] of Object.entries(nameColors.picked)) colors.set(name, color);
+    return colors;
+  }, [nameColors, theme]);
+
+  const visible = useMemo(() => {
+    if (nameColors.ready) speakerColors.learn(messages, fixedColors);
+    return visibleChat(messages, {
+      filters,
+      focus,
+      search,
+      hideOwn: hideOwnMessages,
+      muted: [...mutedSenders, ...gaggedNpcs],
+      hiddenLanguages,
+      me: activeCharacter,
     });
-    return newestFirst ? [...filtered].reverse() : filtered;
   }, [
     messages,
+    nameColors.ready,
+    fixedColors,
     filters,
+    focus,
+    search,
+    hideOwnMessages,
     mutedSenders,
     gaggedNpcs,
-    newestFirst,
-    hideOwnMessages,
-    searchQuery,
     hiddenLanguages,
+    activeCharacter,
   ]);
+  const visibleSent = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return q
+      ? outgoingMessages.filter((m) => m.command.toLowerCase().includes(q))
+      : outgoingMessages;
+  }, [outgoingMessages, search]);
 
-  // Every language worth listing in the Languages section
+  // Languages worth listing; those only typed in or hidden can be deleted
+  // (spoken ones would just come back)
   const languages = useMemo(
-    () => knownLanguages(messages, { pingLanguages, hiddenLanguages }),
-    [messages, pingLanguages, hiddenLanguages]
+    () => (section === 'languages' ? knownLanguages(messages, chat) : NO_MESSAGES),
+    [section, messages, chat]
   );
-  // Typed-in and hidden-only languages can be deleted; spoken ones would
-  // just come back
   const forgettable = useMemo(() => {
-    const heard = heardLanguages(messages);
+    const heard = heardLanguages(section === 'languages' ? messages : NO_MESSAGES);
     return new Set(languages.filter((l) => canForgetLanguage(l, heard)));
-  }, [messages, languages]);
-  const openLanguageMenu = useCallback((lang: string, x: number, y: number) => {
-    setLangMenu({ lang, x, y });
-  }, []);
+  }, [section, messages, languages]);
 
-  // Split messages into today vs older
-  const todayKey = getDayKey(new Date(now));
-  const { todayMessages, olderMessages } = useMemo(() => {
-    const today: ChatMessage[] = [];
-    const older: ChatMessage[] = [];
-    for (const msg of visibleMessages) {
-      if (getDayKey(msg.timestamp) === todayKey) {
-        today.push(msg);
-      } else {
-        older.push(msg);
-      }
-    }
-    return { todayMessages: today, olderMessages: older };
-  }, [visibleMessages, todayKey]);
-
-  // Filter and sort outgoing messages
-  const visibleOutgoing = useMemo(() => {
-    const q = searchQuery.toLowerCase();
-    const filtered = outgoingMessages.filter((msg) => {
-      if (q && !msg.command.toLowerCase().includes(q)) return false;
-      return true;
-    });
-    return newestFirst ? [...filtered].reverse() : filtered;
-  }, [outgoingMessages, newestFirst, searchQuery]);
-
-  const { todayOutgoing, olderOutgoing } = useMemo(() => {
-    const today: OutgoingMessage[] = [];
-    const older: OutgoingMessage[] = [];
-    for (const msg of visibleOutgoing) {
-      if (getDayKey(msg.timestamp) === todayKey) {
-        today.push(msg);
-      } else {
-        older.push(msg);
-      }
-    }
-    return { todayOutgoing: today, olderOutgoing: older };
-  }, [visibleOutgoing, todayKey]);
-
-  // Track scroll position to determine auto-scroll behavior
-  const handleScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const threshold = 40;
-    if (newestFirst) {
-      isNearEdgeRef.current = el.scrollTop < threshold;
-    } else {
-      isNearEdgeRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < threshold;
-    }
-  };
-
-  // Auto-scroll on new messages
-  useEffect(() => {
-    if (isNearEdgeRef.current) {
-      const el = scrollRef.current;
-      if (el) el.scrollTop = newestFirst ? 0 : el.scrollHeight;
-    }
-  }, [visibleMessages.length, newestFirst]);
-
-  const allActive = Object.values(filters).every(Boolean);
-  const noneActive = Object.values(filters).every((v) => !v);
-
-  const toggleAll = () => {
-    if (exclusiveFilter) setExclusiveFilter(null);
-    if (allActive) return;
-    const all = { ...filters } as Record<ChatType, boolean>;
-    for (const type of Object.keys(filters) as ChatType[]) all[type] = true;
-    setAllFilters(all as Record<ChatType, boolean> & Record<string, boolean>);
-  };
-
-  const handleFilterClick = (type: ChatType) => {
-    if (exclusiveFilter === type) {
-      toggleFilter(type);
-      setExclusiveFilter(null);
-      return;
-    }
-    if (exclusiveFilter) {
-      setExclusiveFilter(null);
-      toggleFilter(type);
-      return;
-    }
-    if (filters[type]) {
-      const exclusive: Record<string, boolean> = {};
-      for (const t of Object.keys(filters) as ChatType[]) exclusive[t] = t === type;
-      setAllFilters(exclusive as Record<ChatType, boolean> & Record<string, boolean>);
-      setExclusiveFilter(type);
-    } else {
-      toggleFilter(type);
-    }
-  };
-
-  const handleFilterRightClick = (e: React.MouseEvent, type: ChatType) => {
-    e.preventDefault();
-    toggleSoundAlert(type);
-  };
-
-  const handleIdentify = useCallback((msgId: number) => {
-    setIdentifyingMsgId((prev) => (prev === msgId ? null : msgId));
-  }, []);
-
-  const handleIdentifySave = useCallback(
-    (signature: string, playerName: string) => {
-      createMapping(signature, playerName);
-      updateSender(signature, playerName);
-      setIdentifyingMsgId(null);
-    },
-    [createMapping, updateSender]
+  const openMenu = useCallback<OpenMessageMenu>((msg, x, y) => setMenu({ msg, x, y }), []);
+  const identify = useCallback(
+    (id: number) => setIdentifying((prev) => (prev === id ? null : id)),
+    []
   );
-
-  const toggleSearch = useCallback(() => {
-    setSearchOpen((v) => {
-      if (v) setSearchQuery('');
-      else {
-        setShowMuted(false);
-        setShowSigs(false);
-      }
-      return !v;
-    });
-  }, []);
-
-  // Focus input when search opens
-  useEffect(() => {
-    if (searchOpen) searchInputRef.current?.focus();
-  }, [searchOpen]);
-
-  const toggleMutedSection = useCallback(() => {
-    setShowMuted((v) => !v);
-    setShowSigs(false);
-    setShowLangs(false);
-    setSearchOpen(false);
-    setSearchQuery('');
-  }, []);
-
-  const toggleSigsSection = useCallback(() => {
-    setShowSigs((v) => !v);
-    setShowMuted(false);
-    setShowLangs(false);
-    setSearchOpen(false);
-    setSearchQuery('');
-  }, []);
-
-  const toggleLangsSection = useCallback(() => {
-    setShowLangs((v) => !v);
-    setShowMuted(false);
-    setShowSigs(false);
-    setSearchOpen(false);
-    setSearchQuery('');
-  }, []);
-
   const identifyingMsg =
-    identifyingMsgId != null ? messages.find((m) => m.id === identifyingMsgId) : null;
+    identifying != null ? messages.find((m) => m.id === identifying) : undefined;
+
+  const closeSearch = () => {
+    setSearching(false);
+    setSearch('');
+  };
+  const openSection = (s: Section) => {
+    setTab('chat');
+    setSection(s);
+  };
+
+  const all = (on: boolean) =>
+    Object.fromEntries(CHAT_TYPE_LIST.map((t) => [t, on])) as ChatFilters;
+  const everything = !focus && CHAT_TYPE_LIST.every((t) => filters[t]);
+
+  /** Click: only this kind, and back again. Ctrl or Shift: put it in or leave it out */
+  const clickType = (type: ChatType, e: React.MouseEvent) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      // From only one kind, another is put beside it; else from the usual ones
+      const beside = focus?.kind === 'type' && focus.type !== type;
+      const shown = beside ? { ...all(false), [focus.type]: true } : filters;
+      setFocus(null);
+      chat.setAllFilters({ ...shown, [type]: !shown[type] });
+    } else if (focus?.kind === 'type' && focus.type === type) setFocus(null);
+    else setFocus({ kind: 'type', type });
+  };
+
+  const emptyText = search
+    ? 'Nothing found.'
+    : focus?.kind === 'person'
+      ? `Nothing from ${focus.name}.`
+      : focus?.kind === 'me'
+        ? 'Nothing said to you yet.'
+        : focus
+          ? `No ${CHAT_TYPES[focus.type].plural} yet.`
+          : CHAT_TYPE_LIST.some((t) => filters[t])
+            ? 'No messages yet. Chat shows up here as it happens.'
+            : 'Every kind of chat is turned off. Click All to see it again.';
+
+  /** Something else is shown in place of the chat */
+  const covered = section !== null || tab === 'sent';
+
+  const language = menu ? messageLanguage(menu.msg) : null;
+  const person = menu && !menu.msg.isOwn && menu.msg.sender !== 'Unknown' ? menu.msg.sender : null;
 
   return (
-    <div className={panelRootClass(isPinned)}>
+    <div className={panelRootClass(mode === 'pinned')}>
       <PanelHeader
         icon={<ChatIcon size={12} />}
-        title={activeCharacter ? `Chat (${charDisplayName(activeCharacter)})` : 'Chat'}
+        title={
+          <span className="flex items-center gap-2.5">
+            {(['chat', 'sent'] as const).map((t) => (
+              <button
+                key={t}
+                onClick={() => {
+                  setTab(t);
+                  setSection(null);
+                }}
+                aria-pressed={tab === t}
+                title={t === 'chat' ? 'What people say' : 'The chat commands you sent'}
+                className={cn(
+                  'cursor-pointer transition-colors border-b',
+                  tab === t
+                    ? 'text-text-heading border-cyan'
+                    : 'text-text-dim border-transparent hover:text-text-label'
+                )}
+              >
+                {t === 'chat' ? 'Chat' : 'Sent'}
+              </button>
+            ))}
+          </span>
+        }
         panel="chat"
         mode={mode}
-      >
-        <FontSizeControl
-          value={effectiveChatFontSize}
-          onChange={updateChatFontSize}
-          onReset={chatFontSize !== null ? () => updateChatFontSize(null) : undefined}
-          globalValue={panelFontSize}
-        />
-        <button
-          onClick={toggleNewestFirst}
-          title={
-            newestFirst
-              ? 'Newest first (click for oldest first)'
-              : 'Oldest first (click for newest first)'
-          }
-          className="flex items-center justify-center w-5 h-5 rounded-[3px] cursor-pointer text-text-dim hover:text-text-label transition-colors duration-150"
-        >
-          {newestFirst ? <SortAscIcon size={10} /> : <SortDescIcon size={10} />}
-        </button>
+      />
 
-        <div className="w-px h-3 bg-border-subtle mx-0.5" />
-
-        <div className="flex items-center gap-0.5" title="Timestamp format">
-          <span className="text-text-dim mr-0.5">
-            <ClockIcon size={9} />
-          </span>
-          {(['12h', '24h'] as const).map((fmt) => (
-            <button
-              key={fmt}
-              onClick={() => updateTimestampFormat(fmt)}
-              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
-                timestampFormat === fmt
-                  ? 'text-pink border-pink/40 bg-pink/10'
-                  : 'text-text-dim border-border-dim hover:border-pink/30'
-              }`}
-            >
-              {fmt}
-            </button>
-          ))}
-        </div>
-      </PanelHeader>
-
-      {/* Incoming / Outgoing tabs */}
-      <div className="flex items-center gap-1 px-2 py-1 border-b border-border-subtle shrink-0">
-        {(['incoming', 'outgoing'] as const).map((tab) => (
+      {/* One line: what to show, search, and the menu for the rest */}
+      <div className="flex items-start gap-0.5 pl-1 pr-1.5 py-[3px] border-b border-border-subtle shrink-0">
+        {section ? (
           <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={`text-[10px] font-mono px-2 py-0.5 rounded border cursor-pointer transition-colors duration-150 capitalize ${
-              activeTab === tab
-                ? 'text-pink border-pink/40 bg-pink/10'
-                : 'text-text-dim border-transparent hover:text-text-label hover:border-border-dim'
-            }`}
+            onClick={() => setSection(null)}
+            className="flex-1 flex items-center gap-1.5 h-[22px] px-1 text-[11px] font-semibold text-text-label hover:text-text-primary cursor-pointer"
+            title="Back to chat"
           >
-            {tab}
-            {tab === 'outgoing' && outgoingMessages.length > 0
-              ? ` (${outgoingMessages.length})`
-              : ''}
+            <ChevronLeftIcon size={9} /> {SECTION_NAMES[section]}
+            {section === 'muted' && mutedSenders.length > 0 && (
+              <span className="text-text-dim font-normal">{mutedSenders.length}</span>
+            )}
           </button>
-        ))}
-      </div>
-
-      {/* Search bar — shared between both tabs */}
-      <div className="flex items-center gap-1.5 px-2 border-b border-border-subtle shrink-0 h-7">
-        {activeTab === 'incoming' && !searchOpen && (
-          <>
-            <button
-              onClick={toggleHideOwnMessages}
-              title={
-                hideOwnMessages
-                  ? 'Own messages hidden (click to show)'
-                  : 'Own messages shown (click to hide)'
-              }
-              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors duration-150 whitespace-nowrap ${
-                !hideOwnMessages
-                  ? 'bg-green/15 border-green/30 text-green'
-                  : 'border-transparent text-text-dim hover:text-green/70'
-              }`}
-            >
-              Mine
-            </button>
-            <button
-              onClick={toggleMutedSection}
-              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors duration-150 whitespace-nowrap ${
-                showMuted
-                  ? 'bg-red/15 border-red/30 text-red'
-                  : 'border-transparent text-text-dim hover:text-red/70'
-              }`}
-            >
-              Muted{mutedSenders.length > 0 ? ` (${mutedSenders.length})` : ''}
-            </button>
-            <button
-              onClick={toggleSigsSection}
-              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors duration-150 whitespace-nowrap ${
-                showSigs
-                  ? 'bg-cyan/15 border-cyan/30 text-cyan'
-                  : 'border-transparent text-text-dim hover:text-cyan/70'
-              }`}
-            >
-              Sigs{sortedMappings.length > 0 ? ` (${sortedMappings.length})` : ''}
-            </button>
-            <button
-              onClick={toggleLangsSection}
-              data-help-id="chat-languages"
-              title="Which languages ping, and which are kept out of chat"
-              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors duration-150 whitespace-nowrap ${
-                showLangs
-                  ? 'bg-purple/15 border-purple/30 text-purple'
-                  : 'border-transparent text-text-dim hover:text-purple/70'
-              }`}
-            >
-              Langs{hiddenLanguages.length > 0 ? ` (${hiddenLanguages.length} hidden)` : ''}
-            </button>
-          </>
-        )}
-
-        {searchOpen && (
-          <div className="flex-1 flex items-center gap-1.5 min-w-0">
-            <SearchIcon size={10} />
+        ) : searching ? (
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 h-[22px] px-1.5">
             <input
-              ref={searchInputRef}
+              autoFocus
               type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') toggleSearch();
+                if (e.key === 'Escape') closeSearch();
               }}
               placeholder={
-                activeTab === 'incoming' ? 'Search messages...' : 'Search sent commands...'
+                tab === 'sent'
+                  ? 'Search what you sent'
+                  : focus?.kind === 'type'
+                    ? `Search ${CHAT_TYPES[focus.type].plural}`
+                    : 'Search names and messages'
               }
-              className="flex-1 min-w-0 bg-transparent text-[11px] font-mono text-text-primary placeholder:text-text-dim outline-none"
+              className="flex-1 min-w-0 bg-transparent text-[11px] text-text-primary placeholder:text-text-dim outline-none"
             />
-            {searchQuery && (
-              <span className="text-[9px] font-mono text-text-dim whitespace-nowrap">
-                {activeTab === 'incoming' ? visibleMessages.length : visibleOutgoing.length} found
+            {search && (
+              <span className="text-[10px] text-text-dim whitespace-nowrap">
+                {(tab === 'chat' ? visible : visibleSent).length} found
               </span>
             )}
           </div>
-        )}
-
-        <div className="ml-auto">
-          <button
-            onClick={toggleSearch}
-            title={searchOpen ? 'Close search' : 'Search messages'}
-            className={`flex items-center justify-center w-5 h-5 rounded-[3px] cursor-pointer transition-colors duration-150 ${
-              searchOpen ? 'text-pink' : 'text-text-dim hover:text-text-label'
-            }`}
-          >
-            {searchOpen ? (
-              <span className="text-[13px] leading-none">×</span>
-            ) : (
-              <SearchIcon size={10} />
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* Incoming-only controls */}
-      {activeTab === 'incoming' && (
-        <>
-          {/* Filter pills */}
-          <div
-            data-help-id="chat-filters"
-            className="flex items-center gap-1 px-2 py-1.5 border-b border-border-subtle flex-wrap shrink-0"
-          >
-            <FilterPill label="All" active={allActive && !exclusiveFilter} onClick={toggleAll} />
-            {(Object.keys(CHAT_TYPE_LABELS) as ChatType[]).map((type) => (
-              <FilterPill
+        ) : tab === 'sent' ? (
+          <span className="flex-1 h-[22px] flex items-center px-1.5 text-[10.5px] text-text-dim">
+            Your chat commands
+          </span>
+        ) : (
+          <div data-help-id="chat-filters" className="flex-1 min-w-0 flex flex-wrap items-center">
+            <Chip
+              label="All"
+              color="#8be9fd"
+              on
+              only={everything}
+              title="Show every kind of chat"
+              onClick={() => {
+                setFocus(null);
+                if (!CHAT_TYPE_LIST.every((t) => filters[t])) chat.setAllFilters(all(true));
+              }}
+            />
+            {CHAT_TYPE_LIST.map((type) => (
+              <Chip
                 key={type}
-                label={CHAT_TYPE_LABELS[type]}
-                active={filters[type]}
-                exclusive={exclusiveFilter === type}
-                soundAlert={soundAlerts[type]}
-                onClick={() => handleFilterClick(type)}
-                onContextMenu={(e) => handleFilterRightClick(e, type)}
+                label={CHAT_TYPES[type].label}
+                color={CHAT_TYPES[type].color}
+                on={filters[type]}
+                only={focus?.kind === 'type' && focus.type === type}
+                muted={!soundAlerts[type]}
+                title={`Click: only ${CHAT_TYPES[type].plural}\nCtrl+click: show or leave out\nRight-click: sound ${soundAlerts[type] ? 'off' : 'on'}`}
+                onClick={(e) => clickType(type, e)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  chat.toggleSoundAlert(type);
+                }}
               />
             ))}
-          </div>
-
-          {/* Inline muted senders editor */}
-          {showMuted && (
-            <MutedSection mutedSenders={mutedSenders} onMute={muteSender} onUnmute={unmuteSender} />
-          )}
-
-          {/* Inline signatures editor */}
-          {showSigs && <SignaturesSection />}
-
-          {/* Inline languages editor */}
-          {showLangs && (
-            <ChatLanguagesSection
-              languages={languages}
-              pingEvery={pingEvery}
-              pingLanguages={pingLanguages}
-              hiddenLanguages={hiddenLanguages}
-              forgettable={forgettable}
-              onPingEvery={setPingEveryLanguage}
-              onTogglePing={togglePingLanguage}
-              onAdd={addPingLanguage}
-              onToggleHidden={toggleHiddenLanguage}
-              onForget={forgetLanguage}
+            <Chip
+              label="To me"
+              color="#c9a2ff"
+              on
+              only={focus?.kind === 'me'}
+              title="Only what is said to you or has your name in it"
+              onClick={() => setFocus(focus?.kind === 'me' ? null : { kind: 'me' })}
             />
-          )}
+          </div>
+        )}
 
-          {/* Inline identify form */}
-          {identifyingMsg && (
-            <div className="px-2 py-1 border-b border-border-subtle shrink-0">
-              <div className="text-[9px] text-text-dim mb-0.5">
-                Identify sender for:{' '}
-                <span className="text-text-label italic">{identifyingMsg.message}</span>
-              </div>
-              <IdentifyForm
-                message={identifyingMsg.message}
-                onSave={handleIdentifySave}
-                onCancel={() => setIdentifyingMsgId(null)}
-              />
-            </div>
-          )}
-        </>
+        {!section && (
+          <button
+            onClick={() => (searching ? closeSearch() : setSearching(true))}
+            title={searching ? 'Close search' : 'Search'}
+            className={cn(panelIconClass, searching && 'text-cyan')}
+          >
+            {searching ? <XIcon size={11} /> : <SearchIcon size={11} />}
+          </button>
+        )}
+        <span data-help-id="chat-options" className="shrink-0">
+          <MenuButton
+            icon={<GearIcon size={12} />}
+            title="Sounds, muted people, languages, text size"
+            className="min-w-[215px] max-h-[420px]"
+          >
+            {(close) => (
+              <>
+                {(
+                  [
+                    ['Show what I say', !hideOwnMessages, chat.toggleHideOwnMessages],
+                    ['Newest on top', newestFirst, chat.toggleNewestFirst],
+                    ['24-hour times', !hour12, () => updateTimestampFormat(hour12 ? '24h' : '12h')],
+                  ] as const
+                ).map(([label, on, toggle]) => (
+                  <label key={label} className={cn(menuItemClass, 'justify-between')}>
+                    {label}
+                    <ToggleSwitch checked={on} onChange={toggle} accent="#8be9fd" />
+                  </label>
+                ))}
+                <div className={cn(menuItemClass, 'justify-between cursor-default')}>
+                  Text size
+                  <FontSizeControl
+                    value={fontSize}
+                    onChange={updateChatFontSize}
+                    onReset={chatFontSize !== null ? () => updateChatFontSize(null) : undefined}
+                    globalValue={panelFontSize}
+                  />
+                </div>
+                <div className={menuLineClass} />
+                <div className="px-2 pt-0.5 pb-1 text-text-dim">Play a sound for</div>
+                <div className="flex px-1 pb-0.5">
+                  {CHAT_TYPE_LIST.map((type) => (
+                    <button
+                      key={type}
+                      onClick={() => chat.toggleSoundAlert(type)}
+                      aria-pressed={soundAlerts[type]}
+                      title={`${soundAlerts[type] ? 'Silence' : 'Play a sound for'} ${CHAT_TYPES[type].plural}`}
+                      className="flex-1 flex flex-col items-center gap-0.5 py-1 rounded hover:bg-bg-secondary/60 cursor-pointer"
+                      style={{
+                        color: soundAlerts[type] ? CHAT_TYPES[type].color : 'var(--color-text-dim)',
+                      }}
+                    >
+                      {soundAlerts[type] ? <VolumeIcon size={12} /> : <VolumeOffIcon size={12} />}
+                      <span className="text-[10px]">{CHAT_TYPES[type].label}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className={menuLineClass} />
+                {(
+                  [
+                    ['muted', mutedSenders.length],
+                    ['signatures', sortedMappings.length],
+                    ['languages', 0],
+                  ] as const
+                ).map(([s, count]) => (
+                  <button
+                    key={s}
+                    onClick={() => {
+                      openSection(s);
+                      close();
+                    }}
+                    className={menuItemClass}
+                  >
+                    <span className="flex-1">{SECTION_NAMES[s]}</span>
+                    {count > 0 && <span className="text-text-dim">{count}</span>}
+                    <ChevronRightSmallIcon size={8} />
+                  </button>
+                ))}
+              </>
+            )}
+          </MenuButton>
+        </span>
+      </div>
+
+      {/* Following one person */}
+      {focus?.kind === 'person' && !section && tab === 'chat' && (
+        <button
+          onClick={() => setFocus(null)}
+          className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-left text-text-label border-b border-border-subtle bg-bg-secondary/40 hover:bg-bg-secondary cursor-pointer shrink-0"
+          title="Show everyone again"
+        >
+          <span className="flex-1 truncate">
+            Only you and{' '}
+            <span className="font-bold" style={{ color: speakerColors.of(focus.name) }}>
+              {focus.name}
+            </span>
+          </span>
+          <XIcon size={10} />
+        </button>
       )}
 
-      {/* Message list */}
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        className="panel-content flex-1 overflow-y-auto py-1"
-        style={{ fontSize: effectiveChatFontSize + 'px' }}
-      >
-        {activeTab === 'incoming' ? (
-          /* ---- INCOMING TAB ---- */
-          newestFirst ? (
-            <>
-              <div className="min-h-full flex flex-col">
-                <DaySeparator label="Today" />
-                {todayMessages.length === 0 ? (
-                  <div className="flex-1 flex items-center justify-center px-3">
-                    <span className="text-xs text-text-dim">
-                      {noneActive
-                        ? 'No filters active. Enable a chat type above.'
-                        : visibleMessages.length === 0
-                          ? 'No messages yet. Chat will appear here as it happens.'
-                          : 'No messages today — scroll down for earlier chat.'}
-                    </span>
-                  </div>
-                ) : (
-                  todayMessages.map((msg) => (
-                    <ChatMessageRow
-                      key={msg.id}
-                      msg={msg}
-                      time={formatChatTime(msg.timestamp, hour12, now)}
-                      hour12={hour12}
-                      fontSize={effectiveChatFontSize}
-                      onMute={muteSender}
-                      onLanguageClick={openLanguageMenu}
-                      onIdentify={handleIdentify}
-                      onDelete={deleteMessage}
-                    />
-                  ))
-                )}
-              </div>
-              {(() => {
-                const elements: React.ReactNode[] = [];
-                let lastDayKey: string | null = null;
-                for (const msg of olderMessages) {
-                  const dayKey = getDayKey(msg.timestamp);
-                  if (dayKey !== lastDayKey) {
-                    elements.push(
-                      <DaySeparator
-                        key={`sep-${dayKey}`}
-                        label={formatDaySeparator(msg.timestamp, now)}
-                      />
-                    );
-                    lastDayKey = dayKey;
-                  }
-                  elements.push(
-                    <ChatMessageRow
-                      key={msg.id}
-                      msg={msg}
-                      time={formatChatTime(msg.timestamp, hour12, now)}
-                      hour12={hour12}
-                      fontSize={effectiveChatFontSize}
-                      onMute={muteSender}
-                      onLanguageClick={openLanguageMenu}
-                      onIdentify={handleIdentify}
-                      onDelete={deleteMessage}
-                    />
-                  );
-                }
-                return elements;
-              })()}
-            </>
-          ) : (
-            <>
-              {(() => {
-                const elements: React.ReactNode[] = [];
-                let lastDayKey: string | null = null;
-                for (const msg of olderMessages) {
-                  const dayKey = getDayKey(msg.timestamp);
-                  if (dayKey !== lastDayKey) {
-                    elements.push(
-                      <DaySeparator
-                        key={`sep-${dayKey}`}
-                        label={formatDaySeparator(msg.timestamp, now)}
-                      />
-                    );
-                    lastDayKey = dayKey;
-                  }
-                  elements.push(
-                    <ChatMessageRow
-                      key={msg.id}
-                      msg={msg}
-                      time={formatChatTime(msg.timestamp, hour12, now)}
-                      hour12={hour12}
-                      fontSize={effectiveChatFontSize}
-                      onMute={muteSender}
-                      onLanguageClick={openLanguageMenu}
-                      onIdentify={handleIdentify}
-                      onDelete={deleteMessage}
-                    />
-                  );
-                }
-                return elements;
-              })()}
-              <div className="min-h-full flex flex-col">
-                <DaySeparator label="Today" />
-                {todayMessages.length === 0 ? (
-                  <div className="flex-1 flex items-center justify-center px-3">
-                    <span className="text-xs text-text-dim">
-                      {noneActive
-                        ? 'No filters active. Enable a chat type above.'
-                        : visibleMessages.length === 0
-                          ? 'No messages yet. Chat will appear here as it happens.'
-                          : 'No messages today — scroll up for earlier chat.'}
-                    </span>
-                  </div>
-                ) : (
-                  todayMessages.map((msg) => (
-                    <ChatMessageRow
-                      key={msg.id}
-                      msg={msg}
-                      time={formatChatTime(msg.timestamp, hour12, now)}
-                      hour12={hour12}
-                      fontSize={effectiveChatFontSize}
-                      onMute={muteSender}
-                      onLanguageClick={openLanguageMenu}
-                      onIdentify={handleIdentify}
-                      onDelete={deleteMessage}
-                    />
-                  ))
-                )}
-              </div>
-            </>
-          )
-        ) : /* ---- OUTGOING TAB ---- */
-        newestFirst ? (
-          <>
-            <div className="min-h-full flex flex-col">
-              <DaySeparator label="Today" />
-              {todayOutgoing.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center px-3">
-                  <span className="text-xs text-text-dim">
-                    {visibleOutgoing.length === 0
-                      ? 'No sent commands yet. Say, tell, shout, OOC, and SZ commands will appear here.'
-                      : 'No commands sent today — scroll down for earlier.'}
-                  </span>
-                </div>
-              ) : (
-                todayOutgoing.map((msg) => (
-                  <OutgoingMessageRow
-                    key={msg.id}
-                    msg={msg}
-                    time={formatChatTime(msg.timestamp, hour12, now)}
-                    hour12={hour12}
-                    fontSize={effectiveChatFontSize}
-                    onDelete={deleteOutgoingMessage}
-                  />
-                ))
-              )}
-            </div>
-            {(() => {
-              const elements: React.ReactNode[] = [];
-              let lastDayKey: string | null = null;
-              for (const msg of olderOutgoing) {
-                const dayKey = getDayKey(msg.timestamp);
-                if (dayKey !== lastDayKey) {
-                  elements.push(
-                    <DaySeparator
-                      key={`sep-${dayKey}`}
-                      label={formatDaySeparator(msg.timestamp, now)}
-                    />
-                  );
-                  lastDayKey = dayKey;
-                }
-                elements.push(
-                  <OutgoingMessageRow
-                    key={msg.id}
-                    msg={msg}
-                    time={formatChatTime(msg.timestamp, hour12, now)}
-                    hour12={hour12}
-                    fontSize={effectiveChatFontSize}
-                    onDelete={deleteOutgoingMessage}
-                  />
-                );
-              }
-              return elements;
-            })()}
-          </>
+      {identifyingMsg && !section && tab === 'chat' && (
+        <div className="px-2 py-1 border-b border-border-subtle shrink-0">
+          <div className="text-[10px] text-text-dim mb-0.5">
+            Whose is this? <span className="text-text-label italic">{identifyingMsg.message}</span>
+          </div>
+          <IdentifyForm
+            key={identifyingMsg.id}
+            message={identifyingMsg.message}
+            onSave={(signature, playerName) => {
+              createMapping(signature, playerName);
+              chat.updateSender(signature, playerName);
+              setIdentifying(null);
+            }}
+            onCancel={() => setIdentifying(null)}
+          />
+        </div>
+      )}
+
+      <div className="relative flex-1 min-h-0" style={{ fontSize: fontSize + 'px' }}>
+        {/* Stays on the page under the others, so coming back finds your place */}
+        <div
+          className={cn('h-full flex flex-col', covered && 'invisible')}
+          inert={covered || undefined}
+        >
+          <ChatList
+            key="chat"
+            items={visible}
+            newestFirst={newestFirst}
+            now={now}
+            resetKey={JSON.stringify([activeCharacter, focus, filters, search, newestFirst])}
+            empty={emptyText}
+          >
+            {(msg, above) => {
+              const head = !above || !sameTurn(above, msg);
+              return (
+                <ChatMessageRow
+                  key={msg.id}
+                  msg={msg}
+                  head={head}
+                  time={head ? formatChatTime(msg.timestamp, hour12, now) : ''}
+                  nameColor={speakerColors.of(msg.sender)}
+                  forMe={concernsMe(msg, activeCharacter)}
+                  hour12={hour12}
+                  onMenu={openMenu}
+                  onIdentify={identify}
+                />
+              );
+            }}
+          </ChatList>
+        </div>
+        {section ? (
+          <div
+            className="absolute inset-0 overflow-y-auto"
+            style={{ fontSize: panelFontSize + 'px' }}
+          >
+            {section === 'muted' && (
+              <MutedSection
+                mutedSenders={mutedSenders}
+                onMute={chat.muteSender}
+                onUnmute={chat.unmuteSender}
+              />
+            )}
+            {section === 'signatures' && <SignaturesSection />}
+            {section === 'languages' && (
+              <ChatLanguagesSection
+                languages={languages}
+                pingEvery={pingEvery}
+                pingLanguages={pingLanguages}
+                hiddenLanguages={hiddenLanguages}
+                forgettable={forgettable}
+                onPingEvery={chat.setPingEveryLanguage}
+                onTogglePing={chat.togglePingLanguage}
+                onAdd={chat.addPingLanguage}
+                onToggleHidden={chat.toggleHiddenLanguage}
+                onForget={chat.forgetLanguage}
+              />
+            )}
+          </div>
         ) : (
-          <>
-            {(() => {
-              const elements: React.ReactNode[] = [];
-              let lastDayKey: string | null = null;
-              for (const msg of olderOutgoing) {
-                const dayKey = getDayKey(msg.timestamp);
-                if (dayKey !== lastDayKey) {
-                  elements.push(
-                    <DaySeparator
-                      key={`sep-${dayKey}`}
-                      label={formatDaySeparator(msg.timestamp, now)}
-                    />
-                  );
-                  lastDayKey = dayKey;
+          tab === 'sent' && (
+            <div className="absolute inset-0 flex flex-col">
+              <ChatList
+                key="sent"
+                items={visibleSent}
+                newestFirst={newestFirst}
+                now={now}
+                resetKey={JSON.stringify([activeCharacter, search, newestFirst])}
+                empty={
+                  search ? 'Nothing found.' : 'What you say, tell, shout and send shows up here.'
                 }
-                elements.push(
-                  <OutgoingMessageRow
+              >
+                {(msg) => (
+                  <SentRow
                     key={msg.id}
                     msg={msg}
                     time={formatChatTime(msg.timestamp, hour12, now)}
                     hour12={hour12}
-                    fontSize={effectiveChatFontSize}
-                    onDelete={deleteOutgoingMessage}
+                    onDelete={chat.deleteOutgoingMessage}
                   />
-                );
-              }
-              return elements;
-            })()}
-            <div className="min-h-full flex flex-col">
-              <DaySeparator label="Today" />
-              {todayOutgoing.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center px-3">
-                  <span className="text-xs text-text-dim">
-                    {visibleOutgoing.length === 0
-                      ? 'No sent commands yet. Say, tell, shout, OOC, and SZ commands will appear here.'
-                      : 'No commands sent today — scroll up for earlier.'}
-                  </span>
-                </div>
-              ) : (
-                todayOutgoing.map((msg) => (
-                  <OutgoingMessageRow
-                    key={msg.id}
-                    msg={msg}
-                    time={formatChatTime(msg.timestamp, hour12, now)}
-                    hour12={hour12}
-                    fontSize={effectiveChatFontSize}
-                    onDelete={deleteOutgoingMessage}
-                  />
-                ))
-              )}
+                )}
+              </ChatList>
             </div>
-          </>
+          )
         )}
       </div>
 
-      {/* Clicked language tag: ping it or not, keep it out of chat */}
-      {langMenu && (
-        <PopoverMenu
-          x={langMenu.x}
-          y={langMenu.y}
-          onClose={() => setLangMenu(null)}
-          className="bg-bg-primary border border-border rounded shadow-lg py-1 min-w-[170px]"
-        >
-          <div className="px-3 py-1 text-[10px] font-mono font-semibold truncate border-b border-border-dim mb-0.5 text-purple">
-            {langMenu.lang}
+      {menu && (
+        <PopoverMenu x={menu.x} y={menu.y} onClose={closeMenu} className={menuClass}>
+          <div className="px-2 pb-1 mb-0.5 border-b border-border-dim text-[9.5px] text-text-dim">
+            {formatFullTimestamp(menu.msg.timestamp, hour12)}
           </div>
+          {person && (
+            <>
+              <button
+                onClick={() => {
+                  setFocus({ kind: 'person', name: person });
+                  closeMenu();
+                }}
+                className={menuItemClass}
+              >
+                Only {person} and me
+              </button>
+              <button
+                onClick={() => {
+                  chat.muteSender(person);
+                  closeMenu();
+                }}
+                className={menuItemClass}
+              >
+                Mute {person}
+              </button>
+              <NameColorPicker name={person} current={speakerColors.of(person)} />
+              <div className={menuLineClass} />
+            </>
+          )}
+          {!person && !menu.msg.isOwn && (
+            <button
+              onClick={() => {
+                setIdentifying(menu.msg.id);
+                closeMenu();
+              }}
+              className={menuItemClass}
+            >
+              Say who this is
+            </button>
+          )}
+          {language && (
+            <>
+              <button
+                onClick={() => {
+                  if (pingEvery) {
+                    // Every language pings: switch to the list, without this one
+                    chat.setPingEveryLanguage(false);
+                    if (pingLanguages.includes(language)) chat.togglePingLanguage(language);
+                  } else chat.togglePingLanguage(language);
+                  closeMenu();
+                }}
+                className={menuItemClass}
+              >
+                {pingEvery
+                  ? `No sound for ${language} (only my list)`
+                  : pingsFor(language, chat)
+                    ? `No sound for ${language}`
+                    : `Play a sound for ${language}`}
+              </button>
+              <button
+                onClick={() => {
+                  chat.toggleHiddenLanguage(language);
+                  closeMenu();
+                }}
+                className={menuItemClass}
+              >
+                Keep {language} out of chat
+              </button>
+            </>
+          )}
           <button
             onClick={() => {
-              const lang = langMenu.lang;
-              if (pingEvery) {
-                // Every language pings: switch to the list, without this one
-                setPingEveryLanguage(false);
-                if (pingLanguages.includes(lang)) togglePingLanguage(lang);
-              } else {
-                togglePingLanguage(lang);
-              }
-              setLangMenu(null);
+              navigator.clipboard.writeText(menu.msg.raw).catch(console.error);
+              closeMenu();
             }}
-            className="w-full px-3 py-1.5 text-[11px] text-left cursor-pointer transition-colors text-text-label hover:bg-bg-secondary/60"
+            className={menuItemClass}
           >
-            {pingEvery
-              ? 'Stop pinging for it (only my list pings)'
-              : pingsFor(langMenu.lang, { pingEvery, pingLanguages })
-                ? 'Stop pinging for it'
-                : 'Ping for it'}
+            Copy
           </button>
-          <button
-            onClick={() => {
-              toggleHiddenLanguage(langMenu.lang);
-              setLangMenu(null);
+          <div className={menuLineClass} />
+          <MenuDeleteItem
+            label="Delete"
+            onDelete={() => {
+              chat.deleteMessage(menu.msg.id);
+              closeMenu();
             }}
-            className="w-full px-3 py-1.5 text-[11px] text-left cursor-pointer transition-colors text-text-label hover:bg-bg-secondary/60"
-          >
-            {hiddenLanguages.includes(langMenu.lang) ? 'Show it in chat' : 'Keep it out of chat'}
-          </button>
+          />
         </PopoverMenu>
       )}
     </div>

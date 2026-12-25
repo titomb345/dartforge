@@ -1,11 +1,11 @@
 use log::{error, info, warn};
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tokio::time::{timeout, Duration};
+use tokio::time::{timeout, Duration, Instant};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -104,7 +104,7 @@ fn gmcp_hello() -> String {
 /// this asks for the common ones broadly; a server ignores names it doesn't
 /// have, and anything it sends unasked still arrives.
 const GMCP_SUPPORTS: &str = "Core.Supports.Set [\"Core 1\", \"Char 1\", \"Char.Vitals 1\", \
-\"Char.Status 1\", \"Char.Skills 1\", \"Char.Items 1\", \"Char.Afflictions 1\", \
+\"Char.Status 1\", \"Char.Body 1\", \"Char.Skills 1\", \"Char.Items 1\", \"Char.Afflictions 1\", \
 \"Char.Defences 1\", \"Room 1\", \"Room.Info 1\", \"Comm 1\", \"Comm.Channel 1\", \
 \"Group 1\", \"Game 1\", \"Client.Media 1\"]";
 
@@ -235,6 +235,54 @@ fn gmcp_greeting() -> [Vec<u8>; 2] {
         ansi::gmcp_frame(&gmcp_hello()),
         ansi::gmcp_frame(GMCP_SUPPORTS),
     ]
+}
+
+/// What to do about the server's IAC WILL GMCP
+#[derive(Debug, PartialEq)]
+enum GmcpWill {
+    /// The yes to our own request
+    Agreed,
+    /// An offer we did not ask for: the game makes one when a login is handed
+    /// over to the character, and sends its updates to a client that takes it
+    /// (https://dartmud.com/docs/gmcp)
+    Offered,
+    /// The echo of our taking an offer
+    Echo,
+}
+
+/// Tells the server's IAC WILL GMCPs apart. Taking an offer sends the same
+/// IAC DO that asks, and a server may answer that with a WILL again: without
+/// this the two would go on for ever.
+#[derive(Default)]
+struct GmcpOffers {
+    /// Requests of ours not answered yet
+    asked: AtomicU32,
+    /// When an offer was last taken
+    taken: std::sync::Mutex<Option<Instant>>,
+}
+
+/// A WILL this soon after taking an offer is its echo
+const GMCP_ECHO: Duration = Duration::from_secs(2);
+
+impl GmcpOffers {
+    fn asked(&self) {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn will(&self, now: Instant) -> GmcpWill {
+        let answered = self
+            .asked
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        if answered.is_ok() {
+            return GmcpWill::Agreed;
+        }
+        let mut taken = self.taken.lock().unwrap_or_else(|e| e.into_inner());
+        if taken.is_some_and(|at| now.duration_since(at) < GMCP_ECHO) {
+            return GmcpWill::Echo;
+        }
+        *taken = Some(now);
+        GmcpWill::Offered
+    }
 }
 
 /// `gmcp_on`: set here when the server agrees to GMCP, read by the
@@ -376,6 +424,8 @@ pub async fn connect(
 
     // Forward user commands (and GMCP sends) to the write channel
     let gmcp_on_for_cmds = gmcp_on.clone();
+    let offers = Arc::new(GmcpOffers::default());
+    let offers_for_cmds = offers.clone();
     let cmd_handle = tokio::spawn(async move {
         while let Some(out) = cmd_rx.recv().await {
             let frames = match out {
@@ -394,6 +444,7 @@ pub async fn connect(
                 Outgoing::Gmcp(message) => vec![ansi::gmcp_frame(&message)],
                 Outgoing::GmcpHello => gmcp_greeting().to_vec(),
                 Outgoing::GmcpRestart => {
+                    offers_for_cmds.asked();
                     let mut frames = vec![ansi::gmcp_stop(), ansi::gmcp_request()];
                     frames.extend(gmcp_greeting());
                     frames
@@ -407,9 +458,10 @@ pub async fn connect(
         }
     });
 
-    // GMCP: ask first (the game never offers it unasked). Its IAC WILL GMCP
-    // is the yes; then say who we are and what we'd like (once per
-    // connection).
+    // GMCP: ask first. The game's IAC WILL GMCP is the yes; then say who we
+    // are and what we'd like. A WILL we did not ask for is an offer, taken
+    // the same way (see GmcpWill).
+    offers.asked();
     let _ = write_tx.send(ansi::gmcp_request()).await;
 
     // Read loop — remainder holds partial IAC sequences between reads
@@ -456,10 +508,21 @@ pub async fn connect(
                     }
                 }
 
-                if processed.gmcp_will && !gmcp_on.swap(true, Ordering::SeqCst) {
-                    info!("GMCP on");
-                    for data in gmcp_greeting() {
-                        let _ = write_tx.send(data).await;
+                for _ in 0..processed.gmcp_wills {
+                    let will = offers.will(Instant::now());
+                    let was_on = gmcp_on.swap(true, Ordering::SeqCst);
+                    if will == GmcpWill::Offered {
+                        info!("GMCP offered; taking it");
+                        // (Into the session log, to see whether it helps)
+                        let note = "DartForge.Restart \"the game offered GMCP again: taken\"";
+                        let _ = app.emit(events.gmcp, GmcpPayload::parse(note));
+                        let _ = write_tx.send(ansi::gmcp_request()).await;
+                    }
+                    if will == GmcpWill::Offered || !was_on {
+                        info!("GMCP on");
+                        for data in gmcp_greeting() {
+                            let _ = write_tx.send(data).await;
+                        }
                     }
                 }
                 // Text and GMCP go out in the order they came: a Room.Info
@@ -504,6 +567,23 @@ mod tests {
             .to_socket_addrs()
             .expect("host resolves")
             .collect()
+    }
+
+    #[test]
+    fn an_offer_of_gmcp_is_taken_once() {
+        let offers = GmcpOffers::default();
+        let start = Instant::now();
+        let after = |s: u64| start + Duration::from_secs(s);
+        offers.asked();
+        // The answer can take the game's whole startup
+        assert_eq!(offers.will(after(40)), GmcpWill::Agreed);
+        // At login, right after or much later
+        assert_eq!(offers.will(after(41)), GmcpWill::Offered);
+        assert_eq!(offers.will(after(41)), GmcpWill::Echo);
+        assert_eq!(offers.will(after(42)), GmcpWill::Echo);
+        assert_eq!(offers.will(after(900)), GmcpWill::Offered);
+        offers.asked();
+        assert_eq!(offers.will(after(901)), GmcpWill::Agreed);
     }
 
     #[tokio::test]

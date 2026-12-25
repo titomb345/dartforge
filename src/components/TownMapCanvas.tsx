@@ -6,7 +6,8 @@
  * glyphs (▲▼) mark rooms with up/down exits. Cardinal links draw as solid
  * corridors, diagonal shortcuts as thin lines, doors as amber ticks across
  * the link. Right-click a room to auto-walk there (BFS over learned links,
- * one confirmed step at a time — floors included).
+ * one confirmed step at a time — floors included; a room of another town:
+ * a trip over the world map).
  *
  * Everything is placed on the DISPLAY layout (townDisplayLayout.ts): the
  * store's grid with collision-stretch gaps compacted, for presentation
@@ -31,7 +32,7 @@ import { createPortal } from 'react-dom';
 import { useMapContext } from '../contexts/MapContext';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { PopoverMenu } from './PopoverMenu';
-import { MudButton } from './shared';
+import { MudButton, MudInput } from './shared';
 import {
   dropTarget,
   isMapEditorKey,
@@ -45,8 +46,10 @@ import {
   type MergeDoubt,
 } from '../lib/townMapEdit';
 import { focusCommandInput } from '../lib/commandFocus';
-import type { TownRoom } from '../lib/townMap';
+import { ROOM_LABEL_MAX, roomTitle, type TownRoom } from '../lib/townMap';
 import { TOWN_REVERSE, type TownDir } from '../lib/townParser';
+import type { WayOut } from '../lib/townDoorways';
+import { TERRAIN_NAMES } from '../lib/hexTerrainPatterns';
 import {
   createTownDisplayLayoutCache,
   doorTick,
@@ -60,8 +63,9 @@ import {
   type ManualLayout,
   type Point,
 } from '../lib/townDisplayLayout';
-import { ROOM_ICON_TYPES, type RoomIconType } from '../lib/mapMarkers';
+import { ROOM_ICON_TYPES, classifyRoomIcon, type RoomIconType } from '../lib/mapMarkers';
 import { clampZoom, mapViews } from '../lib/mapViews';
+import { BOX_COLORS, describeBox } from '../lib/demonBoxes';
 import { glyphColor, paintMarkerGlyph } from '../lib/mapGlyphs';
 import { MarkerPicker } from './MarkerPicker';
 
@@ -83,7 +87,12 @@ const LINK_COLOR = 'rgba(150, 135, 110, 0.45)';
 const LINK_DIAG_COLOR = 'rgba(150, 135, 110, 0.30)';
 const DOOR_COLOR = '#e8a849';
 const STAIR_COLOR = 'rgba(200, 185, 160, 0.9)';
+const titleOf = (room: TownRoom | undefined): string => (room ? roomTitle(room) : '');
 const NAMED_COLOR = 'rgba(160, 120, 200, 0.9)';
+/** Rooms and exits that lead out to the hexes */
+const WAY_OUT_COLOR = '#a5e05a';
+/** The demon boxes (demonBoxes.ts) */
+const BOX_FILL = { blue: '#5b9dff', green: '#4fc96b' } as const;
 const LABEL_COLOR = 'rgba(200, 185, 160, 0.85)';
 const LABEL_FONT = '8px "Courier New", monospace';
 /** Clear space kept between east-west neighbours' labels */
@@ -179,11 +188,10 @@ interface TownMapCanvasProps {
   /** Floor (z) being displayed */
   floor: number;
   showLabels: boolean;
-  /** Dim the map (drawn under the DOM badge) — used while outdoors */
-  dimmed?: boolean;
   onWalkTo?: (roomId: number) => void;
-  /** Search focus: pan to and highlight this room (nonce retriggers) */
-  focus?: { roomId: number; nonce: number } | null;
+  /** Search focus: pan to and highlight this room (nonce retriggers), and
+   *  mark the others of its name */
+  focus?: { roomId: number; nonce: number; others?: readonly number[] } | null;
   /** Double-clicking a stair room asks the panel to show the floor its
    *  staircase leads to (the canvas then centers on the arrival room).
    *  Returns whether the panel switched to that floor. */
@@ -209,7 +217,6 @@ export function TownMapCanvas({
   townId,
   floor,
   showLabels,
-  dimmed = false,
   onWalkTo,
   focus = null,
   onStairJump,
@@ -219,14 +226,18 @@ export function TownMapCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const {
     town,
+    townActive,
     townWalking,
     centerVersion,
     mapOwner,
     getTownRooms,
     setRoomIcon,
+    setRoomLabel,
+    forgetBoxes,
     getTownLayout,
     getTownKey,
     setTownLayout,
+    getWaysOut,
     getUnreachableCopies,
     planRoomMerge,
     mergeRooms,
@@ -237,6 +248,8 @@ export function TownMapCanvas({
   const viewKey = `${zoomKey}:f${floor}`;
   /** Is the displayed town the one the player is (last) in? */
   const isPlayerTown = town !== null && town.id === townId;
+  /** What a right-click does: a walk in town, or a trip there first */
+  const goHere = isPlayerTown && townActive ? 'walk here' : 'travel here';
 
   // Display layout, memoized per town on its layout signature: recomputed
   // only when a room is added or moved or a link changes — not on every
@@ -246,6 +259,7 @@ export function TownMapCanvas({
   const rooms = getTownRooms(townId);
   const manual = getTownLayout(townId);
   const layout = layoutFor(townId, rooms, manual);
+  const outs = getWaysOut(townId);
   const byId = new Map(rooms.map((r) => [r.id, r]));
   const viewRef = useRef({ rooms, byId, layout });
   viewRef.current = { rooms, byId, layout };
@@ -269,6 +283,8 @@ export function TownMapCanvas({
     y: number;
     roomId: number;
     current: RoomIconType | 'none' | null;
+    /** Boxes were seen there */
+    boxes: boolean;
   } | null>(null);
 
   // Pan/zoom state
@@ -677,7 +693,18 @@ export function TownMapCanvas({
 
     // Room boxes
     for (const room of floorRooms) {
-      drawRoom(ctx, room, at(room), isPlayerTown && room.id === pRoom);
+      drawRoom(ctx, room, at(room), isPlayerTown && room.id === pRoom, outs.has(room.id));
+    }
+    /** Rooms whose arrow out is where their label goes */
+    const arrowBelow = new Set<number>();
+    for (const room of floorRooms) {
+      const way = outs.get(room.id);
+      if (!way) continue;
+      const cell = cellOf(room);
+      const side = arrowSide(room, way.cmd, (v) => occupied(cell.x + v.x, cell.y + v.y));
+      if (!side) continue;
+      if (side.dir.startsWith('s')) arrowBelow.add(room.id);
+      drawWayOut(ctx, at(room), side);
     }
 
     // Labels, trimmed to a measured width wherever an east/west neighbour
@@ -699,15 +726,16 @@ export function TownMapCanvas({
       const budgets = labelBudgets(
         floorRooms,
         layout,
-        (id) => measure(byId.get(id)?.name ?? ''),
+        (id) => measure(titleOf(byId.get(id))),
         CELL,
         LABEL_GAP,
         LABEL_MAX_W
       );
       for (const room of floorRooms) {
-        const label = fitLabel(room.name, budgets.get(room.id) ?? LABEL_MAX_W, measure);
+        const label = fitLabel(roomTitle(room), budgets.get(room.id) ?? LABEL_MAX_W, measure);
         const p = at(room);
-        ctx.fillText(label, p.x, p.y + ROOM_HALF + 3);
+        ctx.fillStyle = room.label ? CURRENT_ROOM_GLOW : LABEL_COLOR;
+        ctx.fillText(label, p.x, p.y + ROOM_HALF + (arrowBelow.has(room.id) ? 17 : 3));
       }
     }
 
@@ -743,22 +771,23 @@ export function TownMapCanvas({
       ctx.globalAlpha = 1;
     }
 
-    // Search-focus ring
+    // Search-focus rings
     if (focus) {
-      const fr = byId.get(focus.roomId);
-      if (fr && fr.z === floor) {
+      const ring = (id: number) => {
+        const fr = byId.get(id);
+        if (!fr || fr.z !== floor) return;
         const p = at(fr);
-        ctx.strokeStyle = 'rgb(70, 180, 210)';
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([3, 2]);
-        ctx.strokeRect(
-          p.x - ROOM_HALF - 4,
-          p.y - ROOM_HALF - 4,
-          (ROOM_HALF + 4) * 2,
-          (ROOM_HALF + 4) * 2
-        );
-        ctx.setLineDash([]);
-      }
+        const half = ROOM_HALF + 4;
+        ctx.strokeRect(p.x - half, p.y - half, half * 2, half * 2);
+      };
+      ctx.strokeStyle = 'rgb(70, 180, 210)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 2]);
+      ring(focus.roomId);
+      ctx.globalAlpha = 0.5;
+      focus.others?.forEach(ring);
+      ctx.globalAlpha = 1;
+      ctx.setLineDash([]);
     }
 
     // Current room glow (only when displaying the player's town)
@@ -822,11 +851,6 @@ export function TownMapCanvas({
     }
 
     ctx.restore();
-
-    if (dimmed) {
-      ctx.fillStyle = 'rgba(15, 14, 13, 0.42)';
-      ctx.fillRect(0, 0, width, height);
-    }
   });
 
   // -------------------------------------------------------------------------
@@ -1179,7 +1203,13 @@ export function TownMapCanvas({
       if (!e.shiftKey) return;
       const room = roomAtMouse(e);
       if (!room) return;
-      setPicker({ x: e.clientX, y: e.clientY, roomId: room.id, current: room.icon });
+      setPicker({
+        x: e.clientX,
+        y: e.clientY,
+        roomId: room.id,
+        current: room.icon,
+        boxes: !!room.boxes,
+      });
       cancelHover(true);
     },
     [roomAtMouse, cancelHover]
@@ -1330,7 +1360,7 @@ export function TownMapCanvas({
           className="flex flex-col py-1 bg-bg-secondary border border-border rounded-md shadow-lg min-w-[180px] max-w-[260px] text-[10px]"
         >
           <div className="px-2 pb-1 text-[9px] text-text-dim truncate">
-            {menuIds.length > 1 ? `${menuIds.length} rooms selected` : menuRoom.name}
+            {menuIds.length > 1 ? `${menuIds.length} rooms selected` : roomTitle(menuRoom)}
           </div>
           {onWalkTo && menuIds.length === 1 && !(isPlayerTown && menuRoom.id === pRoom) && (
             <button
@@ -1340,7 +1370,7 @@ export function TownMapCanvas({
                 closeMenu();
               }}
             >
-              Walk here
+              {goHere === 'walk here' ? 'Walk here' : 'Travel here'}
             </button>
           )}
           <div className="h-px bg-border-subtle my-1" />
@@ -1404,9 +1434,10 @@ export function TownMapCanvas({
           x={tooltip.x}
           y={tooltip.y}
           isCurrent={isPlayerTown && !!town && tooltip.room.id === town.roomId}
-          showWalkHint={!!onWalkTo}
+          walkHint={onWalkTo ? goHere : null}
           editing={editing}
           copy={copies.has(tooltip.room.id)}
+          wayOut={outs.get(tooltip.room.id)}
         />
       )}
       {picker && (
@@ -1415,9 +1446,34 @@ export function TownMapCanvas({
           y={picker.y}
           title="Room icon"
           options={ROOM_ICON_TYPES}
+          guess={(text) => classifyRoomIcon(text, '')}
           current={picker.current}
+          header={
+            <RoomNameInput
+              room={byId.get(picker.roomId)}
+              onName={(name) => setRoomLabel(townId, picker.roomId, name)}
+              onClose={closePicker}
+            />
+          }
           onPick={(value) => setRoomIcon(townId, picker.roomId, value)}
           onClose={closePicker}
+          footer={
+            picker.boxes && (
+              <div className="flex items-center gap-2">
+                <span className="flex-1">Forget the boxes seen here</span>
+                <ConfirmDeleteButton
+                  variant="fixed"
+                  size={11}
+                  confirmText="Forget?"
+                  title="Forget the boxes seen here"
+                  onDelete={() => {
+                    forgetBoxes(townId, picker.roomId);
+                    closePicker();
+                  }}
+                />
+              </div>
+            )
+          }
         />
       )}
     </div>
@@ -1515,7 +1571,70 @@ function roomFill(room: TownRoom): string {
   return room.exits.length >= 4 || room.exits.some(isDiagonal) ? ROOM_FILL_OUTDOOR : ROOM_FILL;
 }
 
-function drawRoom(ctx: CanvasRenderingContext2D, room: TownRoom, at: Point, isCurrent: boolean) {
+/** Sides tried for the arrow of a way out that is no direction ("out") */
+const FREE_SIDES: readonly TownDir[] = ['e', 'w', 'n', 's', 'ne', 'se', 'sw', 'nw'];
+
+interface ArrowSide {
+  dir: TownDir;
+  /** The command, when the arrow's own direction does not say it */
+  word: string | null;
+}
+
+/** Where a room's arrow out to the hexes goes: along its exit, or for one
+ *  that is no direction on a side with nothing on it, with the word */
+function arrowSide(
+  room: TownRoom,
+  cmd: string | null,
+  taken: (side: Point) => boolean
+): ArrowSide | null {
+  if (!cmd) return null;
+  const dir = room.exits.find((d) => d === cmd);
+  if (dir && dir !== 'u' && dir !== 'd' && room.links[dir] === undefined)
+    return { dir, word: null };
+  const free = FREE_SIDES.find((d) => {
+    const v = stubVector(d);
+    return !room.exits.includes(d) && !taken({ x: Math.sign(v.x), y: Math.sign(v.y) });
+  });
+  return free ? { dir: free, word: dir ? DIR_LABELS[dir] : cmd } : null;
+}
+
+function drawWayOut(ctx: CanvasRenderingContext2D, { x, y }: Point, { dir, word }: ArrowSide) {
+  const v = stubVector(dir);
+  // (A diagonal's side is the box's corner)
+  const from = ROOM_HALF * (isDiagonal(dir) ? 1.43 : 1);
+  const len = Math.hypot(v.x, v.y);
+  const u = { x: v.x / len, y: v.y / len };
+  const on = (along: number, across: number): [number, number] => [
+    x + u.x * (from + along) - u.y * across,
+    y + u.y * (from + along) + u.x * across,
+  ];
+  ctx.strokeStyle = WAY_OUT_COLOR;
+  ctx.fillStyle = WAY_OUT_COLOR;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(...on(0, 0));
+  ctx.lineTo(...on(7, 0));
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(...on(14, 0));
+  ctx.lineTo(...on(6, 5));
+  ctx.lineTo(...on(6, -5));
+  ctx.closePath();
+  ctx.fill();
+  if (!word) return;
+  ctx.font = LABEL_FONT;
+  ctx.textAlign = u.x > 0.1 ? 'left' : u.x < -0.1 ? 'right' : 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(word, ...on(u.x === 0 ? 20 : 17, 0));
+}
+
+function drawRoom(
+  ctx: CanvasRenderingContext2D,
+  room: TownRoom,
+  at: Point,
+  isCurrent: boolean,
+  leadsOut: boolean
+) {
   const { x, y } = at;
   const r = 4; // corner radius
 
@@ -1523,8 +1642,8 @@ function drawRoom(ctx: CanvasRenderingContext2D, room: TownRoom, at: Point, isCu
   ctx.roundRect(x - ROOM_HALF, y - ROOM_HALF, ROOM_HALF * 2, ROOM_HALF * 2, r);
   ctx.fillStyle = roomFill(room);
   ctx.fill();
-  ctx.strokeStyle = isCurrent ? CURRENT_ROOM_GLOW : ROOM_STROKE;
-  ctx.lineWidth = isCurrent ? 2 : 1;
+  ctx.strokeStyle = isCurrent ? CURRENT_ROOM_GLOW : leadsOut ? WAY_OUT_COLOR : ROOM_STROKE;
+  ctx.lineWidth = isCurrent ? 2 : leadsOut ? 1.6 : 1;
   ctx.stroke();
 
   // Stair glyphs
@@ -1553,6 +1672,21 @@ function drawRoom(ctx: CanvasRenderingContext2D, room: TownRoom, at: Point, isCu
     ctx.beginPath();
     ctx.arc(x + ROOM_HALF - 4, y + ROOM_HALF - 4, 2.2, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // Demon boxes, top right: solid for one nobody has opened yet, an outline
+  // where one was found before
+  let bx = x + ROOM_HALF - 5;
+  for (const color of BOX_COLORS) {
+    const box = room.boxes?.[color];
+    if (!box) continue;
+    const by = y - ROOM_HALF + 5;
+    ctx.fillStyle = box.here && box.sealed ? BOX_FILL[color] : BG_COLOR;
+    ctx.fillRect(bx - 3, by - 3, 6, 6);
+    ctx.strokeStyle = BOX_FILL[color];
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(bx - 3, by - 3, 6, 6);
+    bx -= 8;
   }
 
   // Portal landmark beside another icon: a small purple arch
@@ -1601,6 +1735,13 @@ function stubVector(dir: TownDir): { x: number; y: number } {
   return { x, y };
 }
 
+/** "Leads out to the plains: west" */
+function wayOutText({ cmd, terrains }: WayOut): string {
+  const where = terrains.map((t) => TERRAIN_NAMES[t].toLowerCase()).join(' or ') || 'hexes';
+  const how = cmd && (DIR_LABELS[cmd as TownDir] ?? cmd);
+  return `Leads out to the ${where}${how ? `: ${how}` : ''}`;
+}
+
 function drawCurrentGlow(ctx: CanvasRenderingContext2D, at: Point) {
   const { x, y } = at;
   ctx.save();
@@ -1618,24 +1759,65 @@ function drawCurrentGlow(ctx: CanvasRenderingContext2D, at: Point) {
 // Tooltip
 // ---------------------------------------------------------------------------
 
+/** The player's own name for a room: kept on Enter and when clicking away,
+ *  not on Escape */
+function RoomNameInput({
+  room,
+  onName,
+  onClose,
+}: {
+  room: TownRoom | undefined;
+  onName: (name: string) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(room?.label ?? '');
+  const save = () => {
+    if (draft.trim() !== (room?.label ?? '')) onName(draft);
+  };
+  return (
+    <MudInput
+      size="sm"
+      accent="orange"
+      className="w-full"
+      value={draft}
+      maxLength={ROOM_LABEL_MAX}
+      placeholder={`Your own name for ${room?.name ?? 'this room'}`}
+      title="Shown on the map instead of the game's name, and found by the search. Empty: the game's name"
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        // (Escape closes the menu; no other key is for the map or a macro)
+        if (e.key !== 'Escape') e.stopPropagation();
+        if (e.key !== 'Enter') return;
+        save();
+        onClose();
+      }}
+    />
+  );
+}
+
 function RoomTooltip({
   room,
   x,
   y,
   isCurrent,
-  showWalkHint,
+  walkHint,
   editing,
   copy,
+  wayOut,
 }: {
   room: TownRoom;
   /** Viewport (client) coords — rendered via portal with fixed positioning */
   x: number;
   y: number;
   isCurrent: boolean;
-  showWalkHint: boolean;
+  /** What a right-click does here, if anything */
+  walkHint: string | null;
   editing: boolean;
   /** Edit mode flags it as a likely copy */
   copy: boolean;
+  /** It leads out to the hexes */
+  wayOut?: WayOut;
 }) {
   const tipW = 230;
   const tipH = 100;
@@ -1660,7 +1842,7 @@ function RoomTooltip({
         className="text-[11px] font-semibold mb-1"
         style={{ color: isCurrent ? CURRENT_ROOM_GLOW : TOOLTIP_TEXT }}
       >
-        {room.name}
+        {roomTitle(room)}
         {room.icon && room.icon !== 'none' && (
           <span style={{ color: glyphColor(room.icon) }}>
             {' '}
@@ -1670,6 +1852,7 @@ function RoomTooltip({
         {room.portal && <span style={{ color: NAMED_COLOR }}> · portal</span>}
         <span className="font-normal opacity-50 ml-1.5">F{room.z}</span>
       </div>
+      {room.label && <div className="text-[9px] opacity-60 mb-1">{room.name}</div>}
       {room.desc && <div className="text-[9px] opacity-60 mb-1 line-clamp-3">{room.desc}</div>}
       {exits && <div className="text-[9px] opacity-70">Exits: {exits}</div>}
       {room.namedExits.length > 0 && (
@@ -1677,6 +1860,21 @@ function RoomTooltip({
           Also: {room.namedExits.join(', ')}
         </div>
       )}
+      {wayOut && (
+        <div className="text-[9px]" style={{ color: WAY_OUT_COLOR }}>
+          {wayOutText(wayOut)}
+        </div>
+      )}
+      {BOX_COLORS.map((color) => {
+        const box = room.boxes?.[color];
+        return (
+          box && (
+            <div key={color} className="text-[9px] mt-0.5" style={{ color: BOX_FILL[color] }}>
+              {describeBox(color, box)}
+            </div>
+          )
+        );
+      })}
       <div className="text-[9px] opacity-40 mt-0.5">Visited {room.visits}x</div>
       {copy && (
         <div className="text-[9px] mt-0.5" style={{ color: COPY_COLOR }}>
@@ -1686,7 +1884,7 @@ function RoomTooltip({
       <div className="text-[9px] opacity-40 mt-0.5 italic">
         {editing
           ? 'Drag to move · right-click for more'
-          : `${!isCurrent && showWalkHint ? 'Right-click to walk here · ' : ''}Shift+click to set icon`}
+          : `${!isCurrent && walkHint ? `Right-click to ${walkHint} · ` : ''}Shift+click to name it or set its icon`}
       </div>
     </div>,
     document.body

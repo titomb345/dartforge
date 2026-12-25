@@ -7,7 +7,7 @@ export interface SkillTrackerState {
   showInlineImproves: boolean;
   toggleInlineImproves: (value: boolean) => void;
   addSkill: (skill: string, count?: number) => void;
-  updateSkillCount: (skill: string, newCount: number) => void;
+  updateSkillCount: (skill: string, newCount: number, petName?: string) => void;
   deleteSkill: (skill: string, petName?: string) => void;
 }
 

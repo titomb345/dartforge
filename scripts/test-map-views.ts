@@ -3,7 +3,7 @@
  *
  * Usage: npx tsx scripts/test-map-views.ts
  */
-import { MapViews } from '../src/lib/mapViews';
+import { MapViews, keepInView } from '../src/lib/mapViews';
 
 let failed = 0;
 function check(what: string, cond: boolean) {
@@ -45,5 +45,11 @@ const blocked = new MapViews(() => {
 });
 blocked.setZoom('town', 't', 3);
 check('no storage: kept for the session', blocked.zoom('town', 't') === 3);
+
+// A map from 0 to 1000 in a view 100 wide
+const kept1 = (pan: number, zoom: number) => keepInView(pan, [0, 1000], 100, zoom);
+check('fits: all of it stays in the view', kept1(900, 0.05) === 0 && kept1(-5000, 0.05) === -1000);
+check('fits: anywhere inside is fine', kept1(-500, 0.05) === -500);
+check('too big: no empty space on one side', kept1(900, 1) === -50 && kept1(-5000, 1) === -950);
 
 process.exit(failed);

@@ -48,30 +48,24 @@ export function ChatLanguagesSection({
   };
 
   return (
-    <div className="border-b border-border-faint shrink-0 bg-bg-canvas/50">
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-border-dim">
-        <span className="text-[11px] font-mono text-purple/80 uppercase tracking-wider">
-          Languages
-        </span>
-        <label className="flex items-center gap-1.5 text-[10px] font-mono text-text-dim">
-          Every language pings
-          <ToggleSwitch checked={pingEvery} onChange={onPingEvery} accent="#a78bfa" />
-        </label>
-      </div>
-      <div className="px-3 pt-1.5 pb-1 text-[9px] font-mono text-text-dim leading-relaxed">
+    <div className="bg-bg-canvas/50">
+      <label className="flex items-center justify-between px-2 pt-1.5 text-[11px] text-text-label">
+        Every language pings
+        <ToggleSwitch checked={pingEvery} onChange={onPingEvery} accent="#a78bfa" />
+      </label>
+      <div className="px-2 py-1 text-[10px] text-text-dim leading-snug">
         {pingEvery
-          ? 'Every language pings right now. The speakers below are your list, used when you turn this off.'
-          : 'Only languages with the speaker lit play a sound; any language not listed stays quiet.'}{' '}
-        Languages show up here once someone speaks them. Hidden languages are not saved to chat.
-        Speech with no language (Creators, animals) and OOC are not affected.
+          ? 'The speakers are your own list, for when this is off.'
+          : 'Only those with the speaker lit make a sound.'}{' '}
+        The eye keeps a language out of chat, and out of its history.
       </div>
-      <form onSubmit={handleAdd} className="flex items-center gap-1.5 px-3 pb-1.5">
+      <form onSubmit={handleAdd} className="flex items-center gap-1.5 px-2 pb-1">
         <MudInput
           accent="purple"
           size="sm"
           value={addValue}
           onChange={(e) => setAddValue(e.target.value)}
-          placeholder="Add a language to your ping list..."
+          placeholder="Add a language that should ping"
           className="flex-1 min-w-0"
         />
         <MudButton
@@ -84,7 +78,7 @@ export function ChatLanguagesSection({
           Add
         </MudButton>
       </form>
-      <div className="max-h-[180px] overflow-y-auto pb-1">
+      <div className="pb-1">
         {languages.map((lang) => {
           const onList = pingLanguages.includes(lang);
           const hidden = hiddenLanguages.includes(lang);
@@ -92,7 +86,7 @@ export function ChatLanguagesSection({
             <div
               key={lang}
               className={cn(
-                'group flex items-center gap-2 px-3 py-0.5 text-[11px] font-mono',
+                'group flex items-center gap-2 px-2 py-0.5 text-[11px]',
                 hidden ? 'text-text-dim line-through' : 'text-text-label'
               )}
             >

@@ -38,7 +38,13 @@ export interface CommandInputState {
   // Action blocking
   actionBlocked: boolean;
   actionBlockLabel: string | null;
-  actionQueueLength: number;
+  /** Commands waiting for it to end */
+  actionQueue: readonly string[];
+  /** Take one out (the command too: the queue may have moved on) */
+  onDropQueued: (index: number, command: string) => void;
+  onClearQueue: () => void;
+  /** Send them now, like /unblock */
+  onReleaseQueue: () => void;
   // Movement mode
   movementMode: MovementMode;
   onToggleMovementMode: () => void;
@@ -92,10 +98,15 @@ export interface CommandInputState {
   onStopAnnounce: () => void;
   // Custom timers
   activeTimers: ActiveTimerBadge[];
+  /** When each running timer goes off next, by its id */
+  timerNextFires: Readonly<Record<string, number>>;
   onToggleTimer: (id: string) => void;
   // History
   initialHistory: string[];
   onHistoryChange: (history: string[]) => void;
+  /** Kept at the top of the history panel */
+  pinnedCommands: readonly string[];
+  onTogglePinned: (command: string) => void;
 }
 
 const CommandInputContext = createContext<CommandInputState | null>(null);

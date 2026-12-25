@@ -16,7 +16,7 @@ export const PANEL_ACCENT: Record<Panel, string> = {
   notes: '#fbbf24',
   map: '#e8a849',
   alloc: '#e06c75',
-  loadout: '#bd93f9',
+  body: '#50fa7b',
   currency: '#cd7f32',
   babel: '#e879f9',
   aliases: '#a78bfa',
@@ -36,7 +36,7 @@ export const ACTION_ACCENT = {
   screenshot: '#f472b6',
 } as const;
 
-/** Status chips beside the command input. */
+/** What runs by itself, beside the quick buttons. */
 export const CHIP_ACCENT = {
   blocked: '#f59e0b',
   movement: '#2dd4bf',
@@ -51,7 +51,7 @@ export const CHIP_ACCENT = {
   announce: '#fb923c',
   alignment: '#80e080',
   who: PANEL_ACCENT.who,
-  equip: PANEL_ACCENT.loadout,
+  equip: '#bd93f9',
   antiIdle: PANEL_ACCENT.logs,
   timer: PANEL_ACCENT.timers,
 } as const;

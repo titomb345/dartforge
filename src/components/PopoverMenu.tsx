@@ -9,7 +9,8 @@
  *
  * Anchoring — pass one of:
  *   x/y        viewport coords (cursor menus: right-click, Shift+click)
- *   top/right  right-aligned placement (toolbar-button menus)
+ *   top/right  right-aligned placement (toolbar-button menus), moved back
+ *              onto the screen when it would hang over an edge
  *
  * The box's look is the caller's: pass chrome via className/style; this
  * component only positions it. Interactive children that handle Escape
@@ -60,12 +61,33 @@ export function PopoverMenu({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  // Clamp cursor-anchored menus with the real rendered size, before paint.
+  // What had the focus gets it back, unless the click put it somewhere else
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    return () => {
+      if (before?.isConnected && document.activeElement === document.body)
+        before.focus({ preventScroll: true });
+    };
+  }, []);
+
+  // Keep the menu on screen with its real rendered size, before paint.
   useLayoutEffect(() => {
-    if (x === undefined || y === undefined) return;
     const el = menuRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
+    if (x === undefined || y === undefined) {
+      // Right-aligned under a button: near the left edge of the window (a
+      // panel pinned there) it would hang out over it
+      const wanted = window.innerWidth - (right ?? 0) - rect.width;
+      const lowest = window.innerHeight - rect.height - MARGIN;
+      const off = wanted < MARGIN || (top ?? 0) > lowest;
+      setClamped(
+        off
+          ? { left: Math.max(MARGIN, wanted), top: Math.max(MARGIN, Math.min(top ?? 0, lowest)) }
+          : null
+      );
+      return;
+    }
     let left = x + CURSOR_GAP;
     if (left + rect.width + MARGIN > window.innerWidth) {
       left = Math.max(MARGIN, x - rect.width - CURSOR_GAP);
@@ -75,16 +97,17 @@ export function PopoverMenu({
       clampedTop = Math.max(MARGIN, window.innerHeight - rect.height - MARGIN);
     }
     setClamped({ left, top: clampedTop });
-  }, [x, y]);
+  }, [x, y, top, right]);
 
   const pos: React.CSSProperties =
     x !== undefined && y !== undefined
       ? (clamped ?? { left: x + CURSOR_GAP, top: y + CURSOR_GAP })
-      : { top, right };
+      : (clamped ?? { top, right });
 
   return createPortal(
     <>
       <div
+        data-panel-dropdown=""
         className="fixed inset-0 z-[10001]"
         onClick={onClose}
         onContextMenu={(e) => {
@@ -95,6 +118,7 @@ export function PopoverMenu({
       <div
         ref={menuRef}
         data-popover-menu=""
+        data-panel-dropdown=""
         className={`fixed z-[10002] ${className ?? ''}`}
         style={{ ...pos, ...style }}
       >

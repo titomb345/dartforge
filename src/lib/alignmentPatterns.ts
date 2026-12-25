@@ -73,12 +73,14 @@ for (const def of CONVICTION_DEFS) {
  *   (purple)    ....    ....
  *              Peace (blue)
  */
+export type Belief = 'war' | 'passion' | 'renewal' | 'peace' | 'fatalism' | 'destruction';
+
 interface AlignmentTypeDef {
   baseColor: [number, number, number]; // RGB at full intensity
   themeColor: ThemeColorKey;
 }
 
-const ALIGNMENT_TYPES: Record<string, AlignmentTypeDef> = {
+const BELIEF_TYPES: Record<Belief, AlignmentTypeDef> = {
   war: { baseColor: [230, 50, 50], themeColor: 'brightRed' },
   passion: { baseColor: [240, 160, 40], themeColor: 'brightYellow' },
   renewal: { baseColor: [50, 200, 80], themeColor: 'brightGreen' },
@@ -86,6 +88,8 @@ const ALIGNMENT_TYPES: Record<string, AlignmentTypeDef> = {
   fatalism: { baseColor: [160, 90, 220], themeColor: 'magenta' },
   destruction: { baseColor: [180, 50, 90], themeColor: 'red' },
 };
+
+const ALIGNMENT_TYPES: Record<string, AlignmentTypeDef | undefined> = BELIEF_TYPES;
 
 /** Neutral gray when alignment is unknown or "none" */
 const GRAY: [number, number, number] = [128, 128, 128];
@@ -116,16 +120,24 @@ function splitMixedAlignment(alignment: string): [string, string] | null {
  */
 function resolveAlignmentType(alignment: string): AlignmentTypeDef | null {
   const lower = alignment.toLowerCase();
-  if (ALIGNMENT_TYPES[lower]) return ALIGNMENT_TYPES[lower];
+  const exact = ALIGNMENT_TYPES[lower];
+  if (exact) return exact;
   const mixed = splitMixedAlignment(lower);
   if (mixed) {
     const def = ALIGNMENT_TYPES[mixed[0]] ?? ALIGNMENT_TYPES[mixed[1]];
     if (def) return def;
   }
-  for (const [name, def] of Object.entries(ALIGNMENT_TYPES)) {
+  for (const [name, def] of Object.entries(BELIEF_TYPES)) {
     if (lower.includes(name)) return def;
   }
   return null;
+}
+
+/** The belief an alignment is of (a mixed one: the first side named), or null */
+export function beliefOf(alignment: string): Belief | null {
+  const type = resolveAlignmentType(alignment);
+  const beliefs = Object.keys(BELIEF_TYPES) as Belief[];
+  return beliefs.find((b) => BELIEF_TYPES[b] === type) ?? null;
 }
 
 /** Full-intensity color for an alignment. A mixed one sits halfway between its two sides. */

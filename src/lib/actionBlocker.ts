@@ -14,7 +14,8 @@ export interface ActionBlockerState {
   blocked: boolean;
   blockType: string | null;
   blockLabel: string | null;
-  queueLength: number;
+  /** What waits, first to go out first */
+  queue: readonly string[];
 }
 
 export class ActionBlocker {
@@ -44,7 +45,7 @@ export class ActionBlocker {
       blocked: this._blocked,
       blockType: this._blockType,
       blockLabel: this._blockLabel,
-      queueLength: this._queue.length,
+      queue: [...this._queue],
     };
   }
 
@@ -112,6 +113,19 @@ export class ActionBlocker {
 
     this._onChange();
     return { toSend, reblocked };
+  }
+
+  /** Take one command out of the queue, if it is still the one at that place */
+  remove(index: number, command: string): void {
+    if (this._queue[index] !== command) return;
+    this._queue.splice(index, 1);
+    this._onChange();
+  }
+
+  /** Drop what waits; the block itself stays */
+  clearQueue(): void {
+    this._queue = [];
+    this._onChange();
   }
 
   /** Force-unblock (manual /unblock). Returns all queued commands to send. */

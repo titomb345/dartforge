@@ -150,7 +150,7 @@ export function wrapChunk(data: string, width: number, state: WrapState): string
   return out === '' && from === 0 ? data : out + data.slice(from);
 }
 
-/** The wrap column chosen in Appearance (0 = off): set by the app */
+/** The wrap column chosen in Settings, Look (0 = off): set by the app */
 let wrapColumn = 0;
 
 export function setWrapColumn(column: number): void {

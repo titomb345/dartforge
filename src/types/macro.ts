@@ -16,15 +16,18 @@ export interface Macro {
   enabled: boolean;
 }
 
-/** Format a hotkey combo for display, e.g. "Ctrl+Alt+F5" */
-export function formatHotkey(h: HotkeyCombo): string {
-  const parts: string[] = [];
-  if (h.ctrl) parts.push('Ctrl');
-  if (h.alt) parts.push('Alt');
-  if (h.shift) parts.push('Shift');
-  parts.push(prettyKeyName(h.key));
-  return parts.join('+');
+/** The keys of a combo as they are printed on the keyboard */
+export function hotkeyParts(h: HotkeyCombo): string[] {
+  return [
+    ...(h.ctrl ? ['Ctrl'] : []),
+    ...(h.alt ? ['Alt'] : []),
+    ...(h.shift ? ['Shift'] : []),
+    prettyKeyName(h.key),
+  ];
 }
+
+/** Format a hotkey combo for display, e.g. "Ctrl+Alt+F5" */
+export const formatHotkey = (h: HotkeyCombo): string => hotkeyParts(h).join('+');
 
 function prettyKeyName(key: string): string {
   // Function keys
@@ -73,26 +76,6 @@ export function hotkeyFromEvent(e: KeyboardEvent): HotkeyCombo | null {
     alt: e.altKey,
     shift: e.shiftKey,
   };
-}
-
-/** Reserved combos that cannot be bound */
-const RESERVED = new Set([
-  'ctrl+c', // copy
-  'ctrl+f', // search
-  'ctrl+shift+s', // screenshot
-  'ctrl+equal', // zoom in
-  'ctrl+minus', // zoom out
-  'ctrl+digit0', // zoom reset
-  'tab',
-  'escape',
-  'enter',
-  'shift+enter',
-  'arrowup',
-  'arrowdown',
-]);
-
-export function isReservedHotkey(h: HotkeyCombo): boolean {
-  return RESERVED.has(hotkeyToString(h));
 }
 
 /** Check if a hotkey overlaps with numpad keys */

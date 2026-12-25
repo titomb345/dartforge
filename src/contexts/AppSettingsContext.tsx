@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { ChatFilters } from '../types/chat';
-import type { TimestampFormat, CharacterProfile } from '../hooks/useAppSettings';
-import type { GagGroupSettings } from '../lib/gagPatterns';
+import type { TimerBadgeKind, TimestampFormat, CharacterProfile } from '../hooks/useAppSettings';
+import type { GagGroupId, GagGroupSettings } from '../lib/gagPatterns';
 
 export interface AppSettingsState {
   // Anti-idle
@@ -41,6 +41,9 @@ export interface AppSettingsState {
   // Timer badges
   showTimerBadges: boolean;
   updateShowTimerBadges: (v: boolean) => void;
+  /** Countdowns left out while the others show */
+  hiddenTimerBadges: TimerBadgeKind[];
+  updateHiddenTimerBadges: (v: TimerBadgeKind[]) => void;
   // Session logging
   sessionLoggingEnabled: boolean;
   updateSessionLoggingEnabled: (v: boolean) => void;
@@ -72,6 +75,7 @@ export interface AppSettingsState {
   // Action blocking
   actionBlockingEnabled: boolean;
   updateActionBlockingEnabled: (v: boolean) => void;
+  /** Outline around the command input while an action is blocking commands */
   // Gag groups
   gagGroups: GagGroupSettings;
   updateGagGroups: (v: GagGroupSettings) => void;
@@ -83,10 +87,15 @@ export interface AppSettingsState {
   babelLanguage: string;
   babelIntervalSeconds: number;
   babelPhrases: string[];
+  /** The one line Babel says; empty: any of its lines */
+  babelLine: string;
+  babelStopAtFluent: boolean;
   updateBabelEnabled: (v: boolean) => void;
   updateBabelLanguage: (v: string) => void;
   updateBabelIntervalSeconds: (v: number) => void;
   updateBabelPhrases: (v: string[]) => void;
+  updateBabelLine: (v: string) => void;
+  updateBabelStopAtFluent: (v: boolean) => void;
   // Post-sync commands
   postSyncEnabled: boolean;
   postSyncCommands: string;
@@ -97,13 +106,17 @@ export interface AppSettingsState {
   updatePanelFontSize: (v: number) => void;
   // Map panel view options
   mapShowFog: boolean;
+  /** Room names on the town maps */
   mapShowLabels: boolean;
+  /** Trees, peaks, waves on the world map */
+  mapShowTerrainArt: boolean;
   updateMapShowFog: (v: boolean) => void;
   updateMapShowLabels: (v: boolean) => void;
+  updateMapShowTerrainArt: (v: boolean) => void;
   // /door command — keyring slots to try when unlocking/locking
   doorKeys: number;
   updateDoorKeys: (v: number) => void;
-  // Town mapper kill switch (off = hex map only, IN TOWN badge indoors)
+  // Town mapper kill switch (off = hex map only)
   townMapperEnabled: boolean;
   updateTownMapperEnabled: (v: boolean) => void;
   // Who list
@@ -151,8 +164,12 @@ export interface AppSettingsState {
   // Collapsed panel groups
   collapsedTriggerGroups: string[];
   collapsedAliasGroups: string[];
+  collapsedTimerGroups: string[];
+  heldGagGroups: GagGroupId[];
   updateCollapsedTriggerGroups: (v: string[]) => void;
   updateCollapsedAliasGroups: (v: string[]) => void;
+  updateCollapsedTimerGroups: (v: string[]) => void;
+  updateHeldGagGroups: (v: GagGroupId[]) => void;
   // Mobile companion
   companionEnabled: boolean;
   companionPort: number;

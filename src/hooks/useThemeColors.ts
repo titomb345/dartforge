@@ -99,17 +99,6 @@ export function useThemeColors() {
     [dataStore]
   );
 
-  const resetColor = useCallback(
-    (key: ThemeColorKey) => {
-      setTheme((prev) => {
-        const next = { ...prev, [key]: DEFAULT_THEME[key] };
-        dataStore.set(STORE_FILE, STORE_KEY, next).catch(console.error);
-        return next;
-      });
-    },
-    [dataStore]
-  );
-
   const resetColors = useCallback(() => {
     setTheme({ ...DEFAULT_THEME });
     dataStore.delete(STORE_FILE, STORE_KEY).catch(console.error);
@@ -126,35 +115,12 @@ export function useThemeColors() {
     [dataStore]
   );
 
-  const resetDisplay = useCallback(
-    (key: keyof DisplaySettings) => {
-      setDisplay((prev) => {
-        const next = { ...prev, [key]: DEFAULT_DISPLAY[key] };
-        dataStore.set(STORE_FILE, DISPLAY_KEY, next).catch(console.error);
-        return next;
-      });
-    },
-    [dataStore]
-  );
-
-  const resetAll = useCallback(() => {
-    setTheme({ ...DEFAULT_THEME });
-    setDisplay({ ...DEFAULT_DISPLAY });
-    (async () => {
-      await dataStore.delete(STORE_FILE, STORE_KEY);
-      await dataStore.delete(STORE_FILE, DISPLAY_KEY);
-    })().catch(console.error);
-  }, [dataStore]);
-
   return {
     theme,
     updateColor,
-    resetColor,
     resetColors,
     display,
     updateDisplay,
-    resetDisplay,
-    resetAll,
     loaded,
   };
 }

@@ -30,6 +30,8 @@
  * can show which town you're in. z is the floor index (0 = entry level).
  */
 
+import { joinBoxes, readBoxes, type RoomBoxes } from './demonBoxes';
+import type { PortalLink } from './portals';
 import {
   BOAT_ROOM_NAMES,
   LISTED_NAMED_EXITS,
@@ -44,6 +46,7 @@ import {
   upgradeRoomIcon,
   type RoomIconType,
 } from './mapMarkers';
+import { addWays, readWays, remapWays, type TownWay } from './townDoorways';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -113,7 +116,18 @@ export interface TownRoom {
    * Absent for 0 (and on maps saved before it was recorded).
    */
   numEra?: number;
+  /** The player's own name for the room ("My bedchamber"): shown and searched,
+   *  never matched (that is `name`, the game's). Absent: none. */
+  label?: string;
+  /** Demon boxes seen here (demonBoxes.ts). Absent: none ever. */
+  boxes?: RoomBoxes;
 }
+
+/** What a room is called: the player's own name, else the game's */
+export const roomTitle = (room: TownRoom): string => room.label ?? room.name;
+
+/** Longest name of one's own */
+export const ROOM_LABEL_MAX = 40;
 
 export interface Town {
   id: number;
@@ -126,6 +140,10 @@ export interface Town {
    * fingerprint-only relocalization.
    */
   anchors: Record<string, number>;
+  /** The doorways walked through, with the commands that go in and out
+   *  (townDoorways.ts). The localizer never reads it. Absent until the
+   *  first one (and on maps saved before they were recorded). */
+  ways?: TownWay[];
   rooms: Map<number, TownRoom>;
   /** "x,y,z" → room id */
   grid: Map<string, number>;
@@ -163,6 +181,21 @@ export interface TownMergeResult {
   /** ... that were new to the target: copied into it, or (same-town merge)
    *  moved beside their aligned neighbors */
   placed: number;
+}
+
+/** Where one character stands on a map several share (TownMapStore.places) */
+export interface TownPlace {
+  pos: TownPos | null;
+  teleportReturn: TownPos | null;
+}
+
+/** What joining two characters' maps knows beyond the rooms (mapJoin.ts) */
+export interface TownMergeOptions {
+  /** The pair is one room for certain (see mergeTowns) */
+  sameSeed?: boolean;
+  /** The target's room that is this very room (one map was copied from the
+   *  other), if known: rooms the walk did not reach are matched by it */
+  twin?: (r: TownRoom) => number | undefined;
 }
 
 /** How TownMapStore.fusePlan / fuseRooms treat a contradiction (see fusePlan) */
@@ -260,6 +293,7 @@ function cutBoatRooms(town: Town): number {
   for (const [anchor, id] of Object.entries(town.anchors)) {
     if (cut.has(id)) delete town.anchors[anchor];
   }
+  remapWays(town, (w) => (cut.has(w.roomId) ? null : w));
   if (town.entryRoomId !== null && cut.has(town.entryRoomId)) town.entryRoomId = null;
   return cut.size;
 }
@@ -277,6 +311,12 @@ function directionalLinks(r: TownRoom): [TownDir, number][] {
     if (id !== undefined) out.push([dir, id]);
   }
   return out;
+}
+
+/** Have the two listed the same exits (over all sightings)? */
+function sameExits(a: TownRoom, b: TownRoom): boolean {
+  const eb = new Set(b.exitsEver);
+  return new Set(a.exitsEver).size === eb.size && a.exitsEver.every((d) => eb.has(d));
 }
 
 /** Component cardinal axes of each diagonal, [vertical, horizontal] */
@@ -435,6 +475,19 @@ export function walkableNamed(cmd: string): boolean {
   return !isPortalCommand(cmd) && !UNWALKABLE_NAMED_RE.test(cmd);
 }
 
+/** The steps a walk can take from a room */
+function walkSteps(room: TownRoom): TownWalkStep[] {
+  const steps: TownWalkStep[] = [];
+  for (const [dir, dest] of Object.entries(room.links) as [TownDir, number][]) {
+    if (room.exitsEver.length > 0 && !room.exitsEver.includes(dir)) continue;
+    steps.push({ cmd: dir, toRoomId: dest });
+  }
+  for (const [cmd, dest] of Object.entries(room.namedLinks)) {
+    if (walkableNamed(cmd)) steps.push({ cmd, toRoomId: dest });
+  }
+  return steps;
+}
+
 /** A room's door-noun field from a sighting: present only when the exits
  *  line lists a door, so rooms without one (and saves from before door
  *  nouns were recorded) carry no field at all. */
@@ -486,6 +539,9 @@ export class TownMapStore {
    * merge-scarred the real town with desc-divergent duplicates.
    */
   portalDests = new Map<string, TownPos>();
+  /** The characters seen lighting a portal themselves (portals.ts), names
+   *  in lower case: trips take portals for these only */
+  portalUsers = new Set<string>();
   /**
    * Teleport return memory: the room the last messaged teleport (plane
    * shift, temple pool — see TownLocalizer.onTeleport) departed from.
@@ -498,6 +554,13 @@ export class TownMapStore {
    * the OOC realm still finds the way back.
    */
   teleportReturn: TownPos | null = null;
+  /**
+   * Where each character using this map was last (sharedMap.ts): `pos` and
+   * `teleportReturn` are those of the one playing. They follow every merge,
+   * so a character comes back to the right room after another one's walking
+   * changed the map.
+   */
+  places = new Map<string, TownPlace>();
   /**
    * How many times a session saw the game renumber its rooms (a reboot:
    * rooms that fit their message came back with new numbers, and none with
@@ -588,6 +651,21 @@ export class TownMapStore {
     town.anchors[anchor] = roomId;
   }
 
+  /** The towns recorded as entered from a hex */
+  townsAtHex(anchor: string): Town[] {
+    return [...this.towns.values()].filter(
+      (t) => t.anchors[anchor] !== undefined || t.ways?.some((w) => w.hex === anchor)
+    );
+  }
+
+  /** The hex leads into no town (the towns keep their rooms) */
+  forgetHex(anchor: string): void {
+    for (const town of this.townsAtHex(anchor)) {
+      delete town.anchors[anchor];
+      remapWays(town, (w) => (w.hex === anchor ? null : w));
+    }
+  }
+
   /**
    * The hex map joined island `from` into `into`, moving its hexes by
    * (dq, dr) (HexMapStore.onIslandsMerged): anchors on `from` follow. Left
@@ -608,11 +686,93 @@ export class TownMapStore {
         town.anchors[moved] = roomId;
         taken.add(moved);
       }
+      remapWays(town, (w) => {
+        const hex = parseHexAnchor(w.hex);
+        if (!hex || hex.island !== from) return w;
+        return { ...w, hex: hexAnchorKey(into, hex.q + dq, hex.r + dr) };
+      });
     }
+  }
+
+  /** The hex map was cleared: no hex the towns name exists any more (a new
+   *  map counts its hexes from another starting point) */
+  forgetHexes(): void {
+    for (const town of this.towns.values()) {
+      town.anchors = {};
+      delete town.ways;
+    }
+  }
+
+  /** Remember the position as `character`'s */
+  keepPlace(character: string): void {
+    this.places.set(character, { pos: this.pos, teleportReturn: this.teleportReturn });
+  }
+
+  /** Go on from where `character` was (nowhere known: no position) */
+  takePlace(character: string): void {
+    const place = this.places.get(character);
+    this.pos = place?.pos ?? null;
+    this.teleportReturn = place?.teleportReturn ?? null;
+  }
+
+  private movePlaces(move: (p: TownPos) => TownPos | null): void {
+    for (const place of this.places.values()) {
+      if (place.pos) place.pos = move(place.pos);
+      if (place.teleportReturn) place.teleportReturn = move(place.teleportReturn);
+    }
+  }
+
+  /**
+   * Take over every town of `other` (another character's map, which must not
+   * be used afterwards) as towns of their own; joining them with the ones
+   * here is mapJoin.ts's. `rekey` turns its hex anchors into this map's
+   * (null: that hex is not on it). `character`'s position comes along.
+   * Returns the adopted towns.
+   */
+  adopt(other: TownMapStore, rekey: (hex: string) => string | null, character: string): Town[] {
+    const ids = new Map<number, number>();
+    const adopted: Town[] = [];
+    for (const town of other.towns.values()) {
+      const id = this.nextTownId++;
+      ids.set(town.id, id);
+      const anchors: Record<string, number> = {};
+      for (const [key, roomId] of Object.entries(town.anchors)) {
+        const moved = rekey(key);
+        if (moved !== null) anchors[moved] = roomId;
+      }
+      town.id = id;
+      town.anchors = anchors;
+      remapWays(town, (w) => {
+        const hex = rekey(w.hex);
+        return hex === null ? null : { ...w, hex };
+      });
+      this.towns.set(id, town);
+      adopted.push(town);
+    }
+    const moved = (p: TownPos | null): TownPos | null => {
+      const townId = p ? ids.get(p.townId) : undefined;
+      return p && townId !== undefined ? { townId, roomId: p.roomId } : null;
+    };
+    for (const [key, dest] of other.portalDests) {
+      const [townId, roomId, dirWord] = key.split(':');
+      const from = moved({ townId: Number(townId), roomId: Number(roomId) });
+      const to = moved(dest);
+      if (from && to) this.portalDests.set(`${from.townId}:${from.roomId}:${dirWord}`, to);
+    }
+    for (const name of other.portalUsers) this.portalUsers.add(name);
+    for (const s of other.volatileSentences) {
+      if (this.volatileSentences.size < VOLATILE_MAX) this.volatileSentences.add(s);
+    }
+    this.places.set(character, {
+      pos: moved(other.pos),
+      teleportReturn: moved(other.teleportReturn),
+    });
+    return adopted;
   }
 
   deleteTown(townId: number): void {
     this.towns.delete(townId);
+    this.movePlaces((p) => (p.townId === townId ? null : p));
     if (this.pos?.townId === townId) this.pos = null;
     if (this.teleportReturn?.townId === townId) this.teleportReturn = null;
     for (const [key, dest] of this.portalDests) {
@@ -636,6 +796,18 @@ export class TownMapStore {
     return this.portalDests.get(this.portalKey(from, dirWord));
   }
 
+  /** Every portal whose two ends are on the map */
+  portalLinks(): PortalLink[] {
+    const links: PortalLink[] = [];
+    for (const [key, to] of this.portalDests) {
+      const [townId, roomId, word] = key.split(':');
+      const from = { townId: Number(townId), roomId: Number(roomId) };
+      if (!this.room(from) || !this.room(to)) continue;
+      links.push({ from, dir: word === '*' ? null : word, to });
+    }
+    return links;
+  }
+
   renameTown(townId: number, name: string): void {
     const town = this.towns.get(townId);
     if (town) town.name = name;
@@ -649,6 +821,7 @@ export class TownMapStore {
     this.stretches = 0;
     this.portalDests.clear();
     this.teleportReturn = null;
+    this.places.clear();
     this.renumbered = 0;
     this.volatileSentences.clear();
     this.volatilePending.clear();
@@ -1013,6 +1186,20 @@ export class TownMapStore {
     const room = this.towns.get(townId)?.rooms.get(roomId);
     if (!room) return;
     room.icon = icon === null ? classifyRoomIcon(room.name, room.desc) : icon;
+  }
+
+  /** Give a room a name of the player's own ('' takes it away) */
+  setRoomLabel(townId: number, roomId: number, label: string): void {
+    const room = this.towns.get(townId)?.rooms.get(roomId);
+    if (!room) return;
+    const text = label.trim().replace(/\s+/g, ' ').slice(0, ROOM_LABEL_MAX);
+    if (text && text !== room.name) room.label = text;
+    else delete room.label;
+  }
+
+  /** Forget the boxes seen in a room */
+  forgetBoxes(townId: number, roomId: number): void {
+    delete this.towns.get(townId)?.rooms.get(roomId)?.boxes;
   }
 
   // -------------------------------------------------------------------------
@@ -1402,6 +1589,8 @@ export class TownMapStore {
         b.namedExits = [...a.namedExits];
       }
       b.notes = joinNotes(b.notes, a.notes);
+      if (a.boxes) b.boxes = joinBoxes(b.boxes, a.boxes);
+      if (a.label && !b.label) b.label = a.label;
       if (a.portal) b.portal = true;
       if (b.icon === null) b.icon = a.icon;
       takeNum(b, a);
@@ -1411,12 +1600,14 @@ export class TownMapStore {
     for (const [anchor, roomId] of Object.entries(town.anchors)) {
       if (fused.has(roomId)) town.anchors[anchor] = mapId(roomId);
     }
+    remapWays(town, (w) => ({ ...w, roomId: mapId(w.roomId) }));
     if (town.entryRoomId !== null) town.entryRoomId = mapId(town.entryRoomId);
     if (this.pos?.townId === town.id)
       this.pos = { townId: town.id, roomId: mapId(this.pos.roomId) };
     if (this.teleportReturn?.townId === town.id) {
       this.teleportReturn = { townId: town.id, roomId: mapId(this.teleportReturn.roomId) };
     }
+    this.movePlaces((p) => (p.townId === town.id ? { ...p, roomId: mapId(p.roomId) } : p));
     const remapped = new Map<string, TownPos>();
     for (const [key, dest] of this.portalDests) {
       const [townIdStr, roomIdStr, dirWord] = key.split(':');
@@ -1484,10 +1675,12 @@ export class TownMapStore {
     for (const [anchor, id] of Object.entries(town.anchors)) {
       if (gone.has(id)) delete town.anchors[anchor];
     }
+    remapWays(town, (w) => (gone.has(w.roomId) ? null : w));
     if (town.entryRoomId !== null && gone.has(town.entryRoomId)) town.entryRoomId = null;
     const named = (p: TownPos | null) => p?.townId === town.id && gone.has(p.roomId);
     if (named(this.pos)) this.pos = null;
     if (named(this.teleportReturn)) this.teleportReturn = null;
+    this.movePlaces((p) => (named(p) ? null : p));
     for (const [key, dest] of [...this.portalDests]) {
       const [townIdStr, roomIdStr] = key.split(':');
       if (named(dest) || (Number(townIdStr) === town.id && gone.has(Number(roomIdStr)))) {
@@ -1875,12 +2068,19 @@ export class TownMapStore {
    * corridor) was a wrong one. Anchors, the current position, portal memory
    * and entry rooms follow the moved rooms only; the source town survives
    * until it is empty.
+   *
+   * `opts.sameSeed`: the pair is one room for certain (the same doorway on the
+   * same hex, in two characters' maps: mapJoin.ts). Rooms behind the same
+   * exits with the same name and exits are then one room whatever their
+   * prose: a field reads "half full of plants" in one map and "full of
+   * plants" in the other.
    */
   mergeTowns(
     from: Town,
     fromRoomId: number,
     into: Town,
-    intoRoomId: number
+    intoRoomId: number,
+    opts: TownMergeOptions = {}
   ): TownMergeResult | null {
     const fromRoom = from.rooms.get(fromRoomId);
     const intoRoom = into.rooms.get(intoRoomId);
@@ -1888,9 +2088,8 @@ export class TownMapStore {
     const sameTown = from === into;
     const moving = this.componentOf(from, fromRoomId);
     if (sameTown && moving.has(intoRoomId)) return null;
-    if (this.headlinesConflict(fromRoom, intoRoom) || this.exitsContradict(fromRoom, intoRoom)) {
-      return null;
-    }
+    if (!opts.sameSeed && this.headlinesConflict(fromRoom, intoRoom)) return null;
+    if (this.exitsContradict(fromRoom, intoRoom)) return null;
     if (fromRoom.num && intoRoom.num && fromRoom.num !== intoRoom.num) return null;
     const order = [...moving].sort((a, b) => a - b);
 
@@ -1899,7 +2098,7 @@ export class TownMapStore {
     const claimed = new Set<number>();
     const available = (t: TownRoom) => !claimed.has(t.id) && !(sameTown && moving.has(t.id));
     /** Walk both graphs from a seed pair; false (and undone) on a contradiction */
-    const lockstep = (seedA: TownRoom, seedB: TownRoom): boolean => {
+    const lockstep = (seedA: TownRoom, seedB: TownRoom, sure = false): boolean => {
       const walked: number[] = [];
       const take = (a: TownRoom, b: TownRoom) => {
         fused.set(a.id, b.id);
@@ -1921,7 +2120,7 @@ export class TownMapStore {
           if (!a2 || !b2 || linkContradicted(a, dir, a2) || linkContradicted(b, dir, b2)) continue;
           if (
             a2.name !== b2.name ||
-            this.headlinesConflict(a2, b2) ||
+            (!sure && this.headlinesConflict(a2, b2)) ||
             (a2.num && b2.num && a2.num !== b2.num)
           ) {
             for (const id of walked) {
@@ -1931,14 +2130,15 @@ export class TownMapStore {
             return false;
           }
           if (fused.has(a2.id) || !available(b2)) continue;
-          if (a2.z - a.z !== b2.z - b.z || !this.mergeIdentityAgrees(a2, b2)) continue;
+          if (a2.z - a.z !== b2.z - b.z) continue;
+          if (sure ? !sameExits(a2, b2) : !this.mergeIdentityAgrees(a2, b2)) continue;
           take(a2, b2);
           queue.push([a2, b2]);
         }
       }
       return true;
     };
-    if (!lockstep(fromRoom, intoRoom)) return null;
+    if (!lockstep(fromRoom, intoRoom, opts.sameSeed)) return null;
 
     // Re-anchor what the walk could not reach: a unique structural match
     // among the unclaimed target rooms, on the pair's relative floor and
@@ -1976,6 +2176,18 @@ export class TownMapStore {
       });
       if (consistent && !this.headlinesConflict(r, anchor) && this.mergeIdentityAgrees(r, anchor)) {
         lockstep(r, anchor);
+      }
+    }
+
+    if (opts.twin) {
+      for (const id of order) {
+        if (fused.has(id)) continue;
+        const r = from.rooms.get(id)!;
+        const twinId = opts.twin(r);
+        const twin = twinId === undefined ? undefined : into.rooms.get(twinId);
+        if (!twin || !available(twin) || twin.z - r.z !== dz) continue;
+        fused.set(id, twin.id);
+        claimed.add(twin.id);
       }
     }
 
@@ -2059,6 +2271,8 @@ export class TownMapStore {
         t.visits += r.visits;
         if (r.lastSeen > t.lastSeen) t.lastSeen = r.lastSeen;
         t.notes = joinNotes(t.notes, r.notes);
+        if (r.boxes) t.boxes = joinBoxes(t.boxes, r.boxes);
+        if (r.label && !t.label) t.label = r.label;
         if (r.portal) t.portal = true;
         if (t.icon === null) t.icon = r.icon;
         takeNum(t, r);
@@ -2114,6 +2328,15 @@ export class TownMapStore {
       delete from.anchors[anchor];
       if (into.anchors[anchor] === undefined) into.anchors[anchor] = mapped;
     }
+    const movedWays: TownWay[] = [];
+    remapWays(from, (w) => {
+      const mapped = moving.has(w.roomId) ? placed.get(w.roomId) : undefined;
+      if (mapped === undefined) return w;
+      if (sameTown) return { ...w, roomId: mapped };
+      movedWays.push({ ...w, roomId: mapped });
+      return null;
+    });
+    addWays(into, movedWays);
     if (from.entryRoomId !== null && moving.has(from.entryRoomId)) {
       if (sameTown) from.entryRoomId = placed.get(from.entryRoomId) ?? from.entryRoomId;
       else from.entryRoomId = from.rooms.size > 0 ? Math.min(...from.rooms.keys()) : null;
@@ -2127,6 +2350,11 @@ export class TownMapStore {
       const mapped = placed.get(ret.roomId);
       this.teleportReturn = mapped !== undefined ? { townId: into.id, roomId: mapped } : null;
     }
+    this.movePlaces((p) => {
+      if (p.townId !== from.id || !moving.has(p.roomId)) return p;
+      const mapped = placed.get(p.roomId);
+      return mapped !== undefined ? { townId: into.id, roomId: mapped } : null;
+    });
 
     // Portal destination memory follows (both sides of each entry) — this is
     // how the anchor learned on a first-trip fragment keeps working once the
@@ -2339,16 +2567,7 @@ export class TownMapStore {
       const id = queue.shift()!;
       const room = town.rooms.get(id);
       if (!room) continue;
-      const neighbors: TownWalkStep[] = [];
-      for (const [dir, dest] of Object.entries(room.links) as [TownDir, number][]) {
-        if (room.exitsEver.length > 0 && !room.exitsEver.includes(dir)) continue;
-        neighbors.push({ cmd: dir, toRoomId: dest });
-      }
-      for (const [cmd, dest] of Object.entries(room.namedLinks)) {
-        if (!walkableNamed(cmd)) continue;
-        neighbors.push({ cmd, toRoomId: dest });
-      }
-      for (const step of neighbors) {
+      for (const step of walkSteps(room)) {
         if (seen.has(step.toRoomId)) continue;
         seen.add(step.toRoomId);
         prev.set(step.toRoomId, { from: id, step });
@@ -2366,6 +2585,20 @@ export class TownMapStore {
       }
     }
     return null;
+  }
+
+  /** How many steps findPath takes from a room to each room it can reach */
+  walkDistances(town: Town, fromId: number): Map<number, number> {
+    const steps = new Map<number, number>([[fromId, 0]]);
+    // (A Map is walked in insertion order, rooms added on the way included)
+    for (const [id, n] of steps) {
+      const room = town.rooms.get(id);
+      if (!room) continue;
+      for (const { toRoomId } of walkSteps(room)) {
+        if (!steps.has(toRoomId)) steps.set(toRoomId, n + 1);
+      }
+    }
+    return steps;
   }
 
   // -------------------------------------------------------------------------
@@ -2402,7 +2635,9 @@ export class TownMapStore {
       nextTownId: this.nextTownId,
       pos: this.pos,
       portalDests: Object.fromEntries(this.portalDests),
+      ...(this.portalUsers.size > 0 ? { portalUsers: [...this.portalUsers] } : {}),
       teleportReturn: this.teleportReturn,
+      ...(this.places.size > 0 ? { places: Object.fromEntries(this.places) } : {}),
       ...(this.renumbered > 0 ? { renumbered: this.renumbered } : {}),
       volatileSentences: [...this.volatileSentences],
       volatilePending: Object.fromEntries(
@@ -2412,6 +2647,7 @@ export class TownMapStore {
         id: t.id,
         name: t.name,
         anchors: t.anchors,
+        ...(t.ways && t.ways.length > 0 ? { ways: t.ways } : {}),
         nextRoomId: t.nextRoomId,
         entryRoomId: t.entryRoomId,
         rooms: [...t.rooms.values()],
@@ -2440,11 +2676,12 @@ export class TownMapStore {
         entryRoomId: number | null;
         rooms: TownRoom[];
         layout?: unknown;
+        ways?: unknown;
       }>;
     };
     if (!Array.isArray(d.towns)) return store;
     store.nextTownId = d.nextTownId ?? 0;
-    const oldIcons = ((d as { iconRules?: number }).iconRules ?? 1) < ROOM_ICON_RULES;
+    const iconRules = (d as { iconRules?: number }).iconRules ?? 1;
     const renumbered = (d as { renumbered?: unknown }).renumbered;
     if (typeof renumbered === 'number' && Number.isInteger(renumbered) && renumbered > 0) {
       store.renumbered = renumbered;
@@ -2468,13 +2705,22 @@ export class TownMapStore {
           portal: r.portal ?? false,
           // Classify pre-existing rooms on load; explicit choices persist
           icon:
-            oldIcons || r.icon === undefined
-              ? upgradeRoomIcon(r.icon ?? null, r.name ?? '', r.desc ?? '')
+            iconRules < ROOM_ICON_RULES || r.icon === undefined
+              ? upgradeRoomIcon(
+                  r.icon ?? null,
+                  r.name ?? '',
+                  r.desc ?? '',
+                  r.icon === undefined ? 1 : iconRules
+                )
               : r.icon,
           links: r.links ?? {},
           namedLinks: r.namedLinks ?? {},
           notes: r.notes ?? '',
         };
+        if (typeof room.label !== 'string' || !room.label) delete room.label;
+        const boxes = readBoxes(r.boxes);
+        delete room.boxes;
+        if (boxes) room.boxes = boxes;
         if (typeof room.num !== 'string' || !room.num) delete room.num;
         if (room.numFirm !== true || !room.num) delete room.numFirm;
         // (Never newer than the renumberings the map has seen)
@@ -2502,6 +2748,7 @@ export class TownMapStore {
         }
         if (layout.size > 0) town.layout = layout;
       }
+      addWays(town, readWays(t.ways, town.rooms));
       store.towns.set(town.id, town);
       if (town.id >= store.nextTownId) store.nextTownId = town.id + 1;
     }
@@ -2524,6 +2771,13 @@ export class TownMapStore {
         : null;
     store.pos = validPos((d as { pos?: TownPos | null }).pos);
     store.teleportReturn = validPos((d as { teleportReturn?: TownPos | null }).teleportReturn);
+    const places = (d as { places?: Record<string, Partial<TownPlace> | null> }).places;
+    for (const [character, p] of Object.entries(places ?? {})) {
+      store.places.set(character, {
+        pos: validPos(p?.pos),
+        teleportReturn: validPos(p?.teleportReturn),
+      });
+    }
     const vol = (d as { volatileSentences?: unknown }).volatileSentences;
     if (Array.isArray(vol)) {
       for (const s of vol.slice(0, VOLATILE_MAX)) {
@@ -2557,6 +2811,10 @@ export class TownMapStore {
     }
     for (const k of [...store.volatilePending.keys()]) {
       if (k.split('\0').some((s) => headlines.has(s))) store.volatilePending.delete(k);
+    }
+    const { portalUsers } = d as { portalUsers?: unknown };
+    if (Array.isArray(portalUsers)) {
+      for (const name of portalUsers) if (typeof name === 'string') store.portalUsers.add(name);
     }
     const portalDests = (d as { portalDests?: Record<string, TownPos> }).portalDests;
     if (portalDests && typeof portalDests === 'object') {

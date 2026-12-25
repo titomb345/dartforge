@@ -19,7 +19,7 @@ const VERIFY_IDLE_MS = 400;
 /**
  * Loadout tracker hook — owns the LoadoutTracker instance, feeds it output
  * lines + outgoing commands (wired in App.tsx), persists per character, and
- * exposes the state for the Loadout panel.
+ * exposes the state for the Body panel.
  */
 export function useLoadout(
   dataStore: DataStore,
@@ -119,10 +119,10 @@ export function useLoadout(
     }, VERIFY_IDLE_MS);
   }, [refreshEquipRef]);
 
-  /** Feed one stripped output line (wired into OutputFilter's onLine). */
+  /** Feed one output line, stripped and as it came (wired into OutputFilter's onLine). */
   const feedLine = useCallback(
-    (line: string) => {
-      const change = trackerRef.current!.onLine(line, Date.now());
+    (line: string, raw: string) => {
+      const change = trackerRef.current!.onLine(line, Date.now(), raw);
       if (change !== 'none') publish();
       if (change === 'held' || change === 'worn') armVerify();
       armFlush();

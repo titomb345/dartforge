@@ -53,7 +53,7 @@ import type { DarkArrival, TownLocalizer, TownResolution } from './townLocalizer
 import type { Town, TownMapStore, TownPos, TownWalkStep } from './townMap';
 import { TOWN_DIR_ALIASES, TOWN_REVERSE } from './townParser';
 import type { Timers } from './timers';
-import { WALK_PIPELINE, WalkPacer } from './walkPacing';
+import { WALK_PIPELINE, WalkPacer, type WalkEnded } from './walkPacing';
 
 /** A walk won't start while a move sent this recently is unanswered (ms) */
 export const STILL_MOVING_MS = 3_000;
@@ -100,6 +100,8 @@ interface Walk {
   townId: number;
   /** The room the walk started from */
   startRoomId: number;
+  /** A trip's leg: told how it ended, and the player nothing */
+  ended?: WalkEnded;
 }
 
 export class TownWalkExecutor {
@@ -141,7 +143,7 @@ export class TownWalkExecutor {
 
   /** Walk to a room of the player's town. False (with a message) when the
    *  walk can't start. */
-  start(roomId: number): boolean {
+  start(roomId: number, ended?: WalkEnded): boolean {
     const map = this.deps.map();
     const loc = this.deps.localizer();
     const pos = map.pos;
@@ -192,12 +194,22 @@ export class TownWalkExecutor {
       return { ...s, door };
     });
     this.deps.starting?.();
-    this.walk = { steps, confirmed: 0, sent: 0, out: 0, townId: town.id, startRoomId: pos.roomId };
+    this.walk = {
+      steps,
+      confirmed: 0,
+      sent: 0,
+      out: 0,
+      townId: town.id,
+      startRoomId: pos.roomId,
+      ended,
+    };
     const n = steps.length;
-    this.deps.echo(
-      `[Map] Walking ${n} room${n === 1 ? '' : 's'}${doors > 0 ? ` (${doors} door${doors === 1 ? '' : 's'})` : ''}...` +
-        (this.deps.sendsHeld() ? ' (after the current action finishes)' : '')
-    );
+    if (!ended) {
+      this.deps.echo(
+        `[Map] Walking ${n} room${n === 1 ? '' : 's'}${doors > 0 ? ` (${doors} door${doors === 1 ? '' : 's'})` : ''}...` +
+          (this.deps.sendsHeld() ? ' (after the current action finishes)' : '')
+      );
+    }
     this.deps.changed();
     this.pacer.restart();
     this.pump();
@@ -207,10 +219,12 @@ export class TownWalkExecutor {
   /** Stop the walk (with a reason: tell the player) */
   cancel(reason?: string): void {
     if (!this.walk) return;
+    const { ended } = this.walk;
     this.walk = null;
     this.pacer.stop();
-    if (reason) this.deps.echo(`[Map] Walk stopped: ${reason}`);
+    if (reason && !ended) this.deps.echo(`[Map] Walk stopped: ${reason}`);
     this.deps.changed();
+    ended?.(reason ?? '');
   }
 
   /**
@@ -310,8 +324,9 @@ export class TownWalkExecutor {
     if (walk.confirmed >= walk.steps.length) {
       this.walk = null;
       this.pacer.stop();
-      this.deps.echo('[Map] Arrived.');
+      if (!walk.ended) this.deps.echo('[Map] Arrived.');
       this.deps.changed();
+      walk.ended?.(null);
       return;
     }
     this.pacer.restart();

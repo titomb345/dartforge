@@ -3,7 +3,12 @@
  * Inputs are real landmark strings from the 5-year corpus and real DartMUD
  * room names — the rules must keep classifying them the same way.
  */
-import { classifyLandmark, classifyRoomIcon, upgradeRoomIcon } from '../../src/lib/mapMarkers';
+import {
+  classifyLandmark,
+  classifyRoomIcon,
+  isSceneryLandmark,
+  upgradeRoomIcon,
+} from '../../src/lib/mapMarkers';
 
 let fail = false;
 const check = (got: string | null, expected: string | null, input: string) => {
@@ -47,6 +52,22 @@ const hex: [string, string | null][] = [
   ['a clearing in the forest', null],
 ];
 for (const [input, expected] of hex) check(classifyLandmark(input), expected, input);
+
+// Things to look at (no diamond), and places that only sound like them
+for (const [input, expected] of [
+  ['wisps of smoke', true],
+  ['A tall pillar of black smoke in the', true],
+  ['a patch of green on the horizon', true],
+  ['signs of farming activity', true],
+  ['A very very small pond', true],
+  ['wisps of smoke, and a structure near the', false],
+  ['a strange rock formation on the horizon', false],
+  ['a mountain shrouded in clouds', false],
+  ['a hidden path', false],
+  ['a pond in a valley of the foothills', false],
+] as const) {
+  check(String(isSceneryLandmark(input)), String(expected), input);
+}
 
 // Town rooms (name, desc → icon)
 const rooms: [string, string, string | null][] = [

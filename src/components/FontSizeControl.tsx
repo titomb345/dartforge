@@ -12,10 +12,12 @@ export function FontSizeControl({
   max?: number;
   /** Called to clear the per-panel override and revert to the global panel font size. */
   onReset?: () => void;
-  /** The global default font size — reset button only shows when value differs from this. */
+  /** The global default font size — with it there is a reset button, disabled at that size. */
   globalValue?: number;
 }) {
-  const showReset = onReset && globalValue !== undefined && value !== globalValue;
+  // Always there, never popping in: it would land under the pointer of someone
+  // clicking + twice where the control sits against the right edge
+  const canReset = onReset !== undefined && value !== globalValue;
 
   return (
     <div className="flex items-center gap-0">
@@ -38,11 +40,12 @@ export function FontSizeControl({
       >
         +
       </button>
-      {showReset && (
+      {globalValue !== undefined && (
         <button
           onClick={onReset}
-          className="w-[18px] h-[18px] flex items-center justify-center rounded text-text-dim hover:text-cyan hover:bg-bg-secondary/60 cursor-pointer transition-colors ml-0.5"
-          title="Reset to global panel font size"
+          disabled={!canReset}
+          className="w-[18px] h-[18px] flex items-center justify-center rounded text-text-dim hover:text-cyan hover:bg-bg-secondary/60 cursor-pointer disabled:text-text-dim/30 disabled:bg-transparent disabled:cursor-default transition-colors ml-0.5"
+          title={canReset ? 'Reset to global panel font size' : 'At the global panel font size'}
         >
           <svg
             width="10"

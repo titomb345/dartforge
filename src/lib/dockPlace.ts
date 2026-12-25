@@ -1,4 +1,4 @@
-import type { DockSide, PanelLayout, PinnablePanel } from '../types';
+import type { DockSide, PanelLayout } from '../types';
 
 /** Where a dock sits around the game screen */
 export type DockPlace = 'left' | 'right' | 'top';
@@ -16,56 +16,49 @@ export function dockIsRow(side: DockSide, portrait: boolean): boolean {
   return portrait && side === 'left';
 }
 
-/** Side by side, each dock holds three panels */
-const SIDE_LIMIT = 3;
-/** Portrait mode: the top row and the right column share six spots, and the
- *  top row takes at most three of them */
-const PORTRAIT_TOTAL = 6;
+/** All ten panels can be pinned, whichever way the docks are laid out. Beside
+ *  the game screen that is five a side; in portrait mode the top row takes
+ *  three side by side, each needing its width, and the column the rest. */
+const SIDE_LIMIT = 5;
 const TOP_LIMIT = 3;
+const PORTRAIT_COLUMN_LIMIT = 7;
 
-/** How many panels a dock can hold, given how many the other dock has */
-export function dockCapacity(side: DockSide, portrait: boolean, otherCount: number): number {
+/** How many panels a dock can hold */
+export function dockCapacity(side: DockSide, portrait: boolean): number {
   if (!portrait) return SIDE_LIMIT;
-  const shared = Math.max(0, PORTRAIT_TOTAL - otherCount);
-  return side === 'left' ? Math.min(TOP_LIMIT, shared) : shared;
+  return dockIsRow(side, portrait) ? TOP_LIMIT : PORTRAIT_COLUMN_LIMIT;
 }
 
 /** Whether a panel can move from `side` to the other dock: the other dock
- *  needs a free spot once the panel has left this one */
+ *  needs a free spot */
 export function canMoveAcross(layout: PanelLayout, side: DockSide, portrait: boolean): boolean {
   const other: DockSide = side === 'left' ? 'right' : 'left';
-  return layout[other].length < dockCapacity(other, portrait, layout[side].length - 1);
+  return layout[other].length < dockCapacity(other, portrait);
 }
 
-/**
- * Fit a pinned layout to what the docks hold in a mode. Each dock keeps its
- * own panels, in order, while they fit; panels past that move to the other
- * dock while it has room, and the rest are unpinned (still a click away in
- * the toolbar). Turning portrait mode off is the case that needs it: the
- * right column goes from up to six panels to three. Returns `layout` itself
- * when everything already fits.
- */
+/** Fit a pinned layout to what the docks hold in a mode: panels past that go
+ *  to the end of the other dock, which has room for them. Returns `layout`
+ *  itself when everything fits already. */
 export function fitLayoutToMode(layout: PanelLayout, portrait: boolean): PanelLayout {
-  const fits =
-    layout.left.length <= dockCapacity('left', portrait, layout.right.length) &&
-    layout.right.length <= dockCapacity('right', portrait, layout.left.length);
-  if (fits) return layout;
-
-  const next: PanelLayout = { left: [], right: [] };
-  const place = (side: DockSide, p: PinnablePanel): boolean => {
-    const other = next[side === 'left' ? 'right' : 'left'];
-    if (next[side].length >= dockCapacity(side, portrait, other.length)) return false;
-    next[side].push(p);
-    return true;
+  const { left, right } = layout;
+  const [l, r] = [dockCapacity('left', portrait), dockCapacity('right', portrait)];
+  if (left.length <= l && right.length <= r) return layout;
+  return {
+    left: [...left.slice(0, l), ...right.slice(r)],
+    right: [...right.slice(0, r), ...left.slice(l)],
   };
-  const overflow: [DockSide, PinnablePanel][] = [];
-  for (const p of layout.right) if (!place('right', p)) overflow.push(['left', p]);
-  for (const p of layout.left) if (!place('left', p)) overflow.push(['right', p]);
-  for (const [side, p] of overflow) place(side, p);
-  return next;
 }
 
 /** "Top", "Right"... for menus */
 export function dockPlaceLabel(place: DockPlace): string {
   return place.charAt(0).toUpperCase() + place.slice(1);
+}
+
+/** A layout saved while the loadout had a panel of its own: Body shows it now */
+export function withoutLoadout(layout: PanelLayout): PanelLayout {
+  const all: string[] = [...layout.left, ...layout.right];
+  if (!all.includes('loadout')) return layout;
+  const fix = (side: string[]) =>
+    side.flatMap((p) => (p !== 'loadout' ? [p] : all.includes('body') ? [] : ['body']));
+  return { left: fix(layout.left), right: fix(layout.right) } as PanelLayout;
 }

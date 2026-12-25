@@ -40,7 +40,7 @@ pub struct ProcessedOutput {
     pub remainder: Vec<u8>,
     /// The server agreed to GMCP (IAC WILL GMCP) in this chunk. Only set
     /// when the caller accepts GMCP; otherwise it is refused like any option.
-    pub gmcp_will: bool,
+    pub gmcp_wills: u32,
 }
 
 /// Builds the parts: text collects until a GMCP message (or the end) closes it
@@ -143,12 +143,12 @@ fn display_string(bytes: Vec<u8>) -> String {
 }
 
 /// `accept_gmcp`: the client asked for GMCP on this connection, so the
-/// server's IAC WILL GMCP is its yes (reported in `gmcp_will`, no reply) and
+/// server's IAC WILL GMCP is its yes (counted in `gmcp_wills`, no reply) and
 /// not an offer to refuse.
 pub fn process_output(raw: &[u8], accept_gmcp: bool) -> ProcessedOutput {
     let mut out = Parts::new(raw.len());
     let mut responses: Vec<Vec<u8>> = Vec::with_capacity(4);
-    let mut gmcp_will = false;
+    let mut gmcp_wills = 0;
     let mut i = 0;
 
     // Everything from `at` on waits for the next read (an incomplete
@@ -159,7 +159,7 @@ pub fn process_output(raw: &[u8], accept_gmcp: bool) -> ProcessedOutput {
                 parts: out.finish(),
                 responses,
                 remainder: raw[$at..].to_vec(),
-                gmcp_will,
+                gmcp_wills,
             }
         };
     }
@@ -188,7 +188,7 @@ pub fn process_output(raw: &[u8], accept_gmcp: bool) -> ProcessedOutput {
                     match cmd {
                         // We asked for it (IAC DO GMCP on connect): this is
                         // the yes, which takes no reply
-                        WILL if option == GMCP && accept_gmcp => gmcp_will = true,
+                        WILL if option == GMCP && accept_gmcp => gmcp_wills += 1,
                         DO => responses.push(vec![IAC, WONT, option]),
                         WILL => responses.push(vec![IAC, DONT, option]),
                         _ => {} // WONT/DONT — just acknowledge by skipping
@@ -244,7 +244,7 @@ pub fn process_output(raw: &[u8], accept_gmcp: bool) -> ProcessedOutput {
         parts: out.finish(),
         responses,
         remainder: Vec::new(),
-        gmcp_will,
+        gmcp_wills,
     }
 }
 
@@ -286,11 +286,11 @@ mod tests {
     #[test]
     fn gmcp_will_is_taken_as_yes_only_when_asked() {
         let asked = process_output(&[IAC, WILL, GMCP], true);
-        assert!(asked.gmcp_will);
+        assert_eq!(asked.gmcp_wills, 1);
         assert!(asked.responses.is_empty());
 
         let not_asked = process_output(&[IAC, WILL, GMCP], false);
-        assert!(!not_asked.gmcp_will);
+        assert_eq!(not_asked.gmcp_wills, 0);
         assert_eq!(not_asked.responses, vec![vec![IAC, DONT, GMCP]]);
     }
 

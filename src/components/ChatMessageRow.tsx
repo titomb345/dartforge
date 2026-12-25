@@ -1,11 +1,10 @@
-import { memo, useState } from 'react';
+import { memo } from 'react';
 import type { ChatMessage } from '../types/chat';
-import { isYell } from '../lib/chatPatterns';
-import { VolumeOffIcon } from './icons';
-import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+import { cn } from '../lib/cn';
 import { formatFullTimestamp } from '../lib/chatTime';
+import { messageColor, OWN_NAME_COLOR, spokenTo, typeTag } from '../lib/chatView';
 
-/** Color-coded badges for non-common languages */
+/** A color for each language other than common */
 const LANG_COLORS: Record<string, string> = {
   magic: '#a78bfa',
   adachian: '#82aaff',
@@ -32,175 +31,123 @@ const LANG_COLORS: Record<string, string> = {
   crabfolk: '#f08b7a',
   rowan: '#98c379',
 };
+const DEFAULT_LANG_COLOR = '#888888';
 
-const DEFAULT_LANG_COLOR = '#888';
-
-function LanguageBadge({
-  language,
-  fontSize,
-  onClick,
-}: {
-  language: string;
-  fontSize?: number;
-  /** Opens the language menu (ping it or not, keep it out of chat) */
-  onClick?: (lang: string, x: number, y: number) => void;
-}) {
-  if (!language || language === 'common') return null;
-  const color = LANG_COLORS[language] ?? DEFAULT_LANG_COLOR;
-  const style = {
-    fontSize: `${(fontSize ?? 11) - 4}px`,
-    color,
-    border: `1px solid color-mix(in srgb, ${color} 30%, transparent)`,
-  };
-  const className = 'font-mono px-1 py-px rounded ml-1 align-middle inline-block leading-tight';
-  if (!onClick) {
-    return (
-      <span className={className} style={style}>
-        {language}
-      </span>
-    );
-  }
-  return (
-    <button
-      type="button"
-      title={`${language}: click to stop it pinging or keep it out of chat`}
-      onClick={(e) => onClick(language.toLowerCase(), e.clientX, e.clientY)}
-      className={`${className} cursor-pointer hover:brightness-125`}
-      style={style}
-    >
-      {language}
-    </button>
-  );
-}
-
-const TYPE_BADGES: Record<string, { label: string; color: string }> = {
-  ooc: { label: 'OOC', color: 'text-comment' },
-  shout: { label: 'SHOUT', color: 'text-amber' },
-  tell: { label: 'TELL', color: 'text-pink' },
-  sz: { label: 'SZ', color: 'text-cyan' },
-};
-
-/** Yells share the shout filter but say what they were */
-const YELL_BADGE = { label: 'YELL', color: 'text-amber' };
+/** Where on the page a message was clicked, and which one */
+export type OpenMessageMenu = (msg: ChatMessage, x: number, y: number) => void;
 
 /**
- * Takes the time as text, not the clock it is worked out from: a full history
- * is thousands of rows, and only those whose text changes should render again.
+ * One message. The first of a turn (`head`) has a line with who, to whom and
+ * when; the ones after it are only their words.
+ *
+ * Takes the time and the color as text, not what they are worked out from: a
+ * full history is thousands of rows, and only those that change should render.
  */
 export const ChatMessageRow = memo(function ChatMessageRow({
   msg,
+  head,
   time,
+  nameColor,
+  forMe,
   hour12,
-  fontSize,
-  onMute,
+  onMenu,
   onIdentify,
-  onDelete,
-  onLanguageClick,
 }: {
   msg: ChatMessage;
-  /** What formatChatTime says for it now */
+  head: boolean;
+  /** What formatChatTime says for it now (shown on a head) */
   time: string;
+  nameColor: string;
+  /** Said to the player, or with their name in it */
+  forMe: boolean;
   hour12: boolean;
-  fontSize?: number;
-  onMute?: (sender: string) => void;
-  onLanguageClick?: (lang: string, x: number, y: number) => void;
-  onIdentify?: (msgId: number) => void;
-  onDelete?: (msgId: number) => void;
+  onMenu: OpenMessageMenu;
+  onIdentify: (msgId: number) => void;
 }) {
-  // The hover buttons are only built for rows the mouse has been on
-  const [hovered, setHovered] = useState(false);
-  const badge = isYell(msg) ? YELL_BADGE : TYPE_BADGES[msg.type];
-  const knownSender = msg.sender !== 'Unknown';
+  const tag = typeTag(msg);
+  const typeColor = messageColor(msg);
+  const to = spokenTo(msg);
+  const language = msg.type === 'say' || msg.type === 'shout' ? msg.language?.toLowerCase() : null;
+  const small = { fontSize: '0.82em' };
 
   return (
     <div
-      onMouseEnter={hovered ? undefined : () => setHovered(true)}
-      className="group relative flex items-start gap-1.5 px-2 py-0.5 hover:bg-bg-secondary/50 transition-colors duration-100 min-w-0"
+      data-chat-row
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onMenu(msg, e.clientX, e.clientY);
+      }}
+      title={head ? undefined : formatFullTimestamp(msg.timestamp, hour12)}
+      className={cn(
+        'pl-[1.7em] pr-2.5 py-px border-l-2 hover:bg-bg-secondary/60 transition-colors duration-100 min-w-0',
+        head && 'mt-[4px]'
+      )}
+      style={{
+        borderColor: forMe || tag ? typeColor : 'transparent',
+        ...(forMe && { background: `${typeColor}14` }),
+      }}
     >
-      {/* Timestamp — time only; day separators handle date context */}
-      <span
-        className="text-[10px] text-text-dim font-mono shrink-0 pt-px select-none"
-        title={formatFullTimestamp(msg.timestamp, hour12)}
-      >
-        {time}
-      </span>
-
-      {/* Sender + badges + message — all inline for compact single-line flow */}
+      {/* Where the one before it in the same turn ends */}
+      {!head && (
+        <div
+          aria-hidden
+          className="h-px w-[88%] mt-px mb-[3px]"
+          style={{ background: `color-mix(in srgb, ${typeColor} 28%, transparent)` }}
+        />
+      )}
       <div
-        className="flex-1 min-w-0 text-text-primary break-words"
-        style={{ fontSize: `${fontSize ?? 11}px` }}
+        className="text-text-primary break-words leading-[1.4]"
+        // Names stick out to the left of everything that is said
+        style={head ? { textIndent: '-1em' } : undefined}
       >
-        {knownSender ? (
-          <span
-            className={`font-semibold ${msg.isOwn ? 'text-green' : 'text-text-label'}`}
-            onContextMenu={(e) => {
-              if (!msg.isOwn && onMute) {
-                e.preventDefault();
-                onMute(msg.sender);
-              }
-            }}
-          >
-            {msg.isOwn ? 'You' : msg.sender}
-          </span>
-        ) : (
-          !msg.isOwn &&
-          onIdentify && (
-            <button
-              onClick={() => onIdentify(msg.id)}
-              className="text-[9px] font-mono text-amber/70 hover:text-amber border border-amber/30 hover:border-amber/50 rounded px-1 py-px leading-tight align-middle inline-block cursor-pointer transition-colors duration-150"
-              title="Identify sender"
+        {head && (
+          <>
+            <span
+              className="float-right pl-2 text-text-dim tabular-nums select-none"
+              style={{ ...small, textIndent: 0 }}
+              title={formatFullTimestamp(msg.timestamp, hour12)}
             >
-              who?
-            </button>
-          )
+              {time}
+            </span>
+            {msg.sender !== 'Unknown' ? (
+              <button
+                onClick={(e) => onMenu(msg, e.clientX, e.clientY)}
+                className="inline font-bold cursor-pointer hover:underline underline-offset-2 decoration-1"
+                style={{ color: msg.isOwn ? OWN_NAME_COLOR : nameColor }}
+              >
+                {msg.isOwn ? 'You' : msg.sender}
+              </button>
+            ) : (
+              <button
+                onClick={() => onIdentify(msg.id)}
+                className="inline text-amber/80 hover:text-amber cursor-pointer transition-colors underline decoration-dotted underline-offset-2"
+                title="Say whose signature this is"
+              >
+                who?
+              </button>
+            )}{' '}
+            {to && (msg.type !== 'tell' || msg.isOwn) && (
+              <span className={to === 'you' ? 'text-text-primary' : 'text-text-muted'}>
+                <span className="text-text-dim">→</span> {to}{' '}
+              </span>
+            )}
+            {tag && (
+              <span className="font-semibold" style={{ ...small, color: typeColor }}>
+                {tag}{' '}
+              </span>
+            )}
+            {language && language !== 'common' && (
+              <span
+                className="opacity-80"
+                style={{ ...small, color: LANG_COLORS[language] ?? DEFAULT_LANG_COLOR }}
+              >
+                {language.replace(/_/g, ' ')}{' '}
+              </span>
+            )}
+          </>
         )}
-        {(msg.type === 'say' || msg.type === 'shout') && (
-          <LanguageBadge
-            language={msg.language ?? ''}
-            fontSize={fontSize}
-            onClick={onLanguageClick}
-          />
-        )}
-        {badge && (
-          <span
-            className={`font-mono ${badge.color} ml-1 align-middle`}
-            style={{ fontSize: `${(fontSize ?? 11) - 2}px` }}
-          >
-            {badge.label}
-          </span>
-        )}
-        {msg.directed && (
-          <span
-            className="font-mono text-purple ml-1 align-middle"
-            style={{ fontSize: `${(fontSize ?? 11) - 2}px` }}
-          >
-            to you
-          </span>
-        )}{' '}
         {msg.message}
       </div>
-
-      {/* Hover action buttons */}
-      {hovered && (
-        <div className="absolute right-1 top-0.5 hidden group-hover:flex items-center gap-1">
-          {onDelete && (
-            <ConfirmDeleteButton
-              onDelete={() => onDelete(msg.id)}
-              size={9}
-              title="Delete message"
-            />
-          )}
-          {!msg.isOwn && knownSender && onMute && (
-            <button
-              onClick={() => onMute(msg.sender)}
-              className="cursor-pointer opacity-60 hover:opacity-100"
-              title={`Mute ${msg.sender}`}
-            >
-              <VolumeOffIcon size={9} />
-            </button>
-          )}
-        </div>
-      )}
     </div>
   );
 });

@@ -41,6 +41,13 @@ export const WALK_STEP_TIMEOUT = 8_000;
 /** How often a walk held behind the action blocker looks again (ms) */
 export const HELD_RETRY_MS = 250;
 
+/**
+ * A walk that is one leg of a trip (journey.ts) tells the trip how it ended
+ * instead of the player: null when it arrived, else why it stopped ('' when
+ * there is nothing to say).
+ */
+export type WalkEnded = (reason: string | null) => void;
+
 export interface WalkPacerDeps {
   /** True while one of the walk's moves is out and unanswered */
   awaitingReply(): boolean;

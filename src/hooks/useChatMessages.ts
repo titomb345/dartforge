@@ -14,9 +14,17 @@ import {
   forgetLanguage as forgetIn,
   togglePingLanguage as togglePingIn,
 } from '../lib/chatLanguages';
+import { joinRecent, trimChat } from '../lib/chatView';
 
 const SETTINGS_FILE = 'settings.json';
 const CHAT_HISTORY_FILE = 'chat-history.json';
+/** Messages since the history was last written: that file runs to megabytes,
+ *  this one is small enough to save at every message */
+const CHAT_RECENT_FILE = 'chat-recent.json';
+/** More than this and they are folded into the history */
+const MAX_RECENT = 300;
+const CHAT_SENT_FILE = 'chat-sent.json';
+const MAX_SENT = 5000;
 const MAX_MESSAGES = 500;
 /** Pre-1.16 keys — chat history used to be shared by every character. */
 const LEGACY_MESSAGES_KEY = 'messages';
@@ -101,6 +109,13 @@ export function useChatMessages(
   const [hiddenLanguages, setHiddenLanguages] = useState<string[]>([]);
   const loaded = useRef(false);
   const historyLoaded = useRef(false);
+  /** The newest id in the history file; those after it are in the recent file */
+  const writtenId = useRef(0);
+  const recentCount = useRef(0);
+  /** An old message changed or went: the history must be written again */
+  const rewrite = useRef(false);
+  /** Saves happen one after the other, and a load waits for them */
+  const saving = useRef<Promise<void>>(Promise.resolve());
   const outgoingLoaded = useRef(false);
   /** Character key the in-memory history belongs to. */
   const historyCharRef = useRef<string | null>(null);
@@ -172,14 +187,21 @@ export function useChatMessages(
     let cancelled = false;
     (async () => {
       try {
+        await saving.current; // of the character before
+        if (cancelled) return;
         let raw = await ds.get<Array<Record<string, unknown>>>(
           CHAT_HISTORY_FILE,
           messagesKey(charKey)
         );
-        let rawOut = await ds.get<Array<Record<string, unknown>>>(
-          CHAT_HISTORY_FILE,
-          outgoingKey(charKey)
+        const rawRecent = await ds.get<Array<Record<string, unknown>>>(
+          CHAT_RECENT_FILE,
+          messagesKey(charKey)
         );
+        // Sent commands were kept in the history file. They are copied, not
+        // moved: an older version still finds them there
+        let rawOut =
+          (await ds.get<Array<Record<string, unknown>>>(CHAT_SENT_FILE, outgoingKey(charKey))) ??
+          (await ds.get<Array<Record<string, unknown>>>(CHAT_HISTORY_FILE, outgoingKey(charKey)));
 
         // Chat history used to be shared by every character. The first
         // character to load after upgrading adopts it (that's whoever was last
@@ -208,13 +230,17 @@ export function useChatMessages(
 
         // Trim to current max, then set the ID counters past the highest
         // restored ID so new messages can't collide with the loaded log.
-        const restored = deserializeMessages(raw);
-        const trimmed = restored.length > max ? restored.slice(-max) : restored;
+        const recent = deserializeMessages(rawRecent);
+        const trimmed = trimChat(joinRecent(deserializeMessages(raw), recent), max);
+        // Fold what the last session left in the recent file into the history
+        rewrite.current = recent.length > 0;
+        recentCount.current = recent.length;
+        writtenId.current = trimmed.reduce((m, msg) => Math.max(m, msg.id), 0);
         setChatIdCounter(trimmed.reduce((m, msg) => Math.max(m, msg.id), 0) + 1);
         setMessages(trimmed);
 
         const restoredOut = deserializeOutgoing(rawOut);
-        const trimmedOut = restoredOut.length > max ? restoredOut.slice(-max) : restoredOut;
+        const trimmedOut = restoredOut.slice(-Math.min(max, MAX_SENT));
         outgoingIdCounter = trimmedOut.reduce((m, msg) => Math.max(m, msg.id), 0) + 1;
         setOutgoingMessages(trimmedOut);
       } catch (e) {
@@ -240,8 +266,26 @@ export function useChatMessages(
     if (!historyLoaded.current) return;
     const char = historyCharRef.current;
     if (!char) return;
-    dataStoreRef.current
-      .set(CHAT_HISTORY_FILE, messagesKey(char), serializeMessages(messages))
+    const ds = dataStoreRef.current;
+    const key = messagesKey(char);
+    const fresh = messages.filter((m) => m.id > writtenId.current);
+    const whole = rewrite.current || fresh.length > MAX_RECENT;
+    if (!whole && fresh.length === 0) return;
+    if (whole) {
+      rewrite.current = false;
+      writtenId.current = messages.reduce((m, msg) => Math.max(m, msg.id), 0);
+    }
+    const clearRecent = whole && recentCount.current > 0;
+    recentCount.current = whole ? 0 : fresh.length;
+    saving.current = saving.current
+      .then(async () => {
+        if (!whole) return ds.set(CHAT_RECENT_FILE, key, serializeMessages(fresh));
+        // The history first, on disk: until it is, the recent file holds the
+        // only copy. Stopped in between, both have them (joinRecent)
+        await ds.set(CHAT_HISTORY_FILE, key, serializeMessages(messages));
+        await ds.save(CHAT_HISTORY_FILE);
+        if (clearRecent) await ds.set(CHAT_RECENT_FILE, key, []);
+      })
       .catch((e) => console.error('Failed to persist chat history:', e));
   }, [messages]);
 
@@ -251,7 +295,7 @@ export function useChatMessages(
     const char = historyCharRef.current;
     if (!char) return;
     dataStoreRef.current
-      .set(CHAT_HISTORY_FILE, outgoingKey(char), serializeOutgoing(outgoingMessages))
+      .set(CHAT_SENT_FILE, outgoingKey(char), serializeOutgoing(outgoingMessages))
       .catch((e) => console.error('Failed to persist outgoing history:', e));
   }, [outgoingMessages]);
 
@@ -305,7 +349,8 @@ export function useChatMessages(
     (msg: ChatMessage) => {
       // A language kept out of the chat window: not saved, no sound
       if (isHiddenLanguage(msg, hiddenLanguagesRef.current)) return;
-      const pings = languagePings(msg, pingRulesRef.current);
+      // A name of several words is a creature's ("Carrion demon"): no sound
+      const pings = languagePings(msg, pingRulesRef.current) && !msg.sender.includes(' ');
 
       const senderLower = msg.sender.toLowerCase();
       const m = mutedSendersRef.current;
@@ -344,17 +389,10 @@ export function useChatMessages(
       // Cap at the current Chat history setting. This callback is created
       // once, so it reads the ref: a captured value stays the first render's 500
       const max = maxMessagesRef.current;
-      setMessages((prev) => {
-        const next = [...prev, msg];
-        return next.length > max ? next.slice(-max) : next;
-      });
+      setMessages((prev) => trimChat([...prev, msg], max));
     },
     [gaggedNpcsRef, notificationsRef, soundLibraryRef]
   );
-
-  const toggleFilter = useCallback((type: ChatType) => {
-    setFilters((prev) => ({ ...prev, [type]: !prev[type] }));
-  }, []);
 
   const setAllFilters = useCallback((next: ChatFilters) => {
     setFilters(next);
@@ -419,6 +457,7 @@ export function useChatMessages(
   }, []);
 
   const deleteMessage = useCallback((id: number) => {
+    rewrite.current = true;
     setMessages((prev) => prev.filter((m) => m.id !== id));
   }, []);
 
@@ -428,7 +467,7 @@ export function useChatMessages(
       command,
       timestamp: new Date(),
     };
-    const max = maxMessagesRef.current; // the current Chat history setting
+    const max = Math.min(maxMessagesRef.current, MAX_SENT); // the current Chat history setting
     setOutgoingMessages((prev) => {
       const next = [...prev, msg];
       return next.length > max ? next.slice(-max) : next;
@@ -440,11 +479,13 @@ export function useChatMessages(
   }, []);
 
   const clearMessages = useCallback(() => {
+    rewrite.current = true;
     setMessages([]);
   }, []);
 
   // Retroactive resolution: scan existing Unknown-sender messages for a signature match
   const updateSender = useCallback((signature: string, playerName: string) => {
+    rewrite.current = true;
     setMessages((prev) => {
       let changed = false;
       const next = prev.map((msg) => {
@@ -480,7 +521,6 @@ export function useChatMessages(
     toggleHiddenLanguage,
     forgetLanguage,
     handleChatMessage,
-    toggleFilter,
     setAllFilters,
     toggleSoundAlert,
     toggleNewestFirst,

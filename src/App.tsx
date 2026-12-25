@@ -6,8 +6,7 @@ import { getPlatform, getAppVersion, setWindowTitle } from './lib/platform';
 import { Terminal } from './components/Terminal';
 import { CommandInput } from './components/CommandInput';
 import { Toolbar } from './components/Toolbar';
-import { ColorSettings } from './components/ColorSettings';
-import { SettingsPanel } from './components/SettingsPanel';
+import { SETTINGS_PANELS, SettingsPanel } from './components/SettingsPanel';
 import { SetupDialog } from './components/SetupDialog';
 import { SkillPanel } from './components/SkillPanel';
 import { ChatPanel } from './components/ChatPanel';
@@ -20,16 +19,7 @@ import {
   type StatusReadoutKey,
   type ReadoutConfig,
 } from './components/SortableStatusBar';
-import {
-  HeartIcon,
-  FocusIcon,
-  FoodIcon,
-  DropletIcon,
-  AuraIcon,
-  WeightIcon,
-  BootIcon,
-  AlignmentIcon,
-} from './components/icons';
+import {} from './components/icons';
 import { useMudConnection } from './hooks/useMudConnection';
 import { LoginWaitNotice } from './components/LoginWaitNotice';
 import { useTransport } from './contexts/TransportContext';
@@ -43,16 +33,27 @@ import { useAliases } from './hooks/useAliases';
 import { useVariables } from './hooks/useVariables';
 import { useConcentration } from './hooks/useConcentration';
 import { useHealth } from './hooks/useHealth';
+import {
+  BODY_DANGER_SEVERITY,
+  BodyPoll,
+  bodyReading,
+  parseBody,
+  type BodyState,
+} from './lib/gmcpBody';
+import { parseCharName, parseImprove, parseSkillList } from './lib/gmcpSkills';
+import { keepIfEqual } from './lib/keepIfEqual';
 import { HEALTH_DANGER_SEVERITY, type HealthMatch } from './lib/healthPatterns';
 import { useNeeds } from './hooks/useNeeds';
 import { useAura } from './hooks/useAura';
 import { useEncumbrance } from './hooks/useEncumbrance';
 import { useMovement } from './hooks/useMovement';
 import { useAlignment } from './hooks/useAlignment';
+import { beliefOf } from './lib/alignmentPatterns';
 import { useDataStore } from './contexts/DataStoreContext';
 import { buildXtermTheme } from './lib/defaultTheme';
 import { OutputProcessor } from './lib/outputProcessor';
-import { expandInput, matchAlias } from './lib/aliasEngine';
+import { TwinFilter } from './lib/twinFilter';
+import { expandInput } from './lib/aliasEngine';
 import { executeCommands, type CommandRunner } from './lib/commandUtils';
 import { OutputFilter, DEFAULT_FILTER_FLAGS, type FilterFlags } from './lib/outputFilter';
 import { matchSkillLine } from './lib/skillPatterns';
@@ -60,27 +61,36 @@ import type { Panel, PanelLayout, PinnablePanel, DockSide, GmcpPayload } from '.
 import { PinnedRegion } from './components/PinnedRegion';
 import { CollapsedPanelStrip } from './components/CollapsedPanelStrip';
 import { SlideOut } from './components/SlideOut';
+import { AutomationPanel } from './components/AutomationPanel';
+import { titleParts } from './lib/nameColors';
+import type { Reads } from './lib/automationPreview';
 import { SkillTrackerProvider } from './contexts/SkillTrackerContext';
 import { ChatProvider } from './contexts/ChatContext';
 import { ImproveCounterProvider } from './contexts/ImproveCounterContext';
 import { AliasProvider } from './contexts/AliasContext';
 import { VariableProvider } from './contexts/VariableContext';
-import { VariablePanel } from './components/VariablePanel';
-import { AliasPanel } from './components/AliasPanel';
 import { TriggerProvider } from './contexts/TriggerContext';
 import { NotesProvider, useNotesContext } from './contexts/NotesContext';
-import { TriggerPanel } from './components/TriggerPanel';
 import { useTriggers } from './hooks/useTriggers';
 import { useTimers } from './hooks/useTimers';
 import { TimerProvider } from './contexts/TimerContext';
-import { TimerPanel } from './components/TimerPanel';
+import { useNameColors } from './hooks/useNameColors';
+import { useSocial } from './hooks/useSocial';
+import { useBank } from './hooks/useBank';
+import { useBabel } from './hooks/useBabel';
+import type { BabelRun } from './lib/babel';
+import { BabelSource } from './contexts/BabelContext';
+import { BankProvider } from './contexts/BankContext';
+import { SocialProvider } from './contexts/SocialContext';
+import { likelyFlag, readWhoName } from './lib/social';
 import { useSignatureMappings } from './hooks/useSignatureMappings';
 import { matchTriggers, resetTriggerCooldowns } from './lib/triggerEngine';
 import { applyTriggerMatches } from './lib/applyTriggers';
 import { cn } from './lib/cn';
-import { executeAliasScript, stampUserInput } from './lib/scriptEngine';
+import { aliasWords, runAliasScript, runScript, stampUserInput } from './lib/scriptEngine';
+import { newId, newTrigger, switchByName, switchGroupByName } from './lib/automationItems';
+import { automationRuns } from './lib/automationRuns';
 import { useGlobalScript } from './hooks/useGlobalScript';
-import { ScriptPanel } from './components/ScriptPanel';
 import { smartWrite } from './lib/terminalUtils';
 import { setWrapColumn } from './lib/wordWrap';
 import { captureTerminalScreenshot } from './lib/screenshotCapture';
@@ -91,7 +101,9 @@ import { AutoCaster } from './lib/autoCaster';
 import { useAutoCasterConfig } from './hooks/useAutoCasterConfig';
 import { panelForKeyEvent } from './lib/panelShortcuts';
 import { isMapEditorKey } from './lib/townMapEdit';
-import type { CounterAutoToggle } from './hooks/useImproveCounters';
+import { macroTitle } from './lib/macroKeys';
+import type { CounterAutoToggle, CounterPeriodEnd } from './hooks/useImproveCounters';
+import { periodNote } from './lib/counterPeriods';
 import { AutoConc } from './lib/autoConc';
 import { AutoStudy } from './lib/autoStudy';
 import { AutoRefresh, sanitizeRefreshConfig } from './lib/autoRefresh';
@@ -120,7 +132,9 @@ import { AllocProvider } from './contexts/AllocContext';
 import { AllocPanel } from './components/AllocPanel';
 import { useLoadout } from './hooks/useLoadout';
 import { LoadoutProvider } from './contexts/LoadoutContext';
-import { LoadoutPanel } from './components/LoadoutPanel';
+import { BodyFightSource } from './contexts/BodyFightContext';
+import { BodyFight } from './lib/bodyFight';
+import { BodyPanel } from './components/BodyPanel';
 import { CurrencyPanel } from './components/CurrencyPanel';
 import { BabelPanel } from './components/BabelPanel';
 import { WhoPanel } from './components/WhoPanel';
@@ -137,7 +151,7 @@ import {
   MIN_PANEL_WIDTH,
   MIN_PANEL_HEIGHT,
 } from './hooks/useViewportBudget';
-import { canMoveAcross, dockCapacity, fitLayoutToMode } from './lib/dockPlace';
+import { canMoveAcross, dockCapacity, fitLayoutToMode, withoutLoadout } from './lib/dockPlace';
 import {
   AllocLineParser,
   parseAllocCommand,
@@ -162,10 +176,12 @@ import { AppSettingsProvider } from './contexts/AppSettingsContext';
 import { SpotlightProvider } from './contexts/SpotlightContext';
 import { SpotlightOverlay } from './components/SpotlightOverlay';
 import { HelpPanel } from './components/HelpPanel';
-import { LogViewerModal } from './components/LogViewerModal';
+import { SessionLogs } from './components/SessionLogs';
 import { CompanionQRDialog } from './components/CompanionQRDialog';
 import { QuickButtonBar } from './components/QuickButtonBar';
-import { MacroPanel } from './components/MacroPanel';
+import { RunningChips } from './components/RunningChips';
+import { nextStep, quickButtonFace, stepSaidBy, toggleSteps } from './lib/quickButtons';
+import { ToolsPanel, TOOLS_PANELS } from './components/ToolsPanel';
 import type { QuickButton, Macro } from './types';
 import { hotkeyToString, hotkeyFromEvent, isNumpadKey } from './types';
 import { mudColorToCss } from './lib/ansiColorExtract';
@@ -190,6 +206,8 @@ if (getPlatform() === 'tauri') {
 
 /** Login commands that only read vitals. The GMCP Char.Vitals message the
  *  game sends at login gives every one of these readings. */
+/** One slide-out for the three */
+const AUTOMATION_PANELS = ['aliases', 'triggers', 'timers'] as const;
 const LOGIN_VITALS_COMMANDS = new Set(['hp', 'score']);
 /** How long to wait for the GMCP login vitals before asking with hp and score
  *  after all (ms) */
@@ -245,6 +263,10 @@ function App() {
 
 /** Main client — only mounts after data location is configured and ready. */
 function AppMain() {
+  // Hits and foes for the Body panel (its own store, see lib/bodyFight.ts)
+  const [bodyFight] = useState(() => new BodyFight());
+  // Who answers Babel (lib/babel.ts); set where the hook runs, further down
+  const babelRunRef = useRef<BabelRun | null>(null);
   const terminalRef = useRef<XTerm | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
@@ -285,6 +307,15 @@ function AppMain() {
     left: false,
     right: false,
   });
+  /** Pinned panels folded to their title line */
+  const [foldedPanels, setFoldedPanels] = useState<PinnablePanel[]>([]);
+  const toggleFold = useCallback(
+    (panel: PinnablePanel) =>
+      setFoldedPanels((prev) =>
+        prev.includes(panel) ? prev.filter((p) => p !== panel) : [...prev, panel]
+      ),
+    []
+  );
   const panelLayoutLoadedRef = useRef(false);
   const [compactReadouts, setCompactReadouts] = useState<Record<string, boolean>>({});
   const [filterFlags, setFilterFlags] = useState<FilterFlags>({ ...DEFAULT_FILTER_FLAGS });
@@ -362,7 +393,7 @@ function AppMain() {
         Array.isArray(savedLayout.left) &&
         Array.isArray(savedLayout.right)
       ) {
-        setPanelLayout(savedLayout);
+        setPanelLayout(withoutLoadout(savedLayout));
       }
       const savedWidths = await dataStore.get<{ left: number; right: number }>(
         'settings.json',
@@ -397,6 +428,8 @@ function AppMain() {
       ) {
         setPanelHeights(savedHeights);
       }
+      const savedFolded = await dataStore.get<PinnablePanel[]>('settings.json', 'foldedPanels');
+      if (Array.isArray(savedFolded)) setFoldedPanels(savedFolded);
       const savedCollapsed = await dataStore.get<{ left: boolean; right: boolean }>(
         'settings.json',
         'collapsedSides'
@@ -424,8 +457,7 @@ function AppMain() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load once at mount: re-running on a new dataStore / CRUD identity would reload saved layout over the session's edits
   }, []);
 
-  // Panel docking helpers. Side by side each dock holds three panels; in
-  // portrait mode the top row and right column share six, at most three on top.
+  // Panel docking helpers (what a dock holds: lib/dockPlace.ts)
   const portrait = appSettings.portraitMode;
   const pinPanel = useCallback(
     (panel: PinnablePanel, side: DockSide) => {
@@ -433,12 +465,12 @@ function AppMain() {
         const left = prev.left.filter((p): p is PinnablePanel => p !== panel);
         const right = prev.right.filter((p): p is PinnablePanel => p !== panel);
         const next: PanelLayout = { left, right };
-        const other = side === 'left' ? right : left;
-        if (next[side].length < dockCapacity(side, portrait, other.length)) {
+        if (next[side].length < dockCapacity(side, portrait)) {
           next[side] = [...next[side], panel];
         }
         return next;
       });
+      setFoldedPanels((prev) => prev.filter((p) => p !== panel));
       setActivePanel(null);
     },
     [portrait]
@@ -519,9 +551,10 @@ function AppMain() {
     dataStore.set('settings.json', 'pinnedWidths', pinnedWidths).catch(console.error);
     dataStore.set('settings.json', 'pinnedHeights', pinnedHeights).catch(console.error);
     dataStore.set('settings.json', 'panelHeights', panelHeights).catch(console.error);
+    dataStore.set('settings.json', 'foldedPanels', foldedPanels).catch(console.error);
     dataStore.set('settings.json', 'collapsedSides', collapsedSides).catch(console.error);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- persist on layout changes only: dataStore.set is stable, and re-running on a data-dir switch would copy this session's layout over the new location's
-  }, [panelLayout, pinnedWidths, pinnedHeights, panelHeights, collapsedSides]);
+  }, [panelLayout, pinnedWidths, pinnedHeights, panelHeights, foldedPanels, collapsedSides]);
 
   // Clear collapsed flag when a side has no pinned panels
   useEffect(() => {
@@ -583,10 +616,9 @@ function AppMain() {
     onSizeChange: useCallback((s: number) => setPinnedWidths((p) => ({ ...p, right: s })), []),
   });
 
-  const { theme, updateColor, resetColor, display, updateDisplay, resetDisplay, resetAll } =
-    useThemeColors();
+  const { theme, updateColor, resetColors, display, updateDisplay } = useThemeColors();
   const xtermTheme = useMemo(() => buildXtermTheme(theme), [theme]);
-  // Word wrap column (Appearance > Wrap At) for everything written to the
+  // Word wrap column (Settings > Look > Break lines at) for everything written to the
   // game screens. Set during render so the first write after a change uses it.
   setWrapColumn(display.wrapColumn);
 
@@ -615,6 +647,7 @@ function AppMain() {
   // so the output filter below can be wired up before the hook runs.
   const chatNotificationsRef = useRef(appSettings.chatNotifications);
   chatNotificationsRef.current = appSettings.chatNotifications;
+  const tellSkippedRef = useRef(() => {});
   const chatGaggedNpcsRef = useRef(appSettings.gaggedNpcs);
   chatGaggedNpcsRef.current = appSettings.gaggedNpcs;
   const addOutgoingMessageRef = useRef<((command: string) => void) | null>(null);
@@ -624,7 +657,7 @@ function AppMain() {
   const { concentration, concentrationRef, updateConcentration } = useConcentration();
   const updateConcentrationRef = useLatestRef(updateConcentration);
 
-  const { health, updateHealth } = useHealth();
+  const { health, healthColors, updateHealth } = useHealth();
   const updateHealthRef = useLatestRef(updateHealth);
 
   const { hunger, thirst, updateHunger, updateThirst } = useNeeds();
@@ -645,6 +678,9 @@ function AppMain() {
 
   const [whoSnapshot, setWhoSnapshot] = useState<WhoSnapshot | null>(null);
   const updateWhoSnapshotRef = useLatestRef(setWhoSnapshot);
+  const socialFeedLineRef = useRef<(line: string) => void>(() => {});
+  const bankFeedLineRef = useRef<(line: string) => void>(() => {});
+  const followToggleButtonsRef = useRef<(line: string) => void>(() => {});
 
   const outputFilterRef = useRef<OutputFilter | null>(null);
   if (!outputFilterRef.current) {
@@ -658,19 +694,21 @@ function AppMain() {
       onMovement: (match) => updateMovementRef.current(match),
       onAlignment: (match) => updateAlignmentRef.current(match),
       onChat: (msg) => {
+        babelRunRef.current?.hear(msg);
         handleChatMessageRef.current?.(msg);
-        // The phone can buzz or notify for a tell aimed at you
-        if (msg.type === 'tell' && !msg.isOwn) {
-          tauriInvoke?.('broadcast_companion_state', {
-            key: 'tell',
-            data: { from: msg.sender, text: msg.message, at: Date.now() },
-          });
-        }
       },
-      onWho: (snapshot) => updateWhoSnapshotRef.current(snapshot),
+      onWho: (snapshot) => {
+        updateWhoSnapshotRef.current(snapshot);
+        // (The quiet who checks reach onLine with no line of their own)
+        for (const p of snapshot.players) followToggleButtonsRef.current(`${p.name} ${p.state}`);
+      },
       // Automapper feed — untrimmed lines (hex art needs its leading whitespace);
       // the raw line carries ANSI colors for river detection
-      onMapLine: (line, raw) => mapFeedLineRef.current(line, raw),
+      onMapLine: (line, raw) => {
+        mapFeedLineRef.current(line, raw);
+        socialFeedLineRef.current(line);
+        bankFeedLineRef.current(line);
+      },
       onLine: (stripped, raw) => {
         // Action blocker — check for unblock triggers
         const blocker = actionBlockerRef.current;
@@ -723,7 +761,8 @@ function AppMain() {
         autoPowercastRef.current.processServerLine(stripped);
 
         // Feed to loadout tracker (hands/worn state)
-        loadoutFeedLineRef.current(stripped);
+        loadoutFeedLineRef.current(stripped, raw);
+        bodyFight.feedLine(stripped);
 
         // Feed to allocation parser
         const allocResult = allocParserRef.current?.feedLine(stripped);
@@ -756,7 +795,17 @@ function AppMain() {
           if (transformed) replacement = transformed;
         }
 
-        const { matches, blockGag } = matchTriggers(stripped, raw, mergedTriggersRef.current);
+        followToggleButtonsRef.current(stripped);
+        if (automationRuns.paused) {
+          return replacement ? { gag: false, highlight: null, replacement } : undefined;
+        }
+        const { matches, blockGag, skipped } = matchTriggers(
+          stripped,
+          raw,
+          mergedTriggersRef.current
+        );
+        if (skipped) tellSkippedRef.current();
+        for (const { trigger } of matches) automationRuns.went('trigger', trigger.id);
         if (matches.length === 0) {
           if (blockGag) return { gag: true, highlight: null };
           return replacement ? { gag: false, highlight: null, replacement } : undefined;
@@ -766,7 +815,7 @@ function AppMain() {
           matches,
           {
             activeCharacter: activeCharacterRef.current,
-            runner: triggerRunnerRef.current,
+            runner: automationRuns.stoppable(triggerRunnerRef.current),
             globalScript: globalScriptRef.current,
             separator: commandSeparatorRef.current,
             playSound: (name) => soundLibraryRef.current.play(name),
@@ -912,6 +961,7 @@ function AppMain() {
     skillData,
     setActiveCharacter,
     handleSkillMatch,
+    receiveSkillList,
     showInlineImproves,
     toggleInlineImproves,
     addSkill,
@@ -931,7 +981,6 @@ function AppMain() {
     newestFirst: chatNewestFirst,
     hideOwnMessages: chatHideOwnMessages,
     handleChatMessage,
-    toggleFilter: toggleChatFilter,
     setAllFilters: setAllChatFilters,
     toggleSoundAlert: toggleChatSoundAlert,
     toggleNewestFirst: toggleChatNewestFirst,
@@ -960,6 +1009,7 @@ function AppMain() {
   );
   addOutgoingMessageRef.current = addOutgoingMessage;
   handleChatMessageRef.current = handleChatMessage;
+  const mutedSendersRef = useLatestRef(mutedSenders);
 
   // Auto-caster tuning (power steps, weight item/container/steps) — per character
   useAutoCasterConfig(dataStore, activeCharacter, autoCasterRef.current);
@@ -979,10 +1029,12 @@ function AppMain() {
   );
 
   // Command history — also scoped to the active character
-  const { commandHistory, handleHistoryChange: rawHistoryChange } = useCommandHistory(
-    dataStore,
-    activeCharacter
-  );
+  const {
+    commandHistory,
+    handleHistoryChange: rawHistoryChange,
+    pinnedCommands,
+    togglePinned,
+  } = useCommandHistory(dataStore, activeCharacter);
   const handleHistoryChange = useCallback(
     (history: string[]) => {
       rawHistoryChange(history);
@@ -1024,7 +1076,19 @@ function AppMain() {
     },
     [writeToTermRef]
   );
-  const improveCounters = useImproveCounters(activeCharacter, loggedIn, onCounterAutoToggle);
+  const onCounterPeriodEnd = useCallback<CounterPeriodEnd>(
+    (counter, imps, activeMs) => {
+      const note = periodNote(counter, imps, activeMs);
+      writeToTermRef.current(`\x1b[36m[${note}]\x1b[0m\r\n`);
+    },
+    [writeToTermRef]
+  );
+  const improveCounters = useImproveCounters(
+    activeCharacter,
+    loggedIn,
+    onCounterAutoToggle,
+    onCounterPeriodEnd
+  );
   const { handleCounterMatch } = improveCounters;
 
   // In-game clock (also pushed to the Mobile Companion header)
@@ -1038,23 +1102,37 @@ function AppMain() {
 
   // Alias system
   const aliasState = useAliases(dataStore, activeCharacter);
-  const { mergedAliases, enableSpeedwalk } = aliasState;
+  const { merged: mergedAliases, enableSpeedwalk } = aliasState;
   const mergedAliasesRef = useLatestRef(mergedAliases);
   const enableSpeedwalkRef = useLatestRef(enableSpeedwalk);
-  // Fast flag: skip matchAlias pre-check when no script aliases exist (common case)
-  const hasScriptAliases = useMemo(
-    () => mergedAliases.some((a) => a.bodyMode === 'script' && a.enabled),
-    [mergedAliases]
-  );
-  const hasScriptAliasesRef = useLatestRef(hasScriptAliases);
   const activeCharacterRef = useLatestRef(activeCharacter);
   const commandSeparatorRef = useLatestRef(appSettings.commandSeparator);
+  /** What a typed line, or one a script or button sends, comes to with the aliases */
+  const expandLine = useCallback(
+    (input: string, exclude?: Set<string>) =>
+      expandInput(input, mergedAliasesRef.current, {
+        enableSpeedwalk: enableSpeedwalkRef.current,
+        activeCharacter: activeCharacterRef.current,
+        separator: commandSeparatorRef.current,
+        excludeAliasIds: exclude,
+        onAlias: (alias) => automationRuns.went('alias', alias.id),
+      }).commands,
+    [mergedAliasesRef, enableSpeedwalkRef, activeCharacterRef, commandSeparatorRef]
+  );
 
   // Variable system
   const variableState = useVariables(dataStore, activeCharacter);
   const { mergedVariables, setVariable: setVar, deleteVariableByName } = variableState;
   const mergedVariablesRef = useLatestRef(mergedVariables);
   const setVarRef = useLatestRef(setVar);
+  // Toggle buttons show the step the game says they are on
+  followToggleButtonsRef.current = (line) => {
+    for (const { toggle } of quickButtonsCRUD.items) {
+      const step = toggle ? stepSaidBy(toggle, line) : null;
+      if (!toggle || step === null) continue;
+      setVar(toggle.variable, String(step), 'character');
+    }
+  };
   const deleteVariableByNameRef = useLatestRef(deleteVariableByName);
 
   /** Look up a variable value by name (returns '' if not found or disabled). */
@@ -1070,12 +1148,13 @@ function AppMain() {
 
   // Trigger system
   const triggerState = useTriggers(dataStore, activeCharacter);
-  const { mergedTriggers } = triggerState;
+  const { merged: mergedTriggers } = triggerState;
   const mergedTriggersRef = useLatestRef(mergedTriggers);
   const triggerRunnerRef = useRef<CommandRunner>({
     send: async () => {},
     echo: () => {},
     expand: () => [],
+    runAlias: async () => {},
     setVar: () => {},
     convert: () => {},
     getVariables: () => [],
@@ -1099,6 +1178,7 @@ function AppMain() {
     getCounter: () => null,
     getMovementMode: () => 'normal',
     setMovementMode: () => {},
+    isMuted: () => false,
   });
 
   // Global script system
@@ -1107,42 +1187,43 @@ function AppMain() {
 
   // Timer system
   const timerState = useTimers(dataStore, activeCharacter);
-  const { mergedTimers } = timerState;
+  const { merged: mergedTimers } = timerState;
   const timerStateRef = useLatestRef(timerState);
   const triggerStateRef = useLatestRef(triggerState);
   const aliasStateRef = useLatestRef(aliasState);
 
+  /** Over the engine's limit, at most every ten seconds */
+  const skippedToldAtRef = useRef(0);
+  tellSkippedRef.current = () => {
+    if (Date.now() - skippedToldAtRef.current < 10_000) return;
+    skippedToldAtRef.current = Date.now();
+    writeToTerm(
+      '\x1b[31m[Triggers: more than 50 went off within a second, so some were left out]\x1b[0m\r\n'
+    );
+  };
+
   // Context menu → trigger panel integration
-  const { setTriggerPrefill, createTrigger } = triggerState;
+  const { setTriggerPrefill, put: putTrigger } = triggerState;
   const handleAddToTrigger = useCallback(
-    (selectedText: string) => {
-      setTriggerPrefill({
-        pattern: selectedText,
-        matchMode: 'substring',
-        gag: false,
-        body: '',
-        group: 'General',
-      });
+    (line: string) => {
+      setTriggerPrefill({ pattern: line.trim() });
       setActivePanel('triggers');
     },
     [setTriggerPrefill]
   );
 
   const handleGagLine = useCallback(
-    (selectedText: string) => {
-      createTrigger(
-        {
-          pattern: selectedText,
-          matchMode: 'substring',
-          body: '',
-          group: 'Gags',
-          gag: true,
-        },
+    (line: string) => {
+      // Without the spaces around it, which patterns never keep
+      const pattern = line.trim();
+      if (!pattern) return;
+      putTrigger(
+        { ...newTrigger(), id: newId(), pattern, matchMode: 'substring', group: 'Gags', gag: true },
         'global'
       );
-      writeToTerm(`\x1b[90m[Gag trigger created for: ${selectedText}]\x1b[0m\r\n`);
+      writeToTerm(`\x1b[90m[Gag trigger created for: ${pattern}]\x1b[0m\r\n`);
     },
-    [createTrigger, writeToTerm]
+    [putTrigger, writeToTerm]
   );
 
   // Context menu → notes panel integration
@@ -1161,7 +1242,31 @@ function AppMain() {
   // Who title mapping system
   const whoTitleState = useWhoTitleMappings(dataStore, activeCharacter);
   const { resolveSignature } = signatureState;
+
+  // Names in chat take the color they have on the who list
+  const nameColors = useNameColors(dataStore);
+  const { learnWho } = nameColors;
+  useEffect(() => {
+    if (whoSnapshot) learnWho(whoSnapshot.players);
+  }, [whoSnapshot, learnWho]);
   const resolveSignatureRef = useLatestRef(resolveSignature);
+
+  // Castles, guilds and the people in them
+  const social = useSocial(dataStore, whoSnapshot, whoTitleState.resolveTitle);
+  socialFeedLineRef.current = social.feedLine;
+
+  // What the tellers say of the player's money
+  const {
+    banks,
+    feedLine: bankFeedLine,
+    feedRoom: bankFeedRoom,
+  } = useBank(dataStore, activeCharacter);
+  bankFeedLineRef.current = bankFeedLine;
+  const [personToShow, setPersonToShow] = useState<string | null>(null);
+  const socialValue = useMemo(
+    () => ({ book: social.book, change: social.change, forget: social.forget }),
+    [social.book, social.change, social.forget]
+  );
 
   // Map tracker — hex wilderness automapper
   const mapSendDirection = useCallback(async (dir: string) => {
@@ -1317,11 +1422,44 @@ function AppMain() {
   }, [stopGmcpVitalsWait, applyGmcpVitals]);
   useEffect(() => stopGmcpVitalsWait, [stopGmcpVitalsWait]);
 
+  // Each body part's condition, as the game reports it (lib/gmcpBody.ts)
+  const [body, setBody] = useState<BodyState | null>(null);
+  const bodyPollRef = useRef<BodyPoll | null>(null);
+  /** The character this connection is for, from Char.Base */
+  const gmcpNameRef = useRef<string | null>(null);
+  /** Own improvements come as text and as GMCP (Char.Improve): each once */
+  const improveTwinsRef = useRef(new TwinFilter());
+
   const onGmcp = useCallback(
     (p: GmcpPayload) => {
       logGmcpRef.current?.(p);
       // Room.Info: both mappers (it follows its room's text in the stream)
       mapFeedGmcpRef.current(p);
+      bodyPollRef.current?.received(p.package);
+      bodyFight.feedGmcp(p.package, p.data);
+      if (p.package === 'Char.Body') {
+        const next = parseBody(p.data);
+        if (next) setBody(keepIfEqual(next));
+      } else if (p.package === 'Room.Info') {
+        bankFeedRoom(p.data);
+      } else if (p.package === 'Char.Base') {
+        gmcpNameRef.current = parseCharName(p.data);
+      } else if (p.package === 'Char.Skills.List') {
+        receiveSkillList(gmcpNameRef.current, parseSkillList(p.data));
+      } else if (p.package === 'Comm.Channel.Text') {
+        outputFilterRef.current?.gmcpChat(p.data);
+      } else if (p.package === 'Char.Improve') {
+        const improve = parseImprove(p.data, gmcpNameRef.current);
+        if (improve) {
+          const { skill, rank } = improve;
+          if (!improveTwinsRef.current.isTwin('gmcp', skill)) {
+            babelRunRef.current?.improved(skill);
+            handleSkillMatch({ type: 'self-improve', skill });
+            handleCounterMatchRef.current({ type: 'self-improve', skill });
+          }
+          if (rank) handleSkillMatch({ type: 'shown-skill', skill, level: rank.toLowerCase() });
+        }
+      }
       if (p.package !== 'Char.Vitals') return;
       lastGmcpVitalsRef.current = { data: p.data, at: Date.now() };
       if (gmcpVitalsWaitRef.current) {
@@ -1332,7 +1470,18 @@ function AppMain() {
         if (health) applyGmcpHealth(health);
       }
     },
-    [applyGmcpVitals, applyGmcpHealth, loggedInRef, stopGmcpVitalsWait, mapFeedGmcpRef]
+    [
+      bodyFight,
+      applyGmcpVitals,
+      applyGmcpHealth,
+      loggedInRef,
+      stopGmcpVitalsWait,
+      mapFeedGmcpRef,
+      bankFeedRoom,
+      receiveSkillList,
+      handleSkillMatch,
+      handleCounterMatchRef,
+    ]
   );
   /**
    * Where a command goes out to the MUD past the action blocker: the direct
@@ -1356,6 +1505,10 @@ function AppMain() {
       const matches = processorRef.current?.processChunk(data);
       if (!matches) return;
       for (const match of matches) {
+        if (match.type === 'self-improve' && improveTwinsRef.current.isTwin('text', match.skill)) {
+          continue;
+        }
+        if (match.type === 'self-improve') babelRunRef.current?.improved(match.skill);
         handleSkillMatch(match);
         handleCounterMatchRef.current(match);
       }
@@ -1413,9 +1566,24 @@ function AppMain() {
         sendLoginCommands(false);
       }
       setLoggedIn(true);
+      // A full login gets the body and the skill list by itself. One the game
+      // resumed may not, nor get updates; a reload lost what came before.
+      if ((resumed || restored) && transport.sendGmcp) {
+        const send = (message: string) => void transport.sendGmcp?.(message).catch(() => {});
+        send('Char.Skills.Get');
+        bodyPollRef.current?.stop();
+        bodyPollRef.current = new BodyPoll(
+          () => send('Char.Body.Get'),
+          () => setBody(null)
+        );
+        bodyPollRef.current.start();
+      }
       // A reload that picked the live session back up isn't a new login, so
       // it doesn't move the character switch cooldown.
       if (restored) return;
+      // Someone just connected: a script's idle time counts from here, not from
+      // the last command before (the day before, say)
+      stampUserInput();
       // Record login timestamp for character switch cooldown
       appSettings.updateLastLoginTimestamp(Date.now());
       appSettings.updateLastLoginSlot(autoLoginActiveSlotRef.current);
@@ -1512,12 +1680,16 @@ function AppMain() {
     echo: (text) => {
       writeToTerm(`\x1b[36m${text}\x1b[0m\r\n`);
     },
-    expand: (input) =>
-      expandInput(input, mergedAliasesRef.current, {
-        enableSpeedwalk: enableSpeedwalkRef.current,
-        activeCharacter: activeCharacterRef.current,
-        separator: commandSeparatorRef.current,
-      }).commands,
+    expand: expandLine,
+    runAlias: (alias, args, exclude, self) =>
+      runAliasScript(
+        alias,
+        args,
+        exclude,
+        self,
+        activeCharacterRef.current,
+        globalScriptRef.current
+      ),
     setVar: (name, value, scope) => {
       setVarRef.current(name, value, scope);
     },
@@ -1551,132 +1723,18 @@ function AppMain() {
     playSound: (id: number | string) => {
       soundLibraryRef.current.play(id);
     },
-    enableTimer: (name: string) => {
-      const ts = timerStateRef.current;
-      const lower = name.toLowerCase();
-      for (const t of ts.mergedTimers) {
-        if (t.name.toLowerCase() === lower && !t.enabled) {
-          const scope = ts.characterTimers[t.id] ? 'character' : 'global';
-          ts.toggleTimer(t.id, scope as 'character' | 'global');
-          return;
-        }
-      }
-    },
-    disableTimer: (name: string) => {
-      const ts = timerStateRef.current;
-      const lower = name.toLowerCase();
-      for (const t of ts.mergedTimers) {
-        if (t.name.toLowerCase() === lower && t.enabled) {
-          const scope = ts.characterTimers[t.id] ? 'character' : 'global';
-          ts.toggleTimer(t.id, scope as 'character' | 'global');
-          return;
-        }
-      }
-    },
-    enableTrigger: (name: string) => {
-      const ts = triggerStateRef.current;
-      const lower = name.toLowerCase();
-      for (const t of ts.mergedTriggers) {
-        if ((t.name ?? '').toLowerCase() === lower && !t.enabled) {
-          const scope = ts.characterTriggers[t.id] ? 'character' : 'global';
-          ts.toggleTrigger(t.id, scope as 'character' | 'global');
-          return;
-        }
-      }
-    },
-    disableTrigger: (name: string) => {
-      const ts = triggerStateRef.current;
-      const lower = name.toLowerCase();
-      for (const t of ts.mergedTriggers) {
-        if ((t.name ?? '').toLowerCase() === lower && t.enabled) {
-          const scope = ts.characterTriggers[t.id] ? 'character' : 'global';
-          ts.toggleTrigger(t.id, scope as 'character' | 'global');
-          return;
-        }
-      }
-    },
-    enableAlias: (name: string) => {
-      const as_ = aliasStateRef.current;
-      const lower = name.toLowerCase();
-      for (const a of as_.mergedAliases) {
-        if ((a.name ?? '').toLowerCase() === lower && !a.enabled) {
-          const scope = as_.characterAliases[a.id] ? 'character' : 'global';
-          as_.toggleAlias(a.id, scope as 'character' | 'global');
-          return;
-        }
-      }
-    },
-    disableAlias: (name: string) => {
-      const as_ = aliasStateRef.current;
-      const lower = name.toLowerCase();
-      for (const a of as_.mergedAliases) {
-        if ((a.name ?? '').toLowerCase() === lower && a.enabled) {
-          const scope = as_.characterAliases[a.id] ? 'character' : 'global';
-          as_.toggleAlias(a.id, scope as 'character' | 'global');
-          return;
-        }
-      }
-    },
-    enableTriggerGroup: (group: string) => {
-      const ts = triggerStateRef.current;
-      const lower = group.toLowerCase();
-      for (const t of ts.mergedTriggers) {
-        if ((t.group ?? '').toLowerCase() === lower && !t.enabled) {
-          const scope = ts.characterTriggers[t.id] ? 'character' : 'global';
-          ts.toggleTrigger(t.id, scope as 'character' | 'global');
-        }
-      }
-    },
-    disableTriggerGroup: (group: string) => {
-      const ts = triggerStateRef.current;
-      const lower = group.toLowerCase();
-      for (const t of ts.mergedTriggers) {
-        if ((t.group ?? '').toLowerCase() === lower && t.enabled) {
-          const scope = ts.characterTriggers[t.id] ? 'character' : 'global';
-          ts.toggleTrigger(t.id, scope as 'character' | 'global');
-        }
-      }
-    },
-    enableAliasGroup: (group: string) => {
-      const as_ = aliasStateRef.current;
-      const lower = group.toLowerCase();
-      for (const a of as_.mergedAliases) {
-        if ((a.group ?? '').toLowerCase() === lower && !a.enabled) {
-          const scope = as_.characterAliases[a.id] ? 'character' : 'global';
-          as_.toggleAlias(a.id, scope as 'character' | 'global');
-        }
-      }
-    },
-    disableAliasGroup: (group: string) => {
-      const as_ = aliasStateRef.current;
-      const lower = group.toLowerCase();
-      for (const a of as_.mergedAliases) {
-        if ((a.group ?? '').toLowerCase() === lower && a.enabled) {
-          const scope = as_.characterAliases[a.id] ? 'character' : 'global';
-          as_.toggleAlias(a.id, scope as 'character' | 'global');
-        }
-      }
-    },
-    enableTimerGroup: (group: string) => {
-      const ts = timerStateRef.current;
-      const lower = group.toLowerCase();
-      for (const t of ts.mergedTimers) {
-        if ((t.group ?? '').toLowerCase() === lower && !t.enabled) {
-          const scope = ts.characterTimers[t.id] ? 'character' : 'global';
-          ts.toggleTimer(t.id, scope as 'character' | 'global');
-        }
-      }
-    },
-    disableTimerGroup: (group: string) => {
-      const ts = timerStateRef.current;
-      const lower = group.toLowerCase();
-      for (const t of ts.mergedTimers) {
-        if ((t.group ?? '').toLowerCase() === lower && t.enabled) {
-          const scope = ts.characterTimers[t.id] ? 'character' : 'global';
-          ts.toggleTimer(t.id, scope as 'character' | 'global');
-        }
-      }
-    },
+    enableTimer: (name) => switchByName(timerStateRef.current, name, true),
+    disableTimer: (name) => switchByName(timerStateRef.current, name, false),
+    enableTimerGroup: (group) => switchGroupByName(timerStateRef.current, group, true),
+    disableTimerGroup: (group) => switchGroupByName(timerStateRef.current, group, false),
+    enableTrigger: (name) => switchByName(triggerStateRef.current, name, true),
+    disableTrigger: (name) => switchByName(triggerStateRef.current, name, false),
+    enableTriggerGroup: (group) => switchGroupByName(triggerStateRef.current, group, true),
+    disableTriggerGroup: (group) => switchGroupByName(triggerStateRef.current, group, false),
+    enableAlias: (name) => switchByName(aliasStateRef.current, name, true),
+    disableAlias: (name) => switchByName(aliasStateRef.current, name, false),
+    enableAliasGroup: (group) => switchGroupByName(aliasStateRef.current, group, true),
+    disableAliasGroup: (group) => switchGroupByName(aliasStateRef.current, group, false),
     getGameTime: () => {
       const hour = queryHour();
       return {
@@ -1701,6 +1759,12 @@ function AppMain() {
       };
     },
     getMovementMode: () => movementModeRef.current,
+    isMuted: (name: string) => {
+      const lower = name.trim().toLowerCase();
+      return [...mutedSendersRef.current, ...chatGaggedNpcsRef.current].some(
+        (n) => n.toLowerCase() === lower
+      );
+    },
     setMovementMode: (mode: string) => {
       const valid: MovementMode[] = ['normal', 'leading', 'rowing', 'sneaking'];
       if (valid.includes(mode as MovementMode)) {
@@ -1712,6 +1776,24 @@ function AppMain() {
     },
   };
 
+  // What "Try it" in the automation panel may ask of the app: it only looks
+  const triggerReads = useMemo<Reads>(() => {
+    const runner = () => triggerRunnerRef.current;
+    return {
+      getVariables: () => runner().getVariables(),
+      getSkillCount: (name) => runner().getSkillCount(name),
+      getGameTime: () => runner().getGameTime(),
+      getCounter: (name) => runner().getCounter(name),
+      getMovementMode: () => runner().getMovementMode(),
+      isMuted: (name) => runner().isMuted(name),
+      readFile: (path) => runner().readFile(path),
+    };
+  }, []);
+  const playSoundByName = useCallback(
+    (name: string) => soundLibraryRef.current.play(name),
+    [soundLibraryRef]
+  );
+
   // Post-sync commands — fire user-configured commands after login sync completes
   const postSyncEnabledRef = useLatestRef(postSyncEnabled);
   const postSyncCommandsRef = useLatestRef(postSyncCommands);
@@ -1722,25 +1804,12 @@ function AppMain() {
       const raw = postSyncCommandsRef.current.trim();
       if (!raw) return;
       writeToTerm('\x1b[90m[login commands]\x1b[0m\r\n');
-      const result = expandInput(raw, mergedAliasesRef.current, {
-        enableSpeedwalk: enableSpeedwalkRef.current,
-        activeCharacter: activeCharacterRef.current,
-        separator: commandSeparatorRef.current,
-      });
-      executeCommands(result.commands, triggerRunnerRef.current);
+      executeCommands(expandLine(raw), triggerRunnerRef.current);
     };
     return () => {
       if (outputFilterRef.current) outputFilterRef.current.onSyncEnd = null;
     };
-  }, [
-    postSyncEnabledRef,
-    postSyncCommandsRef,
-    writeToTerm,
-    mergedAliasesRef,
-    enableSpeedwalkRef,
-    activeCharacterRef,
-    commandSeparatorRef,
-  ]);
+  }, [postSyncEnabledRef, postSyncCommandsRef, writeToTerm, expandLine]);
 
   // Command echo ref (used in handleSend callback)
   const commandEchoRef = useLatestRef(appSettings.commandEchoEnabled);
@@ -1786,12 +1855,7 @@ function AppMain() {
     counterValue: () => counterValueRef.current,
     alloc: () => allocStateRef.current,
     expandAndExecute: async (action) => {
-      const result = expandInput(action, mergedAliasesRef.current, {
-        enableSpeedwalk: enableSpeedwalkRef.current,
-        activeCharacter: activeCharacterRef.current,
-        separator: commandSeparatorRef.current,
-      });
-      await executeCommands(result.commands, triggerRunnerRef.current);
+      await executeCommands(expandLine(action), triggerRunnerRef.current);
     },
   };
 
@@ -1834,41 +1898,7 @@ function AppMain() {
           ? applyMovementMode(rawInput, movementModeRef.current)
           : rawInput;
 
-      // Check for script-mode alias before text expansion (skip if no script aliases exist)
-      if (hasScriptAliasesRef.current) {
-        const aliasMatch = matchAlias(effectiveInput.trim(), mergedAliasesRef.current);
-        if (aliasMatch?.alias.bodyMode === 'script') {
-          // Exclude the matched alias from expansion within its own script
-          // to prevent recursion (e.g., alias "e" calling send("door e") which
-          // expands to ";;e;;" which would re-match alias "e")
-          const excludeIds = new Set([aliasMatch.alias.id]);
-          const runner: typeof triggerRunnerRef.current = {
-            ...triggerRunnerRef.current,
-            expand: (input) =>
-              expandInput(input, mergedAliasesRef.current, {
-                enableSpeedwalk: enableSpeedwalkRef.current,
-                activeCharacter: activeCharacterRef.current,
-                separator: commandSeparatorRef.current,
-                excludeAliasIds: excludeIds,
-              }).commands,
-          };
-          await executeAliasScript(
-            aliasMatch.alias.body,
-            aliasMatch.args,
-            activeCharacterRef.current,
-            runner,
-            globalScriptRef.current
-          );
-          return;
-        }
-      }
-
-      const result = expandInput(effectiveInput, mergedAliasesRef.current, {
-        enableSpeedwalk: enableSpeedwalkRef.current,
-        activeCharacter: activeCharacterRef.current,
-        separator: commandSeparatorRef.current,
-      });
-      await executeCommands(result.commands, {
+      await executeCommands(expandLine(effectiveInput), {
         ...triggerRunnerRef.current,
         send: async (text) => {
           // Dispatch built-in slash commands produced by alias expansion
@@ -1891,7 +1921,7 @@ function AppMain() {
               parry: 0,
               control: 0,
             };
-            const updated = applyAllocUpdates(base, parsed.updates);
+            const updated = applyAllocUpdates(base, parsed.updates, parsed.reset);
             handleAllocParseRef.current({
               limbs: [{ limb: parsed.limb, alloc: updated, null: 0 }],
             });
@@ -1912,12 +1942,7 @@ function AppMain() {
       promptCharRef,
       passwordModeRef,
       movementModeRef,
-      hasScriptAliasesRef,
-      mergedAliasesRef,
-      enableSpeedwalkRef,
-      activeCharacterRef,
-      commandSeparatorRef,
-      globalScriptRef,
+      expandLine,
       liveAllocationsRef,
       liveMagicAllocRef,
       handleAllocParseRef,
@@ -1942,9 +1967,14 @@ function AppMain() {
       npcGagTrackerRef.current.reset();
       setMovementMode('normal');
       setWhoSnapshot(null);
+      bodyPollRef.current?.stop();
+      gmcpNameRef.current = null;
+      setBody(null);
+      bodyFight.reset();
     }
   }, [
     connected,
+    bodyFight,
     actionBlockerRef,
     autoInscriberRef,
     autoCasterRef,
@@ -1954,11 +1984,22 @@ function AppMain() {
     autoPowercastRef,
   ]);
 
-  const toggleDebug = () => {
-    const next = !debugMode;
-    debugModeRef.current = next;
-    setDebugMode(next);
-  };
+  const toggleDebug = useCallback(() => {
+    debugModeRef.current = !debugModeRef.current;
+    setDebugMode(debugModeRef.current);
+  }, []);
+  const look = useMemo(
+    () => ({
+      theme,
+      onColor: updateColor,
+      onAllColorsBack: resetColors,
+      display,
+      onDisplay: updateDisplay,
+      colorNames: debugMode,
+      onColorNames: toggleDebug,
+    }),
+    [theme, updateColor, resetColors, display, updateDisplay, debugMode, toggleDebug]
+  );
 
   const toggleCompactClock = useCallback(
     () => toggleCompactReadout('clock'),
@@ -1980,47 +2021,34 @@ function AppMain() {
   // Quick buttons and macros CRUD managed by usePersistedCRUD hooks (declared above)
 
   const fireQuickButton = useCallback(
-    async (body: string, bodyMode: 'commands' | 'script', toggleBtn?: QuickButton) => {
+    async (
+      body: string,
+      bodyMode: 'commands' | 'script',
+      toggleBtn?: QuickButton,
+      toStep?: number,
+      macro?: string
+    ) => {
       // Quick button clicks are user activity — stamp idle tracker
       stampUserInput();
 
-      // Handle toggle buttons: read variable, flip state, execute the appropriate body
+      // Toggle buttons: go to the next step (or the one asked for) and run its body
       if (toggleBtn?.toggle) {
         const t = toggleBtn.toggle;
         const currentVal = mergedVariablesRef.current.find(
           (v) => v.name.toLowerCase() === t.variable.toLowerCase() && v.enabled
         );
-        const isOn = !!currentVal?.value && currentVal.value !== '0';
-
-        // Toggle the variable
-        setVarRef.current(t.variable, isOn ? '0' : '1', 'character');
-
-        // Execute the appropriate body (turning ON if was off, turning OFF if was on)
-        const execBody = isOn ? t.offBody : t.onBody;
-        const execMode = isOn ? t.offBodyMode : t.onBodyMode;
-
-        if (execMode === 'script') {
-          await executeAliasScript(
-            execBody,
-            [],
-            activeCharacterRef.current,
-            triggerRunnerRef.current,
-            globalScriptRef.current
-          );
-        } else {
-          for (const line of execBody.split('\n')) {
-            const trimmed = line.trim();
-            if (trimmed) await handleSend(trimmed);
-          }
-        }
-        return;
+        const step = toStep ?? nextStep(t, currentVal?.value ?? '');
+        setVarRef.current(t.variable, String(step), 'character');
+        ({ body, bodyMode } = toggleSteps(t)[step]);
       }
 
       if (bodyMode === 'script') {
-        await executeAliasScript(
+        await runScript(
+          macro !== undefined
+            ? { kind: 'macro', name: macro }
+            : { kind: 'button', name: toggleBtn?.label ?? '' },
           body,
-          [],
-          activeCharacterRef.current,
+          aliasWords([], activeCharacterRef.current),
           triggerRunnerRef.current,
           globalScriptRef.current
         );
@@ -2179,22 +2207,14 @@ function AppMain() {
   }, [fireQuickButtonRef, quickButtonItemsRef]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      // Don't intercept if a modal/editor input is focused (except the command textarea)
       const target = e.target as HTMLElement | null;
       // The town map editor's own keys (Esc, arrow nudges, Ctrl+Z) are its
       // own: a macro on an arrow would walk the character instead
       if (target?.closest?.('[data-map-editor]') && isMapEditorKey(e)) return;
-      if (
-        target &&
-        target.tagName !== 'BODY' &&
-        target.tagName !== 'TEXTAREA' &&
-        target.tagName !== 'CANVAS' &&
-        !target.classList.contains('xterm-helper-textarea')
-      ) {
-        // Allow macros from the command input textarea
-        const isCommandInput = target.closest('[data-help-id="command-input"]');
-        if (!isCommandInput) return;
-      }
+      // (A button that was clicked keeps the focus: macros work from there too)
+      if (target && (/^(INPUT|SELECT)$/.test(target.tagName) || target.isContentEditable)) return;
+      // Where a macro's keys are being chosen
+      if (target?.closest?.('[data-key-catcher]')) return;
 
       const combo = hotkeyFromEvent(e);
       if (!combo) return;
@@ -2206,11 +2226,33 @@ function AppMain() {
 
       e.preventDefault();
       e.stopPropagation();
-      fireQuickButtonRef.current(macro.body, macro.bodyMode);
+      fireQuickButtonRef.current(
+        macro.body,
+        macro.bodyMode,
+        undefined,
+        undefined,
+        macroTitle(macro)
+      );
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
   }, [macrosRef, fireQuickButtonRef]);
+
+  const { babelLine, babelPhrases, updateBabelEnabled } = appSettings;
+  const babelLines = useMemo(
+    () => (babelLine ? [babelLine] : babelPhrases),
+    [babelLine, babelPhrases]
+  );
+  const babelRun = useBabel({
+    enabled: appSettings.babelEnabled,
+    language: appSettings.babelLanguage,
+    character: activeCharacter,
+    count: skillData.skills[`language#${appSettings.babelLanguage}`]?.count,
+    stopAtFluent: appSettings.babelStopAtFluent,
+    stop: () => updateBabelEnabled(false),
+    echo: mapEcho,
+  });
+  babelRunRef.current = babelRun;
 
   // Timer engines (anti-idle, alignment tracking, who refresh, babel, custom timers)
   const {
@@ -2219,6 +2261,7 @@ function AppMain() {
     whoNextAt,
     equipNextAt,
     babelNextAt,
+    timerNextFires,
     activeTimerBadges,
     handleToggleTimer,
     refreshWho,
@@ -2238,19 +2281,16 @@ function AppMain() {
     babelEnabled: appSettings.babelEnabled,
     babelLanguage: appSettings.babelLanguage,
     babelIntervalSeconds: appSettings.babelIntervalSeconds,
-    babelPhrases: appSettings.babelPhrases,
+    babelPhrases: babelLines,
     mergedTimers,
     timerState,
     sendCommandRef,
     writeToTermRef,
     outputFilterRef,
     backgroundChecksRef,
-    mergedAliasesRef,
-    enableSpeedwalkRef,
     activeCharacterRef,
     triggerRunnerRef,
     globalScriptRef,
-    commandSeparatorRef,
   });
   // Loadout auto-verify — after hand-affecting events, the tracker fires
   // this gagged eq refresher to replace its heuristic guess with truth
@@ -2268,14 +2308,20 @@ function AppMain() {
       {
         id: 'health',
         data: health,
-        icon: <HeartIcon size={11} />,
         tooltip: (d) => d.message ?? '',
+        filterKey: 'health',
         dangerThreshold: HEALTH_DANGER_SEVERITY,
+      },
+      {
+        // Only there while a part is hurt
+        id: 'body',
+        data: bodyReading(body),
+        tooltip: (d) => d.message ?? '',
+        dangerThreshold: BODY_DANGER_SEVERITY,
       },
       {
         id: 'concentration',
         data: concentration,
-        icon: <FocusIcon size={11} />,
         tooltip: (d) => d.message ?? '',
         filterKey: 'concentration',
         dangerThreshold: 6,
@@ -2283,7 +2329,6 @@ function AppMain() {
       {
         id: 'aura',
         data: aura ? { ...aura, mudColor: auraMudColor, mudColors: auraMudColors } : null,
-        icon: <AuraIcon size={11} />,
         tooltip: (d) =>
           d.key === 'none' ? 'You have no aura.' : `Your aura appears to be ${d.descriptor}.`,
         filterKey: 'aura',
@@ -2292,7 +2337,6 @@ function AppMain() {
       {
         id: 'hunger',
         data: hunger,
-        icon: <FoodIcon size={11} />,
         tooltip: (d) => `You are ${d.descriptor}.`,
         filterKey: 'hunger',
         dangerThreshold: 7,
@@ -2300,7 +2344,6 @@ function AppMain() {
       {
         id: 'thirst',
         data: thirst,
-        icon: <DropletIcon size={11} />,
         tooltip: (d) => `You are ${d.descriptor}.`,
         filterKey: 'thirst',
         dangerThreshold: 7,
@@ -2308,7 +2351,6 @@ function AppMain() {
       {
         id: 'encumbrance',
         data: encumbrance,
-        icon: <WeightIcon size={11} />,
         tooltip: (d) => d.descriptor ?? '',
         filterKey: 'encumbrance',
         dangerThreshold: 5,
@@ -2316,7 +2358,6 @@ function AppMain() {
       {
         id: 'movement',
         data: movement,
-        icon: <BootIcon size={11} />,
         tooltip: (d) => d.descriptor ?? '',
         filterKey: 'movement',
         dangerThreshold: 6,
@@ -2324,7 +2365,7 @@ function AppMain() {
       {
         id: 'alignment',
         data: alignment,
-        icon: <AlignmentIcon size={11} />,
+        belief: alignment && beliefOf(alignment.alignment),
         tooltip: (d) =>
           d.key === 'none' ? "You don't feel strongly about anything." : `${d.label}`,
         filterKey: 'alignment',
@@ -2333,6 +2374,7 @@ function AppMain() {
     ],
     [
       health,
+      body,
       concentration,
       aura,
       auraMudColor,
@@ -2413,15 +2455,34 @@ function AppMain() {
   ]);
 
   // Mirror the Who snapshot to companion clients (online players list).
+  const { resolveTitle } = whoTitleState;
   useEffect(() => {
+    /** Who is behind a title, and the flag of someone who flies none */
+    const behind = (listed: string, flown: string | null) => {
+      const real = readWhoName(listed);
+      const mapping = real ? null : resolveTitle(listed);
+      const name = real?.name ?? mapping?.playerName;
+      return {
+        knownAs: mapping && `${mapping.playerName}${mapping.confirmed ? '' : '?'}`,
+        likelyFlag: flown || !name ? null : likelyFlag(social.book, name),
+      };
+    };
     const data = whoSnapshot
       ? {
           players: whoSnapshot.players.map((p) => ({
             name: p.name,
             guild: p.guild,
+            ...behind(p.name, p.guild),
+            flag:
+              p.flag?.map((part) => ({
+                text: part.text,
+                color: mudColorToCss(part.color ?? 'foreground', theme),
+                bg: mudColorToCss(part.bg, theme) ?? null,
+              })) ?? null,
             state: p.state,
             color: mudColorToCss(p.nameColor, theme) ?? null,
             isTitle: p.isTitle,
+            drawn: p.isTitle ? titleParts(p, theme) : null,
           })),
           totalEstimated: whoSnapshot.totalEstimated,
           activeThisMonth: whoSnapshot.activeThisMonth,
@@ -2429,7 +2490,7 @@ function AppMain() {
         }
       : null;
     tauriInvoke?.('broadcast_companion_state', { key: 'who', data });
-  }, [whoSnapshot, theme]);
+  }, [whoSnapshot, theme, resolveTitle, social.book]);
 
   // Mirror improve counters to companion clients (active counter + rates).
   useEffect(() => {
@@ -2490,20 +2551,8 @@ function AppMain() {
   // Mirror quick buttons (with resolved toggle state) to companion clients.
   useEffect(() => {
     const data = quickButtonsCRUD.items.map((btn) => {
-      const isToggle = !!btn.toggle;
-      let on = false;
-      if (isToggle) {
-        const v = getVariableByName(btn.toggle!.variable);
-        on = !!v && v !== '0';
-      }
-      return {
-        id: btn.id,
-        label: isToggle ? (on ? btn.toggle!.onLabel : btn.toggle!.offLabel) : btn.label,
-        color: isToggle ? (on ? btn.toggle!.onColor : btn.toggle!.offColor) : btn.color,
-        enabled: btn.enabled,
-        toggle: isToggle,
-        on,
-      };
+      const { label, color, step } = quickButtonFace(btn, getVariableByName);
+      return { id: btn.id, label, color, enabled: btn.enabled, toggle: step !== null, on: !!step };
     });
     tauriInvoke?.('broadcast_companion_state', { key: 'quickbuttons', data });
   }, [quickButtonsCRUD.items, getVariableByName]);
@@ -2531,6 +2580,10 @@ function AppMain() {
 
   const chatValue = useMemo(
     () => ({
+      nameColors,
+      pickNameColor: nameColors.pick,
+      personToShow,
+      showPerson: setPersonToShow,
       messages: chatMessages,
       filters: chatFilters,
       mutedSenders,
@@ -2546,7 +2599,6 @@ function AppMain() {
       addPingLanguage,
       toggleHiddenLanguage,
       forgetLanguage,
-      toggleFilter: toggleChatFilter,
       setAllFilters: setAllChatFilters,
       toggleSoundAlert: toggleChatSoundAlert,
       toggleNewestFirst: toggleChatNewestFirst,
@@ -2559,6 +2611,8 @@ function AppMain() {
       deleteOutgoingMessage,
     }),
     [
+      nameColors,
+      personToShow,
       chatMessages,
       chatFilters,
       mutedSenders,
@@ -2574,7 +2628,6 @@ function AppMain() {
       addPingLanguage,
       toggleHiddenLanguage,
       forgetLanguage,
-      toggleChatFilter,
       setAllChatFilters,
       toggleChatSoundAlert,
       toggleChatNewestFirst,
@@ -2619,6 +2672,10 @@ function AppMain() {
         counterEcho(id, 'cleared');
         improveCounters.clearCounter(id);
       },
+      undoClearCounter: (id: string) => {
+        counterEcho(id, 'restored');
+        improveCounters.undoClearCounter(id);
+      },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- callbacks are stable (useCallback), only state values change
     [
@@ -2652,10 +2709,12 @@ function AppMain() {
   const loadoutValue = useMemo(
     () => ({
       state: loadout.state,
+      body,
+      healthColors,
       refreshHands: refreshEquip,
       refreshFull: loadout.refreshFull,
     }),
-    [loadout.state, refreshEquip, loadout.refreshFull]
+    [loadout.state, body, healthColors, refreshEquip, loadout.refreshFull]
   );
 
   // CommandInput context value
@@ -2685,12 +2744,19 @@ function AppMain() {
       equipNextAt,
       onToggleEquipAutoRefresh: () => appSettings.updateEquipAutoRefreshEnabled(false),
       activeTimers: activeTimerBadges,
+      timerNextFires,
       onToggleTimer: handleToggleTimer,
       initialHistory: commandHistory,
       onHistoryChange: handleHistoryChange,
+      pinnedCommands,
+      onTogglePinned: togglePinned,
       actionBlocked: blockerState.blocked,
       actionBlockLabel: blockerState.blockLabel,
-      actionQueueLength: blockerState.queueLength,
+      actionQueue: blockerState.queue,
+      onDropQueued: (index: number, command: string) =>
+        actionBlockerRef.current.remove(index, command),
+      onClearQueue: () => actionBlockerRef.current.clearQueue(),
+      onReleaseQueue: () => void dispatchBuiltinCommand('/unblock', builtinCtxRef.current),
       movementMode,
       onToggleMovementMode: cycleMovementMode,
       babelEnabled: appSettings.babelEnabled,
@@ -2744,6 +2810,8 @@ function AppMain() {
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- appSettings' update callbacks are stable (useCallback); only the settings values listed change
     [
+      actionBlockerRef,
+      builtinCtxRef,
       autoInscriberRef,
       autoCasterRef,
       autoConcRef,
@@ -2771,9 +2839,12 @@ function AppMain() {
       equipNextAt,
       appSettings.updateEquipAutoRefreshEnabled,
       activeTimerBadges,
+      timerNextFires,
       handleToggleTimer,
       commandHistory,
       handleHistoryChange,
+      pinnedCommands,
+      togglePinned,
       appSettings.updateAntiIdleEnabled,
       appSettings.updateAlignmentTrackingEnabled,
       blockerState,
@@ -2882,311 +2953,309 @@ function AppMain() {
                           <MapProvider value={mapTracker}>
                             <AllocProvider value={allocState}>
                               <LoadoutProvider value={loadoutValue}>
-                                <WhoProvider value={whoValue}>
-                                  <WhoTitleProvider value={whoTitleState}>
-                                    <PanelProvider
-                                      layout={panelLayout}
-                                      activePanel={activePanel}
-                                      togglePanel={togglePanel}
-                                      closePanel={closePanel}
-                                      pinPanel={pinPanel}
-                                      portrait={portrait}
-                                    >
-                                      <SpotlightProvider>
-                                        <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-hidden">
-                                          <Toolbar
-                                            connected={connected}
-                                            statusMessage={statusMessage}
-                                            companionClients={companionClients}
-                                            onReconnect={handleReconnect}
-                                            onDisconnect={handleDisconnect}
-                                            onScreenshot={handleScreenshot}
-                                          />
-                                          <div
-                                            className={cn(
-                                              'flex-1 overflow-hidden flex gap-1 relative',
-                                              portrait ? 'flex-col' : 'flex-row'
-                                            )}
-                                          >
-                                            {/* Left pinned region: beside the game screen, or a full-width row
-                                                above it (and above the right dock). Full, collapsed strip, or hidden */}
-                                            {effectiveLeftSize > 0 ? (
-                                              <>
-                                                <PinnedRegion
-                                                  side="left"
-                                                  panels={panelLayout.left}
-                                                  size={effectiveLeftSize}
-                                                  otherSidePanels={panelLayout.right}
-                                                  onUnpin={unpinPanel}
-                                                  onSwapSide={swapPanelSide}
-                                                  onSwapWith={swapPanelsWith}
-                                                  onMovePanel={movePanel}
-                                                  heightRatios={panelHeights.left}
-                                                  onHeightRatiosChange={onLeftHeightRatiosChange}
-                                                />
-                                                {panelLayout.left.length > 0 && (
-                                                  <ResizeHandle
-                                                    side="left"
-                                                    axis={portrait ? 'y' : 'x'}
-                                                    onMouseDown={leftResize.handleMouseDown}
-                                                    isDragging={leftResize.isDragging}
-                                                    constrained={
-                                                      effectiveLeftSize < pinnedSizes.left
-                                                    }
-                                                    onCollapse={collapseLeft}
-                                                  />
-                                                )}
-                                              </>
-                                            ) : leftIsCollapsed && panelLayout.left.length > 0 ? (
-                                              <CollapsedPanelStrip
-                                                side="left"
-                                                panels={panelLayout.left}
-                                                panelSize={pinnedSizes.left}
-                                                otherSidePanels={panelLayout.right}
-                                                onUnpin={unpinPanel}
-                                                onSwapSide={swapPanelSide}
-                                                onSwapWith={swapPanelsWith}
-                                                onMovePanel={movePanel}
-                                                onExpand={
-                                                  collapsedSides.left && !budget.leftCollapsed
-                                                    ? expandLeft
-                                                    : undefined
-                                                }
-                                              />
-                                            ) : null}
-
-                                            {/* The game screen and the right dock beside it. Always rendered,
-                                                so turning portrait mode on or off never remounts the game
-                                                screen. */}
-                                            <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-row gap-1">
-                                              {/* Center: Terminal + bottom controls */}
-                                              <div
-                                                className="flex-1 overflow-hidden flex flex-col"
-                                                style={{ minWidth: MIN_TERMINAL_WIDTH }}
-                                              >
-                                                <div className="flex-1 overflow-hidden rounded-lg flex flex-col">
-                                                  <Terminal
-                                                    terminalRef={terminalRef}
-                                                    inputRef={inputRef}
-                                                    theme={xtermTheme}
-                                                    display={display}
-                                                    onUpdateDisplay={updateDisplay}
-                                                    onAddToTrigger={handleAddToTrigger}
-                                                    onGagLine={handleGagLine}
-                                                    onOpenInNotes={handleOpenInNotes}
+                                <BodyFightSource fight={bodyFight}>
+                                  <WhoProvider value={whoValue}>
+                                    <WhoTitleProvider value={whoTitleState}>
+                                      <SocialProvider value={socialValue}>
+                                        <BankProvider value={banks}>
+                                          <BabelSource run={babelRun} nextAt={babelNextAt}>
+                                            <PanelProvider
+                                              layout={panelLayout}
+                                              activePanel={activePanel}
+                                              togglePanel={togglePanel}
+                                              closePanel={closePanel}
+                                              pinPanel={pinPanel}
+                                              portrait={portrait}
+                                            >
+                                              <SpotlightProvider>
+                                                <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-hidden">
+                                                  <Toolbar
+                                                    connected={connected}
+                                                    character={loggedIn ? activeCharacter : null}
+                                                    statusMessage={statusMessage}
+                                                    companionClients={companionClients}
+                                                    onReconnect={handleReconnect}
+                                                    onDisconnect={handleDisconnect}
                                                     onScreenshot={handleScreenshot}
                                                   />
-                                                </div>
-                                                {/* Quick buttons */}
-                                                <QuickButtonBar
-                                                  buttons={quickButtonsCRUD.items}
-                                                  onFire={fireQuickButton}
-                                                  onAdd={quickButtonsCRUD.add}
-                                                  onUpdate={quickButtonsCRUD.update}
-                                                  onDelete={quickButtonsCRUD.remove}
-                                                  onReorder={quickButtonsCRUD.reorder}
-                                                  getVariable={getVariableByName}
-                                                />
-                                                {/* Status bar + command input */}
-                                                <div className="rounded-lg bg-bg-primary overflow-hidden shrink-0">
                                                   <div
-                                                    ref={statusBarRef}
-                                                    data-help-id="status-bar"
-                                                    className="flex items-center gap-1 px-1.5 py-0.5"
-                                                    style={{
-                                                      background:
-                                                        'linear-gradient(to bottom, #1e1e1e, #1a1a1a)',
-                                                    }}
+                                                    className={cn(
+                                                      'flex-1 overflow-hidden flex gap-1 relative',
+                                                      portrait ? 'flex-col' : 'flex-row'
+                                                    )}
                                                   >
-                                                    {loggedIn && (
-                                                      <SortableStatusBar
-                                                        items={readoutConfigs}
-                                                        order={statusBarOrder}
-                                                        onReorder={reorderStatusBar}
-                                                        theme={theme}
-                                                        autoCompact={autoCompact}
-                                                        compactReadouts={compactReadouts}
-                                                        filterFlags={filterFlags}
-                                                        toggleFilter={toggleFilter}
-                                                        toggleCompactReadout={toggleCompactReadout}
-                                                      />
-                                                    )}
-                                                    {loginWait && (
-                                                      <LoginWaitNotice
-                                                        wait={loginWait}
-                                                        statusMessage={statusMessage}
-                                                      />
-                                                    )}
-                                                    <div className="ml-auto">
-                                                      <GameClock
-                                                        compact={
-                                                          autoCompact || !!compactReadouts.clock
+                                                    {/* Left pinned region: beside the game screen, or a full-width row
+                                                above it (and above the right dock). Full, collapsed strip, or hidden */}
+                                                    {effectiveLeftSize > 0 ? (
+                                                      <>
+                                                        <PinnedRegion
+                                                          side="left"
+                                                          panels={panelLayout.left}
+                                                          size={effectiveLeftSize}
+                                                          otherSidePanels={panelLayout.right}
+                                                          onUnpin={unpinPanel}
+                                                          onSwapSide={swapPanelSide}
+                                                          onSwapWith={swapPanelsWith}
+                                                          onMovePanel={movePanel}
+                                                          folded={foldedPanels}
+                                                          onToggleFold={toggleFold}
+                                                          heightRatios={panelHeights.left}
+                                                          onHeightRatiosChange={
+                                                            onLeftHeightRatiosChange
+                                                          }
+                                                        />
+                                                        {panelLayout.left.length > 0 && (
+                                                          <ResizeHandle
+                                                            side="left"
+                                                            axis={portrait ? 'y' : 'x'}
+                                                            onMouseDown={leftResize.handleMouseDown}
+                                                            isDragging={leftResize.isDragging}
+                                                            constrained={
+                                                              effectiveLeftSize < pinnedSizes.left
+                                                            }
+                                                            onCollapse={collapseLeft}
+                                                          />
+                                                        )}
+                                                      </>
+                                                    ) : leftIsCollapsed &&
+                                                      panelLayout.left.length > 0 ? (
+                                                      <CollapsedPanelStrip
+                                                        side="left"
+                                                        panels={panelLayout.left}
+                                                        panelSize={pinnedSizes.left}
+                                                        otherSidePanels={panelLayout.right}
+                                                        onUnpin={unpinPanel}
+                                                        onSwapSide={swapPanelSide}
+                                                        onSwapWith={swapPanelsWith}
+                                                        onMovePanel={movePanel}
+                                                        onExpand={
+                                                          collapsedSides.left &&
+                                                          !budget.leftCollapsed
+                                                            ? expandLeft
+                                                            : undefined
                                                         }
-                                                        onToggleCompact={toggleCompactClock}
                                                       />
-                                                    </div>
-                                                  </div>
-                                                  <CommandInput
-                                                    ref={inputRef}
-                                                    onSend={handleSend}
-                                                    onReconnect={reconnect}
-                                                    promptChar={display.promptChar}
-                                                    promptColor={display.promptColor}
-                                                  />
-                                                </div>
-                                              </div>
+                                                    ) : null}
 
-                                              {/* Right pinned region: beside the game screen (under the top row in
+                                                    {/* The game screen and the right dock beside it. Always rendered,
+                                                so turning portrait mode on or off never remounts the game
+                                                screen. */}
+                                                    <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-row gap-1">
+                                                      {/* Center: Terminal + bottom controls */}
+                                                      <div
+                                                        className="flex-1 overflow-hidden flex flex-col"
+                                                        style={{ minWidth: MIN_TERMINAL_WIDTH }}
+                                                      >
+                                                        <div className="flex-1 overflow-hidden rounded-lg flex flex-col">
+                                                          <Terminal
+                                                            terminalRef={terminalRef}
+                                                            inputRef={inputRef}
+                                                            theme={xtermTheme}
+                                                            display={display}
+                                                            onUpdateDisplay={updateDisplay}
+                                                            onAddToTrigger={handleAddToTrigger}
+                                                            onGagLine={handleGagLine}
+                                                            onOpenInNotes={handleOpenInNotes}
+                                                            onScreenshot={handleScreenshot}
+                                                          />
+                                                        </div>
+                                                        {/* Quick buttons, vitals and command input, in one box */}
+                                                        <div className="relative mt-1 rounded-lg bg-bg-primary overflow-hidden shrink-0">
+                                                          <QuickButtonBar
+                                                            buttons={quickButtonsCRUD.items}
+                                                            onFire={fireQuickButton}
+                                                            onAdd={quickButtonsCRUD.add}
+                                                            onUpdate={quickButtonsCRUD.update}
+                                                            onDelete={quickButtonsCRUD.remove}
+                                                            onReorder={quickButtonsCRUD.reorder}
+                                                            getVariable={getVariableByName}
+                                                          >
+                                                            <RunningChips />
+                                                          </QuickButtonBar>
+                                                          <div
+                                                            ref={statusBarRef}
+                                                            data-help-id="status-bar"
+                                                            className="status-bar flex items-center gap-0.5 px-1 py-[3px] min-h-[26px]"
+                                                          >
+                                                            {loggedIn && (
+                                                              <SortableStatusBar
+                                                                items={readoutConfigs}
+                                                                order={statusBarOrder}
+                                                                onReorder={reorderStatusBar}
+                                                                theme={theme}
+                                                                autoCompact={autoCompact}
+                                                                compactReadouts={compactReadouts}
+                                                                filterFlags={filterFlags}
+                                                                toggleFilter={toggleFilter}
+                                                                toggleCompactReadout={
+                                                                  toggleCompactReadout
+                                                                }
+                                                              />
+                                                            )}
+                                                            {loginWait && (
+                                                              <LoginWaitNotice
+                                                                wait={loginWait}
+                                                                statusMessage={statusMessage}
+                                                              />
+                                                            )}
+                                                            <div className="ml-auto">
+                                                              <GameClock
+                                                                compact={
+                                                                  autoCompact ||
+                                                                  !!compactReadouts.clock
+                                                                }
+                                                                onToggleCompact={toggleCompactClock}
+                                                              />
+                                                            </div>
+                                                          </div>
+                                                          <CommandInput
+                                                            ref={inputRef}
+                                                            onSend={handleSend}
+                                                            onReconnect={reconnect}
+                                                            promptChar={display.promptChar}
+                                                            promptColor={display.promptColor}
+                                                          />
+                                                        </div>
+                                                      </div>
+
+                                                      {/* Right pinned region: beside the game screen (under the top row in
                                                 portrait mode). Full, collapsed strip, or hidden */}
-                                              {effectiveRightSize > 0 ? (
-                                                <>
-                                                  {panelLayout.right.length > 0 && (
-                                                    <ResizeHandle
-                                                      side="right"
-                                                      axis="x"
-                                                      onMouseDown={rightResize.handleMouseDown}
-                                                      isDragging={rightResize.isDragging}
-                                                      constrained={
-                                                        effectiveRightSize < pinnedSizes.right
-                                                      }
-                                                      onCollapse={collapseRight}
-                                                    />
-                                                  )}
-                                                  <PinnedRegion
-                                                    side="right"
-                                                    panels={panelLayout.right}
-                                                    size={effectiveRightSize}
-                                                    otherSidePanels={panelLayout.left}
-                                                    onUnpin={unpinPanel}
-                                                    onSwapSide={swapPanelSide}
-                                                    onSwapWith={swapPanelsWith}
-                                                    onMovePanel={movePanel}
-                                                    heightRatios={panelHeights.right}
-                                                    onHeightRatiosChange={onRightHeightRatiosChange}
-                                                  />
-                                                </>
-                                              ) : rightIsCollapsed &&
-                                                panelLayout.right.length > 0 ? (
-                                                <CollapsedPanelStrip
-                                                  side="right"
-                                                  panels={panelLayout.right}
-                                                  panelSize={pinnedSizes.right}
-                                                  otherSidePanels={panelLayout.left}
-                                                  onUnpin={unpinPanel}
-                                                  onSwapSide={swapPanelSide}
-                                                  onSwapWith={swapPanelsWith}
-                                                  onMovePanel={movePanel}
-                                                  onExpand={
-                                                    collapsedSides.right && !budget.rightCollapsed
-                                                      ? expandRight
-                                                      : undefined
-                                                  }
-                                                />
-                                              ) : null}
-                                            </div>
+                                                      {effectiveRightSize > 0 ? (
+                                                        <>
+                                                          {panelLayout.right.length > 0 && (
+                                                            <ResizeHandle
+                                                              side="right"
+                                                              axis="x"
+                                                              onMouseDown={
+                                                                rightResize.handleMouseDown
+                                                              }
+                                                              isDragging={rightResize.isDragging}
+                                                              constrained={
+                                                                effectiveRightSize <
+                                                                pinnedSizes.right
+                                                              }
+                                                              onCollapse={collapseRight}
+                                                            />
+                                                          )}
+                                                          <PinnedRegion
+                                                            side="right"
+                                                            panels={panelLayout.right}
+                                                            size={effectiveRightSize}
+                                                            otherSidePanels={panelLayout.left}
+                                                            onUnpin={unpinPanel}
+                                                            onSwapSide={swapPanelSide}
+                                                            onSwapWith={swapPanelsWith}
+                                                            onMovePanel={movePanel}
+                                                            folded={foldedPanels}
+                                                            onToggleFold={toggleFold}
+                                                            heightRatios={panelHeights.right}
+                                                            onHeightRatiosChange={
+                                                              onRightHeightRatiosChange
+                                                            }
+                                                          />
+                                                        </>
+                                                      ) : rightIsCollapsed &&
+                                                        panelLayout.right.length > 0 ? (
+                                                        <CollapsedPanelStrip
+                                                          side="right"
+                                                          panels={panelLayout.right}
+                                                          panelSize={pinnedSizes.right}
+                                                          otherSidePanels={panelLayout.left}
+                                                          onUnpin={unpinPanel}
+                                                          onSwapSide={swapPanelSide}
+                                                          onSwapWith={swapPanelsWith}
+                                                          onMovePanel={movePanel}
+                                                          onExpand={
+                                                            collapsedSides.right &&
+                                                            !budget.rightCollapsed
+                                                              ? expandRight
+                                                              : undefined
+                                                          }
+                                                        />
+                                                      ) : null}
+                                                    </div>
 
-                                            {/* Slide-out overlays */}
-                                            <SlideOut panel="appearance">
-                                              <ColorSettings
-                                                theme={theme}
-                                                onUpdateColor={updateColor}
-                                                onResetColor={resetColor}
-                                                onReset={resetAll}
-                                                display={display}
-                                                onUpdateDisplay={updateDisplay}
-                                                onResetDisplay={resetDisplay}
-                                                debugMode={debugMode}
-                                                onToggleDebug={toggleDebug}
-                                                onClose={closePanel}
-                                              />
-                                            </SlideOut>
-                                            <SlideOut panel="settings">
-                                              <SettingsPanel
-                                                companionServer={companionServer}
-                                                onClose={closePanel}
-                                              />
-                                            </SlideOut>
-                                            <SlideOut panel="skills" pinnable="skills">
-                                              <SkillPanel mode="slideout" />
-                                            </SlideOut>
-                                            <SlideOut panel="chat" pinnable="chat">
-                                              <ChatPanel mode="slideout" />
-                                            </SlideOut>
-                                            <SlideOut panel="counter" pinnable="counter">
-                                              <CounterPanel mode="slideout" />
-                                            </SlideOut>
-                                            <SlideOut panel="notes" pinnable="notes" alwaysLive>
-                                              <NotesPanel mode="slideout" />
-                                            </SlideOut>
-                                            <SlideOut panel="aliases">
-                                              <AliasPanel onClose={closePanel} />
-                                            </SlideOut>
-                                            <SlideOut panel="triggers">
-                                              <TriggerPanel
-                                                onClose={closePanel}
-                                                onTestSound={(name) =>
-                                                  soundLibraryRef.current.play(name)
-                                                }
-                                              />
-                                            </SlideOut>
-                                            <SlideOut panel="timers">
-                                              <TimerPanel onClose={closePanel} />
-                                            </SlideOut>
-                                            <SlideOut panel="macros">
-                                              <MacroPanel
-                                                onClose={closePanel}
-                                                macros={macrosCRUD.items}
-                                                onAdd={macrosCRUD.add}
-                                                onUpdate={macrosCRUD.update}
-                                                onDelete={macrosCRUD.remove}
-                                              />
-                                            </SlideOut>
-                                            <SlideOut panel="variables">
-                                              <VariablePanel onClose={closePanel} />
-                                            </SlideOut>
-                                            <SlideOut panel="scripts">
-                                              <ScriptPanel
-                                                script={globalScript}
-                                                onSave={saveGlobalScript}
-                                                onClose={closePanel}
-                                              />
-                                            </SlideOut>
-                                            <SlideOut panel="map" pinnable="map">
-                                              <MapPanel mode="slideout" />
-                                            </SlideOut>
-                                            <SlideOut panel="alloc" pinnable="alloc">
-                                              <AllocPanel mode="slideout" />
-                                            </SlideOut>
-                                            <SlideOut panel="currency" pinnable="currency">
-                                              <CurrencyPanel mode="slideout" />
-                                            </SlideOut>
-                                            <SlideOut panel="babel" pinnable="babel">
-                                              <BabelPanel mode="slideout" />
-                                            </SlideOut>
-                                            <SlideOut panel="who" pinnable="who">
-                                              <WhoPanel mode="slideout" />
-                                            </SlideOut>
-                                            <SlideOut panel="loadout" pinnable="loadout">
-                                              <LoadoutPanel mode="slideout" />
-                                            </SlideOut>
-                                            {activePanel === 'logs' && (
-                                              <LogViewerModal onClose={closePanel} />
-                                            )}
-                                            <SlideOut panel="help">
-                                              <HelpPanel onClose={closePanel} />
-                                            </SlideOut>
-                                          </div>
-                                        </div>
-                                        <SpotlightOverlay />
-                                        {showCompanionQR && (
-                                          <CompanionQRDialog
-                                            onClose={() => setShowCompanionQR(false)}
-                                          />
-                                        )}
-                                      </SpotlightProvider>
-                                    </PanelProvider>
-                                  </WhoTitleProvider>
-                                </WhoProvider>
+                                                    {/* Slide-out overlays */}
+                                                    <SlideOut panel={SETTINGS_PANELS}>
+                                                      <SettingsPanel
+                                                        companionServer={companionServer}
+                                                        look={look}
+                                                      />
+                                                    </SlideOut>
+                                                    <SlideOut panel="skills" pinnable="skills">
+                                                      <SkillPanel mode="slideout" />
+                                                    </SlideOut>
+                                                    <SlideOut panel="chat" pinnable="chat">
+                                                      <ChatPanel mode="slideout" />
+                                                    </SlideOut>
+                                                    <SlideOut panel="counter" pinnable="counter">
+                                                      <CounterPanel mode="slideout" />
+                                                    </SlideOut>
+                                                    <SlideOut
+                                                      panel="notes"
+                                                      pinnable="notes"
+                                                      alwaysLive
+                                                    >
+                                                      <NotesPanel mode="slideout" />
+                                                    </SlideOut>
+                                                    <SlideOut panel={AUTOMATION_PANELS}>
+                                                      <AutomationPanel
+                                                        reads={triggerReads}
+                                                        globalScript={globalScript}
+                                                        playSound={playSoundByName}
+                                                      />
+                                                    </SlideOut>
+                                                    <SlideOut panel={TOOLS_PANELS}>
+                                                      <ToolsPanel
+                                                        reads={triggerReads}
+                                                        globalScript={globalScript}
+                                                        playSound={playSoundByName}
+                                                        macros={macrosCRUD.items}
+                                                        onMacros={macrosCRUD.persist}
+                                                        buttons={quickButtonsCRUD.items}
+                                                        onSaveScript={saveGlobalScript}
+                                                      />
+                                                    </SlideOut>
+                                                    <SlideOut panel="map" pinnable="map">
+                                                      <MapPanel mode="slideout" />
+                                                    </SlideOut>
+                                                    <SlideOut panel="alloc" pinnable="alloc">
+                                                      <AllocPanel mode="slideout" />
+                                                    </SlideOut>
+                                                    <SlideOut panel="currency" pinnable="currency">
+                                                      <CurrencyPanel mode="slideout" />
+                                                    </SlideOut>
+                                                    <SlideOut panel="babel" pinnable="babel">
+                                                      <BabelPanel mode="slideout" />
+                                                    </SlideOut>
+                                                    <SlideOut panel="who" pinnable="who">
+                                                      <WhoPanel mode="slideout" />
+                                                    </SlideOut>
+                                                    <SlideOut panel="body" pinnable="body">
+                                                      <BodyPanel mode="slideout" />
+                                                    </SlideOut>
+                                                    {activePanel === 'logs' && (
+                                                      <SessionLogs onClose={closePanel} />
+                                                    )}
+                                                    <SlideOut panel="help">
+                                                      <HelpPanel />
+                                                    </SlideOut>
+                                                  </div>
+                                                </div>
+                                                <SpotlightOverlay />
+                                                {showCompanionQR && (
+                                                  <CompanionQRDialog
+                                                    onClose={() => setShowCompanionQR(false)}
+                                                  />
+                                                )}
+                                              </SpotlightProvider>
+                                            </PanelProvider>
+                                          </BabelSource>
+                                        </BankProvider>
+                                      </SocialProvider>
+                                    </WhoTitleProvider>
+                                  </WhoProvider>
+                                </BodyFightSource>
                               </LoadoutProvider>
                             </AllocProvider>
                           </MapProvider>

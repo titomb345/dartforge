@@ -11,7 +11,6 @@ export function MutedSection({
   onUnmute: (name: string) => void;
 }) {
   const [addValue, setAddValue] = useState('');
-  const [search, setSearch] = useState('');
   const [editingName, setEditingName] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -52,48 +51,29 @@ export function MutedSection({
     }
   };
 
-  const filtered = search
-    ? mutedSenders.filter((s) => s.toLowerCase().includes(search.toLowerCase()))
-    : mutedSenders;
+  // Typing a name also finds it in the list
+  const typed = addValue.trim().toLowerCase();
+  const filtered = mutedSenders.filter((s) => s.toLowerCase().includes(typed));
+  const isMuted = mutedSenders.some((s) => s.toLowerCase() === typed);
 
   return (
-    <div className="border-b border-border-faint shrink-0 bg-bg-canvas/50">
-      {/* Section header */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-border-dim">
-        <span className="text-[11px] font-mono text-red/80 uppercase tracking-wider">
-          Muted Senders
-          {mutedSenders.length > 0 && (
-            <span className="text-red/50 ml-1.5">({mutedSenders.length})</span>
-          )}
-        </span>
-        {mutedSenders.length > 6 && (
-          <MudInput
-            accent="red"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search..."
-            className="w-28"
-            size="sm"
-          />
-        )}
-      </div>
-
+    <div className="bg-bg-canvas/50">
       {/* Add form */}
-      <form onSubmit={handleAdd} className="flex items-center gap-1.5 px-3 py-2">
+      <form onSubmit={handleAdd} className="flex items-center gap-1.5 px-2 py-1.5">
         <MudInput
           ref={inputRef}
           accent="red"
-          size="lg"
+          size="sm"
           value={addValue}
           onChange={(e) => setAddValue(e.target.value)}
-          placeholder="Add name to mute..."
+          placeholder="Find or mute a name"
           className="flex-1 min-w-0"
         />
         <MudButton
           type="submit"
           accent="red"
           size="sm"
-          disabled={!addValue.trim()}
+          disabled={!typed || isMuted}
           className="shrink-0"
         >
           Mute
@@ -101,15 +81,15 @@ export function MutedSection({
       </form>
 
       {/* List */}
-      <div className="max-h-[160px] overflow-y-auto">
+      <div className="grid grid-cols-2 pb-1">
         {filtered.length === 0 && (
-          <div className="px-3 py-2.5 text-[11px] text-text-dim text-center">
-            {mutedSenders.length === 0 ? 'No muted senders.' : 'No matches.'}
+          <div className="col-span-2 px-3 py-2.5 text-[11px] text-text-dim text-center">
+            {mutedSenders.length === 0 ? 'Nobody is muted.' : 'Not muted.'}
           </div>
         )}
         {filtered.map((name) =>
           editingName === name ? (
-            <div key={name} className="flex items-center gap-1.5 px-3 py-1 bg-red/5">
+            <div key={name} className="col-span-2 flex items-center gap-1.5 px-2 py-0.5 bg-red/5">
               <MudInput
                 ref={editRef}
                 accent="red"
@@ -139,9 +119,9 @@ export function MutedSection({
             <div
               key={name}
               onClick={() => startEdit(name)}
-              className="group/row flex items-center justify-between gap-2 px-3 py-1 hover:bg-red/5 cursor-pointer transition-colors duration-100"
+              className="group/row flex items-center justify-between gap-1 min-w-0 px-2 py-0.5 hover:bg-red/5 cursor-pointer transition-colors duration-100"
             >
-              <span className="text-[12px] font-mono text-text-label truncate">{name}</span>
+              <span className="text-[11px] text-text-label truncate">{name}</span>
               <button
                 onClick={(e) => {
                   e.stopPropagation();

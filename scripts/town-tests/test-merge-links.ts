@@ -76,7 +76,10 @@ const verify = (town: Town, label: string) => {
   check(nameOf(town, al.links.s) === 'Square', `${label}: Alley.s → ${nameOf(town, al.links.s)}`);
   check(nameOf(town, al.links.n) === 'Shop', `${label}: Alley.n → ${nameOf(town, al.links.n)}`);
   check(nameOf(town, sh.links.s) === 'Alley', `${label}: Shop.s → ${nameOf(town, sh.links.s)}`);
-  check(sq.exitsEver.includes('n'), `${label}: fused Square lost the north exit seen by the fragment`);
+  check(
+    sq.exitsEver.includes('n'),
+    `${label}: fused Square lost the north exit seen by the fragment`
+  );
 };
 
 check(!map.towns.has(B.id), 'fragment town should be gone after the merge');

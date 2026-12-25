@@ -21,6 +21,8 @@
  * with truth moments later.
  */
 
+import { styledText, withoutColors, type MudColor } from './ansiColorExtract';
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -42,11 +44,16 @@ export interface LimbState {
   worn: string[];
 }
 
+/** An item's name as the game drew it, without its article; null: in the color of plain text */
+export type ItemPaint = { text: string; color: MudColor | null }[];
+
 export interface LoadoutState {
   /** Limb roster in server print order (learned, race-agnostic) */
   limbs: LimbState[];
   /** Worn items not attributed to a limb (clothing prose + live wear events) */
   wornLoose: string[];
+  /** How the game drew each item, by canonical name */
+  paint: Record<string, ItemPaint>;
   /** Hands shown are from the last snapshot and something has changed since
    *  — the auto-verify eq clears this moments later */
   handsStale: boolean;
@@ -69,6 +76,33 @@ export function canonItem(name: string): string {
     .replace(/\s*\((?:worn|held|lit|open|closed)\)/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * "aberrant iron torc" as "an aberrant iron torc": for a name that came
+ * without one ("You wear your hood.", lists saved by older versions). Several
+ * of a thing ("leather gloves") stay as they are.
+ */
+export function withArticle(name: string): string {
+  if (/^(?:an?|the|some) /i.test(name)) return name;
+  const thing = name.split(/ (?:of|with|bearing|in|on) /)[0];
+  if (/[^s]s$/.test(thing)) return name;
+  return `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`;
+}
+
+/** The game sends plain text in its white as often as in no color at all */
+const PLAIN_TEXT: MudColor = 'white';
+
+/** `name` as drawn in a raw line (or several, joined); null when it is not in it */
+function paintOf(raw: string, name: string): ItemPaint | null {
+  const words = name.replace(/^(?:a|an|the|some|your|my) /i, '').split(/\s+/);
+  const find = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+  const at = new RegExp(find).exec(withoutColors(raw));
+  if (!at) return null;
+  return styledText(raw, at.index, at.index + at[0].length).map(({ text, color }) => ({
+    text: text.replace(/\s+/g, ' '),
+    color: color === PLAIN_TEXT ? null : color,
+  }));
 }
 
 function sameItem(a: string, b: string): boolean {
@@ -150,9 +184,18 @@ type Capture =
       misses: number;
       inList: boolean;
       prose: string | null;
+      /** The prose with its colors, which run on over line ends */
+      proseRaw: string;
+      paint: Record<string, ItemPaint>;
       seen: Map<string, LimbState>;
     }
-  | { kind: 'equip'; at: number; misses: number; seen: Map<string, string> }
+  | {
+      kind: 'equip';
+      at: number;
+      misses: number;
+      seen: Map<string, string>;
+      paint: Record<string, ItemPaint>;
+    }
   | { kind: 'health'; at: number; misses: number; seen: Map<string, string> };
 
 export class LoadoutTracker {
@@ -182,12 +225,14 @@ export class LoadoutTracker {
         misses: 0,
         inList: false,
         prose: null,
+        proseRaw: '',
+        paint: {},
         seen: new Map(),
       };
       return false;
     }
     if (EQUIP_CMD.test(c)) {
-      this.capture = { kind: 'equip', at: now, misses: 0, seen: new Map() };
+      this.capture = { kind: 'equip', at: now, misses: 0, seen: new Map(), paint: {} };
       return false;
     }
     if (SHOW_HEALTH_CMD.test(c)) {
@@ -204,10 +249,11 @@ export class LoadoutTracker {
   /**
    * Feed one output line. Returns what part of the state changed so the
    * context can re-render (and persist) only when something happened.
+   * `raw` is the same line with its color codes.
    */
-  onLine(rawLine: string, now: number): LoadoutChange {
+  onLine(stripped: string, now: number, raw = stripped): LoadoutChange {
     // Queued commands can stack several prompts before a line ("> > ...")
-    const line = rawLine.replace(/^(?:> )+/, '');
+    const line = stripped.replace(/^(?:> )+/, '');
 
     // --- Armed block captures --------------------------------------------
     // The TTL measures INACTIVITY (refreshed on every consumed line), not
@@ -217,7 +263,7 @@ export class LoadoutTracker {
     if (this.capture) {
       const cap = this.capture;
       this.lastCommit = 'none';
-      const consumed = this.feedCapture(cap, line, now);
+      const consumed = this.feedCapture(cap, line, now, raw);
       const committed = this.lastCommit;
       if (consumed) {
         cap.at = now;
@@ -227,12 +273,12 @@ export class LoadoutTracker {
         // The block committed because THIS foreign line ended it — the
         // line may itself be a delta, so parse it too, but never report
         // less than the commit.
-        const rest = this.parseStream(line, now);
+        const rest = this.parseStream(line, raw);
         return rest === 'none' ? committed : rest;
       }
     }
 
-    return this.parseStream(line, now);
+    return this.parseStream(line, raw);
   }
 
   /**
@@ -266,7 +312,7 @@ export class LoadoutTracker {
    * moments later. Worn tracking stays live: wear/remove echoes name the
    * item exactly and involve no limb guessing.
    */
-  private parseStream(line: string, _now: number): LoadoutChange {
+  private parseStream(line: string, raw: string): LoadoutChange {
     let m: RegExpExecArray | null;
     if ((m = APPEARS.exec(line))) {
       // Remember the name for the ✦ badge — snapshots can't tell summoned
@@ -281,6 +327,8 @@ export class LoadoutTracker {
     }
     if ((m = WEAR.exec(line))) {
       this.addWorn(m[1]);
+      const paint = paintOf(raw, m[1]);
+      if (paint) this.state.paint[canonItem(m[1])] = paint;
       this.state.handsStale = true; // it left a hand
       return 'worn';
     }
@@ -312,16 +360,17 @@ export class LoadoutTracker {
 
   /** Returns true when the line was consumed, false when it didn't belong
    *  to the capture. Commits are reported through this.lastCommit. */
-  private feedCapture(cap: Capture, line: string, now: number): boolean {
-    if (cap.kind === 'examine') return this.feedExamine(cap, line, now);
-    if (cap.kind === 'equip') return this.feedEquip(cap, line, now);
+  private feedCapture(cap: Capture, line: string, now: number, raw: string): boolean {
+    if (cap.kind === 'examine') return this.feedExamine(cap, line, now, raw);
+    if (cap.kind === 'equip') return this.feedEquip(cap, line, now, raw);
     return this.feedHealth(cap, line);
   }
 
   private feedExamine(
     cap: Extract<Capture, { kind: 'examine' }>,
     line: string,
-    now: number
+    now: number,
+    raw: string
   ): boolean {
     // Clothing prose — may start mid-line inside the description paragraph
     // and wrap; collect until the sentence's period.
@@ -331,12 +380,14 @@ export class LoadoutTracker {
         return true;
       }
       cap.prose += ' ' + line.trim();
+      cap.proseRaw += ' ' + raw;
       return true;
     }
     if (!cap.inList) {
       const w = WEARING_PROSE_START.exec(line);
       if (w) {
         cap.prose = w[1];
+        cap.proseRaw = raw;
         return true;
       }
       if (XME_LIST_START.test(line)) {
@@ -362,7 +413,11 @@ export class LoadoutTracker {
     if (item && cap.seen.size > 0) {
       const last = [...cap.seen.values()][cap.seen.size - 1];
       const text = item[1].trim();
-      if (/\(worn\)/.test(text)) last.worn.push(text.replace(/\s*\(worn\)/, '').trim());
+      const name = text.replace(/\s*\(worn\)/, '').trim();
+      // ("a charm bracelet (worn) with a ruby charm")
+      const paint = paintOf(raw.replace(/\s*\(worn\)/, ''), name);
+      if (paint) cap.paint[canonItem(name)] = paint;
+      if (/\(worn\)/.test(text)) last.worn.push(name);
       else last.held.push({ name: text, summoned: false }); // marked on commit
       return true;
     }
@@ -373,10 +428,17 @@ export class LoadoutTracker {
     return false;
   }
 
-  private feedEquip(cap: Extract<Capture, { kind: 'equip' }>, line: string, now: number): boolean {
+  private feedEquip(
+    cap: Extract<Capture, { kind: 'equip' }>,
+    line: string,
+    now: number,
+    raw: string
+  ): boolean {
     const m = EQ_LINE.exec(line);
     if (m) {
       cap.seen.set(m[1].trim(), m[2].trim());
+      const paint = paintOf(raw, m[2].trim());
+      if (paint) cap.paint[canonItem(m[2])] = paint;
       return true;
     }
     if (isEquipNotHoldingLine(line)) {
@@ -421,7 +483,16 @@ export class LoadoutTracker {
     // The wearing sentence usually ends mid-line ("...leather boots.  He is
     // a middle aged spyder...") — everything after its first period is the
     // next description sentence, not clothing.
-    s.wornLoose = cap.prose ? splitProseList(cap.prose.replace(/\..*$/, '')) : s.wornLoose;
+    if (cap.prose) {
+      s.wornLoose = splitProseList(cap.prose.replace(/\..*$/, ''));
+      for (const name of s.wornLoose) {
+        const paint = paintOf(cap.proseRaw, name);
+        if (paint) cap.paint[canonItem(name)] = paint;
+      }
+      s.paint = cap.paint;
+    } else {
+      s.paint = { ...s.paint, ...cap.paint };
+    }
     s.handsStale = false;
     s.fullSyncAt = now;
     s.heldSyncAt = now;
@@ -431,6 +502,7 @@ export class LoadoutTracker {
 
   private commitEquip(cap: Extract<Capture, { kind: 'equip' }>, now: number): void {
     const s = this.state;
+    s.paint = { ...s.paint, ...cap.paint };
     // Limbs named by eq exist even if x me was never run
     for (const limbName of cap.seen.keys()) this.limbFor(limbName, true);
     for (const limb of s.limbs) {
@@ -503,7 +575,7 @@ export class LoadoutTracker {
       !this.state.wornLoose.some((n) => sameItem(n, name)) &&
       !this.state.limbs.some((l) => l.worn.some((n) => sameItem(n, name)))
     ) {
-      this.state.wornLoose.push(name.replace(/^(?:a|an|the|your|my) /, ''));
+      this.state.wornLoose.push(withArticle(name.replace(/^(?:your|my) /, '')));
     }
   }
 
@@ -534,7 +606,8 @@ export class LoadoutTracker {
         held: Array.isArray(l.held) ? l.held : [],
         worn: Array.isArray(l.worn) ? l.worn : [],
       })),
-      wornLoose: Array.isArray(d.state.wornLoose) ? d.state.wornLoose : [],
+      wornLoose: Array.isArray(d.state.wornLoose) ? d.state.wornLoose.map(withArticle) : [],
+      paint: d.state.paint ?? {},
       // A reload means we missed output — never trust hands blindly
       handsStale: true,
       fullSyncAt: d.state.fullSyncAt ?? 0,
@@ -557,6 +630,7 @@ function emptyState(): LoadoutState {
   return {
     limbs: [],
     wornLoose: [],
+    paint: {},
     handsStale: false,
     fullSyncAt: 0,
     heldSyncAt: 0,
@@ -575,6 +649,6 @@ function emptyState(): LoadoutState {
 function splitProseList(prose: string): string[] {
   return prose
     .split(/,\s+(?:and\s+)?(?=(?:a|an|the|some)\s)/i)
-    .map((s) => s.replace(/^(?:a|an|the|some) /, '').trim())
+    .map((s) => s.trim())
     .filter((s) => s.length > 0);
 }

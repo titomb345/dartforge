@@ -1,44 +1,51 @@
 /**
  * MapPanel — pinnable panel wrapper for the auto-mapper.
  *
- * Two views: the hex wilderness map and the town room map. "Auto" follows
- * the player — town view while indoors once the town localizer is tracking
- * (it has read a room since the last login or re-enable; it may still be
- * LOST), hex view otherwise (the view actually being shown gets a cyan tint
- * on its button). In town view a picker
- * browses ANY mapped town from anywhere; walking is only offered in the
- * town you're physically in. The toolbar stays compact enough for a pinned
- * sidebar: it holds only the Auto/Hex/Town segmented switcher, the town
- * picker, and the gear menu (Labels/Fog, town rename, delete actions).
- * Everything else lives as overlays on the canvas, like a real map UI:
- * center / floor stepper / full screen bottom-right, the walking pill and
- * LOST badge bottom-left, and the current location top-left.
+ * Two views, the tabs in the header: the hex wilderness map (World) and the
+ * town room map (Town). The panel follows the player: the town view while
+ * indoors once the town localizer is tracking (it has read a room since the
+ * last login or re-enable; it may still be LOST), the world otherwise. A tab
+ * that shows something else, a town picked from the list (click its name on
+ * the map) or a click on a town's hex leave that; the target button in the
+ * corner says so then ("Back to you") and goes back to following.
+ * Right-clicking a room or a hex goes there from anywhere: out of the town
+ * you are in, over the hexes and into the other town (journey.ts).
+ * There is no toolbar row: pinned, the panel is 300 px wide and about as
+ * tall, so the header holds the search over all towns (MapSearch.tsx) and
+ * the gear menu, and the rest lies on the map: where you are top-left,
+ * floors / center / full screen bottom-right, the walk and LOST bottom-left.
  */
 
-import { memo, useRef, useState, useEffect } from 'react';
+import { memo, useMemo, useRef, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import type { PinnablePanelProps } from '../types';
 import { panelRootClass } from '../lib/panelUtils';
 import { PanelHeader } from './PanelHeader';
 import {
+  ChevronDownIcon,
   CollapseIcon,
   ExpandIcon,
   FocusIcon,
   GearIcon,
-  HexGridIcon,
-  HouseIcon,
   MapIcon,
   MoveIcon,
+  SearchIcon,
+  XIcon,
 } from './icons';
 import { MapCanvas } from './MapCanvas';
+import { MAP_SEARCH_WIDTH, MapSearch } from './MapSearch';
 import { TownMapCanvas } from './TownMapCanvas';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { ToggleSwitch } from './shared';
 import { useMapContext } from '../contexts/MapContext';
 import { useKeepPanelLive } from '../contexts/PanelLiveContext';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
-import { TERRAIN_LABELS } from '../lib/hexTerrainPatterns';
 import { MARKER_COLOR } from '../lib/mapMarkers';
+import type { RoomHit } from '../lib/roomSearch';
+import { cn } from '../lib/cn';
+import { nearestPlace, TERRAIN_NAMES } from '../lib/mapWhere';
+import { mapViews } from '../lib/mapViews';
+import { menuItemClass, panelIconClass } from './MenuButton';
 import { PopoverMenu } from './PopoverMenu';
 
 type ViewMode = 'auto' | 'hex' | 'town';
@@ -48,6 +55,7 @@ const ACCENT = '#e8a849';
 export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const isPinned = mode === 'pinned';
   const {
+    version,
     currentPos,
     cellCount,
     visitedCount,
@@ -60,21 +68,32 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
     townCount,
     townLost,
     townWalking,
+    traveling,
     getCellAt,
     getTowns,
-    getTownRooms,
     getTownFloors,
+    getHexTowns,
+    getRegions,
     centerOnPlayer,
+    mapOwner,
     clearMap,
     walkTo,
     cancelWalk,
     walkToRoom,
     cancelTownWalk,
+    cancelTravel,
     renameTown,
     deleteTown,
   } = useMapContext();
-  const { mapShowFog, updateMapShowFog, mapShowLabels, updateMapShowLabels, townMapperEnabled } =
-    useAppSettingsContext();
+  const {
+    mapShowFog,
+    updateMapShowFog,
+    mapShowLabels,
+    updateMapShowLabels,
+    mapShowTerrainArt,
+    updateMapShowTerrainArt,
+    townMapperEnabled,
+  } = useAppSettingsContext();
   const bodyRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 400, height: 300 });
   const [viewMode, setViewMode] = useState<ViewMode>('auto');
@@ -83,11 +102,24 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   const [menuPos, setMenuPos] = useState({ top: 0, right: 0 });
   /** Town being browsed; null = follow the player's town */
   const [browseTownId, setBrowseTownId] = useState<number | null>(null);
-  /** Floor being browsed; null = follow the player's floor */
-  const [floorOverride, setFloorOverride] = useState<number | null>(null);
+  /** The piece of the world map picked from the list (MapCanvas goes there once) */
+  const [lookAt, setLookAt] = useState<{ island: number } | null>(null);
+  /** The list of towns (or pieces of the world), under the name it opens from */
+  const [pickerPos, setPickerPos] = useState<{ x: number; y: number } | null>(null);
+  /** Floor being browsed, of which town; null = follow the player's floor */
+  const [floorOverride, setFloorOverride] = useState<{ townId: number; z: number } | null>(null);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
-  const [roomSearch, setRoomSearch] = useState('');
-  const [focusRoom, setFocusRoom] = useState<{ roomId: number; nonce: number } | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchBtnRef = useRef<HTMLButtonElement>(null);
+  const [searchPos, setSearchPos] = useState({ top: 0, right: 0 });
+  const [searchText, setSearchText] = useState('');
+  /** The search result on show: ringed, and centered once */
+  const [focusRoom, setFocusRoom] = useState<{
+    townId: number;
+    roomId: number;
+    others: number[];
+    nonce: number;
+  } | null>(null);
   /** Full-screen popout (same pattern as the script editor's expand) */
   const [fullscreen, setFullscreen] = useState(false);
   /** The town map editor (TownMapCanvas edit mode) */
@@ -108,20 +140,23 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
     return () => document.removeEventListener('keydown', handler);
   }, [fullscreen]);
 
-  // Kill switch off → v1.12 behavior: always the hex map, with the
-  // IN TOWN badge overlay while indoors (below). Auto shows the town map
+  // Kill switch off: always the hex map (its second line says "you are
+  // indoors"). Following the player shows the town map
   // only while the town localizer is actually tracking a room: right after
   // the switch is turned back on indoors (or when a room block didn't
   // parse), the hex side already says "indoors" but `town` is still the
   // last persisted position — a stale room presented as current.
-  const townView =
-    townMapperEnabled &&
-    (viewMode === 'town' || (viewMode === 'auto' && indoors && townActive && town !== null));
-  const effectiveView: 'hex' | 'town' = townView ? 'town' : 'hex';
+  const followed: 'hex' | 'town' =
+    townMapperEnabled && indoors && townActive && town !== null ? 'town' : 'hex';
+  const shown = viewMode === 'auto' ? followed : viewMode;
+  const townView = townMapperEnabled && shown === 'town';
 
-  // The editor belongs to the town view: leaving it ends editing
+  // The editor and the search result on show belong to the town view:
+  // leaving it ends them
   useEffect(() => {
-    if (!townView) setEditing(false);
+    if (townView) return;
+    setEditing(false);
+    setFocusRoom(null);
   }, [townView]);
 
   const towns = getTowns();
@@ -133,13 +168,31 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   const floors = townView && displayedTownId !== undefined ? getTownFloors(displayedTownId) : [];
   const playerFloor = town?.floor ?? 0;
   const defaultFloor = browsing ? (floors.includes(0) ? 0 : (floors[0] ?? 0)) : playerFloor;
-  const floor = floorOverride ?? defaultFloor;
+  const browsedFloor = floorOverride?.townId === displayedTownId ? floorOverride?.z : undefined;
+  const floor = browsedFloor ?? defaultFloor;
   const floorIdx = floors.indexOf(floor);
 
-  // Entering a different town follows the player again
+  // Entering a different town shows that one
+  useEffect(() => setBrowseTownId(null), [town?.id]);
+
+  const regions = useMemo(() => {
+    void version; // the map changed
+    return townView ? [] : getRegions();
+  }, [version, townView, getRegions]);
+
+  /** A piece of the world picked from the list that the player is not on */
+  const lookedAt =
+    (!townView && lookAt && lookAt.island !== currentPos?.island
+      ? regions.find((r) => r.island === lookAt.island)
+      : null) ?? null;
+  // (The map goes along with the player's next step)
+  useEffect(() => setLookAt(null), [currentPos]);
+
+  // The view that was picked is the player's own again: follow from here
+  const caughtUp = viewMode === followed && !browsing;
   useEffect(() => {
-    setBrowseTownId(null);
-  }, [town?.id]);
+    if (caughtUp) setViewMode('auto');
+  }, [caughtUp]);
 
   // The town on show is gone (the editor deleted its last room, or the
   // gear menu the town): stop browsing it, and stop editing it
@@ -159,46 +212,71 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   // the floor back to the default
   useEffect(() => {
     setFloorOverride(null);
-  }, [playerFloor, displayedTownId]);
-
-  // Room search is per-town
+  }, [playerFloor]);
+  // (Not the floor a search result in that town was just opened on)
   useEffect(() => {
-    setRoomSearch('');
-    setFocusRoom(null);
+    setFloorOverride((o) => (o?.townId === displayedTownId ? o : null));
+    setFocusRoom((f) => (f?.townId === displayedTownId ? f : null));
   }, [displayedTownId]);
 
-  const searchMatches =
-    townView && displayedTownId !== undefined && roomSearch.trim().length >= 2
-      ? getTownRooms(displayedTownId)
-          .filter((r) => r.name.toLowerCase().includes(roomSearch.trim().toLowerCase()))
-          .sort((a, b) => b.visits - a.visits)
-          .slice(0, 6)
-      : [];
+  /** Show a floor of the town on show */
+  const showFloor = (z: number) => {
+    if (displayedTownId !== undefined) setFloorOverride({ townId: displayedTownId, z });
+  };
 
-  const jumpToRoom = (roomId: number, z: number) => {
-    setFloorOverride(z);
-    setFocusRoom((prev) => ({ roomId, nonce: (prev?.nonce ?? 0) + 1 }));
-    setMenuOpen(false);
+  /** Show a search result: its town's map, on the room */
+  const showHit = (hit: RoomHit) => {
+    openTown(hit.townId);
+    setFloorOverride({ townId: hit.townId, z: hit.floor });
+    setFocusRoom((prev) => ({
+      townId: hit.townId,
+      roomId: hit.roomIds[0],
+      others: hit.roomIds.slice(1),
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+    setSearchOpen(false);
   };
 
   /** A double-clicked staircase names the floor it leads to (true = shown) */
   const handleStairJump = (z: number) => {
     if (!floors.includes(z)) return false;
-    setFloorOverride(z);
+    showFloor(z);
     return true;
   };
 
-  /** Center on the player — in town view that means back on their own town
-   *  and floor first (browsing elsewhere, there was nothing to center on).
-   *  With no town position at all there is nothing to go back to: the
-   *  browsed town and floor stay (dropping the browse showed whichever town
-   *  the picker lists first). */
-  const handleCenter = () => {
-    if (townView && town) {
-      setBrowseTownId(null);
-      setFloorOverride(null);
-    }
+  /** Show a town's map (its hex was clicked, or its name in the list) */
+  const openTown = (id: number) => {
+    setBrowseTownId(id === town?.id ? null : id);
+    setViewMode('town');
+  };
+
+  /** A tab: the player's own place in that view (a second click centers it) */
+  const chooseView = (m: 'hex' | 'town') => {
+    if (shown === m) centerView();
+    setBrowseTownId(null);
+    setFloorOverride(null);
+    setViewMode(m);
+  };
+
+  /** Off to where the player is, not to where a map was last dragged */
+  const centerView = () => {
+    setLookAt(null);
+    mapViews.clearPan(`${mapOwner}:hex`);
+    if (town) mapViews.clearPan(`${mapOwner}:t${town.id}:f${town.floor}`);
     centerOnPlayer();
+  };
+
+  /** What is on show is not where the player is */
+  const away =
+    lookedAt !== null ||
+    shown !== followed ||
+    browsing ||
+    (townView && town !== null && floor !== playerFloor);
+  const backToPlayer = () => {
+    setBrowseTownId(null);
+    setFloorOverride(null);
+    setViewMode('auto');
+    centerView();
   };
 
   // Resize observer to fill available space. Re-armed on fullscreen toggle —
@@ -230,37 +308,47 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
     return () => query.removeEventListener('change', update);
   }, [pixelRatio]);
 
-  const currentCell = currentPos ? getCellAt(currentPos.q, currentPos.r) : undefined;
+  const currentCell = currentPos
+    ? getCellAt(currentPos.q, currentPos.r, currentPos.island)
+    : undefined;
 
-  /** Current location, shown as a canvas overlay (keeps the title short) */
-  const locationLabel = townView
-    ? browsing
-      ? displayed
-        ? `Viewing ${displayed.name}`
-        : null
-      : town
-        ? `${town.roomName} — ${town.name}${floorOverride !== null && floor !== playerFloor ? ` (viewing F${floor})` : ''}`
-        : null
-    : currentCell
-      ? `${TERRAIN_LABELS[currentCell.terrain] ?? 'Hex'} (${currentPos!.q}, ${currentPos!.r})`
-      : null;
+  const hexTowns = useMemo(() => {
+    void version; // the map changed
+    return townView || !currentPos ? null : getHexTowns(currentPos.island);
+  }, [version, townView, currentPos, getHexTowns]);
 
-  /** Selected mode is amber; in Auto, the view actually shown is cyan. */
-  const segBtnColor = (m: ViewMode) => {
-    if (viewMode === m) return 'bg-[#e8a849]/15 text-[#e8a849]';
-    if (viewMode === 'auto' && m === effectiveView) return 'bg-cyan/10 text-cyan';
-    return 'text-text-dim hover:text-text-label hover:bg-white/[0.04]';
-  };
+  /** Where the map shows: in large, and more about it below */
+  let place: string | null = null;
+  let about: string | null = null;
+  if (townView) {
+    place = displayed?.name ?? null;
+    if (browsing) about = `${displayed?.roomCount ?? 0} rooms`;
+    else if (town) about = floor === playerFloor ? town.roomName : `floor ${floor}`;
+    if (!browsing && town && !indoors) about = 'you are outside';
+  } else if (lookedAt) {
+    place = lookedAt.name;
+    const own = regions.find((r) => r.island === currentPos?.island)?.name;
+    about =
+      indoors && townActive && town ? `you are in ${town.name}` : own ? `you are on ${own}` : null;
+  } else if (currentPos && currentCell) {
+    const terrain = TERRAIN_NAMES[currentCell.terrain];
+    const here = hexTowns?.get(`${currentPos.q},${currentPos.r}`)?.[0];
+    place = here?.name ?? terrain;
+    about = here ? terrain : hexTowns && nearestPlace(currentPos, hexTowns);
+    if (indoors) {
+      if (townActive && town)
+        about = town.name === place ? 'you are inside' : `you are in ${town.name}`;
+      else about = 'you are indoors';
+    }
+  } else if (indoors) place = 'Indoors';
 
-  const plainIconBtn =
-    'flex items-center justify-center w-[22px] h-[20px] rounded border transition-colors cursor-pointer border-border-dim text-text-dim hover:text-text-label hover:border-border-subtle';
-
-  /** Square buttons overlaid on the canvas (center, full screen) */
+  /** Buttons that lie on the map, in one block */
   const overlayBtn =
-    'flex items-center justify-center w-6 h-6 rounded border border-border-subtle bg-[#171512]/90 text-text-dim hover:text-text-label hover:border-border transition-colors cursor-pointer';
+    'flex items-center justify-center h-6 min-w-6 hover:text-text-primary hover:bg-white/[0.06] disabled:opacity-30 disabled:cursor-default cursor-pointer transition-colors';
 
-  const activeWalk = townView ? townWalking : walking;
-  const cancelActiveWalk = townView ? cancelTownWalk : cancelWalk;
+  // (A trip shows whichever leg it is on, in either view)
+  const activeWalk = traveling ? (townWalking ?? walking) : townView ? townWalking : walking;
+  const cancelActiveWalk = traveling ? cancelTravel : townView ? cancelTownWalk : cancelWalk;
   const isLost = townView ? townLost && !browsing : lost;
 
   const commitRename = () => {
@@ -270,410 +358,360 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
     setNameDraft(null);
   };
 
-  // Toolbar + canvas body — rendered either inside the normal panel shell or
-  // inside the full-screen popout (widescreen, like the script editor's).
-  const content = (
-    <>
-      {/* Toolbar row — view switcher, town picker, gear. The map controls
-          (center, floors, full screen) are overlays on the canvas below. */}
-      <div className="flex items-center gap-1.5 px-2 py-1 border-b border-border-subtle shrink-0 text-[10px]">
-        <div className="flex items-stretch h-[20px] rounded border border-border-dim overflow-hidden shrink-0">
-          <button
-            onClick={() => setViewMode('auto')}
-            className={`px-1.5 transition-colors cursor-pointer ${segBtnColor('auto')}`}
-            title="Follow the player: town map indoors (once the town mapper has read your room), hex map outside"
-          >
-            Auto
-          </button>
-          <button
-            onClick={() => setViewMode('hex')}
-            className={`flex items-center justify-center w-6 border-l border-border-dim transition-colors cursor-pointer ${segBtnColor('hex')}`}
-            title="Hex wilderness map"
-          >
-            <HexGridIcon size={12} />
-          </button>
-          {townMapperEnabled && (
+  const tabs = (
+    <span className="flex items-center gap-2.5">
+      {(townMapperEnabled ? (['hex', 'town'] as const) : (['hex'] as const)).map((m) => (
+        <button
+          key={m}
+          onClick={() => chooseView(m)}
+          aria-pressed={shown === m}
+          title={m === 'hex' ? 'World map' : 'Town map'}
+          className={cn(
+            'border-b cursor-pointer',
+            shown === m
+              ? 'text-text-heading border-[#e8a849]'
+              : 'text-text-dim border-transparent hover:text-text-label'
+          )}
+        >
+          {m === 'hex' ? 'World' : 'Town'}
+        </button>
+      ))}
+    </span>
+  );
+
+  const tools = (
+    <span className="flex items-center">
+      {townMapperEnabled && towns.length > 0 && (
+        <button
+          ref={searchBtnRef}
+          onClick={() => {
+            const rect = searchBtnRef.current?.getBoundingClientRect();
+            if (rect) {
+              // (A panel on the left may be narrower than the box)
+              const room = window.innerWidth - MAP_SEARCH_WIDTH - 8;
+              setSearchPos({
+                top: rect.bottom + 4,
+                right: Math.max(0, Math.min(window.innerWidth - rect.right, room)),
+              });
+            }
+            setMenuOpen(false);
+            setSearchOpen(true);
+          }}
+          data-help-id="map-search"
+          className={cn(panelIconClass, searchOpen && 'text-text-primary')}
+          title="Find a room or place in any town, and travel there"
+        >
+          <SearchIcon size={12} />
+        </button>
+      )}
+      {searchOpen && (
+        <MapSearch
+          top={searchPos.top}
+          right={searchPos.right}
+          query={searchText}
+          onQuery={setSearchText}
+          onShow={showHit}
+          onClose={() => setSearchOpen(false)}
+        />
+      )}
+
+      <button
+        ref={gearBtnRef}
+        onClick={() => {
+          const rect = gearBtnRef.current?.getBoundingClientRect();
+          if (rect) {
+            setMenuPos({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
+          }
+          setMenuOpen((v) => !v);
+        }}
+        data-help-id="map-options"
+        className={cn(panelIconClass, menuOpen && 'text-text-primary')}
+        title="Map options"
+      >
+        <GearIcon size={12} />
+      </button>
+      {menuOpen && (
+        <PopoverMenu
+          top={menuPos.top}
+          right={menuPos.right}
+          onClose={() => setMenuOpen(false)}
+          className="flex flex-col gap-1.5 bg-bg-secondary border border-border rounded-md p-2 shadow-lg w-[220px] max-h-[70vh] overflow-y-auto text-[10px]"
+        >
+          <div className="text-text-dim text-[9px]">
+            {townView
+              ? displayed
+                ? `${displayed.roomCount} room${displayed.roomCount === 1 ? '' : 's'} · ${floors.length} floor${floors.length === 1 ? '' : 's'} · ${townCount} town${townCount === 1 ? '' : 's'} mapped`
+                : 'No town mapped yet'
+              : `${visitedCount}/${cellCount} hexes${islandCount > 1 ? ` · ${islandCount} parts not joined up` : ''}${townCount > 0 ? ` · ${townCount} town${townCount === 1 ? '' : 's'}` : ''}`}
+          </div>
+          <div className="h-px bg-border-subtle" />
+          {townView && displayed && (
             <button
-              onClick={() => setViewMode('town')}
-              className={`flex items-center justify-center w-6 border-l border-border-dim transition-colors cursor-pointer ${segBtnColor('town')}`}
-              title="Town room map"
+              onClick={() => {
+                setMenuOpen(false);
+                setEditing((v) => !v);
+              }}
+              className={cn(menuItemClass, 'px-0 py-0.5')}
+              title="Move rooms, merge copies, delete junk"
             >
-              <HouseIcon size={12} />
+              <MoveIcon size={11} />
+              {editing ? 'Stop editing the map' : "Edit this town's map"}
             </button>
           )}
-        </div>
-
-        <div className="flex-1" />
-
-        {townView && towns.length > 0 ? (
-          <select
-            value={displayedTownId}
-            onChange={(e) => {
-              const id = Number(e.target.value);
-              setBrowseTownId(id === town?.id ? null : id);
-            }}
-            className="min-w-0 max-w-[130px] text-[10px] px-1 py-0.5 rounded border border-border-dim bg-bg-input text-text-dim hover:text-text-label focus:outline-none focus:border-border-subtle transition-colors cursor-pointer"
-            title="Browse any mapped town (• marks where you are)"
-          >
-            {towns.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.id === town?.id ? '• ' : ''}
-                {t.name} ({t.roomCount})
-              </option>
-            ))}
-          </select>
-        ) : (
-          !townView && (
-            <span
-              className="text-text-dim text-[9px]"
-              title={`Visited/mapped hexes${islandCount > 1 ? ` (${islandCount} regions)` : ''}`}
-            >
-              {visitedCount}/{cellCount}
-            </span>
-          )
-        )}
-
-        {townView && displayed && (
-          <button
-            onClick={() => {
-              setMenuOpen(false);
-              setEditing((v) => !v);
-            }}
-            data-help-id="map-town-edit"
-            className={
-              editing
-                ? 'flex items-center justify-center w-[22px] h-[20px] rounded border transition-colors cursor-pointer border-[#e8a849]/60 text-[#e8a849] bg-[#e8a849]/15'
-                : plainIconBtn
-            }
-            title={
-              editing
-                ? 'Stop editing the town map'
-                : 'Edit the town map: move rooms, merge copies, delete junk'
-            }
-          >
-            <MoveIcon size={11} />
-          </button>
-        )}
-
-        {/* Options menu (Labels / Fog / rename / delete) — far right.
-            Rendered through a portal so a small pinned panel can't clip it. */}
-        <div className="relative">
-          <button
-            ref={gearBtnRef}
-            onClick={() => {
-              const rect = gearBtnRef.current?.getBoundingClientRect();
-              if (rect) {
-                setMenuPos({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
-              }
-              setMenuOpen((v) => !v);
-            }}
-            className={`${plainIconBtn} ${menuOpen ? 'text-text-label border-border-subtle' : ''}`}
-            title="Map options"
-          >
-            <GearIcon size={11} />
-          </button>
-          {menuOpen && (
-            <PopoverMenu
-              top={menuPos.top}
-              right={menuPos.right}
-              onClose={() => setMenuOpen(false)}
-              className="flex flex-col gap-1.5 bg-bg-secondary border border-border rounded-md p-2 shadow-lg min-w-[180px] max-h-[70vh] overflow-y-auto text-[10px]"
-            >
-              <div className="text-text-dim text-[9px]">
-                {townView
-                  ? displayed
-                    ? `${displayed.roomCount} room${displayed.roomCount === 1 ? '' : 's'} · ${floors.length} floor${floors.length === 1 ? '' : 's'} · ${townCount} town${townCount === 1 ? '' : 's'} mapped`
-                    : 'No town mapped yet'
-                  : `${visitedCount}/${cellCount} hexes${islandCount > 1 ? ` · ${islandCount} regions` : ''}${townCount > 0 ? ` · ${townCount} town${townCount === 1 ? '' : 's'}` : ''}`}
-              </div>
-              <div className="h-px bg-border-subtle" />
-              {townView && displayed && (
-                <>
-                  <input
-                    value={roomSearch}
-                    onChange={(e) => setRoomSearch(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && searchMatches.length > 0) {
-                        jumpToRoom(searchMatches[0].id, searchMatches[0].z);
-                      }
-                    }}
-                    placeholder="Find room…"
-                    className="w-full bg-bg-primary border border-border-dim focus:border-border-subtle rounded px-1 py-0.5 text-text-label outline-none placeholder:text-text-dim/60"
-                    title="Search rooms by name — Enter jumps to the best match"
-                  />
-                  {searchMatches.length > 0 && (
-                    <div className="flex flex-col gap-0.5 max-h-[110px] overflow-y-auto">
-                      {searchMatches.map((r) => (
-                        <button
-                          key={r.id}
-                          onClick={() => jumpToRoom(r.id, r.z)}
-                          className="text-left px-1 py-0.5 rounded hover:bg-bg-primary text-text-label cursor-pointer truncate"
-                        >
-                          {r.name}{' '}
-                          <span className="opacity-50">
-                            F{r.z} · {r.visits}x
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <div className="h-px bg-border-subtle" />
-                </>
-              )}
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-text-label">
-                  {townView ? 'Room labels' : 'Terrain labels'}
-                </span>
-                <ToggleSwitch
-                  checked={mapShowLabels}
-                  onChange={updateMapShowLabels}
-                  accent={ACCENT}
-                />
-              </div>
-              {!townView && (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-text-label" title="Dim hexes you've seen but never entered">
-                    Fog of war
-                  </span>
-                  <ToggleSwitch checked={mapShowFog} onChange={updateMapShowFog} accent={ACCENT} />
-                </div>
-              )}
-              {townView && displayed && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-text-label shrink-0">Name</span>
-                  <input
-                    value={nameDraft ?? displayed.name}
-                    onChange={(e) => setNameDraft(e.target.value)}
-                    onBlur={commitRename}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                      if (e.key === 'Escape') {
-                        // Revert the draft only — don't let the menu's
-                        // Escape-to-close swallow the rename cancel
-                        e.stopPropagation();
-                        setNameDraft(null);
-                        (e.target as HTMLInputElement).blur();
-                      }
-                    }}
-                    className="w-24 bg-bg-primary border border-border-dim focus:border-border-subtle rounded px-1 py-0.5 text-text-label outline-none"
-                    title="Rename this town"
-                  />
-                </div>
-              )}
-              <div className="h-px bg-border-subtle" />
-              {townView ? (
-                displayed && (
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-text-dim">Delete town map</span>
-                    <ConfirmDeleteButton
-                      onDelete={() => {
-                        deleteTown(displayed.id);
-                        setBrowseTownId(null);
-                        setMenuOpen(false);
-                      }}
-                      variant="fixed"
-                      title={`Delete "${displayed.name}" (it re-maps as you walk)`}
-                    />
-                  </div>
-                )
-              ) : (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-text-dim">Clear hex map</span>
-                  <ConfirmDeleteButton
-                    onDelete={() => {
-                      clearMap();
-                      setMenuOpen(false);
-                    }}
-                    variant="fixed"
-                    title="Clear hex map data (towns are kept)"
-                  />
-                </div>
-              )}
-              {townView && (
-                <>
-                  <div className="h-px bg-border-subtle" />
-                  <div className="text-[9px] leading-4 text-text-dim">
-                    <span style={{ color: 'rgba(150, 135, 110, 0.9)' }}>━</span> corridor{'  '}
-                    <span style={{ color: 'rgba(150, 135, 110, 0.6)' }}>╱</span> shortcut{'  '}
-                    <span style={{ color: 'rgba(150, 135, 110, 0.6)' }}>╌</span> squeezed
-                    <br />
-                    <span style={{ color: 'rgba(160, 120, 200, 0.9)' }}>╌</span> special exit
-                    {'  '}
-                    <span style={{ color: '#e8a849' }}>┃</span> door
-                    <br />
-                    <span className="text-text-label">▲▼</span> stairs (double-click to follow)
-                    <br />
-                    <span style={{ color: '#e8a849' }}>●</span> walk route{'  '}
-                    <span style={{ color: 'rgba(150, 135, 110, 0.5)' }}>╶</span> unexplored exit
-                    {'  '}
-                    <span style={{ color: 'rgba(160, 120, 200, 0.9)' }}>∩</span> portal
-                    <br />
-                    <span style={{ color: MARKER_COLOR }}>◆</span> Shift+click a room to set its
-                    icon
-                  </div>
-                </>
-              )}
-            </PopoverMenu>
-          )}
-        </div>
-      </div>
-
-      {/* Canvas body */}
-      <div ref={bodyRef} data-help-id="map-canvas" className="relative flex-1 overflow-hidden">
-        {size.width > 0 &&
-          size.height > 0 &&
-          (townView ? (
-            displayedTownId !== undefined && (
-              <TownMapCanvas
-                width={size.width}
-                height={size.height}
-                townId={displayedTownId}
-                floor={floor}
-                showLabels={mapShowLabels}
-                dimmed={!browsing && !townActive && !fullscreen}
-                onWalkTo={browsing ? undefined : walkToRoom}
-                focus={focusRoom}
-                onStairJump={handleStairJump}
-                editing={editing}
-                onEditDone={() => setEditing(false)}
-              />
-            )
-          ) : (
-            <MapCanvas
-              width={size.width}
-              height={size.height}
-              showLabels={mapShowLabels}
-              showFog={mapShowFog}
-              dimmed={indoors && !fullscreen}
-              onWalkTo={walkTo}
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-text-label">{townView ? 'Room labels' : 'Terrain pictures'}</span>
+            <ToggleSwitch
+              checked={townView ? mapShowLabels : mapShowTerrainArt}
+              onChange={townView ? updateMapShowLabels : updateMapShowTerrainArt}
+              accent={ACCENT}
             />
-          ))}
-        {/* Map controls — bottom-right, stacked like a real map UI */}
-        <div className="absolute bottom-2 right-2 z-20 flex flex-col items-end gap-1">
-          {townView && floors.length > 1 && (
-            <div
-              className="flex flex-col items-stretch w-6 rounded border border-border-subtle bg-[#171512]/90 overflow-hidden"
-              title="Browse floors (follows you when you take stairs)"
-            >
-              <button
-                onClick={() =>
-                  floorIdx >= 0 &&
-                  floorIdx < floors.length - 1 &&
-                  setFloorOverride(floors[floorIdx + 1])
-                }
-                disabled={floorIdx < 0 || floorIdx >= floors.length - 1}
-                className="h-5 flex items-center justify-center text-[8px] text-text-dim hover:text-text-label hover:bg-white/[0.06] disabled:opacity-30 cursor-pointer disabled:cursor-default transition-colors"
-              >
-                ▲
-              </button>
-              <span
-                className={`text-[9px] font-mono text-center leading-none py-1 border-y border-border-subtle ${!browsing && floor === playerFloor ? 'text-[#e8a849]' : 'text-text-label'}`}
-              >
-                F{floor}
+          </div>
+          {!townView && (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-text-label" title="Dim hexes you've seen but never entered">
+                Fog of war
               </span>
-              <button
-                onClick={() => floorIdx > 0 && setFloorOverride(floors[floorIdx - 1])}
-                disabled={floorIdx <= 0}
-                className="h-5 flex items-center justify-center text-[8px] text-text-dim hover:text-text-label hover:bg-white/[0.06] disabled:opacity-30 cursor-pointer disabled:cursor-default transition-colors"
-              >
-                ▼
-              </button>
+              <ToggleSwitch checked={mapShowFog} onChange={updateMapShowFog} accent={ACCENT} />
             </div>
           )}
-          <button onClick={handleCenter} className={overlayBtn} title="Center on current position">
+          {townView && displayed && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-text-label shrink-0">Name</span>
+              <input
+                value={nameDraft ?? displayed.name}
+                onChange={(e) => setNameDraft(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                  if (e.key === 'Escape') {
+                    // Revert the draft only — don't let the menu's
+                    // Escape-to-close swallow the rename cancel
+                    e.stopPropagation();
+                    setNameDraft(null);
+                    (e.target as HTMLInputElement).blur();
+                  }
+                }}
+                className="w-24 bg-bg-primary border border-border-dim focus:border-border-subtle rounded px-1 py-0.5 text-text-label outline-none"
+                title="Rename this town"
+              />
+            </div>
+          )}
+          <div className="h-px bg-border-subtle" />
+          {townView ? (
+            displayed && (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-text-dim">Delete town map</span>
+                <ConfirmDeleteButton
+                  onDelete={() => {
+                    deleteTown(displayed.id);
+                    setBrowseTownId(null);
+                    setMenuOpen(false);
+                  }}
+                  variant="fixed"
+                  title={`Delete "${displayed.name}" (it re-maps as you walk)`}
+                />
+              </div>
+            )
+          ) : (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-text-dim">Clear hex map</span>
+              <ConfirmDeleteButton
+                onDelete={() => {
+                  clearMap();
+                  setMenuOpen(false);
+                }}
+                variant="fixed"
+                title="Clear the hex map for all your characters (towns are kept)"
+              />
+            </div>
+          )}
+          <div className="h-px bg-border-subtle" />
+          <MapKey town={townView} />
+        </PopoverMenu>
+      )}
+    </span>
+  );
+
+  const map = (
+    <div ref={bodyRef} data-help-id="map-canvas" className="relative flex-1 overflow-hidden">
+      {size.width > 0 &&
+        size.height > 0 &&
+        (townView ? (
+          displayedTownId !== undefined && (
+            <TownMapCanvas
+              width={size.width}
+              height={size.height}
+              townId={displayedTownId}
+              floor={floor}
+              showLabels={mapShowLabels}
+              onWalkTo={(roomId) => walkToRoom(displayedTownId, roomId)}
+              focus={focusRoom?.townId === displayedTownId ? focusRoom : null}
+              onStairJump={handleStairJump}
+              editing={editing}
+              onEditDone={() => setEditing(false)}
+            />
+          )
+        ) : (
+          <MapCanvas
+            width={size.width}
+            height={size.height}
+            showArt={mapShowTerrainArt}
+            showFog={mapShowFog}
+            lookAt={lookAt}
+            onWalkTo={walkTo}
+            onOpenTown={townMapperEnabled ? openTown : undefined}
+          />
+        ))}
+      {/* Where this is, over a shade so the map can run on under it */}
+      {place && !(townView && editing) && (
+        <div className="absolute top-0 inset-x-0 z-20 pointer-events-none px-2.5 pt-1.5 pb-4 bg-linear-to-b from-[#0f0e0d]/95 via-[#0f0e0d]/70 to-transparent">
+          {townView || regions.length > 1 ? (
+            <button
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setPickerPos({ x: rect.left, y: rect.bottom });
+              }}
+              className="pointer-events-auto flex items-center gap-1 max-w-full text-[12px] font-semibold leading-tight text-[#f0dcae] hover:text-white cursor-pointer transition-colors"
+              title={townView ? 'Show another town' : 'Show another part of the world'}
+            >
+              <span className="truncate">{place}</span>
+              <ChevronDownIcon size={9} />
+            </button>
+          ) : (
+            <div className="truncate text-[12px] font-semibold leading-tight text-[#f0dcae]">
+              {place}
+            </div>
+          )}
+          {about && (
+            <div className="truncate text-[10px] leading-tight text-text-label">{about}</div>
+          )}
+        </div>
+      )}
+      {pickerPos && (
+        <PopoverMenu
+          x={pickerPos.x}
+          y={pickerPos.y}
+          onClose={() => setPickerPos(null)}
+          className="flex flex-col py-1 bg-bg-secondary border border-border rounded-md shadow-lg min-w-[190px] max-w-[260px] max-h-[60vh] overflow-y-auto text-[11px]"
+        >
+          {!townView &&
+            regions.map((r) => (
+              <button
+                key={r.island}
+                onClick={() => {
+                  if (r.island === currentPos?.island) centerView();
+                  else setLookAt({ island: r.island });
+                  setPickerPos(null);
+                }}
+                className={menuItemClass}
+              >
+                <span className="flex-1 truncate">{r.name}</span>
+                {r.island === currentPos?.island && (
+                  <span className="text-[9px] text-cyan">you</span>
+                )}
+              </button>
+            ))}
+          {(townView ? towns : []).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => {
+                openTown(t.id);
+                setPickerPos(null);
+              }}
+              className={cn(menuItemClass, t.id === displayedTownId && 'text-[#e8a849]')}
+            >
+              <span className="flex-1 truncate">{t.name}</span>
+              {t.id === town?.id && <span className="text-[9px] text-cyan">you</span>}
+              <span className="text-[9px] text-text-dim">{t.roomCount}</span>
+            </button>
+          ))}
+        </PopoverMenu>
+      )}
+
+      {/* Map controls — bottom-right, like any map's */}
+      <div className="absolute bottom-2 right-2 z-20 flex flex-col items-end gap-1.5">
+        {townView && floors.length > 1 && (
+          <div
+            className="flex flex-col items-stretch w-6 rounded-md border border-border-subtle bg-[#171512]/90 shadow-lg overflow-hidden"
+            title="Browse floors (follows you when you take stairs)"
+          >
+            <button
+              onClick={() => showFloor(floors[floorIdx + 1])}
+              disabled={floorIdx < 0 || floorIdx >= floors.length - 1}
+              className={cn(overlayBtn, 'text-[8px] text-text-dim')}
+            >
+              ▲
+            </button>
+            <span
+              className={cn(
+                'text-[10px] font-mono text-center leading-none py-0.5',
+                !browsing && floor === playerFloor ? 'text-[#e8a849]' : 'text-text-label'
+              )}
+            >
+              F{floor}
+            </span>
+            <button
+              onClick={() => showFloor(floors[floorIdx - 1])}
+              disabled={floorIdx <= 0}
+              className={cn(overlayBtn, 'text-[8px] text-text-dim')}
+            >
+              ▼
+            </button>
+          </div>
+        )}
+        <div className="flex items-stretch rounded-md border border-border-subtle bg-[#171512]/90 shadow-lg overflow-hidden">
+          <button
+            onClick={backToPlayer}
+            className={cn(overlayBtn, away ? 'gap-1 px-2 text-cyan text-[10px]' : 'text-text-dim')}
+            title={away ? 'Show where you are, and follow you' : 'Center on you'}
+          >
             <FocusIcon size={12} />
+            {away && 'Back to you'}
           </button>
           <button
             onClick={() => {
               setMenuOpen(false);
               setFullscreen((v) => !v);
             }}
-            className={overlayBtn}
+            className={cn(overlayBtn, 'border-l border-border-subtle text-text-dim')}
             title={fullscreen ? 'Exit full screen (Esc)' : 'Full screen map'}
           >
             {fullscreen ? <CollapseIcon size={11} /> : <ExpandIcon size={11} />}
           </button>
         </div>
-
-        {/* Walk status — bottom-left */}
-        {(activeWalk || isLost) && (
-          <div className="absolute bottom-2 left-2 z-20 flex items-center gap-1.5">
-            {activeWalk && (
-              <button
-                onClick={cancelActiveWalk}
-                className="px-2 py-1 rounded border border-[#e8a849]/40 text-[#e8a849] text-[9px] font-mono leading-none bg-[#171512]/90 hover:bg-[#e8a849]/15 transition-colors cursor-pointer animate-pulse"
-                title="Stop auto-walking"
-              >
-                Walking ({activeWalk.remaining}) ✕
-              </button>
-            )}
-            {isLost && (
-              <span
-                className="px-2 py-1 rounded border border-red/40 text-red text-[9px] font-mono leading-none bg-[#171512]/90"
-                title={
-                  townView
-                    ? 'Room unknown — walk around to re-locate'
-                    : 'Position unknown — move to distinctive terrain to re-locate'
-                }
-              >
-                LOST
-              </span>
-            )}
-          </div>
-        )}
-
-        {locationLabel && !(townView && editing) && (
-          <div
-            className="absolute top-2 left-2 z-20 pointer-events-none max-w-[70%] px-2 py-1 rounded border border-border-subtle bg-[#171512]/85"
-            title="Current location"
-          >
-            <span className="block text-[9px] font-mono leading-none text-text-label truncate">
-              {locationLabel}
-            </span>
-          </div>
-        )}
-        {!townView && indoors && (
-          <div
-            className="absolute top-2 right-2 z-20 pointer-events-none flex items-center justify-center px-2.5 py-1 rounded border border-[#e8a849]/35 bg-[#171512]/85"
-            title="Hex movement is unavailable indoors"
-          >
-            <span
-              className="text-[9px] font-mono font-semibold tracking-[0.14em] leading-none text-[#e8a849]"
-              style={{ marginRight: '-0.14em' }}
-            >
-              IN TOWN
-            </span>
-          </div>
-        )}
-        {townView && browsing && !editing && (
-          <button
-            onClick={() => setBrowseTownId(null)}
-            className="absolute top-2 right-2 z-20 flex items-center justify-center gap-1 px-2.5 py-1 rounded border border-cyan/35 bg-[#121517]/85 hover:bg-cyan/15 transition-colors cursor-pointer"
-            title="Browsing another town's map (walking is unavailable). Click to return to your current town"
-          >
-            <span
-              className="text-[9px] font-mono font-semibold tracking-[0.14em] leading-none text-cyan"
-              style={{ marginRight: '-0.14em' }}
-            >
-              BROWSING ✕
-            </span>
-          </button>
-        )}
-        {townView && !browsing && !indoors && !editing && (
-          <div
-            className="absolute top-2 right-2 z-20 pointer-events-none flex items-center justify-center px-2.5 py-1 rounded border border-[#e8a849]/35 bg-[#171512]/85"
-            title="Room movement is unavailable outdoors"
-          >
-            <span
-              className="text-[9px] font-mono font-semibold tracking-[0.14em] leading-none text-[#e8a849]"
-              style={{ marginRight: '-0.14em' }}
-            >
-              OUTDOORS
-            </span>
-          </div>
-        )}
       </div>
-    </>
+
+      {/* The walk under way — bottom-left */}
+      {(activeWalk || traveling || isLost) && (
+        <div className="absolute bottom-2 left-2 z-20 flex flex-col items-start gap-1 max-w-[calc(100%-76px)] text-[10px]">
+          {isLost && (
+            <span
+              className="px-2 h-6 flex items-center rounded-md border border-red/40 text-red bg-[#171512]/90 shadow-lg"
+              title={
+                townView
+                  ? 'The map does not know this room. Walk around and it finds you'
+                  : 'The map does not know where you are. Move to terrain that stands out and it finds you'
+              }
+            >
+              LOST
+            </span>
+          )}
+          {(activeWalk || traveling) && (
+            <button
+              onClick={cancelActiveWalk}
+              className="group max-w-full h-6 px-2 flex items-center gap-1.5 rounded-md border border-[#e8a849]/40 text-[#e8a849] bg-[#171512]/90 shadow-lg hover:border-red/50 hover:text-red transition-colors cursor-pointer"
+              title={traveling ? 'Stop the trip' : 'Stop auto-walking'}
+            >
+              <span className="truncate">{traveling ? `To ${traveling}` : 'Walking'}</span>
+              {activeWalk && (
+                <span className="shrink-0 text-text-label">{activeWalk.remaining} left</span>
+              )}
+              <XIcon size={9} />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 
   if (fullscreen) {
@@ -691,7 +729,11 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
           className="border border-[#e8a849]/30 rounded-lg bg-bg-primary flex flex-col overflow-hidden shadow-2xl"
           style={{ width: '94vw', height: '86vh', minWidth: 640, minHeight: 400 }}
         >
-          {content}
+          <div className="flex items-center justify-between px-3 py-1.5 border-b border-border-subtle shrink-0 text-[13px] font-semibold">
+            {tabs}
+            {tools}
+          </div>
+          {map}
         </div>
       </div>,
       document.body
@@ -700,8 +742,61 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
 
   return (
     <div className={panelRootClass(isPinned)} style={!isPinned ? { width: 480 } : undefined}>
-      <PanelHeader icon={<MapIcon size={12} />} title="Map" panel="map" mode={mode} />
-      {content}
+      <PanelHeader
+        icon={<MapIcon size={12} />}
+        title={tabs}
+        badge={tools}
+        panel="map"
+        mode={mode}
+      />
+      {map}
     </div>
   );
 });
+
+/** What the lines and signs on the map mean */
+function MapKey({ town }: { town: boolean }) {
+  const signs: [sign: string, color: string, meaning: string][] = town
+    ? [
+        ['━', 'rgba(150, 135, 110, 0.9)', 'corridor'],
+        ['╱', 'rgba(150, 135, 110, 0.6)', 'shortcut'],
+        ['╌', 'rgba(150, 135, 110, 0.6)', 'squeezed'],
+        ['╌', 'rgba(160, 120, 200, 0.9)', 'special exit'],
+        ['┃', '#e8a849', 'door'],
+        ['▲', '#c8b9a0', 'stairs'],
+        ['╶', 'rgba(150, 135, 110, 0.5)', 'unexplored'],
+        ['∩', 'rgba(160, 120, 200, 0.9)', 'portal'],
+      ]
+    : [
+        ['⬡', '#e8c97a', 'has a town map'],
+        ['◆', MARKER_COLOR, 'something here'],
+        ['━', 'rgb(96, 158, 214)', 'river'],
+        ['╌', 'rgb(205, 185, 150)', 'cliff'],
+        ['━', '#e8a849', 'bridge'],
+      ];
+  return (
+    <div className="text-[9px] leading-4 text-text-dim">
+      <div className="grid grid-cols-2 gap-x-3">
+        {signs.map(([sign, color, meaning]) => (
+          <span key={meaning} className="whitespace-nowrap">
+            <span className="inline-block w-3 text-center" style={{ color }}>
+              {sign}
+            </span>{' '}
+            {meaning}
+          </span>
+        ))}
+      </div>
+      <div className="mt-1">
+        Right-click: go there
+        <br />
+        Shift+click: icon{town && ' and name'}
+        {town && (
+          <>
+            <br />
+            Double-click stairs: that floor
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

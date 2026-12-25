@@ -1,504 +1,339 @@
-import { memo, useState, useEffect, useRef, useCallback } from 'react';
-import type { PinnablePanelProps } from '../types';
-import { panelRootClass } from '../lib/panelUtils';
-import { PanelHeader } from './PanelHeader';
-import { NotesIcon, ChevronLeftIcon, ChevronRightSmallIcon, PlusIcon } from './icons';
-import { ConfirmDeleteButton } from './ConfirmDeleteButton';
-import { useDataStore } from '../contexts/DataStoreContext';
-import { useSkillTrackerContext } from '../contexts/SkillTrackerContext';
-import { useNotesContext } from '../contexts/NotesContext';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
+import { useSkillTrackerContext } from '../contexts/SkillTrackerContext';
+import { useNotes } from '../hooks/useNotes';
 import { cn } from '../lib/cn';
+import { enterInBox, MAX_NOTE_NAME, readLine, tick, type Note } from '../lib/notes';
+import { charDisplayName, panelRootClass } from '../lib/panelUtils';
+import type { PinnablePanelProps } from '../types';
+import { CheckIcon, NotesIcon, PlusIcon, WhoIcon } from './icons';
+import {
+  MenuDeleteItem,
+  menuClass,
+  menuItemClass,
+  menuLineClass,
+  panelIconClass,
+} from './MenuButton';
+import { PanelHeader } from './PanelHeader';
+import { PopoverMenu } from './PopoverMenu';
+import { RenameInput, TitleTabs } from './TitleTabs';
 
-/* ── Constants ──────────────────────────────────────────────── */
+/** The same on the text and on the field it is edited in, so nothing jumps */
+const TEXT_CLASS = 'px-3 py-2 font-mono leading-[1.5] text-text-primary';
 
-const MAX_TABS = 8;
-// Long enough for a real title; the bar truncates and the full name shows on hover
-const MAX_NAME_LENGTH = 60;
-const SAVE_DEBOUNCE_MS = 500;
-
-/* ── Types ──────────────────────────────────────────────────── */
-
-type NotesPanelProps = PinnablePanelProps;
-
-/* ── Helpers ────────────────────────────────────────────────── */
-
-/** Slugify a tab name for use in filenames: lowercase, spaces → hyphens, strip non-alphanumeric. */
-function slugify(name: string): string {
-  return (
-    name
-      .toLowerCase()
-      .trim()
-      .replace(/\s+/g, '-')
-      .replace(/[^a-z0-9-]/g, '')
-      .replace(/-+/g, '-')
-      .replace(/^-|-$/g, '') || 'untitled'
-  );
-}
+const idOf = (note: Note) => `${note.shared ? 'all' : 'own'}/${note.name}`;
 
 /**
- * Content filename for a note.
- * The default "General" note keeps the legacy name `notes-{char}.txt`.
- * Others use `notes-{char}-{slug}.txt`.
+ * Notes. Their names are the title; a note shows its boxes to tick and its
+ * headings, and turns into plain text while it is edited (a click on it).
  */
-function contentFileName(character: string, slug: string): string {
-  const base = `notes-${character.toLowerCase()}`;
-  return slug === 'general' ? `${base}.txt` : `${base}-${slug}.txt`;
-}
-
-/** Metadata file: stores tab order and active tab only. */
-function metaFileName(character: string): string {
-  return `notes-${character.toLowerCase()}-meta.json`;
-}
-
-/* ── InlineField (adapted from AllocPanel) ──────────────────── */
-
-function InlineField({
-  value,
-  placeholder,
-  onSave,
-  className,
-  maxLength,
-}: {
-  value: string;
-  placeholder: string;
-  onSave: (v: string) => void;
-  className?: string;
-  maxLength?: number;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (editing) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [editing]);
-
-  if (!editing) {
-    return (
-      <button
-        onClick={() => {
-          setDraft(value);
-          setEditing(true);
-        }}
-        className={cn(
-          'text-[11px] truncate cursor-pointer transition-colors duration-100',
-          value
-            ? 'text-text-heading hover:text-text-primary'
-            : 'text-text-dim hover:text-text-label italic',
-          className
-        )}
-        title={value ? `${value} (click to rename)` : 'Click to rename'}
-      >
-        {value || placeholder}
-      </button>
-    );
-  }
-
-  return (
-    <input
-      ref={inputRef}
-      type="text"
-      value={draft}
-      maxLength={maxLength}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => {
-        const trimmed = draft.trim();
-        if (trimmed && trimmed !== value) onSave(trimmed);
-        setEditing(false);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          e.currentTarget.blur();
-        }
-        if (e.key === 'Escape') {
-          setDraft(value);
-          setEditing(false);
-        }
-      }}
-      className={cn(
-        'bg-bg-canvas border border-border rounded px-1 py-0 text-[11px] text-text-primary outline-none',
-        className
-      )}
-      placeholder={placeholder}
-    />
-  );
-}
-
-/* ── NotesPanel ─────────────────────────────────────────────── */
-
-export const NotesPanel = memo(function NotesPanel({ mode = 'slideout' }: NotesPanelProps) {
-  const isPinned = mode === 'pinned';
-  const dataStore = useDataStore();
+export const NotesPanel = memo(function NotesPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const { activeCharacter } = useSkillTrackerContext();
-  const { pendingAppend, consumeAppend } = useNotesContext();
   const { panelFontSize } = useAppSettingsContext();
+  const { state, write, select, create, change, remove, reorder } = useNotes(activeCharacter);
+  /** Where the cursor goes and how far down the note was; null: not editing */
+  const [editing, setEditing] = useState<{ at: number; scroll: number } | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
-  // Each tab is just a display name. The slug (derived from name) determines the filename.
-  const [tabs, setTabs] = useState<string[]>([]);
-  const [activeTab, setActiveTab] = useState<string | null>(null);
-  const [content, setContent] = useState('');
-  const [loaded, setLoaded] = useState(false);
-
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const characterRef = useRef<string | null>(null);
-  const activeTabRef = useRef<string | null>(null);
-  activeTabRef.current = activeTab;
-  const contentRef = useRef(content);
-  contentRef.current = content;
-
-  /** Get the slug for a tab name, checking for collisions with other tabs. */
-  const slugForTab = useCallback(
-    (name: string, exclude?: string): string => {
-      const base = slugify(name);
-      const otherSlugs = new Set(tabs.filter((t) => t !== exclude).map((t) => slugify(t)));
-      if (!otherSlugs.has(base)) return base;
-      // Append a number to resolve collision
-      for (let i = 2; ; i++) {
-        const candidate = `${base}-${i}`;
-        if (!otherSlugs.has(candidate)) return candidate;
-      }
-    },
-    [tabs]
-  );
-
-  // Flush any pending debounced save immediately
-  const flushSave = useCallback(() => {
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current);
-      saveTimeoutRef.current = null;
-    }
-    const char = characterRef.current;
-    const tab = activeTabRef.current;
-    if (char && tab) {
-      dataStore
-        .writeText(contentFileName(char, slugify(tab)), contentRef.current)
-        .catch(console.error);
-    }
-  }, [dataStore]);
-
-  // Persist metadata helper
-  const persistMeta = useCallback(
-    async (character: string, newTabs: string[], activeTabName: string) => {
-      const meta = metaFileName(character);
-      await dataStore.set(meta, 'tabs', newTabs);
-      await dataStore.set(meta, 'activeTab', activeTabName);
-    },
-    [dataStore]
-  );
-
-  // Load notes when character changes
-  useEffect(() => {
-    if (!activeCharacter) {
-      setTabs([]);
-      setActiveTab(null);
-      setContent('');
-      setLoaded(false);
-      characterRef.current = null;
-      return;
-    }
-
-    const character = activeCharacter;
-    characterRef.current = character;
-    setLoaded(false);
-
-    (async () => {
-      const meta = metaFileName(character);
-      const savedTabs = await dataStore.get<string[]>(meta, 'tabs');
-
-      if (characterRef.current !== character) return;
-
-      if (savedTabs && Array.isArray(savedTabs) && savedTabs.length > 0) {
-        // Existing multi-tab notes
-        const savedActive = await dataStore.get<string>(meta, 'activeTab');
-        if (characterRef.current !== character) return;
-
-        setTabs(savedTabs);
-        const active = savedTabs.includes(savedActive ?? '') ? savedActive! : savedTabs[0];
-        setActiveTab(active);
-
-        const savedContent = await dataStore.readText(contentFileName(character, slugify(active)));
-        if (characterRef.current !== character) return;
-        setContent(savedContent ?? '');
-      } else {
-        // First load — read legacy notes-{char}.txt (slug "general")
-        const legacyContent = await dataStore.readText(contentFileName(character, 'general'));
-        if (characterRef.current !== character) return;
-
-        const defaultTabs = ['General'];
-        setTabs(defaultTabs);
-        setActiveTab('General');
-        setContent(legacyContent ?? '');
-
-        await persistMeta(character, defaultTabs, 'General');
-      }
-
-      if (characterRef.current !== character) return;
-      setLoaded(true);
-    })().catch(console.error);
-  }, [activeCharacter, dataStore, persistMeta]);
-
-  // Cleanup timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    };
-  }, []);
-
-  // Debounced content save
-  const saveContent = useCallback(
-    (value: string) => {
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-      saveTimeoutRef.current = setTimeout(() => {
-        const char = characterRef.current;
-        const tab = activeTabRef.current;
-        if (char && tab) {
-          dataStore.writeText(contentFileName(char, slugify(tab)), value).catch(console.error);
-        }
-      }, SAVE_DEBOUNCE_MS);
-    },
-    [dataStore]
-  );
-
-  // Consume pending append from context menu "Open in Notes"
-  useEffect(() => {
-    if (!loaded || !pendingAppend) return;
-    const appended = consumeAppend();
-    if (appended) {
-      const newContent = content ? `${content}\n${appended}` : appended;
-      setContent(newContent);
-      saveContent(newContent);
-    }
-  }, [loaded, pendingAppend]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const value = e.target.value;
-    setContent(value);
-    saveContent(value);
+  const notes = state?.notes ?? [];
+  const byId = (id: string | null) => notes.find((n) => idOf(n) === id);
+  const renamed = byId(renaming);
+  const target = byId(menu?.id ?? null);
+  const run = (work: Promise<void>) => {
+    setMenu(null);
+    work.catch(console.error);
   };
 
-  // Switch to a different tab
-  const switchToTab = useCallback(
-    async (tabName: string) => {
-      if (tabName === activeTabRef.current) return;
-      const char = characterRef.current;
-      if (!char) return;
-
-      // Flush current content before switching
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current);
-        saveTimeoutRef.current = null;
-      }
-      const oldTab = activeTabRef.current;
-      if (oldTab) {
-        await dataStore.writeText(contentFileName(char, slugify(oldTab)), contentRef.current);
-      }
-
-      setActiveTab(tabName);
-      await dataStore.set(metaFileName(char), 'activeTab', tabName);
-
-      const tabContent = await dataStore.readText(contentFileName(char, slugify(tabName)));
-      if (characterRef.current !== char) return;
-      setContent(tabContent ?? '');
-    },
-    [dataStore]
-  );
-
-  // Navigate prev/next
-  const navigateNote = useCallback(
-    (direction: 'prev' | 'next') => {
-      if (tabs.length <= 1) return;
-      const currentIndex = tabs.indexOf(activeTab ?? '');
-      if (currentIndex === -1) return;
-      const delta = direction === 'prev' ? -1 : 1;
-      const nextIndex = (currentIndex + delta + tabs.length) % tabs.length;
-      flushSave();
-      switchToTab(tabs[nextIndex]);
-    },
-    [tabs, activeTab, switchToTab, flushSave]
-  );
-
-  // Create new note
-  const createNote = useCallback(async () => {
-    if (tabs.length >= MAX_TABS) return;
-    const char = characterRef.current;
-    if (!char) return;
-
-    flushSave();
-
-    // Find next available "Note N" name
-    const existingNums = tabs
-      .map((t) => {
-        const m = t.match(/^Note (\d+)$/);
-        return m ? parseInt(m[1], 10) : 0;
-      })
-      .filter((n) => n > 0);
-    const num = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1;
-    const name = `Note ${num}`;
-
-    const newTabs = [...tabs, name];
-    setTabs(newTabs);
-    setActiveTab(name);
-    setContent('');
-
-    await dataStore.writeText(contentFileName(char, slugify(name)), '');
-    await persistMeta(char, newTabs, name);
-  }, [tabs, dataStore, flushSave, persistMeta]);
-
-  // Rename current tab
-  const renameTab = useCallback(
-    async (oldName: string, newName: string) => {
-      const char = characterRef.current;
-      if (!char) return;
-      const trimmed = newName.slice(0, MAX_NAME_LENGTH).trim();
-      if (!trimmed || trimmed === oldName) return;
-
-      // Check for duplicate names (case-insensitive)
-      if (tabs.some((t) => t !== oldName && t.toLowerCase() === trimmed.toLowerCase())) return;
-
-      // Flush current content
-      flushSave();
-
-      const oldSlug = slugify(oldName);
-      const newSlug = slugForTab(trimmed, oldName);
-
-      // Read content, write to new filename, delete old
-      const oldContent = await dataStore.readText(contentFileName(char, oldSlug));
-      await dataStore.writeText(contentFileName(char, newSlug), oldContent ?? '');
-      if (oldSlug !== newSlug) {
-        await dataStore.deleteText(contentFileName(char, oldSlug));
-      }
-
-      const newTabs = tabs.map((t) => (t === oldName ? trimmed : t));
-      setTabs(newTabs);
-      if (activeTab === oldName) setActiveTab(trimmed);
-      await persistMeta(char, newTabs, activeTab === oldName ? trimmed : (activeTab ?? trimmed));
-    },
-    [tabs, activeTab, dataStore, flushSave, slugForTab, persistMeta]
-  );
-
-  // Delete current tab
-  const deleteTab = useCallback(
-    async (tabName: string) => {
-      if (tabs.length <= 1) return;
-      const char = characterRef.current;
-      if (!char) return;
-
-      const index = tabs.indexOf(tabName);
-      if (index === -1) return;
-
-      const newTabs = tabs.filter((t) => t !== tabName);
-      const adjacent = newTabs[Math.min(index, newTabs.length - 1)];
-
-      setTabs(newTabs);
-
-      // Delete the .txt file
-      await dataStore.deleteText(contentFileName(char, slugify(tabName)));
-
-      // Switch to adjacent tab
-      setActiveTab(adjacent);
-      await persistMeta(char, newTabs, adjacent);
-
-      const adjacentContent = await dataStore.readText(contentFileName(char, slugify(adjacent)));
-      if (characterRef.current !== char) return;
-      setContent(adjacentContent ?? '');
-    },
-    [tabs, dataStore, persistMeta]
-  );
-
-  // Derived values
-  const currentIndex = tabs.indexOf(activeTab ?? '');
-  const total = tabs.length;
-
-  const notesTitle = `Notes${activeCharacter ? ` — ${activeCharacter.charAt(0).toUpperCase() + activeCharacter.slice(1)}` : ''}`;
-
   return (
-    <div className={panelRootClass(isPinned)}>
-      <PanelHeader icon={<NotesIcon size={12} />} title={notesTitle} panel="notes" mode={mode} />
-
-      {activeCharacter && loaded && (
-        /* Note navigation bar */
-        <div className="flex items-center gap-1 px-2 py-1 border-b border-border-dim shrink-0">
-          <button
-            onClick={() => navigateNote('prev')}
-            disabled={total <= 1}
-            className="flex items-center justify-center w-[18px] h-[18px] rounded text-text-dim hover:text-text-primary cursor-pointer disabled:opacity-30 disabled:cursor-default transition-colors"
-            title="Previous note"
-          >
-            <ChevronLeftIcon size={10} />
-          </button>
-          <span className="text-[11px] font-mono text-text-label w-[40px] text-center tabular-nums">
-            {total > 0
-              ? `${String(currentIndex + 1).padStart(2, '0')}/${String(total).padStart(2, '0')}`
-              : '--/--'}
+    <div className={panelRootClass(mode === 'pinned')}>
+      <PanelHeader
+        icon={
+          <span className="shrink-0">
+            <NotesIcon size={12} />
           </span>
-          <button
-            onClick={() => navigateNote('next')}
-            disabled={total <= 1}
-            className="flex items-center justify-center w-[18px] h-[18px] rounded text-text-dim hover:text-text-primary cursor-pointer disabled:opacity-30 disabled:cursor-default transition-colors"
-            title="Next note"
-          >
-            <ChevronRightSmallIcon size={10} />
-          </button>
-
-          <div className="w-px h-3 bg-border-dim mx-0.5" />
-
-          {activeTab ? (
-            <InlineField
-              value={activeTab}
-              placeholder="name"
-              onSave={(v) => renameTab(activeTab, v)}
-              className="flex-1 min-w-0 font-semibold"
-              maxLength={MAX_NAME_LENGTH}
+        }
+        title={
+          renamed ? (
+            <RenameInput
+              key={renaming}
+              value={renamed.name}
+              label="Note name"
+              maxLength={MAX_NOTE_NAME}
+              className="border-cyan/40"
+              onDone={(name) => {
+                setRenaming(null);
+                if (name && name !== renamed.name) run(change(renamed, { name }));
+              }}
+            />
+          ) : state ? (
+            <TitleTabs
+              tabs={notes.map((n) => ({
+                id: idOf(n),
+                name: n.name,
+                mark: n.shared && <WhoIcon size={9} />,
+                title: `${n.name}${n.shared ? ' (for every character)' : ''}\nRight-click to rename, share or delete`,
+              }))}
+              currentId={idOf(state.current)}
+              accent="border-cyan"
+              onSelect={(id) => {
+                const note = byId(id);
+                if (!note || note === state.current) return;
+                setEditing(null);
+                select(note);
+              }}
+              onRename={setRenaming}
+              onMenu={(id, x, y) => setMenu({ id, x, y })}
+              onReorder={(ids) => reorder(ids.map((id) => byId(id)!))}
             />
           ) : (
-            <span className="flex-1 text-[11px] text-text-dim italic">no notes</span>
-          )}
+            'Notes'
+          )
+        }
+        badge={
+          state && (
+            <button
+              onClick={() => run(create().then(() => setEditing({ at: 0, scroll: 0 })))}
+              className={panelIconClass}
+              title="New note"
+            >
+              <PlusIcon size={11} />
+            </button>
+          )
+        }
+        panel="notes"
+        mode={mode}
+      />
 
-          <div className="w-px h-3 bg-border-dim mx-0.5" />
-
-          <button
-            onClick={createNote}
-            disabled={total >= MAX_TABS}
-            className="flex items-center justify-center w-[18px] h-[18px] rounded text-text-dim hover:text-green cursor-pointer disabled:opacity-30 disabled:cursor-default transition-colors"
-            title="New note"
-          >
-            <PlusIcon size={10} />
-          </button>
-          {activeTab && total > 1 && (
-            <ConfirmDeleteButton
-              key={activeTab}
-              onDelete={() => deleteTab(activeTab)}
-              size={10}
-              variant="fixed"
-            />
-          )}
-        </div>
+      {!state ? (
+        !activeCharacter && (
+          <div className="px-3 py-3 text-xs text-text-dim">Log in to see your notes.</div>
+        )
+      ) : editing ? (
+        <Editor
+          key={idOf(state.current)}
+          text={state.text}
+          fontSize={panelFontSize}
+          at={editing.at}
+          scroll={editing.scroll}
+          onChange={write}
+          onDone={() => setEditing(null)}
+        />
+      ) : (
+        <Reader
+          key={idOf(state.current)}
+          text={state.text}
+          fontSize={panelFontSize}
+          onTick={(line) => write(tick(state.text, line))}
+          onEdit={(at, scroll) => setEditing({ at, scroll })}
+        />
       )}
 
-      {/* Text area */}
-      <div
-        className="panel-content flex-1 overflow-hidden p-1"
-        style={{ fontSize: panelFontSize + 'px' }}
-      >
-        {activeCharacter ? (
-          <textarea
-            value={content}
-            onChange={handleChange}
-            disabled={!loaded}
-            placeholder="Jot down notes here..."
-            spellCheck={false}
-            className="w-full h-full bg-transparent text-[12px] text-text-primary font-mono resize-none outline-none placeholder:text-text-dim/50 p-1"
+      {menu && target && state && (
+        <PopoverMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} className={menuClass}>
+          <button
+            className={menuItemClass}
+            onClick={() => {
+              setMenu(null);
+              setRenaming(menu.id);
+            }}
+          >
+            Rename
+          </button>
+          {([-1, 1] as const).map((step) => {
+            const at = notes.indexOf(target);
+            // (Shared ones stay after one's own)
+            if (notes[at + step]?.shared !== target.shared) return null;
+            return (
+              <button
+                key={step}
+                className={menuItemClass}
+                onClick={() => {
+                  const order = notes.filter((n) => n !== target);
+                  order.splice(at + step, 0, target);
+                  reorder(order);
+                  setMenu(null);
+                }}
+              >
+                {step < 0 ? 'Move left' : 'Move right'}
+              </button>
+            );
+          })}
+          <button
+            className={menuItemClass}
+            onClick={() => run(change(target, { shared: !target.shared }))}
+          >
+            {target.shared
+              ? `Only for ${charDisplayName(activeCharacter ?? '')}`
+              : 'Show for every character'}
+          </button>
+          <div className={menuLineClass} />
+          <MenuDeleteItem
+            label={target.shared ? 'Delete it for every character' : 'Delete this note'}
+            onDelete={() => {
+              if (target === state.current) setEditing(null);
+              run(remove(target));
+            }}
           />
-        ) : (
-          <div className="flex items-center justify-center h-full">
-            <p className="text-[11px] text-text-dim">Log in to a character to use notes.</p>
-          </div>
-        )}
-      </div>
+        </PopoverMenu>
+      )}
     </div>
   );
 });
+
+/** Where in the text a click landed: the lines carry where they start */
+function clickedAt(e: React.MouseEvent, text: string): number {
+  const line = (e.target as Element).closest<HTMLElement>('[data-at]');
+  if (!line) return text.length;
+  const start = Number(line.dataset.at);
+  const range = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+  if (range && line.contains(range.startContainer) && range.startContainer.nodeType === 3) {
+    return start + range.startOffset;
+  }
+  const end = text.indexOf('\n', start);
+  return end < 0 ? text.length : end;
+}
+
+function Reader({
+  text,
+  fontSize,
+  onTick,
+  onEdit,
+}: {
+  text: string;
+  fontSize: number;
+  onTick: (line: number) => void;
+  onEdit: (at: number, scroll: number) => void;
+}) {
+  let start = 0;
+  return (
+    <div
+      onClick={(e) => {
+        // (A stretch of text was marked, to copy it)
+        if (window.getSelection?.()?.isCollapsed === false) return;
+        onEdit(clickedAt(e, text), e.currentTarget.scrollTop);
+      }}
+      className={cn(TEXT_CLASS, 'flex-1 min-h-0 overflow-y-auto cursor-text')}
+      style={{ fontSize }}
+    >
+      {text === '' && (
+        <div className="text-text-dim">
+          Click to write. A line that starts with [ ] gets a box you can tick, and one that ends
+          with a colon is a heading.
+        </div>
+      )}
+      {text !== '' &&
+        text.split('\n').map((raw, i) => {
+          const line = readLine(raw);
+          const at = start;
+          start += raw.length + 1;
+          if (line.kind !== 'box') {
+            return (
+              <div
+                key={i}
+                data-at={at}
+                className={cn(
+                  'whitespace-pre-wrap break-words',
+                  line.kind === 'heading' && 'font-semibold text-text-heading'
+                )}
+                style={{ minHeight: '1.5em' }}
+              >
+                {line.text}
+              </div>
+            );
+          }
+          return (
+            <div
+              key={i}
+              className="flex items-start gap-2"
+              style={{ paddingLeft: `${line.indent}ch` }}
+            >
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={line.done}
+                aria-label={line.text || 'Empty box'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTick(i);
+                }}
+                className={cn(
+                  'shrink-0 mt-[0.2em] flex items-center justify-center w-[1.1em] h-[1.1em] rounded-[3px] border cursor-pointer',
+                  line.done
+                    ? 'border-green/60 bg-green/20 text-green'
+                    : 'border-text-dim hover:border-text-label'
+                )}
+              >
+                {line.done && <CheckIcon size={8} />}
+              </button>
+              <span
+                data-at={at + line.lead}
+                className={cn(
+                  'flex-1 min-w-0 whitespace-pre-wrap break-words',
+                  line.done && 'line-through text-text-dim'
+                )}
+                style={{ minHeight: '1.5em' }}
+              >
+                {line.text}
+              </span>
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
+function Editor({
+  text,
+  fontSize,
+  at,
+  scroll,
+  onChange,
+  onDone,
+}: {
+  text: string;
+  fontSize: number;
+  at: number;
+  scroll: number;
+  onChange: (text: string) => void;
+  onDone: () => void;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const first = useRef({ at, scroll });
+  useLayoutEffect(() => {
+    const field = ref.current;
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(first.current.at, first.current.at);
+    field.scrollTop = first.current.scroll;
+  }, []);
+  return (
+    <textarea
+      ref={ref}
+      value={text}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onDone}
+      onKeyDown={(e) => {
+        const field = e.currentTarget;
+        if (e.key === 'Escape') {
+          e.preventDefault(); // (it closes the panel otherwise)
+          field.blur();
+        } else if (
+          e.key === 'Enter' &&
+          !e.shiftKey &&
+          field.selectionStart === field.selectionEnd
+        ) {
+          const next = enterInBox(field.value, field.selectionStart);
+          if (!next) return;
+          e.preventDefault();
+          field.setSelectionRange(next.from, field.selectionStart);
+          // (The one way in that Ctrl+Z can take back)
+          document.execCommand(next.insert ? 'insertText' : 'delete', false, next.insert);
+        }
+      }}
+      spellCheck={false}
+      className={cn(TEXT_CLASS, 'flex-1 min-h-0 w-full bg-transparent resize-none outline-none')}
+      style={{ fontSize }}
+    />
+  );
+}

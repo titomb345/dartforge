@@ -1,5 +1,5 @@
-import type { MudColor } from './ansiColorExtract';
-import { extractAnsiColor } from './ansiColorExtract';
+import type { AnsiStyledText, MudColor } from './ansiColorExtract';
+import { extractAnsiColor, styledText, withoutColors } from './ansiColorExtract';
 
 /** A player entry from the `who` output */
 export interface WhoPlayer {
@@ -7,11 +7,16 @@ export interface WhoPlayer {
   name: string;
   /** Guild tag, e.g. "MG", "HG", or null */
   guild: string | null;
+  /** The tag with its brackets as the game drew it (people can fly an old
+   *  flag of their guild), when it came with colors */
+  flag: AnsiStyledText[] | null;
   /** Player soul state. Vibrant = active, engaged = busy, distant = afk,
    *  receptive = open to walkups, dim = inactive (or dead for a while). */
   state: 'vibrant' | 'engaged' | 'distant' | 'receptive' | 'dim';
   /** Color extracted from the player's ANSI name color, or null for default */
   nameColor: MudColor | null;
+  /** The name as the game drew it, when any of it has a color */
+  drawn: AnsiStyledText[] | null;
   /** True if this entry is a who title (doesn't match "Name the race" pattern) */
   isTitle: boolean;
 }
@@ -76,9 +81,11 @@ export function parseWhoPlayerLine(stripped: string): WhoPlayer | null {
   const name = m[2].trim();
   return {
     guild: m[1] ?? null,
+    flag: null,
     name,
     state: m[3].toLowerCase() as WhoPlayer['state'],
     nameColor: null,
+    drawn: null,
     isTitle: !REAL_NAME_RE.test(name),
   };
 }
@@ -142,9 +149,25 @@ export function buildWhoSnapshot(lines: string[], rawLines?: string[]): WhoSnaps
     const line = lines[idx];
     const linePlayers = parseWhoPlayersFromLine(line);
     if (linePlayers.length > 0) {
+      // `line` has lost the spaces in front, so places come from the raw one
+      const drawn = withoutColors(rawLines?.[idx] ?? '');
+      let at = 0; // two on a line can have the same tag
       for (const player of linePlayers) {
         if (rawLines?.[idx]) {
           player.nameColor = extractAnsiColor(rawLines[idx], player.name);
+          const tag = `[${player.guild}]`;
+          const from = player.guild ? drawn.indexOf(tag, at) : -1;
+          if (from >= 0) {
+            at = from + tag.length;
+            const flag = styledText(rawLines[idx], from, at);
+            if (flag.some((part) => part.color || part.bg)) player.flag = flag;
+          }
+          const start = drawn.indexOf(player.name, at);
+          if (start >= 0) {
+            at = start + player.name.length;
+            const name = styledText(rawLines[idx], start, at);
+            if (name.some((part) => part.color || part.bg)) player.drawn = name;
+          }
         }
         players.push(player);
       }

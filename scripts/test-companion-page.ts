@@ -43,11 +43,18 @@ function check(label: string, ok: boolean, detail: unknown = '') {
 const HOOK = `<script>
   window.played = [];
   window.errors = [];
+  window.gains = [];
   addEventListener('error', function(e) { errors.push(e.message); });
   var start = AudioBufferSourceNode.prototype.start;
   AudioBufferSourceNode.prototype.start = function() {
     played.push(this.buffer.length);
     return start.apply(this, arguments);
+  };
+  var createGain = BaseAudioContext.prototype.createGain;
+  BaseAudioContext.prototype.createGain = function() {
+    var node = createGain.apply(this, arguments);
+    gains.push(node);
+    return node;
   };
 </script>`;
 const page = readFileSync(join(root, 'src-tauri/src/companion_page.html'), 'utf8').replace(
@@ -210,6 +217,13 @@ try {
   await until('the custom sound', async () => (await played()) === 2);
   const lengths = await run<number[]>('played');
   check('plays each sound its own file', lengths[0] !== lengths[1], lengths);
+  // (Both files are recorded at a tenth of full volume or less)
+  const gains = await run<number[]>('gains.map(function(g) { return g.gain.value; })');
+  check(
+    'turns the quiet chimes up',
+    gains.length === 2 && gains.every((g) => g > 5 && g <= 20),
+    gains
+  );
 
   await new Promise((r) => setTimeout(r, 120));
   for (let i = 0; i < 10; i++) send({ type: 'sound', name: 'chime1' });
@@ -226,8 +240,10 @@ try {
   check('off is silent', (await played()) === before);
   await tap('#sound-btn');
   await until('speaker back on', async () => (await speaker()) === 'Sounds on');
+  await until('a chime to say so', async () => (await played()) === before + 1);
+  await new Promise((r) => setTimeout(r, 120));
   await sound('chime1');
-  check('on again plays', (await played()) === before + 1);
+  check('on again plays', (await played()) === before + 2);
 
   // A sound file replaced on the desktop
   chimes['/sound/chime1'] = chimes['/sound/Impsound'];

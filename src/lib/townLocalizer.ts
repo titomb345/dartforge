@@ -42,6 +42,7 @@ import {
 import { roomInfoNames, townExitsOf, type GmcpRoomInfo } from './gmcpRoom';
 import { classifyRoomIcon } from './mapMarkers';
 import { linkedDirectly } from './townMapEdit';
+import { EnterTracker, learnWay, remapWays } from './townDoorways';
 
 // ---------------------------------------------------------------------------
 // Tuning
@@ -302,6 +303,15 @@ export function classifyTownCommand(command: string, now: number): TownMove | nu
   return null;
 }
 
+/** A move that led outdoors, as the command that walks it again (the
+ *  movement mode adds its own verb) */
+function wayOutCommand(move: TownMove | undefined): string | null {
+  if (!move || move.kind === 'look') return null;
+  if (move.kind === 'named') return move.cmd;
+  const own = move.verb === 'swim' || move.verb === 'climb' || move.verb === 'leap';
+  return own ? `${move.verb} ${move.dir}` : move.dir;
+}
+
 /** The verb a "<Verb> what?" reply to this move would name (a forced move
  *  was never sent: no reply names it) */
 function replyVerb(m: TownMove): string | undefined {
@@ -403,6 +413,8 @@ export class TownLocalizer {
    * the player again, town entries neither use nor learn anchors.
    */
   private anchorStale = false;
+  /** The ways in typed outdoors (townDoorways.ts) */
+  private readonly enters = new EnterTracker();
   /** On a boat (see onBoardBoat), else null */
   private boat: BoatTrip | null = null;
   /** How the player reached the current room, while it is known */
@@ -498,7 +510,10 @@ export class TownLocalizer {
       this.noteBoatCommand(command, now);
       return false;
     }
-    if (!this.active) return false;
+    if (!this.active) {
+      this.enters.onCommand(command, now);
+      return false;
+    }
     const move = this.classifyCommand(command, now);
     if (!move) {
       // A bare Enter reaches here as '' (the input's raw-send fallback) and
@@ -779,7 +794,10 @@ export class TownLocalizer {
    * leaves its block unexplained. Returns true when a queued move was failed.
    */
   onUnknownCommand(verb: string | null = null): boolean {
-    if (!this.active) return false;
+    if (!this.active) {
+      this.enters.onUnknownCommand(verb);
+      return false;
+    }
     if (verb) {
       const v = verb.toLowerCase();
       const i = this.queue.findIndex((m) => replyVerb(m) === v);
@@ -875,7 +893,15 @@ export class TownLocalizer {
     this.notedExit = null;
     // (Not from an unmapped dark room: the town exit it would anchor is a
     // room the player has left behind — see onDarkArrival)
-    if (this.active && this.map.pos && !this.darkUnanchored) this.pendingExit = this.map.pos;
+    if (this.active && this.map.pos && !this.darkUnanchored) {
+      this.pendingExit = this.map.pos;
+      // The view is the answer to the oldest move still out
+      const cmd = this.lost ? null : wayOutCommand(this.queue[0]);
+      // "back" retraces the last step from anywhere: the way out of this
+      // room only when its exits line lists it
+      const listed = cmd !== 'back' || this.map.room(this.map.pos)?.namedExits.includes('back');
+      this.exitCmd = listed ? cmd : null;
+    }
     this.active = false;
     this.lost = false;
     this.queue = [];
@@ -987,16 +1013,21 @@ export class TownLocalizer {
    */
   noteOutdoorPosition(anchor: string | null): void {
     const exit = this.pendingExit;
+    const cmd = this.exitCmd;
     this.pendingExit = null;
+    this.exitCmd = null;
     this.notedExit = null;
     if (!exit || !anchor) return;
     const town = this.map.get(exit.townId);
     if (!town || !town.rooms.has(exit.roomId)) return;
     this.map.setAnchor(town, anchor, exit.roomId);
     this.notedExit = { townId: exit.townId, roomId: exit.roomId, anchor };
+    if (cmd) learnWay(town, anchor, exit.roomId, 'out', cmd);
   }
 
   private pendingExit: TownPos | null = null;
+  /** The move that made the pending exit (null: not known) */
+  private exitCmd: string | null = null;
   /** The anchor the last town exit just learned, until the next survey */
   private notedExit: { townId: number; roomId: number; anchor: string } | null = null;
 
@@ -1013,6 +1044,15 @@ export class TownLocalizer {
     if (!town || !town.rooms.has(noted.roomId)) return;
     if (town.anchors[noted.anchor] === noted.roomId) delete town.anchors[noted.anchor];
     this.map.setAnchor(town, anchor, noted.roomId);
+    // The way out just learned leads to that hex, not the one before (an
+    // older record of the wrong hex stays, outvoted: see townDoorways)
+    const wrong = town.ways?.find((w) => w.hex === noted.anchor && w.roomId === noted.roomId);
+    if (wrong?.out) {
+      learnWay(town, anchor, noted.roomId, 'out', wrong.out.cmd);
+      if (wrong.out.n > 1) wrong.out = { ...wrong.out, n: wrong.out.n - 1 };
+      else delete wrong.out;
+      remapWays(town, (w) => (w.out || w.in ? w : null));
+    }
   }
 
   /**
@@ -1074,6 +1114,8 @@ export class TownLocalizer {
     this.sends = 0;
     this.answered = 0;
     this.pendingExit = null;
+    this.exitCmd = null;
+    this.enters.clear();
     this.clearTransits();
   }
 
@@ -1121,7 +1163,22 @@ export class TownLocalizer {
     // its Room.Info) is past: the player is indoors again
     this.pendingExit = null;
     const prev = this.where();
+    // Walking in from the hex map (not a login, a transit or a boat)
+    const hex =
+      this.active ||
+      this.anchorStale ||
+      this.boat ||
+      this.portalJump ||
+      this.pendingTeleport ||
+      this.darkTransit
+        ? null
+        : anchor;
+    const enterCmd = this.enters.take(now);
     const res = this.resolveBlock(block, this.anchorStale ? null : anchor, now);
+    if (hex && enterCmd && res.kind === 'entered' && res.pos) {
+      const town = this.map.get(res.pos.townId);
+      if (town) learnWay(town, hex, res.pos.roomId, 'in', enterCmd);
+    }
     // Doors closed behind this move (see noteDoorClose): this block printed
     // them before the close ran
     if (res.pos && res.kind !== 'lost' && res.moved?.closeAfter) {

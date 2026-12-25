@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useDataStore } from '../contexts/DataStoreContext';
 import type { ImproveCounter, CounterStatus } from '../types/counter';
+import { clearCounts, endedPeriod, rollPeriod, undoClear, withCount } from '../lib/counterPeriods';
 import type { SkillMatchResult } from '../types/skills';
 
 const COUNTERS_FILE = 'counters.json';
@@ -100,11 +101,19 @@ function migrateCounter(c: ImproveCounter & Record<string, unknown>): ImproveCou
     lastResumedAt,
     periodStartActiveMs,
     impsInCurrentPeriod: c.impsInCurrentPeriod,
+    periodSkills: c.periodSkills ?? {},
+    recentPeriods: c.recentPeriods ?? [],
+    recentPeriodMinutes: c.recentPeriodMinutes,
+    cleared: c.cleared,
+    notePeriods: c.notePeriods === true,
     autoPaused: c.autoPaused === true,
     archived: c.archived ?? false,
     order: c.order,
   };
 }
+
+/** A period of a counter with notes on has ended, with this many improves */
+export type CounterPeriodEnd = (counter: ImproveCounter, imps: number, activeMs: number) => void;
 
 export type CounterAutoToggle = (names: string[], action: 'paused' | 'resumed') => void;
 
@@ -132,11 +141,13 @@ export interface PeriodProgress {
  *   back, so time spent offline is never counted.
  * @param onAutoToggle Called with the names of counters paused/resumed by a
  *   login state change, for a terminal notice.
+ * @param onPeriodEnd Called when a period of a counter with `notePeriods` ends.
  */
 export function useImproveCounters(
   activeCharacter: string | null,
   loggedIn: boolean,
-  onAutoToggle?: CounterAutoToggle
+  onAutoToggle?: CounterAutoToggle,
+  onPeriodEnd?: CounterPeriodEnd
 ) {
   const dataStore = useDataStore();
   const [counters, setCounters] = useState<ImproveCounter[]>([]);
@@ -153,6 +164,8 @@ export function useImproveCounters(
   loggedInRef.current = loggedIn;
   const onAutoToggleRef = useRef(onAutoToggle);
   onAutoToggleRef.current = onAutoToggle;
+  const onPeriodEndRef = useRef(onPeriodEnd);
+  onPeriodEndRef.current = onPeriodEnd;
 
   const charKey = activeCharacter ? activeCharacter.toLowerCase() : null;
 
@@ -329,6 +342,23 @@ export function useImproveCounters(
     saveCounters(char, counters, activeCounterId);
   }, [counters, activeCounterId, saveCounters]);
 
+  // Tell of ended periods. Here and not where they are closed: React may run a
+  // state update twice
+  const beforeRef = useRef(counters);
+  useEffect(() => {
+    const before = beforeRef.current;
+    beforeRef.current = counters;
+    if (before === counters) return;
+    for (const c of counters) {
+      if (!c.notePeriods) continue;
+      const imps = endedPeriod(
+        before.find((b) => b.id === c.id),
+        c
+      );
+      if (imps !== null) onPeriodEndRef.current?.(c, imps, activeElapsed(c, Date.now()));
+    }
+  }, [counters]);
+
   // Derive a stable boolean for whether any counter is running
   const hasRunning = counters.some((c) => c.status === 'running');
 
@@ -343,7 +373,6 @@ export function useImproveCounters(
   useEffect(() => {
     if (!hasRunning) return;
     lastBeatRef.current = Date.now();
-    const periodMs = periodLengthMinutes * 60_000;
     const id = setInterval(() => {
       const now = Date.now();
       const gap = now - lastBeatRef.current;
@@ -369,19 +398,9 @@ export function useImproveCounters(
           // countdown stay honest even when no improves are arriving (the
           // per-improve handler also rolls, but only when an improve lands).
           // Measured in active time, so a paused/slept stretch never rolls it.
-          if (updated.periodStartActiveMs != null) {
-            const over = activeElapsed(updated, now) - updated.periodStartActiveMs;
-            if (over >= periodMs) {
-              updated = {
-                ...updated,
-                periodStartActiveMs:
-                  updated.periodStartActiveMs + Math.floor(over / periodMs) * periodMs,
-                impsInCurrentPeriod: 0,
-              };
-              changed = true;
-            }
-          }
-          return updated;
+          const rolled = rollPeriod(updated, activeElapsed(updated, now), periodLengthMinutes);
+          if (rolled !== updated) changed = true;
+          return rolled;
         });
         // Return the same reference when nothing changed so the periodic-save
         // effect doesn't fire every heartbeat.
@@ -507,23 +526,22 @@ export function useImproveCounters(
   }, []);
 
   const clearCounter = useCallback((id: string) => {
+    const now = Date.now();
     setCounters((prev) =>
-      prev.map((c) => {
-        if (c.id !== id) return c;
-        return {
-          ...c,
-          status: 'stopped' as CounterStatus,
-          autoPaused: false,
-          skills: {},
-          totalImps: 0,
-          startedAt: null,
-          accumulatedMs: 0,
-          lastResumedAt: null,
-          periodStartActiveMs: null,
-          impsInCurrentPeriod: 0,
-        };
-      })
+      prev.map((c) => (c.id === id ? clearCounts(c, activeElapsed(c, now)) : c))
     );
+  }, []);
+
+  const undoClearCounter = useCallback((id: string) => {
+    setCounters((prev) => prev.map((c) => (c.id === id ? undoClear(c) : c)));
+  }, []);
+
+  const setSkillCount = useCallback((id: string, skill: string, count: number) => {
+    setCounters((prev) => prev.map((c) => (c.id === id ? withCount(c, skill, count) : c)));
+  }, []);
+
+  const setNotePeriods = useCallback((id: string, on: boolean) => {
+    setCounters((prev) => prev.map((c) => (c.id === id ? { ...c, notePeriods: on } : c)));
   }, []);
 
   const archiveCounter = useCallback(
@@ -581,32 +599,26 @@ export function useImproveCounters(
 
         setCounters((prev) => {
           const now = Date.now();
-          const periodMs = periodLengthMinutes * 60_000;
           return prev.map((c) => {
             if (c.status !== 'running') return c;
 
             // Roll the period window if the active-time elapsed since it began
             // has passed a full period (fallback to the heartbeat's rollover).
             const active = activeElapsed(c, now);
-            let periodStart = c.periodStartActiveMs;
-            let periodImps = c.impsInCurrentPeriod;
-            if (periodStart != null) {
-              const over = active - periodStart;
-              if (over >= periodMs) {
-                periodStart += Math.floor(over / periodMs) * periodMs;
-                periodImps = 0;
-              }
-            } else {
-              periodStart = active;
-              periodImps = 0;
-            }
+            const open =
+              c.periodStartActiveMs == null
+                ? { ...c, periodStartActiveMs: active, impsInCurrentPeriod: 0, periodSkills: {} }
+                : rollPeriod(c, active, periodLengthMinutes);
 
             return {
-              ...c,
+              ...open,
               skills: { ...c.skills, [skill]: (c.skills[skill] ?? 0) + 1 },
               totalImps: c.totalImps + 1,
-              periodStartActiveMs: periodStart,
-              impsInCurrentPeriod: periodImps + 1,
+              impsInCurrentPeriod: open.impsInCurrentPeriod + 1,
+              periodSkills: {
+                ...open.periodSkills,
+                [skill]: (open.periodSkills?.[skill] ?? 0) + 1,
+              },
             };
           });
         });
@@ -632,6 +644,10 @@ export function useImproveCounters(
               skills: newSkills,
               totalImps: Math.max(0, c.totalImps - 1),
               impsInCurrentPeriod: Math.max(0, c.impsInCurrentPeriod - 1),
+              periodSkills: {
+                ...c.periodSkills,
+                [last.skill]: Math.max(0, (c.periodSkills?.[last.skill] ?? 0) - 1),
+              },
             };
           })
         );
@@ -743,6 +759,9 @@ export function useImproveCounters(
       resumeCounter,
       stopCounter,
       clearCounter,
+      undoClearCounter,
+      setSkillCount,
+      setNotePeriods,
       archiveCounter,
       unarchiveCounter,
       reorderCounters,
@@ -769,6 +788,9 @@ export function useImproveCounters(
       resumeCounter,
       stopCounter,
       clearCounter,
+      undoClearCounter,
+      setSkillCount,
+      setNotePeriods,
       archiveCounter,
       unarchiveCounter,
       reorderCounters,

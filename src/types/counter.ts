@@ -1,5 +1,11 @@
 export type CounterStatus = 'stopped' | 'running' | 'paused';
 
+/** What clearing a counter takes away */
+export type ClearedCounts = Pick<
+  ImproveCounter,
+  'skills' | 'totalImps' | 'startedAt' | 'accumulatedMs' | 'recentPeriods' | 'recentPeriodMinutes'
+>;
+
 export interface ImproveCounter {
   id: string;
   name: string;
@@ -23,6 +29,16 @@ export interface ImproveCounter {
   periodStartActiveMs: number | null;
   /** Imps counted since the current period began */
   impsInCurrentPeriod: number;
+  /** The same by skill */
+  periodSkills?: Record<string, number>;
+  /** Imps of the periods before it, oldest first */
+  recentPeriods?: number[];
+  /** How long those were */
+  recentPeriodMinutes?: number;
+  /** What it held when it was last cleared (undoClear) */
+  cleared?: ClearedCounts;
+  /** Write a note in the game window at the end of each period */
+  notePeriods?: boolean;
   /**
    * Paused by a disconnect (or by loading while logged out) rather than by
    * hand. Such a counter picks itself back up on the next login; a counter

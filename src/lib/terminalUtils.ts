@@ -18,7 +18,7 @@ function wrapFor(term: Terminal, data: string, wrap: boolean): string {
 }
 
 /** How wide text on this screen can run: the screen, or the wrap column
- *  (Appearance > Wrap At) when that is narrower. Splash art centers in it. */
+ *  (Settings > Look > Break lines at) when that is narrower. Splash art centers in it. */
 export function screenTextWidth(term: Terminal): number {
   return textWidth(term.cols);
 }

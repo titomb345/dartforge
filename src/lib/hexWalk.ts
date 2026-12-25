@@ -21,7 +21,7 @@
 import type { SurveyResolution } from './hexLocalizer';
 import { parseDirection, type Direction } from './hexUtils';
 import type { Timers } from './timers';
-import { WALK_PIPELINE, WalkPacer } from './walkPacing';
+import { WALK_PIPELINE, WalkPacer, type WalkEnded } from './walkPacing';
 
 export interface HexWalkDeps {
   /** Send one move the way a typed one goes (movement mode, action blocker,
@@ -42,6 +42,8 @@ interface HexWalk {
   confirmed: number;
   /** Steps sent to the MUD (sent - confirmed = in flight) */
   sent: number;
+  /** A trip's leg: told how it ended, and the player nothing */
+  ended?: WalkEnded;
 }
 
 export class HexWalkExecutor {
@@ -71,13 +73,15 @@ export class HexWalkExecutor {
   }
 
   /** Walk `path` — a findPath route from the player's hex — to `target` */
-  start(path: Direction[], target: { q: number; r: number }): void {
+  start(path: Direction[], target: { q: number; r: number }, ended?: WalkEnded): void {
     this.cancel();
-    this.walk = { path, target, confirmed: 0, sent: 0 };
-    this.deps.echo(
-      `[Map] Walking ${path.length} hex${path.length === 1 ? '' : 'es'}...` +
-        (this.deps.sendsHeld() ? ' (after the current action finishes)' : '')
-    );
+    this.walk = { path, target, confirmed: 0, sent: 0, ended };
+    if (!ended) {
+      this.deps.echo(
+        `[Map] Walking ${path.length} hex${path.length === 1 ? '' : 'es'}...` +
+          (this.deps.sendsHeld() ? ' (after the current action finishes)' : '')
+      );
+    }
     this.deps.changed();
     this.pacer.restart();
     this.pump();
@@ -86,10 +90,12 @@ export class HexWalkExecutor {
   /** Stop the walk (with a reason: tell the player) */
   cancel(reason?: string): void {
     if (!this.walk) return;
+    const { ended } = this.walk;
     this.walk = null;
     this.pacer.stop();
-    if (reason) this.deps.echo(`[Map] Walk stopped: ${reason}`);
+    if (reason && !ended) this.deps.echo(`[Map] Walk stopped: ${reason}`);
     this.deps.changed();
+    ended?.(reason ?? '');
   }
 
   /** An outgoing command: a direction the walk did not send is the player
@@ -120,8 +126,9 @@ export class HexWalkExecutor {
     if (walk.confirmed >= walk.path.length) {
       this.walk = null;
       this.pacer.stop();
-      this.deps.echo('[Map] Arrived.');
+      if (!walk.ended) this.deps.echo('[Map] Arrived.');
       this.deps.changed();
+      walk.ended?.(null);
       return;
     }
     this.pacer.restart();

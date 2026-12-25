@@ -1,794 +1,813 @@
-import { memo, useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import {
-  DndContext,
-  closestCenter,
-  PointerSensor,
-  KeyboardSensor,
-  useSensor,
-  useSensors,
-  type DragStartEvent,
-  type DragEndEvent,
-} from '@dnd-kit/core';
-import {
-  SortableContext,
-  horizontalListSortingStrategy,
-  useSortable,
-  arrayMove,
-} from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
+import { memo, useMemo, useState } from 'react';
 import { useImproveCounterContext } from '../contexts/ImproveCounterContext';
-import type { PeriodProgress } from '../hooks/useImproveCounters';
-import type { ImproveCounter } from '../types/counter';
-import type { PinnablePanelProps } from '../types';
-import { panelRootClass, charDisplayName } from '../lib/panelUtils';
-import { cn } from '../lib/cn';
-import {
-  PlayIcon,
-  PauseIcon,
-  StopIcon,
-  PlusIcon,
-  RotateCcwIcon,
-  CounterIcon,
-  ArchiveIcon,
-  UnarchiveIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-} from './icons';
-import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { useSkillTrackerContext } from '../contexts/SkillTrackerContext';
-import { PanelHeader } from './PanelHeader';
 import { useSecondTick } from '../hooks/useSecondTick';
+import { cn } from '../lib/cn';
+import { pastPeriods, readCount } from '../lib/counterPeriods';
+import { lookUpSkill } from '../lib/skillLookup';
+import { panelRootClass, shortTime } from '../lib/panelUtils';
+import type { PinnablePanelProps } from '../types';
+import type { ImproveCounter } from '../types/counter';
+import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+import {
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  CounterIcon,
+  GearIcon,
+  PauseIcon,
+  PlayIcon,
+  RotateCcwIcon,
+  UnarchiveIcon,
+} from './icons';
+import { MenuButton, MenuDeleteItem, menuItemClass, menuLineClass } from './MenuButton';
+import { PanelHeader } from './PanelHeader';
+import { MudNumberInput, ToggleSwitch } from './shared';
+import { RenameInput, TitleTabs } from './TitleTabs';
 
-type CounterPanelProps = PinnablePanelProps;
+/** Bars in the strip, the current period's included */
+const STRIP_BARS = 24;
+/** The mouse wheel over the bars moves them by this many */
+const WHEEL_BARS = 3;
+const STRIP_HEIGHT = 20;
 
-/** Step (percent of the bar) worth a glide: a pixel and a half on a 600px bar */
-const MIN_GLIDE_PCT = 0.25;
+type Rate = 'period' | 'hour';
+const RATE_KEY = 'counterListRate';
 
-type SkillSortKey = 'name' | 'count' | 'rate';
-interface SkillSort {
-  key: SkillSortKey;
+type SortKey = 'name' | 'now' | 'count' | 'rate';
+interface Sort {
+  key: SortKey;
   dir: 'asc' | 'desc';
 }
 
-function formatCompactDuration(ms: number): string {
-  const totalSeconds = Math.floor(ms / 1000);
-  const h = Math.floor(totalSeconds / 3600);
-  const m = Math.floor((totalSeconds % 3600) / 60);
-  const s = totalSeconds % 60;
-  if (h > 0) return `${h}h ${m}m ${s}s`;
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
-}
+const impsText = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'imp' : 'imps'}`;
+/** So long after a clearing the list offers to undo it (counted time);
+ *  after that only the gear menu does */
+const UNDO_SHOWN_MS = 10 * 60_000;
 
-/** Countdown clock as m:ss (e.g. 3:48). */
-function formatClock(ms: number): string {
+/** Countdown as m:ss */
+function clock(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${s.toString().padStart(2, '0')}`;
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-function StatusDot({ status }: { status: ImproveCounter['status'] }) {
-  const color =
-    status === 'running' ? 'bg-green' : status === 'paused' ? 'bg-amber' : 'bg-text-dim';
-  return <span className={`inline-block w-1.5 h-1.5 rounded-full ${color} shrink-0`} />;
-}
-
-function InlineEdit({ value, onSave }: { value: string; onSave: (v: string) => void }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (editing) inputRef.current?.focus();
-  }, [editing]);
-
-  if (!editing) {
-    return (
-      <button
-        onClick={() => {
-          setDraft(value);
-          setEditing(true);
-        }}
-        className="text-[11px] font-semibold text-text-heading truncate cursor-pointer hover:text-text-primary transition-colors duration-100"
-        title="Click to rename"
-      >
-        {value}
-      </button>
-    );
-  }
-
-  return (
-    <input
-      ref={inputRef}
-      type="text"
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => {
-        const trimmed = draft.trim();
-        if (trimmed && trimmed !== value) onSave(trimmed);
-        setEditing(false);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          (e.target as HTMLInputElement).blur();
-        } else if (e.key === 'Escape') {
-          setDraft(value);
-          setEditing(false);
-        }
-      }}
-      className="text-[11px] font-semibold text-text-heading bg-bg-secondary border border-border-dim rounded px-1 py-px outline-none w-full"
-    />
-  );
-}
-
-/* ── Sortable counter pill ──────────────────────────────────── */
-
-function SortableCounterPill({
-  counter,
-  isActive,
-  onClick,
-  isAnyDragging,
-}: {
-  counter: ImproveCounter;
-  isActive: boolean;
-  onClick: () => void;
-  isAnyDragging: boolean;
-}) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging: isSelfDragging,
-  } = useSortable({ id: counter.id });
-
-  const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform ? { ...transform, y: 0 } : null),
-    transition,
-    zIndex: isSelfDragging ? 50 : undefined,
-    opacity: isSelfDragging ? 0.8 : 1,
-    cursor: isAnyDragging ? 'grabbing' : undefined,
-  };
-
-  return (
-    <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
-      <button
-        onClick={onClick}
-        className={`flex items-center gap-1 px-1.5 py-px text-[9px] font-mono rounded-full border cursor-pointer transition-colors duration-150 whitespace-nowrap ${
-          isActive
-            ? 'bg-amber/15 border-amber/40 text-amber'
-            : 'bg-transparent border-border-dim text-text-dim hover:text-text-label hover:border-border-subtle'
-        }`}
-      >
-        <StatusDot status={counter.status} />
-        {counter.name}
-      </button>
-    </div>
-  );
-}
-
-export const CounterPanel = memo(function CounterPanel({ mode = 'slideout' }: CounterPanelProps) {
-  const {
-    counters,
-    activeCounterId,
-    periodLengthMinutes,
-    setActiveCounterId,
-    createCounter,
-    deleteCounter,
-    renameCounter,
-    startCounter,
-    pauseCounter,
-    resumeCounter,
-    stopCounter,
-    clearCounter,
-    archiveCounter,
-    unarchiveCounter,
-    reorderCounters,
-    setPeriodLength,
-  } = useImproveCounterContext();
-
-  const [editingPeriod, setEditingPeriod] = useState(false);
-  const [periodDraft, setPeriodDraft] = useState(String(periodLengthMinutes));
-  const periodInputRef = useRef<HTMLInputElement>(null);
-  const [archiveOpen, setArchiveOpen] = useState(false);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [skillSort, setSkillSort] = useState<SkillSort>({ key: 'count', dir: 'desc' });
-
-  const handleSkillSort = useCallback((key: SkillSortKey) => {
-    setSkillSort((prev) =>
-      prev.key === key
-        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
-        : { key, dir: key === 'name' ? 'asc' : 'desc' }
-    );
-  }, []);
-
+export const CounterPanel = memo(function CounterPanel({ mode = 'slideout' }: PinnablePanelProps) {
+  const ctx = useImproveCounterContext();
+  const { counters, activeCounterId, periodLengthMinutes } = ctx;
   const { panelFontSize } = useAppSettingsContext();
   const { activeCharacter } = useSkillTrackerContext();
 
-  const isPinned = mode === 'pinned';
+  const [renaming, setRenaming] = useState<string | null>(null);
+  /** The list of archived counters, or one of them, in place of the current one */
+  const [old, setOld] = useState<'list' | { id: string } | null>(null);
+  const [rate, setRate] = useState<Rate>(() =>
+    localStorage.getItem(RATE_KEY) === 'hour' ? 'hour' : 'period'
+  );
+  const [sort, setSort] = useState<Sort>({ key: 'count', dir: 'desc' });
 
-  // Split counters into active vs archived, sort active by order
-  const activeCounters = useMemo(
+  const live = useMemo(
     () => counters.filter((c) => !c.archived).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
     [counters]
   );
-  const archivedCounters = useMemo(() => counters.filter((c) => c.archived), [counters]);
-
-  const activeCounter = counters.find((c) => c.id === activeCounterId) ?? null;
-
-  useEffect(() => {
-    if (editingPeriod) periodInputRef.current?.focus();
-  }, [editingPeriod]);
-
-  const handleAddCounter = () => {
-    const num = counters.length + 1;
-    createCounter(`Counter ${num}`);
-  };
-
-  // Drag-and-drop for counter pills
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor)
+  // Newest first
+  const archived = useMemo(
+    () =>
+      counters
+        .filter((c) => c.archived)
+        .sort((a, b) => (b.startedAt ?? '').localeCompare(a.startedAt ?? '')),
+    [counters]
   );
+  const current = live.find((c) => c.id === activeCounterId) ?? null;
+  const viewed = old && old !== 'list' ? archived.find((c) => c.id === old.id) : undefined;
+  const showList = old !== null && !viewed && archived.length > 0;
+  const renamed = live.find((c) => c.id === renaming);
 
-  const activeIds = useMemo(() => activeCounters.map((c) => c.id), [activeCounters]);
+  const select = (id: string) => {
+    setOld(null);
+    ctx.setActiveCounterId(id);
+  };
+  const add = () => {
+    setOld(null);
+    setRenaming(ctx.createCounter(`Counter ${counters.length + 1}`));
+  };
+  const pickRate = (next: Rate) => {
+    setRate(next);
+    localStorage.setItem(RATE_KEY, next);
+  };
+  const pickSort = (key: SortKey) =>
+    setSort((now) =>
+      now.key === key
+        ? { key, dir: now.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: key === 'name' ? 'asc' : 'desc' }
+    );
+  const list = { rate, onRate: pickRate, sort, onSort: pickSort };
 
-  const handleDragStart = useCallback((event: DragStartEvent) => {
-    setDraggingId(String(event.active.id));
-  }, []);
-
-  const handleDragEnd = useCallback(
-    (event: DragEndEvent) => {
-      setDraggingId(null);
-      const { active, over } = event;
-      if (!over || active.id === over.id) return;
-
-      const oldIndex = activeIds.indexOf(String(active.id));
-      const newIndex = activeIds.indexOf(String(over.id));
-      if (oldIndex === -1 || newIndex === -1) return;
-
-      reorderCounters(arrayMove(activeIds, oldIndex, newIndex));
-    },
-    [activeIds, reorderCounters]
+  const menu = (
+    <MenuButton
+      icon={<GearIcon size={12} />}
+      title="Period notes and length, new, rename, archive, old counters"
+      className="min-w-[205px] max-h-[420px]"
+    >
+      {(close) => {
+        const item = (label: React.ReactNode, onClick: () => void) => (
+          <button
+            onClick={() => {
+              onClick();
+              close();
+            }}
+            className={menuItemClass}
+          >
+            {label}
+          </button>
+        );
+        return (
+          <>
+            {current && (
+              <label
+                className={cn(menuItemClass, 'justify-between')}
+                title={`At the end of each period of "${current.name}", write what it held in the game window`}
+              >
+                Note in game each period
+                <ToggleSwitch
+                  checked={current.notePeriods === true}
+                  onChange={(on) => ctx.setNotePeriods(current.id, on)}
+                  accent="#f59e0b"
+                />
+              </label>
+            )}
+            <div
+              className={cn(menuItemClass, 'justify-between cursor-default')}
+              title="1 to 60 minutes, for all counters"
+            >
+              Period length
+              <span className="flex items-center gap-1 text-text-dim">
+                <MudNumberInput
+                  accent="orange"
+                  size="sm"
+                  value={periodLengthMinutes}
+                  onChange={ctx.setPeriodLength}
+                  min={1}
+                  max={60}
+                  className="w-[44px]"
+                />
+                min
+              </span>
+            </div>
+            <div className={menuLineClass} />
+            {item('New counter', add)}
+            {current && item(`Rename ${current.name}`, () => setRenaming(current.id))}
+            {current?.cleared &&
+              item(`Undo clear (${impsText(current.cleared.totalImps)})`, () =>
+                ctx.undoClearCounter(current.id)
+              )}
+            {current &&
+              current.status !== 'stopped' &&
+              item(`Stop ${current.name}`, () => ctx.stopCounter(current.id))}
+            {current &&
+              live.length > 1 &&
+              item(`Archive ${current.name}`, () => ctx.archiveCounter(current.id))}
+            {archived.length > 0 &&
+              item(
+                <>
+                  Old counters
+                  <span className="ml-auto flex items-center gap-1 text-text-dim">
+                    {archived.length} <ChevronRightIcon size={8} />
+                  </span>
+                </>,
+                () => setOld('list')
+              )}
+            {current && live.length > 1 && (
+              <>
+                <div className={menuLineClass} />
+                <MenuDeleteItem
+                  label={`Delete ${current.name}`}
+                  onDelete={() => {
+                    ctx.deleteCounter(current.id);
+                    close();
+                  }}
+                />
+              </>
+            )}
+          </>
+        );
+      }}
+    </MenuButton>
   );
 
   return (
-    <div className={panelRootClass(isPinned)}>
+    <div className={panelRootClass(mode === 'pinned')}>
       <PanelHeader
-        icon={<CounterIcon size={12} />}
-        title={activeCharacter ? `Counters (${charDisplayName(activeCharacter)})` : 'Counters'}
+        icon={
+          <span className="shrink-0">
+            <CounterIcon size={12} />
+          </span>
+        }
+        title={
+          renamed ? (
+            <RenameInput
+              key={renamed.id}
+              label="Counter name"
+              className="border-amber/40"
+              value={renamed.name}
+              onDone={(name) => {
+                if (name) ctx.renameCounter(renamed.id, name);
+                setRenaming(null);
+              }}
+            />
+          ) : live.length > 0 ? (
+            <TitleTabs
+              tabs={live.map((c) => ({
+                id: c.id,
+                name: c.name,
+                mark: c.status !== 'running' && <PauseIcon size={7} />,
+                title: `${c.name}${c.status === 'running' ? '' : ` (${c.status})`}\nDouble-click to rename, drag to move`,
+                extra: c.totalImps.toLocaleString(),
+              }))}
+              accent="border-amber"
+              currentId={old ? null : activeCounterId}
+              onSelect={select}
+              onRename={setRenaming}
+              onReorder={ctx.reorderCounters}
+            />
+          ) : (
+            'Counters'
+          )
+        }
         panel="counter"
         mode={mode}
       />
-      {/* Counter tabs — drag-and-drop sortable */}
-      <div className="flex items-center gap-1 px-2 py-1 border-b border-border-subtle shrink-0">
-        <div className="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto">
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragStart={handleDragStart}
-            onDragEnd={handleDragEnd}
-          >
-            <SortableContext items={activeIds} strategy={horizontalListSortingStrategy}>
-              {activeCounters.map((c) => (
-                <SortableCounterPill
-                  key={c.id}
-                  counter={c}
-                  isActive={c.id === activeCounterId}
-                  onClick={() => setActiveCounterId(c.id)}
-                  isAnyDragging={draggingId != null}
-                />
-              ))}
-            </SortableContext>
-          </DndContext>
-          {activeCharacter && (
+
+      {showList || viewed ? (
+        <>
+          <div className="flex items-center pl-1 pr-1.5 h-[29px] border-b border-border-subtle shrink-0">
             <button
-              onClick={handleAddCounter}
-              title="Add counter"
-              className="flex items-center justify-center w-4 h-4 rounded-full border border-border-dim text-text-dim hover:text-amber hover:border-amber/40 cursor-pointer transition-colors duration-150 shrink-0"
+              onClick={() => setOld(viewed ? 'list' : null)}
+              title={viewed ? 'Back to the old counters' : 'Back'}
+              className="flex-1 min-w-0 flex items-center gap-1.5 h-[22px] px-1 text-[11px] font-semibold text-text-label hover:text-text-primary cursor-pointer"
             >
-              <PlusIcon size={8} />
+              <ChevronLeftIcon size={9} />
+              <span className="truncate">{viewed ? viewed.name : 'Old counters'}</span>
+              {!viewed && <span className="text-text-dim font-normal">{archived.length}</span>}
             </button>
+            {viewed && (
+              <button
+                onClick={() => {
+                  ctx.unarchiveCounter(viewed.id);
+                  setOld(null);
+                }}
+                title="Put it back among your counters"
+                className="flex items-center gap-1 px-1.5 text-[10px] text-text-dim hover:text-green cursor-pointer transition-colors"
+              >
+                <UnarchiveIcon size={9} /> Restore
+              </button>
+            )}
+          </div>
+          {viewed ? (
+            <Readout counter={viewed} fontSize={panelFontSize} {...list} />
+          ) : (
+            <OldCounters
+              counters={archived}
+              fontSize={panelFontSize}
+              onOpen={(id) => setOld({ id })}
+              onRestore={(id) => {
+                ctx.unarchiveCounter(id);
+                setOld(null);
+              }}
+              onDelete={ctx.deleteCounter}
+            />
           )}
-        </div>
-        {/* Archive dropdown toggle */}
-        {archivedCounters.length > 0 && (
-          <button
-            onClick={() => setArchiveOpen((o) => !o)}
-            title={archiveOpen ? 'Hide archived' : `Show archived (${archivedCounters.length})`}
-            className="flex items-center gap-0.5 px-1 py-px text-[8px] font-mono text-text-dim hover:text-text-label cursor-pointer transition-colors duration-150 shrink-0"
-          >
-            <ArchiveIcon size={9} />
-            {archiveOpen ? <ChevronUpIcon size={7} /> : <ChevronDownIcon size={7} />}
-          </button>
-        )}
-      </div>
-
-      {/* Archived counters dropdown */}
-      {archiveOpen && archivedCounters.length > 0 && (
-        <div className="border-b border-border-subtle bg-bg-secondary/30 max-h-40 overflow-y-auto">
-          <div className="px-2 py-1 text-[8px] font-mono text-text-dim uppercase tracking-wider">
-            Archived
-          </div>
-          {archivedCounters.map((c) => (
-            <div
-              key={c.id}
-              className="flex items-center gap-1.5 px-2 py-1 hover:bg-bg-secondary/50"
-            >
-              <button
-                onClick={() => {
-                  setActiveCounterId(c.id);
-                }}
-                className="flex-1 min-w-0 text-left text-[10px] font-mono text-text-dim truncate cursor-pointer hover:text-text-label transition-colors duration-100"
-              >
-                {c.name}
-              </button>
-              <span className="text-[9px] font-mono text-text-dim shrink-0">
-                {c.totalImps.toLocaleString()} imps
-              </span>
-              <span className="text-[9px] font-mono text-text-dim shrink-0">
-                {formatCompactDuration(c.accumulatedMs)}
-              </span>
-              <button
-                onClick={() => unarchiveCounter(c.id)}
-                title="Unarchive"
-                className="flex items-center justify-center w-3.5 h-3.5 text-text-dim hover:text-green cursor-pointer transition-colors duration-150 shrink-0"
-              >
-                <UnarchiveIcon size={8} />
-              </button>
-              <ConfirmDeleteButton onDelete={() => deleteCounter(c.id)} size={8} variant="fixed" />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Active counter content */}
-      {activeCounter && !activeCounter.archived ? (
-        <div className="flex-1 flex flex-col overflow-hidden min-h-0">
-          {/* Controls bar — fixed */}
-          <div className="flex items-center gap-1 px-2 py-1 border-b border-border-subtle shrink-0">
-            {/* Play/Pause */}
-            {activeCounter.status === 'running' ? (
-              <TinyBtn onClick={() => pauseCounter(activeCounter.id)} title="Pause" accent="amber">
-                <PauseIcon size={8} />
-              </TinyBtn>
-            ) : (
-              <TinyBtn
-                onClick={() =>
-                  activeCounter.status === 'paused'
-                    ? resumeCounter(activeCounter.id)
-                    : startCounter(activeCounter.id)
-                }
-                title={activeCounter.status === 'paused' ? 'Resume' : 'Start'}
-                accent="green"
-              >
-                <PlayIcon size={8} />
-              </TinyBtn>
-            )}
-            {/* Stop */}
-            {(activeCounter.status === 'running' || activeCounter.status === 'paused') && (
-              <TinyBtn onClick={() => stopCounter(activeCounter.id)} title="Stop" accent="red">
-                <StopIcon size={7} />
-              </TinyBtn>
-            )}
-
-            {/* Counter name */}
-            <div className="flex-1 min-w-0 mx-0.5">
-              <InlineEdit
-                value={activeCounter.name}
-                onSave={(name) => renameCounter(activeCounter.id, name)}
-              />
-            </div>
-
-            {/* Archive */}
-            {activeCounters.length > 1 && (
-              <button
-                onClick={() => archiveCounter(activeCounter.id)}
-                title="Archive counter"
-                className="flex items-center justify-center w-5 h-5 rounded text-text-dim hover:text-text-label hover:bg-bg-secondary/60 cursor-pointer transition-colors duration-150 shrink-0"
-              >
-                <ArchiveIcon size={8} />
-              </button>
-            )}
-            {/* Clear */}
-            {(activeCounter.totalImps > 0 || activeCounter.accumulatedMs > 0) && (
-              <ConfirmDeleteButton
-                key={`clear-${activeCounter.id}`}
-                onDelete={() => clearCounter(activeCounter.id)}
-                icon={<RotateCcwIcon size={10} />}
-                confirmText="Clear?"
-                title="Clear counter"
-                variant="fixed"
-              />
-            )}
-            {/* Delete */}
-            {activeCounters.length > 1 && (
-              <ConfirmDeleteButton
-                key={activeCounter.id}
-                onDelete={() => deleteCounter(activeCounter.id)}
-                size={10}
-                variant="fixed"
-              />
-            )}
-            {/* Period config */}
-            {editingPeriod ? (
-              <input
-                ref={periodInputRef}
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                value={periodDraft}
-                onChange={(e) => {
-                  const v = e.target.value.replace(/\D/g, '');
-                  setPeriodDraft(v);
-                }}
-                onBlur={() => {
-                  const val = parseInt(periodDraft, 10);
-                  if (!isNaN(val) && val >= 1 && val <= 60) setPeriodLength(val);
-                  else setPeriodDraft(String(periodLengthMinutes));
-                  setEditingPeriod(false);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                  if (e.key === 'Escape') {
-                    setPeriodDraft(String(periodLengthMinutes));
-                    setEditingPeriod(false);
-                  }
-                }}
-                className="w-7 text-[9px] font-mono text-text-label bg-bg-secondary border border-border-dim rounded px-0.5 py-px outline-none text-center"
-              />
-            ) : (
-              <button
-                onClick={() => {
-                  setPeriodDraft(String(periodLengthMinutes));
-                  setEditingPeriod(true);
-                }}
-                className="text-[9px] font-mono text-text-dim hover:text-text-label cursor-pointer transition-colors duration-150"
-                title="Click to change period length (minutes)"
-              >
-                {periodLengthMinutes}m
-              </button>
-            )}
-          </div>
-
-          {/* Scrollable: stats + skills together */}
-          <div
-            className="panel-content flex-1 overflow-y-auto"
-            style={{ fontSize: panelFontSize + 'px' }}
-          >
-            <CounterReadout counter={activeCounter} sort={skillSort} onSort={handleSkillSort} />
-          </div>
-        </div>
-      ) : activeCounter && activeCounter.archived ? (
-        /* Viewing an archived counter (read-only) */
-        <div className="flex-1 flex flex-col overflow-hidden min-h-0">
-          <div className="flex items-center gap-1 px-2 py-1 border-b border-border-subtle shrink-0">
-            <span className="text-[11px] font-semibold text-text-dim truncate flex-1">
-              {activeCounter.name}
-              <span className="text-[9px] text-text-dim ml-1">(archived)</span>
-            </span>
-            <button
-              onClick={() => unarchiveCounter(activeCounter.id)}
-              title="Unarchive"
-              className="flex items-center gap-0.5 px-1.5 py-0.5 text-[9px] font-mono text-text-dim hover:text-green border border-border-dim hover:border-green/30 rounded cursor-pointer transition-colors duration-150"
-            >
-              <UnarchiveIcon size={8} />
-              Restore
-            </button>
-          </div>
-          <div
-            className="panel-content flex-1 overflow-y-auto"
-            style={{ fontSize: panelFontSize + 'px' }}
-          >
-            <CounterReadout counter={activeCounter} sort={skillSort} onSort={handleSkillSort} />
-          </div>
-        </div>
+        </>
+      ) : current ? (
+        <Readout counter={current} fontSize={panelFontSize} menu={menu} {...list} />
       ) : (
-        <div className="flex-1 flex items-center justify-center px-4">
-          <div className="text-center">
-            {activeCharacter ? (
-              <>
-                <p className="text-[11px] text-text-dim mb-2">No counters yet.</p>
+        <div className="flex-1 flex flex-col items-center justify-center gap-2 px-4 text-[11px] text-text-dim text-center">
+          {!activeCharacter ? (
+            'Log in to use counters. They are kept per character.'
+          ) : (
+            <>
+              {live.length > 0 ? 'Pick a counter above.' : 'No counters yet.'}
+              <button
+                onClick={add}
+                className="text-amber border border-amber/40 rounded px-2 py-1 cursor-pointer hover:bg-amber/10 transition-colors"
+              >
+                New counter
+              </button>
+              {archived.length > 0 && (
                 <button
-                  onClick={handleAddCounter}
-                  className="text-[10px] font-mono text-amber border border-amber/40 rounded px-2 py-1 cursor-pointer hover:bg-amber/10 transition-colors duration-150"
+                  onClick={() => setOld('list')}
+                  className="hover:text-text-label cursor-pointer"
                 >
-                  + Create Counter
+                  Old counters ({archived.length})
                 </button>
-              </>
-            ) : (
-              <p className="text-[11px] text-text-dim">
-                Log in to use counters. They are kept per character.
-              </p>
-            )}
-          </div>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>
   );
 });
 
-/** A counter's stats and skills. Everything in here moves while it runs. */
-function CounterReadout({
+/** A counter's numbers and skills. Everything in here moves while it runs. */
+function Readout({
   counter,
+  fontSize,
+  menu,
+  rate,
+  onRate,
   sort,
   onSort,
 }: {
   counter: ImproveCounter;
-  sort: SkillSort;
-  onSort: (key: SkillSortKey) => void;
+  fontSize: number;
+  /** Left out for an archived counter, which can only be looked at */
+  menu?: React.ReactNode;
+  rate: Rate;
+  onRate: (rate: Rate) => void;
+  sort: Sort;
+  onSort: (key: SortKey) => void;
 }) {
-  const {
-    periodLengthMinutes,
-    getElapsedMs,
-    getPerMinuteRate,
-    getPerPeriodRate,
-    getPerHourRate,
-    getPeriodProgress,
-    getSkillsSorted,
-    getSkillPeriodRate,
-  } = useImproveCounterContext();
+  const ctx = useImproveCounterContext();
+  const { periodLengthMinutes: minutes } = ctx;
   useSecondTick(counter.status === 'running');
+
+  const elapsed = ctx.getElapsedMs(counter);
+  const period = ctx.getPeriodProgress(counter);
+  const running = counter.status === 'running';
+  const start = counter.status === 'paused' ? ctx.resumeCounter : ctx.startCounter;
 
   return (
     <>
-      {/* Stats */}
-      <div className="px-2 py-1.5 border-b border-border-subtle">
-        <CounterStats
-          counter={counter}
-          elapsed={getElapsedMs(counter)}
-          perMinute={getPerMinuteRate(counter)}
-          perPeriod={getPerPeriodRate(counter)}
-          perHour={getPerHourRate(counter)}
-          periodLabel={`${periodLengthMinutes}m`}
-          period={getPeriodProgress(counter)}
-        />
+      <div className="flex items-center gap-1 pl-1.5 pr-1.5 pt-1 shrink-0">
+        {menu && (
+          <button
+            onClick={() => (running ? ctx.pauseCounter : start)(counter.id)}
+            title={running ? 'Pause' : counter.status === 'paused' ? 'Resume' : 'Start'}
+            className={cn(
+              'shrink-0 flex items-center justify-center w-5 h-5 rounded border cursor-pointer transition-colors',
+              running
+                ? 'text-amber border-amber/30 hover:bg-amber/10'
+                : 'text-green border-green/30 hover:bg-green/10'
+            )}
+          >
+            {running ? <PauseIcon size={8} /> : <PlayIcon size={8} />}
+          </button>
+        )}
+        <div className="flex-1 min-w-0 overflow-hidden flex items-center font-mono">
+          <Stat value={counter.totalImps.toLocaleString()} unit="imps" amber />
+          <Stat
+            value={ctx.getPerPeriodRate(counter).toFixed(1)}
+            unit={`/${minutes}m`}
+            title={`Average per ${minutes} minutes. Click to show it for each skill`}
+            on={rate === 'period'}
+            onClick={() => onRate('period')}
+          />
+          <Stat
+            value={ctx.getPerHourRate(counter).toFixed(1)}
+            unit="/hr"
+            title="Average per hour. Click to show it for each skill"
+            on={rate === 'hour'}
+            onClick={() => onRate('hour')}
+          />
+        </div>
+        {menu && (counter.totalImps > 0 || counter.accumulatedMs > 0) && (
+          <ConfirmDeleteButton
+            key={counter.id}
+            onDelete={() => ctx.clearCounter(counter.id)}
+            icon={<RotateCcwIcon size={11} />}
+            confirmText="Clear?"
+            title="Clear: back to zero"
+            variant="fixed"
+          />
+        )}
+        {menu}
       </div>
-      {/* Skills */}
-      <SkillsTable
-        counter={counter}
-        skills={getSkillsSorted(counter)}
-        getRate={(skill) => getSkillPeriodRate(counter, skill)}
-        periodLabel={`/${periodLengthMinutes}m`}
-        sort={sort}
-        onSort={onSort}
-      />
+
+      <div className="flex items-end gap-2 px-2.5 pt-0.5 pb-[5px] border-b border-border-subtle shrink-0 text-[10px] leading-[1.2] font-mono tabular-nums whitespace-nowrap">
+        <span className="text-text-label" title="Time it has counted">
+          {shortTime(elapsed)}
+        </span>
+        <PeriodStrip
+          key={counter.id}
+          past={pastPeriods(counter, minutes)}
+          now={period.active ? period.imps : null}
+          minutes={minutes}
+        />
+        {period.active && (
+          <span title={`This period: ${period.imps} so far, ${clock(period.remainingMs)} to go`}>
+            <span className="font-semibold text-amber">{period.imps}</span>
+            <span className="text-text-dim"> now · </span>
+            <span className="text-text-label">{clock(period.remainingMs)}</span>
+          </span>
+        )}
+      </div>
+
+      <div
+        className="panel-content flex-1 min-h-0 overflow-y-auto"
+        style={{ fontSize: fontSize + 'px' }}
+      >
+        <SkillList
+          counter={counter}
+          elapsed={elapsed}
+          showNow={period.active}
+          rate={rate}
+          sort={sort}
+          onSort={onSort}
+          editable={!!menu}
+        />
+        {menu && counter.cleared && elapsed < UNDO_SHOWN_MS && (
+          <button
+            onClick={() => ctx.undoClearCounter(counter.id)}
+            title="Back to what it held before you cleared it, together with what came since"
+            className={listButton}
+          >
+            Undo clear ({impsText(counter.cleared.totalImps)})
+          </button>
+        )}
+        {menu && <AddSkill key={counter.id} counter={counter} />}
+      </div>
     </>
   );
 }
 
-function TinyBtn({
-  onClick,
+function Stat({
+  value,
+  unit,
+  amber,
   title,
-  accent,
-  children,
+  on,
+  onClick,
 }: {
-  onClick: () => void;
-  title: string;
-  accent: 'green' | 'amber' | 'red' | 'dim';
-  children: React.ReactNode;
+  value: string;
+  unit: string;
+  amber?: boolean;
+  title?: string;
+  on?: boolean;
+  onClick?: () => void;
 }) {
-  const colorMap = {
-    green: 'text-green hover:bg-green/10 border-green/30',
-    amber: 'text-amber hover:bg-amber/10 border-amber/30',
-    red: 'text-red hover:bg-red/10 border-red/30',
-    dim: 'text-text-dim hover:text-text-label hover:bg-bg-secondary border-border-dim',
-  };
+  const Tag = onClick ? 'button' : 'span';
   return (
-    <button
+    <Tag
       onClick={onClick}
       title={title}
-      className={`flex items-center justify-center w-5 h-5 rounded border cursor-pointer transition-colors duration-150 shrink-0 ${colorMap[accent]}`}
+      aria-pressed={on}
+      className={cn(
+        'shrink-0 inline-flex items-baseline gap-[3px] px-[5px] py-px rounded',
+        onClick && 'cursor-pointer',
+        on ? 'bg-amber/10' : onClick && 'hover:bg-bg-secondary/60'
+      )}
     >
-      {children}
-    </button>
+      <span
+        className={cn(
+          'text-[14px] font-bold tabular-nums',
+          amber ? 'text-amber' : 'text-text-primary'
+        )}
+      >
+        {value}
+      </span>
+      <span className={cn('text-[9px]', on ? 'text-amber' : 'text-text-dim')}>{unit}</span>
+    </Tag>
   );
 }
 
-function CounterStats({
+/** One bar per period, the current one last and bright */
+function PeriodStrip({
+  past,
+  now,
+  minutes,
+}: {
+  past: number[];
+  now: number | null;
+  minutes: number;
+}) {
+  /** Looked back by this many bars */
+  const [wanted, setBack] = useState(0);
+  const all = now === null ? past : [...past, now];
+  const furthest = Math.max(0, all.length - STRIP_BARS);
+  const back = Math.min(wanted, furthest);
+  const look = (by: number) =>
+    setBack((b) => Math.max(0, Math.min(furthest, Math.min(b, furthest) + by)));
+  const end = all.length - back;
+  const bars = all.slice(Math.max(0, end - STRIP_BARS), end);
+  const top = Math.max(1, ...bars);
+  const step = (by: number, label: string, icon: React.ReactNode) => (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      onClick={() => look(by)}
+      className={cn(
+        'absolute bottom-0 h-full w-3 items-center justify-center bg-bg-primary text-text-label hover:text-text-primary cursor-pointer',
+        by > 0 ? 'left-0' : 'right-0',
+        // (While one looks back, both show that there is more)
+        back > 0 ? 'flex' : 'hidden group-hover/strip:flex'
+      )}
+    >
+      {icon}
+    </button>
+  );
+  return (
+    <span
+      className={cn(
+        'group/strip relative flex-1 min-w-0 flex items-end gap-[2px] border-b border-border-dim',
+        back > 0 && 'px-3'
+      )}
+      style={{ height: STRIP_HEIGHT }}
+      onWheel={(e) => look((e.deltaY || e.deltaX) < 0 ? WHEEL_BARS : -WHEEL_BARS)}
+    >
+      {back < furthest && step(STRIP_BARS / 2, 'Earlier periods', <ChevronLeftIcon size={8} />)}
+      {back > 0 && step(-STRIP_BARS / 2, 'Later periods', <ChevronRightIcon size={8} />)}
+      {bars.map((imps, i) => {
+        const ago = bars.length - 1 - i + back + (now === null ? 1 : 0);
+        return (
+          <span
+            key={ago}
+            data-period-bar
+            title={
+              ago === 0
+                ? `This period: ${imps}`
+                : `${imps} in ${minutes} minutes, ${ago} ${ago === 1 ? 'period' : 'periods'} ago`
+            }
+            className="flex-1 max-w-[9px] h-full flex items-end"
+          >
+            <span
+              className={cn(
+                'w-full rounded-t-[2px]',
+                ago === 0 ? 'bg-amber' : imps > 0 ? 'bg-amber/40' : 'bg-text-dim/40'
+              )}
+              style={{ height: imps > 0 ? Math.max(2, (imps / top) * (STRIP_HEIGHT - 1)) : 1 }}
+            />
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+const listButton =
+  'block px-2.5 py-0.5 text-[11px] text-text-dim hover:text-text-label cursor-pointer transition-colors';
+
+/** Improves of a skill that is not on the list */
+function AddSkill({ counter }: { counter: ImproveCounter }) {
+  const { setSkillCount } = useImproveCounterContext();
+  const { skillData } = useSkillTrackerContext();
+  const [open, setOpen] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const done = (text: string | null) => {
+    const m = text && /^(.*?)(?:[\s+]+(\d{1,7}))?$/.exec(text);
+    if (m) {
+      const owned = [...Object.keys(counter.skills), ...Object.keys(skillData.skills)];
+      const { name, several } = lookUpSkill(m[1], owned);
+      if (!name) {
+        setProblem(
+          several.length > 0
+            ? `Which one: ${several.slice(0, 4).join(', ')}${several.length > 4 ? '...' : '?'}`
+            : `No skill called "${m[1]}".`
+        );
+        return;
+      }
+      setSkillCount(counter.id, name, (counter.skills[name] ?? 0) + Number(m[2] ?? 1));
+    }
+    setProblem(null);
+    setOpen(false);
+  };
+  if (!open) {
+    return (
+      <button onClick={() => setOpen(true)} className={listButton}>
+        + Add imps to a skill
+      </button>
+    );
+  }
+  return (
+    <div className="px-1.5 py-0.5 text-[11px]">
+      <div className="flex">
+        <RenameInput
+          value=""
+          label="Skill and how many improves"
+          placeholder="Skill and imps, like parry 2"
+          className="border-amber/40"
+          onDone={done}
+        />
+      </div>
+      {problem && <div className="px-1 pt-0.5 text-text-dim">{problem}</div>}
+    </div>
+  );
+}
+
+const NUMBER_CELL = 'shrink-0 text-right font-mono tabular-nums relative';
+const COLUMN = { now: 'w-[34px]', count: 'w-[48px]', rate: 'w-[46px]' };
+
+function SkillList({
   counter,
   elapsed,
-  perMinute,
-  perPeriod,
-  perHour,
-  periodLabel,
-  period,
+  showNow,
+  rate,
+  sort,
+  onSort,
+  editable,
 }: {
   counter: ImproveCounter;
   elapsed: number;
-  perMinute: number;
-  perPeriod: number;
-  perHour: number;
-  periodLabel: string;
-  period: PeriodProgress;
+  /** A period is open: say what each skill gained in it */
+  showNow: boolean;
+  rate: Rate;
+  sort: Sort;
+  onSort: (key: SortKey) => void;
+  /** Counts can be typed over */
+  editable: boolean;
 }) {
-  const pct = period.periodMs > 0 ? (period.elapsedMs / period.periodMs) * 100 : 0;
-  // The bar glides between ticks. In a long period one tick moves it by less
-  // than a pixel or two, where a glide looks the same as a step but keeps the
-  // whole window redrawing at full rate for as long as the counter runs.
-  const lastPctRef = useRef(pct);
-  const glide = Math.abs(pct - lastPctRef.current) > MIN_GLIDE_PCT;
-  useEffect(() => {
-    lastPctRef.current = pct;
-  }, [pct]);
-  return (
-    <div className="space-y-1">
-      <div className="flex items-baseline justify-between">
-        <span className="text-[10px] text-text-dim">Total</span>
-        <span className="text-[11px] font-mono text-text-label">
-          <span className="font-semibold text-amber">{counter.totalImps.toLocaleString()}</span>
-          <span className="text-[9px] text-text-dim ml-0.5">imps</span>
-          <span className="text-text-dim mx-1">·</span>
-          {formatCompactDuration(elapsed)}
-        </span>
-      </div>
-      <div
-        className="grid grid-cols-3 gap-1 text-center"
-        title="Session averages over total active time"
-      >
-        <RateStat label="/min" value={perMinute} />
-        <RateStat label={`/${periodLabel}`} value={perPeriod} />
-        <RateStat label="/hr" value={perHour} />
-      </div>
-      <div className="text-center text-[8px] text-text-dim/80 uppercase tracking-wider">
-        session average
-      </div>
-      {period.active && (
-        <div className="pt-1 mt-0.5 border-t border-border-subtle/60">
-          <div className="flex items-baseline justify-between">
-            <span className="text-[10px] text-text-dim">This period</span>
-            <span className="text-[11px] font-mono text-text-label">
-              <span className="font-semibold text-amber">{period.imps}</span>
-              <span className="text-[9px] text-text-dim ml-0.5">imps</span>
-              <span className="text-text-dim mx-1">·</span>
-              {formatClock(period.remainingMs)}
-              <span className="text-[9px] text-text-dim ml-0.5">left</span>
-            </span>
-          </div>
-          <div
-            className="mt-1 h-[3px] rounded-full overflow-hidden bg-bg-canvas/60"
-            title={`${formatClock(period.elapsedMs)} into this ${periodLabel} period`}
-          >
-            <div
-              className={cn(
-                'h-full bg-amber/60',
-                glide && 'transition-[width] duration-1000 ease-linear'
-              )}
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
+  const { periodLengthMinutes, setSkillCount } = useImproveCounterContext();
+  /** The skill whose count is typed over */
+  const [editing, setEditing] = useState<string | null>(null);
+  const { counterHotThreshold: hot, counterColdThreshold: cold } = useAppSettingsContext();
 
-function RateStat({ label, value }: { label: string; value: number }) {
-  return (
-    <div>
-      <div className="text-[12px] font-mono font-semibold text-text-primary">
-        {value.toFixed(1)}
-      </div>
-      <div className="text-[8px] text-text-dim uppercase tracking-wider">{label}</div>
-    </div>
-  );
-}
-
-function SortHeader({
-  label,
-  sortKey,
-  sort,
-  onSort,
-  align,
-  title,
-}: {
-  label: string;
-  sortKey: SkillSortKey;
-  sort: SkillSort;
-  onSort: (key: SkillSortKey) => void;
-  align: 'left' | 'right';
-  title?: string;
-}) {
-  const active = sort.key === sortKey;
-  return (
-    <button
-      onClick={() => onSort(sortKey)}
-      title={title ?? `Sort by ${label.toLowerCase()}`}
-      className={`flex items-center gap-0.5 cursor-pointer uppercase tracking-wider transition-colors hover:text-text-label ${
-        align === 'right' ? 'w-12 shrink-0 justify-end' : 'flex-1 min-w-0 justify-start'
-      } ${active ? 'text-text-label' : 'text-text-dim'}`}
-    >
-      <span className="truncate">{label}</span>
-      {active && (sort.dir === 'asc' ? <ChevronUpIcon size={7} /> : <ChevronDownIcon size={7} />)}
-    </button>
-  );
-}
-
-function SkillsTable({
-  counter,
-  skills,
-  getRate,
-  periodLabel,
-  sort,
-  onSort,
-}: {
-  counter: ImproveCounter;
-  skills: { skill: string; count: number }[];
-  getRate: (skill: string) => number;
-  periodLabel: string;
-  sort: SkillSort;
-  onSort: (key: SkillSortKey) => void;
-}) {
-  const { counterHotThreshold, counterColdThreshold } = useAppSettingsContext();
-
-  const sortedSkills = useMemo(() => {
-    const arr = [...skills];
-    const mul = sort.dir === 'asc' ? 1 : -1;
-    arr.sort((a, b) => {
-      if (sort.key === 'name') return a.skill.localeCompare(b.skill) * mul;
-      if (sort.key === 'rate') return (getRate(a.skill) - getRate(b.skill)) * mul;
-      // count — fall back to name for stable ordering on ties
-      return (a.count - b.count || b.skill.localeCompare(a.skill)) * mul;
-    });
-    return arr;
-  }, [skills, sort, getRate]);
+  const skills = useMemo(() => {
+    const dir = sort.dir === 'asc' ? 1 : -1;
+    const rows = Object.entries(counter.skills).map(([name, count]) => ({
+      name,
+      count,
+      now: counter.periodSkills?.[name] ?? 0,
+    }));
+    // A skill's rate is its count over the same time as every other's
+    const key = sort.key === 'rate' ? 'count' : sort.key;
+    return rows.sort((a, b) =>
+      key === 'name'
+        ? a.name.localeCompare(b.name) * dir
+        : (a[key] - b[key]) * dir || b.count - a.count || a.name.localeCompare(b.name)
+    );
+  }, [counter.skills, counter.periodSkills, sort]);
 
   if (skills.length === 0) {
     return (
-      <div className="px-3 py-4 text-[10px] text-text-dim">
-        {counter.status === 'stopped' && counter.totalImps === 0
-          ? 'Start the counter and improve skills to begin tracking.'
-          : 'No skill improves recorded yet.'}
+      <div className="px-3 py-2.5 text-[11px] text-text-dim">
+        {counter.status === 'running' ? 'No improves yet.' : 'Not counting. Press play to start.'}
       </div>
     );
   }
 
-  return (
-    <div className="px-1 py-1">
-      {/* Column header — sticks to the top of the scroll area so the imps /
-          per-period columns stay labeled while scrolling a long skill list.
-          Each column is a button that sorts the list by that field. */}
-      <div className="sticky top-0 z-10 flex items-center px-2 py-0.5 bg-bg-primary border-b border-border-subtle text-[8px]">
-        <SortHeader label="Skill" sortKey="name" sort={sort} onSort={onSort} align="left" />
-        <SortHeader label="Imps" sortKey="count" sort={sort} onSort={onSort} align="right" />
-        <SortHeader
-          label={periodLabel}
-          sortKey="rate"
-          sort={sort}
-          onSort={onSort}
-          align="right"
-          title="Sort by improves per period"
-        />
-      </div>
-      {sortedSkills.map(({ skill, count }) => {
-        const rate = getRate(skill);
-        const effectClass =
-          counterHotThreshold > 0 && rate >= counterHotThreshold
-            ? 'skill-hot'
-            : counterColdThreshold > 0 && rate > 0 && rate <= counterColdThreshold
-              ? 'skill-cold'
-              : '';
+  const periods = elapsed / (periodLengthMinutes * 60_000);
+  const hours = elapsed / 3_600_000;
+  const top = Math.max(...skills.map((s) => s.count));
+  const head = (key: SortKey, label: string, width: string) => (
+    <button
+      onClick={() => onSort(key)}
+      title={`Sort by ${{ name: 'name', now: 'this period', count: 'improves', rate: 'rate' }[key]}`}
+      className={cn(
+        'flex items-center gap-0.5 cursor-pointer transition-colors hover:text-text-label',
+        key === 'name' ? 'flex-1 min-w-0' : 'shrink-0 justify-end',
+        width,
+        sort.key === key ? 'text-text-label' : 'text-text-dim'
+      )}
+    >
+      {label}
+      {sort.key === key &&
+        (sort.dir === 'asc' ? <ChevronUpIcon size={7} /> : <ChevronDownIcon size={7} />)}
+    </button>
+  );
 
+  return (
+    <div className="pb-1">
+      <div className="sticky top-0 z-10 flex items-center px-2.5 pt-[3px] pb-0.5 bg-bg-primary text-[9px]">
+        {head('name', 'Skill', '')}
+        {showNow && head('now', 'Now', COLUMN.now)}
+        {head('count', 'Imps', COLUMN.count)}
+        {head('rate', rate === 'hour' ? '/hr' : `/${periodLengthMinutes}m`, COLUMN.rate)}
+      </div>
+      {skills.map(({ name, count, now }) => {
+        const perPeriod = periods > 0 ? count / periods : 0;
+        const perHour = hours > 0 ? count / hours : 0;
         return (
           <div
-            key={skill}
-            className={`flex items-center px-2 py-0.5 hover:bg-bg-secondary/50 transition-colors duration-100 rounded-sm ${effectClass}`}
+            key={name}
+            data-skill-row
+            className={cn(
+              'relative flex items-center mx-1.5 px-1 py-0.5 rounded-[3px] hover:bg-bg-secondary/50 text-[11px]',
+              hot > 0 && perPeriod >= hot
+                ? 'skill-hot'
+                : cold > 0 && perPeriod > 0 && perPeriod <= cold && 'skill-cold'
+            )}
           >
-            <span className="flex-1 min-w-0 text-[11px] text-text-primary truncate mr-2">
-              {skill}
+            {/* Against the skill with the most */}
+            <span
+              aria-hidden
+              className="absolute inset-y-px left-0 rounded-[3px] bg-amber/[0.08] pointer-events-none"
+              style={{ width: `${(count / top) * 100}%` }}
+            />
+            <span
+              className="relative flex-1 min-w-0 truncate mr-1.5 text-text-primary"
+              title={name}
+            >
+              {name}
             </span>
-            <span className="w-12 shrink-0 text-right text-[11px] font-mono tabular-nums text-text-label">
-              {count.toLocaleString()}
-            </span>
-            <span className="skill-rate w-12 shrink-0 text-right text-[10px] font-mono tabular-nums text-text-label">
-              {rate.toFixed(2)}
+            {showNow && (
+              <span className={cn(NUMBER_CELL, COLUMN.now, 'text-amber')}>
+                {now > 0 && `+${now}`}
+              </span>
+            )}
+            {editable && editing === name ? (
+              <span className={cn('relative shrink-0 flex', COLUMN.count)}>
+                <RenameInput
+                  value={String(count)}
+                  label={`Improves of ${name}`}
+                  className="h-[18px]! px-1! text-right font-mono border-amber/40"
+                  onDone={(text) => {
+                    const next = text === null ? null : readCount(text, count);
+                    if (next !== null && next !== count) setSkillCount(counter.id, name, next);
+                    setEditing(null);
+                  }}
+                />
+              </span>
+            ) : editable ? (
+              <button
+                onClick={() => setEditing(name)}
+                title="Click to change it: a new count, or +2 or -1. 0 takes the skill off the list"
+                className={cn(
+                  NUMBER_CELL,
+                  COLUMN.count,
+                  'text-text-primary cursor-pointer hover:text-amber hover:underline'
+                )}
+              >
+                {count.toLocaleString()}
+              </button>
+            ) : (
+              <span className={cn(NUMBER_CELL, COLUMN.count, 'text-text-primary')}>
+                {count.toLocaleString()}
+              </span>
+            )}
+            <span className={cn('skill-rate', NUMBER_CELL, COLUMN.rate, 'text-text-label')}>
+              {rate === 'hour' ? perHour.toFixed(1) : perPeriod.toFixed(2)}
             </span>
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Archived counters side by side */
+function OldCounters({
+  counters,
+  fontSize,
+  onOpen,
+  onRestore,
+  onDelete,
+}: {
+  counters: ImproveCounter[];
+  fontSize: number;
+  onOpen: (id: string) => void;
+  onRestore: (id: string) => void;
+  onDelete: (id: string) => void;
+}) {
+  const { getPerHourRate } = useImproveCounterContext();
+  return (
+    <div
+      className="panel-content flex-1 min-h-0 overflow-y-auto pb-1"
+      style={{ fontSize: fontSize + 'px' }}
+    >
+      <div className="sticky top-0 z-10 flex px-2.5 pt-[3px] pb-0.5 bg-bg-primary text-[9px] text-text-dim">
+        <span className="flex-1">Counter</span>
+        <span className="w-[50px] text-right">Imps</span>
+        <span className="w-[44px] text-right">/hr</span>
+        <span className="w-[50px] text-right">Time</span>
+      </div>
+      {counters.map((c) => (
+        <div
+          key={c.id}
+          className="group relative flex items-center mx-1.5 px-1 rounded-[3px] hover:bg-bg-secondary/50 text-[11px]"
+        >
+          <button
+            onClick={() => onOpen(c.id)}
+            title={`Look at ${c.name}`}
+            className="flex-1 min-w-0 flex items-center py-0.5 text-left cursor-pointer"
+          >
+            <span className="flex-1 min-w-0 truncate mr-1.5 text-text-primary">{c.name}</span>
+            <span className={cn(NUMBER_CELL, 'w-[50px] text-text-primary')}>
+              {c.totalImps.toLocaleString()}
+            </span>
+            <span className={cn(NUMBER_CELL, 'w-[44px] text-text-label')}>
+              {getPerHourRate(c).toFixed(1)}
+            </span>
+            <span className={cn(NUMBER_CELL, 'w-[50px] text-text-dim')}>
+              {c.accumulatedMs >= 36_000_000
+                ? `${Math.round(c.accumulatedMs / 3_600_000)}h`
+                : shortTime(c.accumulatedMs)}
+            </span>
+          </button>
+          {/* Over the time, so the columns keep their places */}
+          <span className="absolute right-0 inset-y-0 hidden group-hover:flex items-center gap-1 px-1 bg-bg-secondary rounded-[3px]">
+            <button
+              onClick={() => onRestore(c.id)}
+              title="Put it back among your counters"
+              className="text-text-dim hover:text-green cursor-pointer"
+            >
+              <UnarchiveIcon size={9} />
+            </button>
+            <ConfirmDeleteButton onDelete={() => onDelete(c.id)} size={9} variant="fixed" />
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

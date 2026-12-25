@@ -146,6 +146,11 @@ function colored(
   return { level: { ...level, mudColor, mudColors }, raw: cleaned };
 }
 
+/** A line that says how you are and nothing else ("You are now very healthy.") */
+export function isOnlyHealth(line: string): boolean {
+  return /^You are [a-z ]+\.$/.test(cleanLine(line));
+}
+
 /**
  * The health the game names in a GMCP Char.Vitals ("not too bad"). Words not
  * known here are shown as they came: the game always names a health there.

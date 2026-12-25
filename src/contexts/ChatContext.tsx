@@ -1,7 +1,15 @@
 import { createContext, useContext } from 'react';
+import type { NameColors } from '../lib/nameColors';
 import type { ChatMessage, ChatType, ChatFilters, OutgoingMessage } from '../types/chat';
 
 export interface ChatState {
+  /** Colors of names: picked by the player, and from the who list */
+  nameColors: { picked: NameColors; who: NameColors; ready: boolean };
+  /** Give a name a color for good; null: back to its own */
+  pickNameColor: (name: string, color: string | null) => void;
+  /** Somebody whose chat with the player the panel is asked to show */
+  personToShow: string | null;
+  showPerson: (name: string | null) => void;
   messages: ChatMessage[];
   filters: ChatFilters;
   mutedSenders: string[];
@@ -23,7 +31,6 @@ export interface ChatState {
   addPingLanguage: (lang: string) => void;
   /** Take a language off both lists */
   forgetLanguage: (lang: string) => void;
-  toggleFilter: (type: ChatType) => void;
   setAllFilters: (filters: ChatFilters) => void;
   toggleSoundAlert: (type: ChatType) => void;
   toggleNewestFirst: () => void;

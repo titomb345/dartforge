@@ -68,6 +68,7 @@ function recorder(name: string, log: string[]): CommandRunner {
     getCounter: () => null,
     getMovementMode: () => 'normal',
     setMovementMode: noop,
+    isMuted: (name) => name === 'Hassan',
   } as unknown as CommandRunner;
 }
 
@@ -114,6 +115,32 @@ async function main() {
       log.includes('runner echo waved back'),
       JSON.stringify(log)
     );
+  }
+
+  // A script can leave out who is muted
+  {
+    resetTriggerCooldowns();
+    const log: string[] = [];
+    const triggers = [
+      trigger({
+        id: 'afk',
+        pattern: '^(\\w+) says',
+        matchMode: 'regex',
+        bodyMode: 'script',
+        body: 'if (!isMuted($1)) echo($line);',
+      }),
+    ];
+    for (const line of ["Hassan says, 'Buy!'", "Gaborn says, 'Hi'"]) {
+      applyTriggerMatches(matchTriggers(line, line, triggers).matches, {
+        activeCharacter: null,
+        runner: recorder('runner', log),
+        globalScript: '',
+        separator: ';;',
+        playSound: () => {},
+      });
+    }
+    await tick();
+    check('isMuted in a script', log.join() === "runner echo Gaborn says, 'Hi'", log.join());
   }
 
   // A trigger rewrite wins over an earlier one (e.g. skill-count injection)

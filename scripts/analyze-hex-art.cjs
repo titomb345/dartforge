@@ -3,7 +3,10 @@ const fs = require('fs');
 const path = require('path');
 
 const logDir = path.join('C:', 'Users', 'titom', 'Dropbox', 'MUSH', 'MUSHclient', 'logs');
-const files = fs.readdirSync(logDir).filter(f => f.endsWith('.txt')).slice(-10);
+const files = fs
+  .readdirSync(logDir)
+  .filter((f) => f.endsWith('.txt'))
+  .slice(-10);
 const showSmall = process.argv[2] === 'small';
 
 let totalBlocks = 0;
@@ -43,7 +46,9 @@ if (!showSmall) {
   console.log(`Analyzed ${files.length} log files`);
   console.log(`Found ${totalBlocks} hex art blocks`);
   console.log('Size distribution:');
-  for (const [size, count] of Object.entries(sizeCounts).sort((a, b) => Number(a[0]) - Number(b[0]))) {
+  for (const [size, count] of Object.entries(sizeCounts).sort(
+    (a, b) => Number(a[0]) - Number(b[0])
+  )) {
     console.log(`  ${size} lines: ${count} occurrences`);
   }
 }

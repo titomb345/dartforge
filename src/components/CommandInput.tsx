@@ -10,17 +10,12 @@ import {
   memo,
 } from 'react';
 import { cn } from '../lib/cn';
-import { auraPhrase } from '../lib/autoPowercast';
-import { formatDelay } from '../lib/autoStudy';
-import { TimerIcon, AlignmentIcon, WhoIcon, LoadoutIcon } from './icons';
-import { StatusBadge } from './StatusBadge';
-import { Countdown } from './Countdown';
+import { BlockedInfo } from './BlockedInfo';
+import { HistoryPanel } from './HistoryPanel';
 import { CHIP_ACCENT } from '../lib/accents';
-import { PopoverMenu } from './PopoverMenu';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { useCommandInputContext } from '../contexts/CommandInputContext';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
-import { useSpotlight } from '../contexts/SpotlightContext';
 
 interface CommandInputProps {
   onSend: (command: string) => void;
@@ -89,76 +84,13 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
       passwordMode,
       skipHistory,
       recentLinesRef,
-      antiIdleEnabled,
-      antiIdleCommand,
-      antiIdleMinutes,
-      antiIdleNextAt,
-      onToggleAntiIdle,
-      alignmentTrackingEnabled,
-      alignmentTrackingMinutes,
-      alignmentNextAt,
-      onToggleAlignmentTracking,
-      whoAutoRefreshEnabled,
-      whoRefreshMinutes,
-      whoNextAt,
-      onToggleWhoAutoRefresh,
-      equipAutoRefreshEnabled,
-      equipRefreshMinutes,
-      equipNextAt,
-      onToggleEquipAutoRefresh,
-      activeTimers,
-      onToggleTimer,
       initialHistory,
       onHistoryChange,
+      pinnedCommands,
+      onTogglePinned,
       actionBlocked,
-      actionBlockLabel,
-      actionQueueLength,
-      movementMode,
-      onToggleMovementMode,
-      babelEnabled,
-      babelLanguage,
-      babelNextAt,
-      onToggleBabel,
-      inscriberActive,
-      inscriberSpell,
-      inscriberCycleCount,
-      onStopInscriber,
-      casterActive,
-      casterSpell,
-      casterPower,
-      casterCycleCount,
-      casterWeightMode,
-      casterCarriedWeight,
-      casterWeightItem,
-      onStopCaster,
-      concActive,
-      concAction,
-      concCycleCount,
-      onStopConc,
-      studyActive,
-      studyLabel,
-      studyCycleCount,
-      studyDelaySeconds,
-      onStopStudy,
-      refreshActive,
-      refreshTargets,
-      refreshCurrentTarget,
-      refreshCycleCount,
-      onStopRefresh,
-      powercastActive,
-      powercastPhase,
-      powercastWaitingFor,
-      powercastAuraLabel,
-      powercastChannelsDone,
-      powercastChannelCount,
-      powercastCycleCount,
-      onStopPowercast,
-      announceMode,
-      onStopAnnounce,
     } = useCommandInputContext();
-    const { commandHistorySize, numpadMappings, showTimerBadges, selectOnSend } =
-      useAppSettingsContext();
-    const { active: spotlightActive } = useSpotlight();
+    const { commandHistorySize, numpadMappings, selectOnSend } = useAppSettingsContext();
     const { activePanel, closePanel } = usePanelContext();
     const activePanelRef = useRef(activePanel);
     activePanelRef.current = activePanel;
@@ -173,6 +105,9 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
     const historyIndexRef = useRef(-1);
     const searchPrefixRef = useRef('');
     const internalRef = useRef<HTMLTextAreaElement | null>(null);
+    const lineRef = useRef<HTMLDivElement>(null);
+    /** Open over the line, whose place this is */
+    const [historyOver, setHistoryOver] = useState<DOMRect | null>(null);
     const tabStateRef = useRef<TabState | null>(null);
     const pendingCursorRef = useRef<number | null>(null);
 
@@ -199,11 +134,6 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
       if (prevPasswordMode.current && !passwordMode) setValue('');
       prevPasswordMode.current = passwordMode;
     }, [passwordMode]);
-
-    const hasActiveTimers = activeTimers && activeTimers.length > 0;
-
-    // Timer overflow dropdown state
-    const [timerMenu, setTimerMenu] = useState<{ x: number; y: number } | null>(null);
 
     // Focus on mount (instead of autoFocus, which can scroll the layout)
     useEffect(() => {
@@ -237,38 +167,12 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
     const lineCount = useMemo(() => value.split('\n').length, [value]);
     const isMultiLine = lineCount > 1;
 
-    // Autopowercast chip text — the loop spends most of its time either
-    // channelling or waiting for concentration and aura to come back.
-    const powercastLabel = useMemo(() => {
-      if (powercastPhase === 'waiting') {
-        if (powercastWaitingFor === 'resume') {
-          return {
-            short: 'aura',
-            title: `Autopowercast: out of aura with ${powercastChannelsDone} of ${powercastChannelCount} channels stored, waiting for it to come back`,
-          };
-        }
-        // The aura is only checked before a round of channels, not before the cast
-        const back =
-          powercastAuraLabel && powercastWaitingFor === 'channel'
-            ? `full concentration and ${auraPhrase(powercastAuraLabel)}`
-            : 'full concentration';
-        const then = powercastWaitingFor === 'cast' ? 'powercasting' : 'channelling';
-        return { short: 'wait', title: `Autopowercast: waiting for ${back} before ${then}` };
-      }
-      if (powercastPhase === 'casting') {
-        return { short: 'cast', title: 'Autopowercast: powercasting' };
-      }
-      return {
-        short: `${powercastChannelsDone}/${powercastChannelCount}`,
-        title: `Autopowercast: channel ${powercastChannelsDone} of ${powercastChannelCount}`,
-      };
-    }, [
-      powercastPhase,
-      powercastWaitingFor,
-      powercastAuraLabel,
-      powercastChannelsDone,
-      powercastChannelCount,
-    ]);
+    const toggleHistory = () =>
+      setHistoryOver((open) => (open ? null : (lineRef.current?.getBoundingClientRect() ?? null)));
+    const closeHistory = useCallback(() => {
+      setHistoryOver(null);
+      internalRef.current?.focus({ preventScroll: true });
+    }, []);
 
     const submit = useCallback(() => {
       const lines = value.split('\n');
@@ -311,6 +215,13 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
         if (numpadDir) {
           e.preventDefault();
           onSend(numpadDir);
+          return;
+        }
+
+        // The history panel
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyH') {
+          e.preventDefault();
+          if (!passwordMode) setHistoryOver(lineRef.current?.getBoundingClientRect() ?? null);
           return;
         }
 
@@ -424,26 +335,55 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
           }
         }
       },
-      [submit, onSend, history, value, connected, onReconnect, skipHistory, recentLinesRef]
+      [
+        submit,
+        onSend,
+        history,
+        value,
+        connected,
+        onReconnect,
+        skipHistory,
+        passwordMode,
+        recentLinesRef,
+      ]
     );
 
     return (
       <div
+        ref={lineRef}
         data-help-id="command-input"
-        className="flex items-start px-2.5 py-1.5 border-t border-border-subtle transition-[border-color] duration-300 ease-in-out"
+        className={cn(
+          'flex items-start px-2.5 py-0.5 border-t border-border-subtle transition-colors duration-200',
+          actionBlocked && 'bg-amber/[0.07]'
+        )}
       >
-        {/* Prompt / line count */}
-        <span
+        {/* Prompt / line count. While commands wait a pause sign stands in its
+            place, no wider, so what is typed stays where it is. */}
+        <button
+          type="button"
+          onClick={toggleHistory}
+          disabled={passwordMode}
+          title="Your commands (Ctrl+H)"
           className={cn(
-            'font-mono text-[13px] pt-[5px] pr-2 pl-1 leading-[20px] transition-colors duration-300 ease-in-out text-right',
+            'relative font-mono text-[13px] pt-[5px] pr-2 pl-1 leading-[20px] transition-colors duration-300 ease-in-out text-right cursor-pointer rounded hover:bg-white/5',
             disabled ? 'text-text-disabled' : '',
             isMultiLine ? 'min-w-[28px]' : 'min-w-0'
           )}
           style={disabled ? undefined : { color: promptColor }}
         >
           {isMultiLine && <span className="text-comment">{lineCount}</span>}
-          {promptChar}
-        </span>
+          <span className={actionBlocked ? 'invisible' : undefined}>{promptChar}</span>
+          {actionBlocked && (
+            <span
+              data-paused
+              className="absolute right-[7px] top-[10px] flex gap-[3px]"
+              style={{ color: CHIP_ACCENT.blocked }}
+            >
+              <i className="w-[3px] h-[11px] rounded-[1px] bg-current" />
+              <i className="w-[3px] h-[11px] rounded-[1px] bg-current" />
+            </span>
+          )}
+        </button>
 
         <textarea
           ref={setRefs}
@@ -468,309 +408,31 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
           )}
         />
 
-        {/* Status chips. Two families, one rule: anything you can stop has
-            the same × on it. Running (filled, glowing dot) = things you
-            started. Scheduled (outlined) = refreshers and timers on a clock. */}
+        <BlockedInfo />
 
-        {actionBlocked && (
-          <StatusBadge
-            color={CHIP_ACCENT.blocked}
-            title={`Blocked: ${actionBlockLabel ?? 'action'}. ${actionQueueLength} command(s) queued. /unblock to send them, /unblock clear to drop them`}
-          >
-            <span>{actionBlockLabel ?? 'Blocked'}</span>
-            {actionQueueLength > 0 && <span className="opacity-70">+{actionQueueLength}</span>}
-          </StatusBadge>
+        {historyOver && (
+          <HistoryPanel
+            history={history}
+            pinned={pinnedCommands}
+            over={historyOver}
+            onClose={closeHistory}
+            onPick={(command) => {
+              setValue(command);
+              pendingCursorRef.current = command.length;
+              closeHistory();
+            }}
+            onSend={(command) => {
+              for (const line of command.split('\n')) onSend(line);
+              closeHistory();
+            }}
+            onPin={onTogglePinned}
+            onRemove={(command) => {
+              const next = history.filter((h) => h !== command);
+              setHistory(next);
+              onHistoryChange?.(next);
+            }}
+          />
         )}
-
-        {movementMode !== 'normal' && (
-          <StatusBadge
-            color={CHIP_ACCENT.movement}
-            title={`Movement mode: ${movementMode}. Click to cycle (Numpad / or /movemode)`}
-            onClick={onToggleMovementMode}
-            animate
-          >
-            <span>{movementMode.charAt(0).toUpperCase() + movementMode.slice(1)}</span>
-          </StatusBadge>
-        )}
-
-        {babelEnabled && babelLanguage && (
-          <StatusBadge
-            color={CHIP_ACCENT.babel}
-            title={`Babel: training ${babelLanguage}`}
-            onStop={onToggleBabel}
-            stopTitle="Stop Babel"
-            animate
-          >
-            <span>Babel</span>
-            {babelNextAt && (
-              <span className="opacity-70">
-                <Countdown at={babelNextAt} />
-              </span>
-            )}
-          </StatusBadge>
-        )}
-
-        {inscriberActive && (
-          <StatusBadge
-            color={CHIP_ACCENT.inscriber}
-            title={`Autoinscribe: ${inscriberSpell ?? '?'}`}
-            onStop={onStopInscriber}
-            stopTitle="Stop autoinscribe"
-            animate
-          >
-            <span>Autoinscribe</span>
-            {inscriberCycleCount > 0 && <span className="opacity-70">x{inscriberCycleCount}</span>}
-          </StatusBadge>
-        )}
-
-        {casterActive && (
-          <StatusBadge
-            color={casterWeightMode ? CHIP_ACCENT.casterWeight : CHIP_ACCENT.caster}
-            title={
-              casterWeightMode
-                ? `Autocast: ${casterSpell ?? '?'} @${casterPower ?? '?'}, carrying ${casterCarriedWeight} ${casterWeightItem}`
-                : `Autocast: ${casterSpell ?? '?'} @${casterPower ?? '?'}`
-            }
-            onStop={onStopCaster}
-            stopTitle="Stop autocast"
-            animate
-          >
-            <span>{casterWeightMode ? 'Autocast+Wt' : 'Autocast'}</span>
-            {casterCycleCount > 0 && <span className="opacity-70">x{casterCycleCount}</span>}
-          </StatusBadge>
-        )}
-
-        {concActive && (
-          <StatusBadge
-            color={CHIP_ACCENT.conc}
-            title={`Autoconc: ${concAction ?? '?'}`}
-            onStop={onStopConc}
-            stopTitle="Stop autoconc"
-            animate
-          >
-            <span>Autoconc</span>
-            {concCycleCount > 0 && <span className="opacity-70">x{concCycleCount}</span>}
-          </StatusBadge>
-        )}
-
-        {studyActive && (
-          <StatusBadge
-            color={CHIP_ACCENT.study}
-            title={
-              studyDelaySeconds > 0
-                ? `Autostudy: ${studyLabel ?? '?'}, ${formatDelay(studyDelaySeconds)} between studies`
-                : `Autostudy: ${studyLabel ?? '?'}`
-            }
-            onStop={onStopStudy}
-            stopTitle="Stop autostudy"
-            animate
-          >
-            <span>Autostudy</span>
-            {studyCycleCount > 0 && <span className="opacity-70">x{studyCycleCount}</span>}
-          </StatusBadge>
-        )}
-
-        {refreshActive && (
-          <StatusBadge
-            color={CHIP_ACCENT.refresh}
-            title={
-              refreshCurrentTarget
-                ? `Autorefresh: casting on ${refreshCurrentTarget}`
-                : `Autorefresh: ${refreshTargets.join(', ')} (waiting for full conc)`
-            }
-            onStop={onStopRefresh}
-            stopTitle="Stop autorefresh"
-            animate
-          >
-            <span>Autorefresh</span>
-            {refreshCycleCount > 0 && <span className="opacity-70">x{refreshCycleCount}</span>}
-          </StatusBadge>
-        )}
-
-        {powercastActive && (
-          <StatusBadge
-            color={CHIP_ACCENT.powercast}
-            title={powercastLabel.title}
-            onStop={onStopPowercast}
-            stopTitle="Stop autopowercast"
-            animate
-          >
-            <span>Autopowercast</span>
-            <span className="opacity-70">{powercastLabel.short}</span>
-            {powercastCycleCount > 0 && <span className="opacity-70">x{powercastCycleCount}</span>}
-          </StatusBadge>
-        )}
-
-        {announceMode !== 'off' && (
-          <StatusBadge
-            color={CHIP_ACCENT.announce}
-            title={`Announcing: ${announceMode}`}
-            onStop={onStopAnnounce}
-            stopTitle="Stop announcing"
-          >
-            <span>Announce {announceMode}</span>
-          </StatusBadge>
-        )}
-
-        {showTimerBadges && alignmentTrackingEnabled && (
-          <StatusBadge
-            kind="scheduled"
-            color={CHIP_ACCENT.alignment}
-            title={`Alignment check every ${alignmentTrackingMinutes}m`}
-            onStop={onToggleAlignmentTracking}
-            stopTitle="Stop alignment checks"
-          >
-            <AlignmentIcon size={9} />
-            <span>align</span>
-            <span className="opacity-80">
-              {alignmentNextAt ? (
-                <Countdown at={alignmentNextAt} />
-              ) : (
-                `${alignmentTrackingMinutes}m`
-              )}
-            </span>
-          </StatusBadge>
-        )}
-
-        {showTimerBadges && whoAutoRefreshEnabled && (
-          <StatusBadge
-            kind="scheduled"
-            color={CHIP_ACCENT.who}
-            title={`Who list refresh every ${whoRefreshMinutes}m`}
-            onStop={onToggleWhoAutoRefresh}
-            stopTitle="Stop who refresh"
-          >
-            <WhoIcon size={9} />
-            <span>who</span>
-            <span className="opacity-80">
-              {whoNextAt ? <Countdown at={whoNextAt} /> : `${whoRefreshMinutes}m`}
-            </span>
-          </StatusBadge>
-        )}
-
-        {showTimerBadges && equipAutoRefreshEnabled && (
-          <StatusBadge
-            kind="scheduled"
-            color={CHIP_ACCENT.equip}
-            title={`Held equipment re-sync every ${equipRefreshMinutes}m`}
-            onStop={onToggleEquipAutoRefresh}
-            stopTitle="Stop equipment re-sync"
-          >
-            <LoadoutIcon size={9} />
-            <span>equip</span>
-            <span className="opacity-80">
-              {equipNextAt ? <Countdown at={equipNextAt} /> : `${equipRefreshMinutes}m`}
-            </span>
-          </StatusBadge>
-        )}
-
-        {showTimerBadges && antiIdleEnabled && !alignmentTrackingEnabled && (
-          <StatusBadge
-            kind="scheduled"
-            color={CHIP_ACCENT.antiIdle}
-            title={`Anti-idle: "${antiIdleCommand}" every ${antiIdleMinutes}m`}
-            onStop={onToggleAntiIdle}
-            stopTitle="Stop anti-idle"
-          >
-            <TimerIcon size={9} />
-            <span>idle</span>
-            <span className="opacity-80">
-              {antiIdleNextAt ? <Countdown at={antiIdleNextAt} /> : `${antiIdleMinutes}m`}
-            </span>
-          </StatusBadge>
-        )}
-
-        {/* Custom timer countdown chips (soonest first); the rest fold into +N */}
-        {showTimerBadges &&
-          activeTimers &&
-          activeTimers.length > 0 &&
-          (() => {
-            const MAX_VISIBLE = 2;
-            const visible = activeTimers.slice(0, MAX_VISIBLE);
-            const overflow = activeTimers.slice(MAX_VISIBLE);
-
-            return (
-              <>
-                {visible.map((t) => (
-                  <StatusBadge
-                    key={t.id}
-                    kind="scheduled"
-                    color={CHIP_ACCENT.timer}
-                    title={`Timer: ${t.name}`}
-                    onStop={() => onToggleTimer?.(t.id)}
-                    stopTitle={`Stop timer "${t.name}"`}
-                  >
-                    <TimerIcon size={8} />
-                    <span className="max-w-[60px] truncate">{t.name}</span>
-                    <span className="opacity-80">
-                      <Countdown at={t.nextAt} />
-                    </span>
-                  </StatusBadge>
-                ))}
-                {overflow.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={(e: React.MouseEvent) =>
-                        setTimerMenu(timerMenu ? null : { x: e.clientX, y: e.clientY })
-                      }
-                      title={`${overflow.length} more timer${overflow.length === 1 ? '' : 's'}`}
-                      className="self-center shrink-0 ml-1 px-1.5 py-[2px] rounded border text-[9px] font-mono cursor-pointer transition-colors duration-150 hover:bg-[color-mix(in_srgb,currentColor_15%,transparent)]"
-                      style={{ color: CHIP_ACCENT.timer, borderColor: `${CHIP_ACCENT.timer}4d` }}
-                    >
-                      +{overflow.length}
-                    </button>
-                    {timerMenu && (
-                      <PopoverMenu
-                        x={timerMenu.x}
-                        y={timerMenu.y}
-                        onClose={() => setTimerMenu(null)}
-                        className="bg-bg-primary border rounded-lg shadow-lg py-1 min-w-[180px]"
-                        style={{ borderColor: `${CHIP_ACCENT.timer}4d` }}
-                      >
-                        {overflow.map((t) => (
-                          <div
-                            key={t.id}
-                            className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-mono"
-                            style={{ color: CHIP_ACCENT.timer }}
-                          >
-                            <TimerIcon size={8} />
-                            <span className="flex-1 truncate">{t.name}</span>
-                            <span className="shrink-0 opacity-80">
-                              <Countdown at={t.nextAt} />
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onToggleTimer?.(t.id)}
-                              title={`Stop timer "${t.name}"`}
-                              aria-label={`Stop timer "${t.name}"`}
-                              className="chip-stop"
-                            >
-                              ×
-                            </button>
-                          </div>
-                        ))}
-                      </PopoverMenu>
-                    )}
-                  </>
-                )}
-              </>
-            );
-          })()}
-
-        {/* Demo chip when the guide spotlight is on the input but nothing real is running */}
-        {spotlightActive?.helpId === 'command-input' &&
-          (!showTimerBadges ||
-            (!hasActiveTimers &&
-              !antiIdleEnabled &&
-              !alignmentTrackingEnabled &&
-              !whoAutoRefreshEnabled)) && (
-            <StatusBadge kind="scheduled" color={CHIP_ACCENT.timer} title="Example timer chip">
-              <TimerIcon size={8} />
-              <span>heal</span>
-              <span className="opacity-80">0:25</span>
-            </StatusBadge>
-          )}
       </div>
     );
   }

@@ -7,6 +7,10 @@
  * be tested without React (scripts/town-tests/test-map-session.ts); the
  * hook supplies the IO.
  *
+ * Since v1.33 all characters share one map file (sharedMap.ts): "a
+ * character's map" below is that map with the character's own position, and
+ * the rules keep positions, not whole maps, from crossing over.
+ *
  * The rules, and what each one stopped:
  *  - The stores belong to `owner`, set only once that character's load has
  *    landed. Saves write the owner's file and nothing else, never while a
