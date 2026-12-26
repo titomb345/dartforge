@@ -185,7 +185,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: 'Mobile companion',
         also: 'use play on my phone tablet android iphone',
         description:
-          "Turn on Settings > On your phone to start a local web server. Open the displayed URL or scan the QR code (same WiFi network) to see MUD output with colors and send commands remotely. It adapts to the device: phones get a directional d-pad and Prev/Next history buttons, while laptops/desktops get a wider layout where the numpad sends commands using your customizable DartForge numpad bindings and the arrow keys cycle history. Your character status bar, health, concentration, aura, hunger, thirst, encumbrance, movement and alignment, mirrors the desktop client just above the command input, collapsing to icon-only chips on phones (tap one to reveal its label). A sub-bar shows the in-game clock and lets you resize the output text, and your custom quick buttons (with live toggle state) appear above the input. Collapsible Who and Counters panels mirror the online-players list and your improve counters. The word next to the status dot says Live, Reconnecting, Desktop offline, or Companion off, and the phone reconnects on its own when it wakes or regains WiFi. The sounds DartForge plays (chat chimes, trigger and script sounds, your own sound files) also play on the phone while the page is open: tap the page once to start them, and use the speaker in the sub-bar to turn them off or on for that device. Turning it on plays a chime so you can check the volume (the phone's media volume, not its ringer). The clear button empties the output, the screen stays awake while connected, and the desktop toolbar shows a phone icon with a count while a phone is on. Add it to your home screen on iOS or Android to open it full screen. The QR code carries the numeric address, which works in every phone browser. A second link using your computer's name (something.local) is shown beside it for Chrome on Android and Safari on iPhone; it keeps working when your address changes, but Firefox cannot open it.",
+          "Turn on Settings > On your phone, then point the phone's camera at the code (same Wi-Fi network). The page shows the game with Chat, Map, Who and Counters along the top: tap one to open it above the game, tap it again to close it, and drag the small bar below it to change its height. On an unfolded phone or a tablet two of them stand beside the game. Under the game are your quick buttons, your vitals (tap one to show or hide its words) and the command line; tap the > for the commands you sent before, and the arrows beside the line for the walking buttons. On the map, drag with one finger, zoom with two, and tap a hex or a room to walk there. Behind the three dots: your triggers and aliases, the text size, clearing the screen, and connecting. The speaker is for the sounds: they start with your first tap on the page (browsers keep it silent until then), and how loud they are is the phone's media volume. The screen stays awake while the page is open, it reconnects by itself, and you can add it to your home screen.",
+      },
+      {
+        title: 'Triggers and aliases on your phone',
+        also: 'mobile companion edit change new',
+        description:
+          'Tap the three dots at the top of the phone page, then Triggers or Aliases. The switch turns one on or off, a tap on its name opens it, and + makes a new one. You can change its words, its commands, its sound and its name there. One that runs a script can be switched and renamed, but the script itself is changed on the computer.',
       },
     ],
   },
@@ -839,6 +845,7 @@ export const NEW_ITEMS: readonly { line: string; title: string }[] = [
   { line: 'Buttons with more than two steps', title: 'Toggle buttons' },
   { line: 'Search everything you typed', title: 'Command history' },
   { line: 'Search all your session logs', title: 'Session logs' },
+  { line: 'Chat and the map on your phone', title: 'Mobile companion' },
 ];
 
 export const QUICK_TOUR_STEPS: SpotlightStep[] = [

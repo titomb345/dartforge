@@ -1,0 +1,244 @@
+/** Below the game's text: quick buttons, vitals, and the command line */
+
+import { memo, useState } from 'react';
+import { QuickButtonFace } from '../components/QuickButtonFace';
+import { VitalIcon } from '../components/VitalIcon';
+import {
+  ArrowRightIcon,
+  ChevronUpIcon,
+  MoonIcon,
+  MoveIcon,
+  SunIcon,
+  SunriseIcon,
+  SunsetIcon,
+} from '../components/icons';
+import type { PhoneButton, PhoneVital } from '../lib/companion';
+import { cn } from '../lib/cn';
+import { link, type Told } from './link';
+import { store, storedJson } from './storage';
+import { buzz, forgetPlace, refuse, send, setField, throughHistory } from './typing';
+
+const QuickButtons = memo(function QuickButtons({
+  buttons,
+  wrap,
+}: {
+  buttons: PhoneButton[];
+  wrap: boolean;
+}) {
+  if (buttons.length === 0) return null;
+  return (
+    <div
+      id="quickbtns"
+      className={cn(
+        'flex gap-1.5 px-2 pt-[7px] pb-1',
+        wrap ? 'flex-wrap' : 'overflow-x-auto scrollbar-none'
+      )}
+    >
+      {buttons.map((b) => (
+        <button
+          key={b.id}
+          disabled={!b.enabled}
+          onClick={() => {
+            if (!link.canSend()) return refuse();
+            buzz();
+            link.pressButton(b.id);
+          }}
+          className={cn(
+            'ph-key h-[34px] px-[11px] gap-1.5 text-[12px] whitespace-nowrap shrink-0 rounded-[7px]',
+            !b.enabled && 'ph-key-off line-through decoration-1'
+          )}
+        >
+          {b.enabled ? (
+            <QuickButtonFace label={b.label} color={b.color} isToggle={b.toggle} />
+          ) : (
+            b.label
+          )}
+        </button>
+      ))}
+    </div>
+  );
+});
+
+const sayHour = (hour: number) => `${hour % 12 || 12}${hour < 12 ? 'am' : 'pm'}`;
+
+function Clock({ clock }: { clock: NonNullable<Told['clock']> }) {
+  const { hour } = clock;
+  const Sign =
+    hour >= 4 && hour < 6
+      ? SunriseIcon
+      : hour >= 6 && hour < 18
+        ? SunIcon
+        : hour >= 18 && hour < 20
+          ? SunsetIcon
+          : MoonIcon;
+  const [open, setOpen] = useState(false);
+  return (
+    <button
+      onClick={() => setOpen(!open)}
+      className="shrink-0 flex items-center gap-1.5 h-7 pl-2 text-text-label"
+    >
+      <span className="text-amber">
+        <Sign size={14} />
+      </span>
+      {sayHour(hour)}
+      {open && <span>{[clock.date, clock.holiday].filter(Boolean).join(' · ')}</span>}
+    </button>
+  );
+}
+
+/** Which vitals the player wants with or without their words, on this phone */
+const WORDS_KEY = 'df-vitals-collapse';
+/** Their color says it all, and they rarely matter: only a sign where it is narrow */
+const QUIET = new Set(['aura', 'alignment']);
+
+const Vitals = memo(function Vitals({
+  vitals,
+  clock,
+  wide,
+}: {
+  vitals: PhoneVital[];
+  clock: Told['clock'];
+  wide: boolean;
+}) {
+  const [folded, setFolded] = useState(() => storedJson<Record<string, boolean>>(WORDS_KEY, {}));
+  if (vitals.length === 0 && !clock) return null;
+  // Not said here: as on the computer, and where it is narrow only what is not
+  // as good as it gets
+  const isFolded = (v: PhoneVital) =>
+    folded[v.key] ?? (v.small || (!wide && (v.severity === 0 || QUIET.has(v.key))));
+  return (
+    <div className="flex items-center pr-2.5 pt-0.5 pb-1 text-[11.5px] whitespace-nowrap">
+      <div
+        id="vitals"
+        className="flex-1 min-w-0 flex items-center gap-0.5 pl-1.5 overflow-x-auto scrollbar-none"
+      >
+        {vitals.map((v) => (
+          <button
+            key={v.key}
+            aria-label={`${v.key}: ${v.label}`}
+            onClick={() => {
+              const next = { ...folded, [v.key]: !isFolded(v) };
+              setFolded(next);
+              store(WORDS_KEY, JSON.stringify(next));
+            }}
+            className={cn(
+              'shrink-0 flex items-center gap-[5px] h-7 px-1.5 rounded-[5px]',
+              v.danger && 'status-readout-danger'
+            )}
+            style={{ color: v.color }}
+          >
+            <VitalIcon id={v.key} belief={v.belief} filled size={14} />
+            {!isFolded(v) && v.label}
+          </button>
+        ))}
+      </div>
+      {clock && <Clock clock={clock} />}
+    </div>
+  );
+});
+
+export function GameBox({
+  told,
+  wide,
+  wrap,
+  buttons,
+  pad,
+  onPad,
+  onHistory,
+}: {
+  told: Told;
+  wide: boolean;
+  /** Room for more than one row of quick buttons */
+  wrap: boolean;
+  /** Room for quick buttons at all */
+  buttons: boolean;
+  /** The walking pad is out */
+  pad: boolean;
+  onPad: () => void;
+  onHistory: () => void;
+}) {
+  return (
+    <div className="ph-box shrink-0 min-w-0">
+      {buttons && <QuickButtons buttons={told.buttons} wrap={wrap} />}
+      <Vitals vitals={told.vitals} clock={told.clock} wide={wide} />
+      <div className="flex items-center h-12 border-t border-border-dim">
+        <button
+          onClick={onHistory}
+          aria-label="Commands sent before"
+          className="w-10 h-full shrink-0 text-[16px] font-bold text-connected"
+        >
+          &gt;
+        </button>
+        <input
+          id="cmd-input"
+          ref={setField}
+          type={told.password ? 'password' : 'text'}
+          placeholder={told.password ? 'Password' : 'Command'}
+          autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="send"
+          onInput={forgetPlace}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') send();
+            else if (e.key === 'ArrowUp') throughHistory(true);
+            else if (e.key === 'ArrowDown') throughHistory(false);
+            else return;
+            e.preventDefault();
+          }}
+          className="flex-1 min-w-0 h-full bg-transparent outline-none text-text-primary placeholder:text-[#666]"
+        />
+        <LineButton id="hist-up" label="The command before" onPress={() => throughHistory(true)}>
+          <ChevronUpIcon size={18} />
+        </LineButton>
+        <LineButton
+          id="pad-toggle"
+          label={pad ? 'Hide the walking pad' : 'Show the walking pad'}
+          onPress={onPad}
+          on={pad}
+        >
+          <MoveIcon size={19} />
+        </LineButton>
+        <LineButton id="send-btn" label="Send" onPress={() => void send()} on>
+          <ArrowRightIcon size={20} />
+        </LineButton>
+      </div>
+    </div>
+  );
+}
+
+/** It leaves the cursor on the line, and so the keyboard as it is */
+function LineButton({
+  id,
+  label,
+  onPress,
+  on,
+  children,
+}: {
+  id: string;
+  label: string;
+  onPress: () => void;
+  on?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      id={id}
+      aria-label={label}
+      title={label}
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        buzz();
+        onPress();
+      }}
+      className={cn(
+        'w-10 h-full shrink-0 grid place-items-center active:bg-white/10 rounded-md',
+        on ? 'text-cyan' : 'text-[#999]'
+      )}
+    >
+      {children}
+    </button>
+  );
+}

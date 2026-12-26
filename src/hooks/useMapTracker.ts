@@ -35,20 +35,13 @@ import { PortalUse, type PortalLink } from '../lib/portals';
 import { BoxWatcher } from '../lib/demonBoxes';
 import { claimSharedMap } from '../lib/platform';
 import { searchRooms as findRooms, type RoomSearchResult } from '../lib/roomSearch';
-import {
-  hexOfTown,
-  mapRegions,
-  townsByHex,
-  waysOut,
-  type HexTown,
-  type MapRegion,
-  type WayOut,
-} from '../lib/townDoorways';
+import { hexOfTown, type HexTown, type MapRegion, type WayOut } from '../lib/townDoorways';
 import { TownParser } from '../lib/townParser';
 import { TownLocalizer } from '../lib/townLocalizer';
 import { dispatchTownLine } from '../lib/townLineEvents';
 import { TownWalkExecutor } from '../lib/townWalk';
 import { MapStoreSession, type HeldMapInput } from '../lib/mapSession';
+import { mapReaders } from '../lib/mapReaders';
 import { TownMapStore, hexAnchorKey, roomTitle, type TownRoom } from '../lib/townMap';
 import { SharedMapFile, type SharedMap } from '../lib/sharedMap';
 import { whenAsked } from '../lib/unsaved';
@@ -136,6 +129,8 @@ export interface MapTrackerActions {
   noteLogin: (resumed: boolean) => void;
   // (`island`, in all that take one: a piece of the world map not joined to
   // the one the player is on; left out, the player's)
+  /** The maps themselves, to be read and never changed (mapNews.ts) */
+  getStores: () => { hexes: HexMapStore; towns: TownMapStore };
   /** The pieces of the world map, biggest first */
   getRegions: () => MapRegion[];
   /** Cells of an island */
@@ -868,39 +863,17 @@ export function useMapTracker(
     [session, applyLogin]
   );
 
-  /** The player's island (none yet: the biggest) */
-  const homeIsland = () => {
-    const map = mapRef.current;
-    return map.pos?.island ?? map.primaryIsland();
-  };
-
-  const getRegions = useCallback(
-    (): MapRegion[] => mapRegions(townMapRef.current, mapRef.current),
-    []
+  /** Reading the maps (shared with the phone) */
+  const [readers] = useState(() =>
+    mapReaders(() => ({ hexes: mapRef.current, towns: townMapRef.current }))
   );
-
-  const getCells = useCallback(
-    (island = homeIsland()): HexCell[] => mapRef.current.cellsOfIsland(island),
-    []
-  );
-
-  const getCellAt = useCallback(
-    (q: number, r: number, island = homeIsland()): HexCell | undefined =>
-      mapRef.current.get(island, q, r),
-    []
-  );
+  const { homeIsland, getHexTowns } = readers;
 
   const findPathTo = useCallback((q: number, r: number): Direction[] | null => {
     const map = mapRef.current;
     if (!map.pos) return null;
     return map.findPath(map.pos, { island: map.pos.island, q, r });
   }, []);
-
-  const getHexTowns = useCallback(
-    (island = homeIsland()): ReadonlyMap<string, HexTown[]> =>
-      townsByHex(townMapRef.current, mapRef.current, island),
-    []
-  );
 
   const walkTo = useCallback(
     (q: number, r: number, island?: number) => {
@@ -936,7 +909,7 @@ export function useMapTracker(
       }
       hexWalk().start(path, { q, r });
     },
-    [hexWalk, journey, getHexTowns]
+    [homeIsland, hexWalk, journey, getHexTowns]
   );
 
   const setCellNotes = useCallback(
@@ -958,17 +931,8 @@ export function useMapTracker(
       syncState();
       scheduleSave();
     },
-    [syncState, scheduleSave]
+    [homeIsland, syncState, scheduleSave]
   );
-
-  const getPlacesAt = useCallback((q: number, r: number, island = homeIsland()): string[] => {
-    const map = mapRef.current;
-    const towns = townMapRef.current.townsAtHex(hexAnchorKey(island, q, r));
-    return [
-      ...(map.get(island, q, r)?.landmarks ?? []),
-      ...towns.map((t) => `entrance to ${t.name}`),
-    ];
-  }, []);
 
   const clearPlacesAt = useCallback(
     (q: number, r: number, island = homeIsland()) => {
@@ -978,28 +942,16 @@ export function useMapTracker(
       syncState();
       scheduleSave();
     },
-    [syncState, scheduleSave]
+    [homeIsland, syncState, scheduleSave]
   );
 
-  const getCellsByHand = useCallback(
-    (island = homeIsland()) => mapRef.current.cellsByHand(island),
-    []
-  );
-  const getTerrainByHand = useCallback(
-    (q: number, r: number, island = homeIsland()) => mapRef.current.terrainByHand(island, q, r),
-    []
-  );
-  const getGapAt = useCallback(
-    (q: number, r: number, island = homeIsland()) => mapRef.current.gapAt(island, q, r),
-    []
-  );
   const setByHand = useCallback(
     (hexes: HexCoord[], terrain: HexTerrainType | null, island = homeIsland()) => {
       mapRef.current.setByHand(island, hexes, terrain);
       syncState();
       scheduleSave();
     },
-    [syncState, scheduleSave]
+    [homeIsland, syncState, scheduleSave]
   );
 
   const setMarkerAt = useCallback(
@@ -1008,7 +960,7 @@ export function useMapTracker(
       syncState();
       scheduleSave();
     },
-    [syncState, scheduleSave]
+    [homeIsland, syncState, scheduleSave]
   );
 
   const setRoomIcon = useCallback(
@@ -1061,34 +1013,6 @@ export function useMapTracker(
   // ---------------------------------------------------------------------
   // Town actions
   // ---------------------------------------------------------------------
-
-  const getTowns = useCallback((): { id: number; name: string; roomCount: number }[] => {
-    return [...townMapRef.current.towns.values()]
-      .map((t) => ({ id: t.id, name: t.name, roomCount: t.rooms.size }))
-      .sort((a, b) => b.roomCount - a.roomCount);
-  }, []);
-
-  const resolveTown = useCallback((townId?: number) => {
-    const map = townMapRef.current;
-    if (townId !== undefined) return map.get(townId);
-    return map.pos ? map.get(map.pos.townId) : undefined;
-  }, []);
-
-  const getTownRooms = useCallback(
-    (townId?: number): TownRoom[] => {
-      const town = resolveTown(townId);
-      return town ? [...town.rooms.values()] : [];
-    },
-    [resolveTown]
-  );
-
-  const getTownFloors = useCallback(
-    (townId?: number): number[] => {
-      const town = resolveTown(townId);
-      return town ? townMapRef.current.floorsOf(town) : [];
-    },
-    [resolveTown]
-  );
 
   const walkToRoom = useCallback(
     (townId: number, roomId: number) => {
@@ -1173,18 +1097,6 @@ export function useMapTracker(
   // Town map editor
   // ---------------------------------------------------------------------
 
-  const getTownLayout = useCallback((townId: number): ManualLayout | null => {
-    // Deletes and merges take rooms out of the layout in place: one left
-    // empty is no arrangement (no "Reset layout" button, nothing to restore)
-    const layout = townMapRef.current.get(townId)?.layout;
-    return layout && layout.size > 0 ? layout : null;
-  }, []);
-
-  const getTownKey = useCallback(
-    (townId: number): object | null => townMapRef.current.get(townId) ?? null,
-    []
-  );
-
   const setTownLayout = useCallback(
     (townId: number, cells: ManualLayout | null) => {
       townMapRef.current.setLayout(townId, cells);
@@ -1193,17 +1105,6 @@ export function useMapTracker(
     },
     [syncState, scheduleSave]
   );
-
-  const getWaysOut = useCallback((townId: number): ReadonlyMap<number, WayOut> => {
-    const town = townMapRef.current.get(townId);
-    return town ? waysOut(town, townMapRef.current, mapRef.current) : new Map();
-  }, []);
-
-  const getUnreachableCopies = useCallback((townId: number): ReadonlySet<number> => {
-    const map = townMapRef.current;
-    const town = map.get(townId);
-    return town ? map.unreachableCopies(town) : new Set();
-  }, []);
 
   const planRoomMerge = useCallback((townId: number, dupId: number, keepId: number) => {
     const map = townMapRef.current;
@@ -1250,38 +1151,31 @@ export function useMapTracker(
     [townWalk, syncState, scheduleSave]
   );
 
+  const getStores = useCallback(() => ({ hexes: mapRef.current, towns: townMapRef.current }), []);
+
   return useMemo(
     () => ({
       ...state,
+      ...readers,
       feedLine,
       trackCommand,
       feedGmcp,
       beginCharacter,
       noteLogin,
-      getRegions,
-      getCells,
-      getCellAt,
+      getStores,
       findPathTo,
       walkTo,
-      getHexTowns,
       cancelWalk: cancelWalkAction,
       setCellNotes,
       clearBlockedAt,
       setMarkerAt,
-      getCellsByHand,
-      getTerrainByHand,
-      getGapAt,
       setByHand,
-      getPlacesAt,
       clearPlacesAt,
       clearMap,
       centerOnPlayer,
       // (One map for every character: so is where each view of it was left)
       mapOwner: 'all',
       centerVersion,
-      getTowns,
-      getTownRooms,
-      getTownFloors,
       walkToRoom,
       searchRooms,
       cancelTravel,
@@ -1291,44 +1185,31 @@ export function useMapTracker(
       setRoomIcon,
       setRoomLabel,
       forgetBoxes,
-      getTownLayout,
-      getTownKey,
       setTownLayout,
-      getWaysOut,
-      getUnreachableCopies,
       planRoomMerge,
       mergeRooms,
       deleteRooms,
     }),
     [
       state,
+      readers,
       feedLine,
       trackCommand,
       feedGmcp,
       beginCharacter,
       noteLogin,
-      getRegions,
-      getCells,
-      getCellAt,
+      getStores,
       findPathTo,
       walkTo,
-      getHexTowns,
       cancelWalkAction,
       setCellNotes,
       clearBlockedAt,
       setMarkerAt,
-      getCellsByHand,
-      getTerrainByHand,
-      getGapAt,
       setByHand,
-      getPlacesAt,
       clearPlacesAt,
       clearMap,
       centerOnPlayer,
       centerVersion,
-      getTowns,
-      getTownRooms,
-      getTownFloors,
       walkToRoom,
       searchRooms,
       cancelTravel,
@@ -1338,11 +1219,7 @@ export function useMapTracker(
       setRoomIcon,
       setRoomLabel,
       forgetBoxes,
-      getTownLayout,
-      getTownKey,
       setTownLayout,
-      getWaysOut,
-      getUnreachableCopies,
       planRoomMerge,
       mergeRooms,
       deleteRooms,

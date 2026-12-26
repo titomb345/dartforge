@@ -294,7 +294,7 @@ export function PhonePage({ server }: { server: CompanionServer }) {
     <Page id="phone">
       <SwitchSetting
         label="Play on your phone too"
-        note="Read the game and send commands from a phone or tablet on the same Wi-Fi."
+        note="The game, the chat, the map and more on a phone or tablet on the same Wi-Fi."
         also="mobile companion server tablet web remote wifi"
         checked={s.companionEnabled}
         onChange={s.updateCompanionEnabled}

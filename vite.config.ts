@@ -14,6 +14,12 @@ export default defineConfig(async () => ({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  build: {
+    rollupOptions: {
+      // The app, and the page the Mobile Companion gives to phones
+      input: { main: 'index.html', companion: 'companion.html' },
+    },
+  },
   clearScreen: false,
   server: {
     port: 1420,

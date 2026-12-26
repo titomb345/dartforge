@@ -35,7 +35,7 @@ import { placeLabels, type PlaceLabel, type PlacedLabel } from '../lib/mapLabels
 import { MAP_BG, PLAYER_COLOR, strokeRoute, tracePath } from '../lib/mapDraw';
 import { NAMED_FROM_ROOMS } from '../lib/mapWhere';
 import { sketchTerrain } from '../lib/terrainArt';
-import { WORLD_MIN_ZOOM, clampZoom, keepInView, mapViews } from '../lib/mapViews';
+import { WORLD_MIN_ZOOM, keepInView, mapViews, wheelZoom } from '../lib/mapViews';
 import { glyphColor, paintMarkerGlyph } from '../lib/mapGlyphs';
 import type { HexCoord } from '../lib/hexUtils';
 import type { HexTown, MapRegion } from '../lib/townDoorways';
@@ -104,6 +104,7 @@ const CLIFF_HEIGHT: Partial<Record<HexTerrainType, number>> = {
 const BRIDGE_COLOR = '#e8a849';
 /** Places with a room map: rim and name */
 const TOWN_RIM_COLOR = 'rgba(232, 201, 122, 0.75)';
+const MARKED_COLOR = '#ffffff';
 const TOWN_NAME_COLOR = '#f0dcae';
 /** Below the first zoom each hex gets one large sign instead of a few small
  *  ones; below the second even that would be a speck */
@@ -130,6 +131,10 @@ interface MapCanvasProps {
   onWalkTo?: (q: number, r: number, island?: number) => void;
   /** A hex with a town map was clicked (absent: town maps are off) */
   onOpenTown?: (townId: number) => void;
+  /** The hex that was tapped, ringed (the phone) */
+  marked?: HexPos | null;
+  /** Nothing can be changed here: the phone's copy */
+  readOnly?: boolean;
 }
 
 const NO_TOWNS: ReadonlyMap<string, HexTown[]> = new Map();
@@ -164,6 +169,8 @@ export function MapCanvas({
   lookAt = null,
   onWalkTo,
   onOpenTown,
+  marked = null,
+  readOnly = false,
 }: MapCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const {
@@ -581,6 +588,18 @@ export function MapCanvas({
       }
     }
 
+    const markedOn = marked && regions.find((r) => r.island === marked.island);
+    if (markedOn) {
+      const { offset } = markedOn;
+      traceHex(ctx, { q: marked.q + offset.q, r: marked.r + offset.r }, HEX_SIZE - 1);
+      ctx.strokeStyle = BG_COLOR;
+      ctx.lineWidth = 5 / zoom;
+      ctx.stroke();
+      ctx.strokeStyle = MARKED_COLOR;
+      ctx.lineWidth = 2.5 / zoom;
+      ctx.stroke();
+    }
+
     // The player: a rim around the hex (its icon stays clear), or a dot
     if (currentPos) {
       drawPlayer(ctx, currentPos, zoom);
@@ -680,7 +699,7 @@ export function MapCanvas({
     (e: React.WheelEvent) => {
       e.preventDefault();
       const was = zoomRef.current;
-      const zoom = clampZoom(e.deltaY > 0 ? was / ZOOM_STEP : was * ZOOM_STEP, WORLD_MIN_ZOOM);
+      const zoom = wheelZoom(e, was, ZOOM_STEP, WORLD_MIN_ZOOM);
       if (zoom === was) return;
       // What is under the mouse stays there: out, point somewhere, and back in
       const box = e.currentTarget.getBoundingClientRect();
@@ -894,10 +913,10 @@ export function MapCanvas({
       const hex = hexAtMouse(e);
       if (!hex) return;
       const at = hexAt(hex);
-      if (!at) openGapMenu(e, hex);
-      else onWalkTo?.(at.q, at.r, at.island);
+      if (at) onWalkTo?.(at.q, at.r, at.island);
+      else if (!readOnly) openGapMenu(e, hex);
     },
-    [hexAtMouse, hexAt, onWalkTo, openGapMenu]
+    [hexAtMouse, hexAt, onWalkTo, openGapMenu, readOnly]
   );
 
   return (

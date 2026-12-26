@@ -63,7 +63,7 @@ import {
 } from '../lib/townDisplayLayout';
 import { ROOM_ICON_TYPES, classifyRoomIcon } from '../lib/mapMarkers';
 import { MAP_BG, PLAYER_COLOR, strokeRoute } from '../lib/mapDraw';
-import { clampZoom, mapViews } from '../lib/mapViews';
+import { mapViews, wheelZoom } from '../lib/mapViews';
 import { roomLabels } from '../lib/townLabels';
 import { BOX_COLORS, describeBox } from '../lib/demonBoxes';
 import { glyphColor, paintMarkerGlyph } from '../lib/mapGlyphs';
@@ -190,7 +190,13 @@ interface TownMapCanvasProps {
   onWalkTo?: (roomId: number) => void;
   /** Search focus: pan to and highlight this room (nonce retriggers), and
    *  mark the others of its name */
-  focus?: { roomId: number; nonce: number; others?: readonly number[] } | null;
+  focus?: {
+    roomId: number;
+    nonce: number;
+    others?: readonly number[];
+    /** Ring it where it is: it was tapped (the phone) */
+    stay?: boolean;
+  } | null;
   /** Double-clicking a stair room asks the panel to show the floor its
    *  staircase leads to (the canvas then centers on the arrival room).
    *  Returns whether the panel switched to that floor. */
@@ -630,7 +636,7 @@ export function TownMapCanvas({
   // effect on purpose: a match on another floor switches floors in the same
   // render, and the room must win over that floor's centroid.
   useEffect(() => {
-    if (!focus) return;
+    if (!focus || focus.stay) return;
     const cell = viewRef.current.layout.pos(focus.roomId);
     if (cell) centerOn(cell);
   }, [focus, centerOn]);
@@ -1066,8 +1072,18 @@ export function TownMapCanvas({
   const handleWheel = useCallback(
     (e: React.WheelEvent) => {
       e.preventDefault();
-      const delta = e.deltaY > 0 ? 0.9 : 1.1;
-      zoomRef.current = clampZoom(zoomRef.current * delta);
+      const was = zoomRef.current;
+      const zoom = (zoomRef.current = wheelZoom(e, was, 1.1));
+      if (e.ctrlKey) {
+        // A pinch: what is between the fingers stays there
+        const box = e.currentTarget.getBoundingClientRect();
+        const by = 1 / zoom - 1 / was;
+        const { x, y } = panRef.current;
+        panRef.current = {
+          x: x + (e.clientX - box.left - box.width / 2) * by,
+          y: y + (e.clientY - box.top - box.height / 2) * by,
+        };
+      }
       mapViews.setZoom('town', zoomKey, zoomRef.current);
       cancelHover(true);
       requestRedraw();

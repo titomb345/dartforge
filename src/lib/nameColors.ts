@@ -55,6 +55,21 @@ export function readableColor(css: string): string {
   return '#' + rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
 }
 
+/** CSS colors by name, for the names not left to chat's rotation: picked by the
+ *  player, else as on the who list */
+export function fixedNameColors(
+  { who, picked }: { who: NameColors; picked: NameColors },
+  theme: TerminalTheme
+): Map<string, string> {
+  const colors = new Map<string, string>();
+  for (const [name, color] of Object.entries(who)) {
+    const css = mudColorToCss(color, theme);
+    if (css) colors.set(name, readableColor(css));
+  }
+  for (const [name, color] of Object.entries(picked)) colors.set(name, color);
+  return colors;
+}
+
 /** A who title in exactly the colors the game sends: a lighter one is another color */
 export function titleParts({ name, drawn }: WhoPlayer, theme: TerminalTheme) {
   return (drawn ?? [{ text: name, color: null, bg: null }]).map((part) => {

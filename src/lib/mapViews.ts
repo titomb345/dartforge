@@ -39,6 +39,18 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 
 export const clampZoom = (z: number, min = MIN_ZOOM) => Math.max(min, Math.min(MAX_ZOOM, z));
 
+/** The zoom after a turn of the wheel, or a pinch, which browsers tell as the
+ *  wheel with Ctrl held (fingers.ts too): that one goes by how far it went */
+export function wheelZoom(
+  e: { deltaY: number; ctrlKey: boolean },
+  was: number,
+  step: number,
+  min = MIN_ZOOM
+): number {
+  const by = e.ctrlKey ? Math.exp(-e.deltaY / 100) : e.deltaY > 0 ? 1 / step : step;
+  return clampZoom(was * by, min);
+}
+
 /**
  * Zooming out, no empty space comes in at one side while map is cut off at the
  * other: the pan along one axis that keeps a map from `from` to `to` in a

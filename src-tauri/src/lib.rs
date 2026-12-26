@@ -219,7 +219,7 @@ pub fn run() {
     env_logger::init();
 
     // Create a long-lived broadcast channel for companion WebSocket clients
-    let (broadcast_tx, _) = broadcast::channel::<companion::CompanionMessage>(256);
+    let (broadcast_tx, _) = broadcast::channel::<companion::CompanionMessage>(1024);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -247,6 +247,7 @@ pub fn run() {
             companion::broadcast_companion_vitals,
             companion::broadcast_companion_config,
             companion::broadcast_companion_state,
+            companion::broadcast_companion_news,
             companion::broadcast_companion_sound,
             storage::resolve_data_dir,
             storage::get_active_data_dir,

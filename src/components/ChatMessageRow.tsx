@@ -33,6 +33,18 @@ const LANG_COLORS: Record<string, string> = {
 };
 const DEFAULT_LANG_COLOR = '#888888';
 
+/** Above the first message of a day */
+export function DaySeparator({ label }: { label: string }) {
+  return (
+    <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-0.5 select-none">
+      <span className="text-text-dim whitespace-nowrap" style={{ fontSize: '0.82em' }}>
+        {label}
+      </span>
+      <div className="h-px flex-1 bg-border-faint" />
+    </div>
+  );
+}
+
 /** Where on the page a message was clicked, and which one */
 export type OpenMessageMenu = (msg: ChatMessage, x: number, y: number) => void;
 
@@ -65,7 +77,8 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   plain: boolean;
   hour12: boolean;
   onMenu: OpenMessageMenu;
-  onIdentify: (msgId: number) => void;
+  /** Left out where that can't be said (the phone) */
+  onIdentify?: (msgId: number) => void;
 }) {
   const said = typeTag(msg);
   const tag = plain && said === CHAT_TYPES[msg.type].label.toUpperCase() ? null : said;
@@ -123,6 +136,8 @@ export const ChatMessageRow = memo(function ChatMessageRow({
               >
                 {msg.isOwn ? 'You' : msg.sender}
               </button>
+            ) : !onIdentify ? (
+              <span className="text-text-dim">Someone</span>
             ) : (
               <button
                 onClick={() => onIdentify(msg.id)}

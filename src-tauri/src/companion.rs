@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{Path as UrlPath, State, WebSocketUpgrade};
-use axum::http::{header, StatusCode};
-use axum::response::{Html, IntoResponse};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
@@ -26,6 +26,8 @@ pub const COMPANION_COMMAND_EVENT: &str = "companion:command";
 pub const COMPANION_RECONNECT_EVENT: &str = "companion:reconnect";
 pub const COMPANION_DISCONNECT_EVENT: &str = "companion:disconnect";
 pub const COMPANION_QUICKBUTTON_EVENT: &str = "companion:quickbutton";
+/// What the page asks of the app itself: its panels, not the game.
+pub const COMPANION_ASK_EVENT: &str = "companion:ask";
 /// Emitted whenever a phone connects or disconnects, with the live count.
 pub const COMPANION_CLIENTS_EVENT: &str = "companion:clients";
 
@@ -88,6 +90,12 @@ pub enum CompanionMessage {
         key: String,
         data: serde_json::Value,
     },
+    /// Something that is only worth telling now: an answer to a page, or what
+    /// changed since. Never replayed: a page asks for the whole of it.
+    News {
+        key: String,
+        data: serde_json::Value,
+    },
     /// The desktop just played this sound; phones play it too. Never replayed.
     Sound {
         name: String,
@@ -125,6 +133,11 @@ impl CompanionMessage {
             }),
             CompanionMessage::State { key, data } => serde_json::json!({
                 "type": "state",
+                "key": key,
+                "data": data
+            }),
+            CompanionMessage::News { key, data } => serde_json::json!({
+                "type": "news",
                 "key": key,
                 "data": data
             }),
@@ -397,6 +410,18 @@ pub async fn broadcast_companion_state(
     Ok(())
 }
 
+/// Called by the frontend with something that is only worth telling now.
+#[tauri::command]
+pub fn broadcast_companion_news(
+    state: tauri::State<'_, CompanionState>,
+    key: String,
+    data: serde_json::Value,
+) {
+    let _ = state
+        .broadcast_tx
+        .send(CompanionMessage::News { key, data });
+}
+
 /// Called by the frontend whenever it plays a notification sound.
 #[tauri::command]
 pub fn broadcast_companion_sound(state: tauri::State<'_, CompanionState>, name: String) {
@@ -462,6 +487,7 @@ pub async fn start_companion(
 
     let router = Router::new()
         .route("/", get(serve_page))
+        .route("/assets/*path", get(serve_asset))
         .route("/ws", get(ws_upgrade))
         .route("/manifest.webmanifest", get(serve_manifest))
         .route("/icon-256.png", get(serve_icon_256))
@@ -553,8 +579,43 @@ pub fn get_companion_clients(state: tauri::State<'_, CompanionState>) -> usize {
 
 // ── Axum handlers ───────────────────────────────────────────────────
 
-async fn serve_page() -> impl IntoResponse {
-    Html(include_str!("companion_page.html"))
+/// The phone's page is built with the app (companion.html, src/companion).
+/// Never kept by the browser: it belongs to this version of DartForge.
+async fn serve_page(State(state): State<Arc<AxumState>>) -> Response {
+    match state
+        .app_handle
+        .asset_resolver()
+        .get("companion.html".into())
+    {
+        Some(page) => ([(header::CACHE_CONTROL, "no-store")], Html(page.bytes)).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            "This page is not built yet. Run: npm run build",
+        )
+            .into_response(),
+    }
+}
+
+async fn serve_asset(
+    UrlPath(path): UrlPath<String>,
+    State(state): State<Arc<AxumState>>,
+) -> Response {
+    match state
+        .app_handle
+        .asset_resolver()
+        .get(format!("assets/{path}"))
+    {
+        Some(asset) => (
+            // (Their names change with what they hold)
+            [
+                (header::CONTENT_TYPE, asset.mime_type),
+                (header::CACHE_CONTROL, "max-age=31536000, immutable".into()),
+            ],
+            asset.bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// Web app manifest so Android's "Add to Home screen" installs the companion
@@ -627,10 +688,54 @@ async fn serve_sound(
         .ok_or(StatusCode::NOT_FOUND)
 }
 
+/// Is this our own page, or no page at all (a script)? A browser lets any web
+/// page open a socket to this computer and says in `Origin` which one it is:
+/// without this check a site visited here could play the game. The name must be
+/// one only a home network gives out, since a site can point its own at us.
+fn is_our_page(origin: Option<&str>, host: Option<&str>) -> bool {
+    let Some(origin) = origin else {
+        return true;
+    };
+    let from = origin.split_once("://").map_or(origin, |(_, rest)| rest);
+    if host != Some(from) {
+        return false;
+    }
+    if from.starts_with('[') || from.parse::<SocketAddr>().is_ok() {
+        return true;
+    }
+    let name = from.rsplit_once(':').map_or(from, |(name, _)| name);
+    let name = name.to_ascii_lowercase();
+    name.parse::<std::net::IpAddr>().is_ok()
+        || !name.contains('.')
+        || HOME_NAMES.iter().any(|end| name.ends_with(end))
+}
+
+/// How names at home end: no site on the internet can have one
+const HOME_NAMES: [&str; 9] = [
+    ".local",
+    ".lan",
+    ".home",
+    ".home.arpa",
+    ".internal",
+    ".localdomain",
+    ".localhost",
+    ".fritz.box",
+    ".ts.net",
+];
+
 async fn ws_upgrade(
     ws: WebSocketUpgrade,
+    headers: HeaderMap,
     State(state): State<Arc<AxumState>>,
-) -> impl IntoResponse {
+) -> Response {
+    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    let origin = header(header::ORIGIN);
+    // (An unreadable one is not ours)
+    let unreadable = origin.is_none() && headers.contains_key(header::ORIGIN);
+    if unreadable || !is_our_page(origin, header(header::HOST)) {
+        warn!("Companion: refused a page from elsewhere ({origin:?})");
+        return StatusCode::FORBIDDEN.into_response();
+    }
     ws.on_upgrade(move |socket| handle_ws(socket, state))
 }
 
@@ -718,14 +823,11 @@ async fn handle_ws(socket: WebSocket, state: Arc<AxumState>) {
                     }
                     Ok(msg) => msg.to_json(),
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                        // The phone fell behind the broadcast ring. Tell it
-                        // what it missed and keep going rather than leaving
-                        // the socket half-alive.
-                        warn!("Companion client fell {skipped} chunks behind; skipping");
-                        CompanionMessage::MudOutput {
-                            data: format!("\r\n[companion: skipped {skipped} chunks]\r\n"),
-                        }
-                        .to_json()
+                        // The phone fell behind the broadcast ring.
+                        warn!("Companion client fell {skipped} messages behind; closing");
+                        // Lines of the game, and perhaps a piece of the map:
+                        // only a fresh start puts all of it right.
+                        break;
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 },
@@ -786,6 +888,12 @@ async fn handle_ws(socket: WebSocket, state: Arc<AxumState>) {
                             }
                             continue;
                         }
+                        "ask" => {
+                            if let Err(e) = app_handle.emit(COMPANION_ASK_EVENT, &json) {
+                                warn!("Failed to emit companion ask: {e}");
+                            }
+                            continue;
+                        }
                         "quickbutton" => {
                             if let Some(id) = json.get("id").and_then(|v| v.as_str()) {
                                 if let Err(e) = app_handle.emit(
@@ -832,6 +940,38 @@ async fn handle_ws(socket: WebSocket, state: Arc<AxumState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_our_page_gets_a_socket() {
+        let ours = [
+            "192.168.1.5:3333",
+            "127.0.0.1:3333",
+            "localhost:3333",
+            "my-pc:3333",
+            "my-pc.local:3333",
+            "my-pc.LAN:3333",
+            "[::1]:3333",
+        ];
+        for host in ours {
+            assert!(
+                is_our_page(Some(&format!("http://{host}")), Some(host)),
+                "{host}"
+            );
+        }
+        // A script says no origin
+        assert!(is_our_page(None, Some("127.0.0.1:3333")));
+        let elsewhere = [
+            ("https://evil.example", "127.0.0.1:3333"),
+            ("http://localhost:8080", "localhost:3333"),
+            ("null", "127.0.0.1:3333"),
+            // Its own name, pointed at this computer
+            ("http://evil.example:3333", "evil.example:3333"),
+        ];
+        for (origin, host) in elsewhere {
+            assert!(!is_our_page(Some(origin), Some(host)), "{origin}");
+        }
+        assert!(!is_our_page(Some("http://localhost:3333"), None));
+    }
 
     #[test]
     fn sounds_are_the_custom_file_then_the_chime() {

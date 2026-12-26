@@ -13,14 +13,14 @@ import {
   CHAT_TYPES,
   concernsMe,
   dayKey,
+  dayName,
   sameTurn,
-  SpeakerColors,
+  speakerColors,
   visibleChat,
   type ChatFocus,
 } from '../lib/chatView';
-import { mudColorToCss } from '../lib/ansiColorExtract';
 import { useTerminalTheme } from '../contexts/TerminalThemeContext';
-import { readableColor } from '../lib/nameColors';
+import { fixedNameColors } from '../lib/nameColors';
 import {
   canForgetLanguage,
   heardLanguages,
@@ -41,7 +41,7 @@ import {
   XIcon,
 } from './icons';
 import { PanelHeader } from './PanelHeader';
-import { ChatMessageRow, type OpenMessageMenu } from './ChatMessageRow';
+import { DaySeparator, ChatMessageRow, type OpenMessageMenu } from './ChatMessageRow';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { MutedSection } from './MutedPopover';
 import { SignaturesSection } from './SignaturesPopover';
@@ -60,9 +60,6 @@ import { FontSizeControl } from './FontSizeControl';
 import { NameColorPicker } from './NameColorPicker';
 import { ToggleSwitch } from './shared';
 
-/** Which name has which color, for as long as the app runs */
-const speakerColors = new SpeakerColors();
-
 /** Rows put on the page at first, and each time the player scrolls to the end of them */
 const FIRST_ROWS = 150;
 const MORE_ROWS = 300;
@@ -70,24 +67,6 @@ const MORE_ROWS = 300;
 const EDGE_PX = 40;
 
 const NO_MESSAGES: never[] = [];
-
-function dayName(date: Date, now: number): string {
-  const key = dayKey(date);
-  if (key === dayKey(new Date(now))) return 'Today';
-  if (key === dayKey(new Date(now - 86_400_000))) return 'Yesterday';
-  return date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
-}
-
-function DaySeparator({ label }: { label: string }) {
-  return (
-    <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-0.5 select-none">
-      <span className="text-text-dim whitespace-nowrap" style={{ fontSize: '0.82em' }}>
-        {label}
-      </span>
-      <div className="h-px flex-1 bg-border-faint" />
-    </div>
-  );
-}
 
 const SentRow = memo(function SentRow({
   msg,
@@ -405,15 +384,7 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
   // Picked by the player, else as on the who list; the rest get one here
   const theme = useTerminalTheme();
   const { nameColors } = chat;
-  const fixedColors = useMemo(() => {
-    const colors = new Map<string, string>();
-    for (const [name, color] of Object.entries(nameColors.who)) {
-      const css = mudColorToCss(color, theme);
-      if (css) colors.set(name, readableColor(css));
-    }
-    for (const [name, color] of Object.entries(nameColors.picked)) colors.set(name, color);
-    return colors;
-  }, [nameColors, theme]);
+  const fixedColors = useMemo(() => fixedNameColors(nameColors, theme), [nameColors, theme]);
 
   const visible = useMemo(() => {
     if (nameColors.ready) speakerColors.learn(messages, fixedColors);

@@ -130,6 +130,14 @@ export function dayKey(date: Date): string {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }
 
+/** "Today", "Yesterday", else the date */
+export function dayName(date: Date, now: number): string {
+  const key = dayKey(date);
+  if (key === dayKey(new Date(now))) return 'Today';
+  if (key === dayKey(new Date(now - 86_400_000))) return 'Yesterday';
+  return date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+}
+
 /** A name is written again after this long */
 const SAME_TURN_MS = 5 * 60_000;
 
@@ -205,6 +213,9 @@ export class SpeakerColors {
     );
   }
 }
+
+/** Which name has which color, for as long as the app runs */
+export const speakerColors = new SpeakerColors();
 
 /**
  * The newest `max` messages, and as many tells again: a busy room fills the

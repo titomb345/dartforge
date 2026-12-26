@@ -26,9 +26,11 @@ import { useTransport } from './contexts/TransportContext';
 import { useThemeColors } from './hooks/useThemeColors';
 import { useSkillTracker } from './hooks/useSkillTracker';
 import { useChatMessages } from './hooks/useChatMessages';
-import { useImproveCounters, awakeMs } from './hooks/useImproveCounters';
+import { useImproveCounters, activeElapsed } from './hooks/useImproveCounters';
 import { useGameClock } from './hooks/useGameClock';
 import { useCompanionServer } from './hooks/useCompanionServer';
+import { useCompanionPage } from './hooks/useCompanionPage';
+import { phoneButton, phoneCounter } from './lib/companion';
 import { useAliases } from './hooks/useAliases';
 import { useVariables } from './hooks/useVariables';
 import { useConcentration } from './hooks/useConcentration';
@@ -62,7 +64,7 @@ import { PinnedRegion } from './components/PinnedRegion';
 import { CollapsedPanelStrip } from './components/CollapsedPanelStrip';
 import { SlideOut } from './components/SlideOut';
 import { AutomationPanel } from './components/AutomationPanel';
-import { titleParts } from './lib/nameColors';
+import { fixedNameColors, titleParts } from './lib/nameColors';
 import type { Reads } from './lib/automationPreview';
 import { SkillTrackerProvider } from './contexts/SkillTrackerContext';
 import { ChatProvider } from './contexts/ChatContext';
@@ -176,7 +178,6 @@ import {
   droppedToggles,
   goesToGame,
   nextStep,
-  quickButtonFace,
   stepSaidBy,
   toggleSteps,
   type HeldToggle,
@@ -2554,10 +2555,17 @@ function AppMain() {
           color,
           severity: d.severity,
           danger: d.severity >= c.dangerThreshold,
+          belief: c.belief ?? null,
+          small: !!compactReadouts[c.id],
         };
       });
     tauriInvoke?.('broadcast_companion_vitals', { readouts });
-  }, [readoutConfigs, statusBarOrder, theme]);
+  }, [readoutConfigs, statusBarOrder, theme, compactReadouts]);
+
+  // How the phone's walking pad walks
+  useEffect(() => {
+    tauriInvoke?.('broadcast_companion_state', { key: 'walk', data: { mode: movementMode } });
+  }, [movementMode]);
 
   // The phone masks its input and keeps the password out of history
   useEffect(() => {
@@ -2592,6 +2600,94 @@ function AppMain() {
     companionGameClock.holiday,
     companionGameClock.reckoningLabel,
   ]);
+
+  const counterEcho = useCallback(
+    (id: string, action: string) => {
+      const c = improveCounters.counters.find((c) => c.id === id);
+      if (c) writeToTerm(`\x1b[36m[Counter "${c.name}" ${action}]\x1b[0m\r\n`);
+    },
+    [improveCounters.counters, writeToTerm]
+  );
+
+  const counterValue = useMemo(
+    () => ({
+      ...improveCounters,
+      startCounter: (id: string) => {
+        counterEcho(id, 'started');
+        improveCounters.startCounter(id);
+      },
+      pauseCounter: (id: string) => {
+        counterEcho(id, 'paused');
+        improveCounters.pauseCounter(id);
+      },
+      resumeCounter: (id: string) => {
+        counterEcho(id, 'resumed');
+        improveCounters.resumeCounter(id);
+      },
+      stopCounter: (id: string) => {
+        counterEcho(id, 'stopped');
+        improveCounters.stopCounter(id);
+      },
+      clearCounter: (id: string) => {
+        counterEcho(id, 'cleared');
+        improveCounters.clearCounter(id);
+      },
+      undoClearCounter: (id: string) => {
+        counterEcho(id, 'restored');
+        improveCounters.undoClearCounter(id);
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- callbacks are stable (useCallback), only state values change
+    [
+      improveCounters.counters,
+      improveCounters.activeCounterId,
+      improveCounters.periodLengthMinutes,
+      counterEcho,
+    ]
+  );
+  const counterValueRef = useLatestRef(counterValue);
+
+  // Chat, map, aliases and triggers on the phone
+  const phoneChatColors = useMemo(() => fixedNameColors(nameColors, theme), [nameColors, theme]);
+  const phoneMuted = useMemo(
+    () => [...mutedSenders, ...appSettings.gaggedNpcs],
+    [mutedSenders, appSettings.gaggedNpcs]
+  );
+  const phoneCounterAct = useCallback(
+    (id: string, act: 'toggle' | 'clear' | 'undo') => {
+      const counters = counterValueRef.current;
+      const counter = counters.counters.find((c) => c.id === id);
+      if (!counter) return;
+      if (act === 'clear') counters.clearCounter(id);
+      else if (act === 'undo') counters.undoClearCounter(id);
+      else if (act !== 'toggle') return;
+      else if (counter.status === 'running') counters.pauseCounter(id);
+      else if (counter.status === 'paused') counters.resumeCounter(id);
+      else counters.startCounter(id);
+    },
+    [counterValueRef]
+  );
+  const phoneHellos = useCompanionPage({
+    invoke: tauriInvoke,
+    listen: tauriListen,
+    clients: companionClients,
+    character: activeCharacter,
+    chat: {
+      messages: chatMessages,
+      filters: chatFilters,
+      hideOwn: chatHideOwnMessages,
+      muted: phoneMuted,
+      hiddenLanguages: chatHiddenLanguages,
+      hour12: appSettings.timestampFormat === '12h',
+      fixedColors: phoneChatColors,
+      colorsReady: nameColors.ready,
+    },
+    map: mapTracker,
+    aliases: aliasState,
+    triggers: triggerState,
+    separator: appSettings.commandSeparator,
+    onCounter: phoneCounterAct,
+  });
 
   // Mirror the Who snapshot to companion clients (online players list).
   const { resolveTitle } = whoTitleState;
@@ -2632,28 +2728,17 @@ function AppMain() {
   }, [whoSnapshot, theme, resolveTitle, social.book]);
 
   // Mirror improve counters to companion clients (active counter + rates).
+  const { counters: allCounters, activeCounterId, periodLengthMinutes } = improveCounters;
   useEffect(() => {
     const now = Date.now();
-    const data = improveCounters.counters
+    const data = allCounters
       .filter((c) => !c.archived)
-      .slice()
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-      .map((c) => {
-        const elapsed =
-          c.accumulatedMs +
-          (c.status === 'running' && c.lastResumedAt ? awakeMs(c.lastResumedAt, now) : 0);
-        const perHour = elapsed > 0 ? c.totalImps / (elapsed / 3_600_000) : 0;
-        return {
-          id: c.id,
-          name: c.name,
-          status: c.status,
-          totalImps: c.totalImps,
-          perHour: Math.round(perHour * 10) / 10,
-          active: c.id === improveCounters.activeCounterId,
-        };
-      });
+      .map((c) =>
+        phoneCounter(c, activeElapsed(c, now), periodLengthMinutes, c.id === activeCounterId)
+      );
     tauriInvoke?.('broadcast_companion_state', { key: 'counters', data });
-  }, [improveCounters.counters, improveCounters.activeCounterId]);
+  }, [allCounters, activeCounterId, periodLengthMinutes, phoneHellos]);
 
   // Mirror the Allocations panel to companion clients, so a script on the
   // socket can read what is set on each limb and what each profile holds.
@@ -2689,10 +2774,7 @@ function AppMain() {
 
   // Mirror quick buttons (with resolved toggle state) to companion clients.
   useEffect(() => {
-    const data = quickButtonsCRUD.items.map((btn) => {
-      const { label, color, step } = quickButtonFace(btn, getVariableByName);
-      return { id: btn.id, label, color, enabled: btn.enabled, toggle: step !== null, on: !!step };
-    });
+    const data = quickButtonsCRUD.items.map((btn) => phoneButton(btn, getVariableByName));
     tauriInvoke?.('broadcast_companion_state', { key: 'quickbuttons', data });
   }, [quickButtonsCRUD.items, getVariableByName]);
 
@@ -2779,52 +2861,6 @@ function AppMain() {
       deleteOutgoingMessage,
     ]
   );
-
-  const counterEcho = useCallback(
-    (id: string, action: string) => {
-      const c = improveCounters.counters.find((c) => c.id === id);
-      if (c) writeToTerm(`\x1b[36m[Counter "${c.name}" ${action}]\x1b[0m\r\n`);
-    },
-    [improveCounters.counters, writeToTerm]
-  );
-
-  const counterValue = useMemo(
-    () => ({
-      ...improveCounters,
-      startCounter: (id: string) => {
-        counterEcho(id, 'started');
-        improveCounters.startCounter(id);
-      },
-      pauseCounter: (id: string) => {
-        counterEcho(id, 'paused');
-        improveCounters.pauseCounter(id);
-      },
-      resumeCounter: (id: string) => {
-        counterEcho(id, 'resumed');
-        improveCounters.resumeCounter(id);
-      },
-      stopCounter: (id: string) => {
-        counterEcho(id, 'stopped');
-        improveCounters.stopCounter(id);
-      },
-      clearCounter: (id: string) => {
-        counterEcho(id, 'cleared');
-        improveCounters.clearCounter(id);
-      },
-      undoClearCounter: (id: string) => {
-        counterEcho(id, 'restored');
-        improveCounters.undoClearCounter(id);
-      },
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- callbacks are stable (useCallback), only state values change
-    [
-      improveCounters.counters,
-      improveCounters.activeCounterId,
-      improveCounters.periodLengthMinutes,
-      counterEcho,
-    ]
-  );
-  const counterValueRef = useLatestRef(counterValue);
 
   // Toggle active counter: stopped→running, running→paused, paused→running
   const toggleActiveCounter = useCallback(() => {

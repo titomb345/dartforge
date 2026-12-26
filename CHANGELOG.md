@@ -14,6 +14,9 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Added
 
+- The Mobile Companion is new from top to bottom. It looks like DartForge on your computer, and Chat and the Map are on it now, beside Who and Counters: tap a name at the top to open it above the game. Unfold the phone, or use a tablet, and two of them stand beside the game
+- The map on your phone. Drag it, zoom with two fingers, find a room in any town, and tap a hex or a room to walk there
+- Triggers and aliases on your phone. Switch them on and off, change their words, commands and sounds, and make new ones. Scripts are still changed on the computer
 - Search all your settings. Type "font" or "idle" at the top of Settings and the settings themselves show up, ready to change
 - Search the Guide. Ask it what you want to do ("how do I mute someone"), and the best answer opens at once. "Show me" also works for things in a panel that is closed: it points at the button that opens it
 - The Variables list says what uses each variable, and which ones nothing uses
@@ -57,6 +60,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Changed
 
+- On the Mobile Companion, the walking buttons go across the whole width and are easier to hit, also on an unfolded phone, where they were missing. The arrows beside the command line put them away. A tap on the > lists the commands you sent before
 - Gray text in every panel is a little lighter, so it can be read, and menus stand out from the panel under them
 - The kinds of chat above the messages are plain words now, and only the one you picked is colored. A time is shown once when several messages in a row have the same
 - A filter or a search in chat starts with the newest message it has, whatever day that was. It used to show an empty panel when there was nothing today
@@ -124,6 +128,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Fixed
 
+- Another web page open on a computer in your home can no longer connect to the Mobile Companion and send commands to your game
 - With auto-login on, DartForge sent your password to the game as a command whenever a line had "password:" in it, even in what someone said. It is now sent only while logging in
 - A password you type is sent exactly as typed. One with `;;` in it, or like "3n2e", went out as several commands, and part of it could end up in the session log. The number pad types digits in it
 - Commands given while you are not logged in can no longer hold back your name and password at the next login

@@ -1,8 +1,8 @@
 /**
- * The Mobile Companion page (src-tauri/src/companion_page.html) in a real
- * headless Chrome, against a stand-in for the companion server: it must play
- * the sounds the desktop reports, only once tapped, and only while its
- * speaker button is on.
+ * The Mobile Companion's page (src/companion) in a real headless Chrome,
+ * against a stand-in for the companion server: it must play the sounds the
+ * desktop reports, only once tapped, and only while its speaker is on; and
+ * what is tapped and typed on it must reach the app.
  *
  *   npx tsx scripts/test-companion-page.ts
  *
@@ -10,13 +10,14 @@
  * test is skipped, except on CI, where that is a failure.
  */
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Duplex } from 'node:stream';
+import type { PhoneButton, PhoneChatMessage, PhoneItem } from '../src/lib/companion';
+import { HexMapStore } from '../src/lib/hexMap';
+import { MapTeller } from '../src/lib/mapNews';
+import { TownMapStore } from '../src/lib/townMap';
+import { buildPage, standIn } from './companion-stand-in';
 
 const root = join(import.meta.dirname, '..');
 const chrome = [
@@ -43,8 +44,11 @@ function check(label: string, ok: boolean, detail: unknown = '') {
 const HOOK = `<script>
   window.played = [];
   window.errors = [];
+  var say = console.error;
+  console.error = function() { errors.push([].join.call(arguments, ' ')); say.apply(console, arguments); };
   window.gains = [];
   addEventListener('error', function(e) { errors.push(e.message); });
+  addEventListener('unhandledrejection', function(e) { errors.push(String(e.reason)); });
   var start = AudioBufferSourceNode.prototype.start;
   AudioBufferSourceNode.prototype.start = function() {
     played.push(this.buffer.length);
@@ -57,51 +61,37 @@ const HOOK = `<script>
     return node;
   };
 </script>`;
-const page = readFileSync(join(root, 'src-tauri/src/companion_page.html'), 'utf8').replace(
-  '<head>',
-  `<head>${HOOK}`
-);
 const chimes: Record<string, Buffer> = {
-  '/sound/chime1': readFileSync(join(root, 'public/chime1.wav')),
-  '/sound/Impsound': readFileSync(join(root, 'public/chime2.wav')),
+  chime1: readFileSync(join(root, 'public/chime1.wav')),
+  Impsound: readFileSync(join(root, 'public/chime2.wav')),
 };
 const fetched: string[] = [];
-let phone: Duplex | null = null;
-
-/** One unmasked text frame, server to page */
-function send(message: unknown) {
-  const body = Buffer.from(JSON.stringify(message));
-  const head =
-    body.length < 126
-      ? Buffer.from([0x81, body.length])
-      : Buffer.from([0x81, 126, body.length >> 8, body.length & 255]);
-  phone?.write(Buffer.concat([head, body]));
-}
-
-const server = createServer((req, res) => {
-  const url = req.url ?? '';
-  if (url === '/') {
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end(page);
-    return;
-  }
-  if (url.startsWith('/sound/')) fetched.push(url);
-  res.statusCode = chimes[url] ? 200 : 404;
-  res.end(chimes[url]);
+let connections = 0;
+/** What the page sent: commands as text, the rest as objects */
+const commands: string[] = [];
+const told: Record<string, unknown>[] = [];
+const built = await buildPage();
+const { url, send, drop, close } = await standIn({
+  dir: built.dir,
+  head: HOOK,
+  sound: (name) => {
+    fetched.push(name);
+    return chimes[name] ?? null;
+  },
+  onConnect: () => {
+    connections++;
+    send({ type: 'replay', phase: 'start' });
+    send({ type: 'replay', phase: 'end' });
+  },
+  onText: (text) => {
+    if (text.startsWith('{')) told.push(JSON.parse(text));
+    else commands.push(text);
+  },
 });
-server.on('upgrade', (req, socket) => {
-  const accept = createHash('sha1')
-    .update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
-    .digest('base64');
-  socket.write(
-    `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
+const asked = (what: object) =>
+  told.filter((m) =>
+    Object.entries(what).every(([k, v]) => JSON.stringify(m[k]) === JSON.stringify(v))
   );
-  socket.on('error', () => {});
-  socket.resume();
-  phone = socket;
-});
-await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
 
 // ── Chrome, driven over its debugging port ───────────────────────
 const profile = mkdtempSync(join(tmpdir(), 'dartforge-companion-'));
@@ -200,7 +190,7 @@ try {
     ...{ width: 360, height: 740, deviceScaleFactor: 1, mobile: true },
   });
   await call('Page.navigate', { url });
-  await until('the page to connect', () => phone);
+  await until('the page to connect', () => connections);
   send({ type: 'state', key: 'sounds', data: { names: ['chime1', 'Impsound'], rev: 1 } });
   await until('the sounds to be fetched', () => fetched.length >= 2);
   check('fetches the desktop sounds up front', fetched.length === 2, fetched);
@@ -246,7 +236,7 @@ try {
   check('on again plays', (await played()) === before + 2);
 
   // A sound file replaced on the desktop
-  chimes['/sound/chime1'] = chimes['/sound/Impsound'];
+  chimes.chime1 = chimes.Impsound;
   send({ type: 'state', key: 'sounds', data: { names: ['chime1', 'Impsound'], rev: 2 } });
   await until('a reload of the sounds', () => fetched.length >= 5);
   before = await played();
@@ -254,12 +244,197 @@ try {
   await until('the new chime', async () => (await played()) > before);
   check('a replaced file is used', (await run<number[]>('played')).at(-1) === lengths[1]);
 
+  // ── The rest of the page ───────────────────────────────────────
+  const text = (selector: string) =>
+    run<string | null>(`document.querySelector('${selector}')?.textContent ?? null`);
+  const shows = (what: string, selector: string, words: string) =>
+    until(what, async () => (await text(selector))?.includes(words));
+  /** Marks a button by its words, so that it can be tapped */
+  const tapWords = async (words: string, inside = 'body') => {
+    await until(`"${words}"`, () =>
+      run<boolean>(`(function() {
+        document.querySelectorAll('[data-tapped]').forEach(function(b) { b.removeAttribute('data-tapped'); });
+        var found = [].concat.apply([], Array.from(document.querySelectorAll(${JSON.stringify(inside)})).map(function(p) {
+          return Array.from(p.querySelectorAll('button'));
+        })).find(function(b) {
+          return b.textContent.trim() === ${JSON.stringify(words)} || b.getAttribute('aria-label') === ${JSON.stringify(words)};
+        });
+        if (found) found.setAttribute('data-tapped', '');
+        return !!found;
+      })()`)
+    );
+    await tap('[data-tapped]');
+  };
+  const type = (words: string) => call('Input.insertText', { text: words });
+  const key = async (name: string, code: number) => {
+    const press = { key: name, code: name, windowsVirtualKeyCode: code };
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', ...press, text: '\r' });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', ...press });
+  };
+  const size = (width: number, height: number) =>
+    call('Emulation.setDeviceMetricsOverride', {
+      ...{ width, height, deviceScaleFactor: 1, mobile: true },
+    });
+  const line = () => run<string>(`document.getElementById('cmd-input').value`);
+
+  for (const width of [320, 360, 411]) {
+    await size(width, 740);
+    await settle();
+    check(
+      `everything on the bar can be reached at ${width}`,
+      await run<boolean>(
+        `document.documentElement.scrollWidth <= innerWidth && Array.from(document.querySelectorAll('#bar button')).every(function(b) { var r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.width >= 32 && r.height >= 40; })`
+      )
+    );
+  }
+
+  await tap('#cmd-input');
+  await type('look');
+  await key('Enter', 13);
+  await until('a typed command', () => commands.includes('look'));
+  check('the line is empty after sending', (await line()) === '');
+  await tapWords('NE', '#pad');
+  await until('a step from the pad', () => commands.includes('ne'));
+
+  const quickButton: PhoneButton = {
+    ...{ id: 'q1', label: 'Rest', parts: null, color: '#ffffff' },
+    ...{ enabled: true, toggle: false, on: false },
+  };
+  send({
+    type: 'state',
+    key: 'quickbuttons',
+    data: [quickButton],
+  });
+  await tapWords('Rest', '#quickbtns');
+  await until('a quick button', () => asked({ type: 'quickbutton', id: 'q1' }).length === 1);
+
+  // Unfolding the phone in the middle of a word
+  await type('say hel');
+  await size(851, 790);
+  await settle();
+  check('unfolding keeps what is typed', (await line()) === 'say hel', await line());
+  check('and the game', (await text('#output'))!.includes('settled 1'));
   check(
-    'the buttons fit a phone',
-    await run<boolean>(
-      `Array.from(document.querySelectorAll('#subbar button')).every(function(b) { return b.getBoundingClientRect().right <= innerWidth; })`
-    )
+    'the map and the chat come beside it',
+    !!(await run(
+      '!!document.querySelector("[data-panel=map]") && !!document.querySelector("[data-panel=chat]")'
+    ))
   );
+  await until('the ask for the map', () => asked({ do: 'show', what: 'map', on: true }).length);
+  await size(411, 840);
+  await settle();
+  check('folding too', (await line()) === 'say hel');
+  await run(`document.getElementById('cmd-input').value = ''`);
+
+  // Chat
+  const said = (id: number, sender: string, message: string): PhoneChatMessage => ({
+    ...{ id, type: 'tell', sender, message, raw: '', at: Date.now() + id, color: '#ffffff' },
+    ...{ isOwn: false, directed: true },
+  });
+  const rules = {
+    filters: { say: true, shout: true, ooc: true, tell: true, sz: true },
+    ...{ hideOwn: false, muted: ['Nimit'], hiddenLanguages: [], me: 'mazorn', hour12: true },
+  };
+  send({ type: 'news', key: 'chat', data: { whole: true, messages: [], rules } });
+  send({
+    type: 'news',
+    key: 'chat',
+    data: { whole: false, messages: [said(1, 'Zorp', 'hello'), said(2, 'Nimit', 'buy!')], rules },
+  });
+  await shows('a tell on the bar', '#bar', 'Chat1');
+  check('someone muted does not count', !(await text('#bar'))!.includes('Chat2'));
+  await tapWords('Chat1', '#bar');
+  await shows('the tell itself', '[data-panel=chat]', 'hello');
+  check('nor shows', !(await text('[data-panel=chat]'))!.includes('buy!'));
+  await until('the count to go', async () => !(await text('#bar'))!.includes('Chat1'));
+
+  // The map: tap a hex, go there
+  const hexes = new HexMapStore();
+  for (let q = -8; q <= 8; q++) for (let r = -8; r <= 8; r++) hexes.paint(0, q, r, 'farmland', 1);
+  const teller = new MapTeller();
+  const place = {
+    ...{ currentPos: { island: 0, q: 0, r: 0 }, cellCount: 289, visitedCount: 1, islandCount: 1 },
+    ...{ lost: false, indoors: false, walking: null, town: null, townCount: 0, townLost: false },
+    ...{ townActive: false, townWalking: null, traveling: null },
+  };
+  await tapWords('Map', '#bar');
+  send({ type: 'news', key: 'map', data: teller.tell(hexes, new TownMapStore(), true) });
+  send({ type: 'news', key: 'place', data: place });
+  await until('the map', () => run('!!document.querySelector("[data-panel=map] canvas")'));
+  await settle();
+  const spot = await run<{ x: number; y: number }>(
+    `(function(r) { return { x: r.x + r.width / 2 - 90, y: r.y + r.height / 2 }; })(document.querySelector('[data-panel=map] canvas').getBoundingClientRect())`
+  );
+  await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [spot] });
+  await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await tapWords('Go there', '[data-panel=map]');
+  const [walk] = await until('the walk', () => {
+    const asks = asked({ do: 'walkToHex' });
+    return asks.length ? asks : null;
+  });
+  check('walks to the hex that was tapped', Number(walk.q) < 0 && walk.island === 0, walk);
+  hexes.paint(0, 9, 0, 'hills', 2);
+  teller.tell(hexes, new TownMapStore(), false);
+  hexes.paint(0, 10, 0, 'hills', 2);
+  send({ type: 'news', key: 'map', data: teller.tell(hexes, new TownMapStore(), false) });
+  await until('missed news of the map is asked for', () => asked({ do: 'wholeMap' }).length);
+
+  // Triggers
+  const trigger: PhoneItem = {
+    ...{ kind: 'trigger', id: 't1', scope: 'global', name: 'Eat', pattern: 'You are hungry' },
+    ...{ matchMode: 'substring', body: 'eat bread', script: false, enabled: true, group: 'Food' },
+    ...{ soundName: null, gag: false, multiLine: false },
+  };
+  await tapWords('More');
+  await tapWords('Triggers', '[data-popover-menu]');
+  await until('the ask for the lists', () => asked({ do: 'show', what: 'automation' }).length);
+  const list = { items: [trigger], separator: ';', character: 'mazorn' };
+  send({ type: 'news', key: 'automation', data: list });
+  await until('the switch', () => run('!!document.querySelector("[role=switch]")'));
+  await tap('[role=switch]');
+  await until('the switch to be told', () => asked({ do: 'switch', id: 't1', on: false }).length);
+  await tapWords('Eateat bread');
+  await until('the editor', () => run('document.querySelectorAll("textarea").length === 2'));
+  await tap('textarea:last-of-type');
+  await run('document.querySelectorAll("textarea")[1].select()');
+  await type('eat fish');
+  await tapWords('Back');
+  await shows('the question before leaving', 'body', 'Leave without saving?');
+  await tapWords('Stay');
+  await tapWords('Save');
+  const [save] = await until('the save', () => {
+    const asks = asked({ do: 'save' });
+    return asks.length ? asks : null;
+  });
+  const fields = save.fields as Record<string, unknown>;
+  check('saves what was typed', save.id === 't1' && fields.body === 'eat fish', save);
+  send({ type: 'news', key: 'saved', data: { n: save.n, id: null, why: 'It needs words.' } });
+  await shows('why it was not saved', 'body', 'It needs words.');
+  await tapWords('Save');
+  await until('the second save', () => asked({ do: 'save' }).length === 2);
+  const { n } = asked({ do: 'save' })[1];
+  send({ type: 'news', key: 'saved', data: { n, id: 't1', why: null } });
+  await until('the list again', () => run('!!document.querySelector("[role=switch]")'));
+  await tapWords('Close');
+
+  // The connection
+  await tap('#cmd-input');
+  await type('keep me');
+  send({ type: 'status', connected: false });
+  await until('the lamp', () =>
+    run('!!document.querySelector("[aria-label=\'not in the game\']")')
+  );
+  const sentBefore = commands.length;
+  await key('Enter', 13);
+  await shows('the word that it is not in the game', '#banner', 'not in the game');
+  check('nothing is lost', (await line()) === 'keep me' && commands.length === sentBefore);
+  const before2 = connections;
+  drop();
+  await until('it to come back by itself', () => connections > before2);
+  await settle();
+  await sound('Impsound');
+  check('sounds go on after that', (await run<number[]>('played')).at(-1) === lengths[1]);
+
   check('no script errors', (await run<string[]>('errors')).length === 0, await run('errors'));
 
   if (process.env.SCREENSHOT) {
@@ -273,14 +448,13 @@ try {
   const gone = new Promise((done) => browser.once('exit', done));
   browser.kill();
   await gone;
-  server.closeAllConnections();
-  server.close();
-  phone?.destroy();
+  close();
+  built.remove();
   try {
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   } catch {
     // Chrome can hold its profile a moment longer; it is only a temp folder
   }
 }
-console.log(failures ? `${failures} failed` : 'PASS — companion page sounds');
+console.log(failures ? `${failures} failed` : 'PASS — companion page');
 process.exit(failures ? 1 : 0);
