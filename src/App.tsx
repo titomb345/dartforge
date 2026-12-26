@@ -80,6 +80,8 @@ import { TimerProvider } from './contexts/TimerContext';
 import { useNameColors } from './hooks/useNameColors';
 import { useSocial } from './hooks/useSocial';
 import { useBank } from './hooks/useBank';
+import { useStats } from './hooks/useStats';
+import { mayChangeStats } from './lib/stats';
 import { useBabel } from './hooks/useBabel';
 import type { BabelRun } from './lib/babel';
 import { BabelSource } from './contexts/BabelContext';
@@ -230,6 +232,9 @@ const GMCP_LOGIN_VITALS_WAIT_MS = 5000;
 /** A Char.Vitals this recent when the wait starts is the login one (ms) */
 const GMCP_LOGIN_VITALS_FRESH_MS = 3000;
 
+/** Left out while the stats check is off */
+const STATS_COMMAND = 'show stats';
+
 /** Commands to send automatically after login */
 const LOGIN_COMMANDS = [
   'hp',
@@ -237,6 +242,7 @@ const LOGIN_COMMANDS = [
   'show combat allocation:all',
   'show magic allocation',
   'show alignment',
+  STATS_COMMAND,
   'who',
   'equip held',
 ];
@@ -706,6 +712,7 @@ function AppMain() {
   const updateWhoSnapshotRef = useLatestRef(setWhoSnapshot);
   const socialFeedLineRef = useRef<(line: string) => void>(() => {});
   const bankFeedLineRef = useRef<(line: string) => void>(() => {});
+  const statsFeedLineRef = useRef<(line: string) => void>(() => {});
   const followToggleButtonsRef = useRef<(line: string) => void>(() => {});
 
   const outputFilterRef = useRef<OutputFilter | null>(null);
@@ -789,6 +796,7 @@ function AppMain() {
         // Feed to loadout tracker (hands/worn state)
         loadoutFeedLineRef.current(stripped, raw);
         bodyFight.feedLine(stripped);
+        statsFeedLineRef.current(stripped);
 
         // Feed to allocation parser
         if (REFUSED_ALLOC.test(stripped)) allocStateRef.current.setRefused();
@@ -1310,6 +1318,12 @@ function AppMain() {
     feedRoom: bankFeedRoom,
   } = useBank(dataStore, activeCharacter);
   bankFeedLineRef.current = bankFeedLine;
+
+  const {
+    stats,
+    feedLine: statsFeedLine,
+    setUsual: setUsualStats,
+  } = useStats(dataStore, activeCharacter);
   const [personToShow, setPersonToShow] = useState<string | null>(null);
   const socialValue = useMemo(
     () => ({ book: social.book, change: social.change, forget: social.forget }),
@@ -1592,6 +1606,7 @@ function AppMain() {
     [mapBeginCharacterRef, mapNoteLoginRef, activeCharacterRef, setActiveCharacter]
   );
 
+  const statsCheckEnabledRef = useLatestRef(appSettings.statsCheckEnabled);
   const autoLoginActiveSlotRef = useLatestRef(autoLoginActiveSlot);
   const transport = useTransport();
   const onLogin = useCallback(
@@ -1600,8 +1615,10 @@ function AppMain() {
       // reload that picked the live session back up is no new session)
       if (!restored) mapNoteLoginRef.current(resumed ?? false);
       const sendLoginCommands = (gmcpVitals: boolean) => {
-        outputFilterRef.current?.startSync({ vitals: !gmcpVitals, login: !restored });
+        const stats = statsCheckEnabledRef.current;
+        outputFilterRef.current?.startSync({ vitals: !gmcpVitals, stats, login: !restored });
         for (const cmd of LOGIN_COMMANDS) {
+          if (!stats && cmd === STATS_COMMAND) continue;
           if (gmcpVitals && LOGIN_VITALS_COMMANDS.has(cmd)) continue;
           sendCommandRef.current?.(cmd);
         }
@@ -1640,7 +1657,14 @@ function AppMain() {
       appSettings.updateLastLoginTimestamp(Date.now());
       appSettings.updateLastLoginSlot(autoLoginActiveSlotRef.current);
     },
-    [appSettings, autoLoginActiveSlotRef, mapNoteLoginRef, transport, awaitGmcpLoginVitals]
+    [
+      appSettings,
+      autoLoginActiveSlotRef,
+      statsCheckEnabledRef,
+      mapNoteLoginRef,
+      transport,
+      awaitGmcpLoginVitals,
+    ]
   );
 
   // Broadcast post-gag output to companion WebSocket clients
@@ -2453,12 +2477,15 @@ function AppMain() {
     alignmentNextAt,
     whoNextAt,
     equipNextAt,
+    statsNextAt,
     babelNextAt,
     timerNextFires,
     activeTimerBadges,
     handleToggleTimer,
     refreshWho,
     refreshEquip,
+    refreshStats,
+    statsSoon,
   } = useTimerEngines({
     connected,
     loggedIn,
@@ -2471,6 +2498,8 @@ function AppMain() {
     whoRefreshMinutes: appSettings.whoRefreshMinutes,
     equipAutoRefreshEnabled: appSettings.equipAutoRefreshEnabled,
     equipRefreshMinutes: appSettings.equipRefreshMinutes,
+    statsCheckEnabled: appSettings.statsCheckEnabled,
+    statsCheckMinutes: appSettings.statsCheckMinutes,
     babelEnabled: appSettings.babelEnabled,
     babelLanguage: appSettings.babelLanguage,
     babelIntervalSeconds: appSettings.babelIntervalSeconds,
@@ -2489,6 +2518,10 @@ function AppMain() {
   // Loadout auto-verify — after hand-affecting events, the tracker fires
   // this gagged eq refresher to replace its heuristic guess with truth
   refreshEquipRef.current = refreshEquip;
+  statsFeedLineRef.current = (line) => {
+    statsFeedLine(line);
+    if (mayChangeStats(line)) statsSoon();
+  };
 
   // First-launch: auto-open Guide panel
   useEffect(() => {
@@ -2943,8 +2976,20 @@ function AppMain() {
       healthColors,
       refreshHands: refreshEquip,
       refreshFull: loadout.refreshFull,
+      stats,
+      refreshStats,
+      setUsualStats,
     }),
-    [loadout.state, body, healthColors, refreshEquip, loadout.refreshFull]
+    [
+      loadout.state,
+      body,
+      healthColors,
+      refreshEquip,
+      loadout.refreshFull,
+      stats,
+      refreshStats,
+      setUsualStats,
+    ]
   );
 
   // CommandInput context value
@@ -2973,6 +3018,10 @@ function AppMain() {
       equipRefreshMinutes: appSettings.equipRefreshMinutes,
       equipNextAt,
       onToggleEquipAutoRefresh: () => appSettings.updateEquipAutoRefreshEnabled(false),
+      statsCheckEnabled: appSettings.statsCheckEnabled,
+      statsCheckMinutes: appSettings.statsCheckMinutes,
+      statsNextAt,
+      onToggleStatsCheck: () => appSettings.updateStatsCheckEnabled(false),
       activeTimers: activeTimerBadges,
       timerNextFires,
       onToggleTimer: handleToggleTimer,
@@ -3075,6 +3124,10 @@ function AppMain() {
       appSettings.equipRefreshMinutes,
       equipNextAt,
       appSettings.updateEquipAutoRefreshEnabled,
+      appSettings.statsCheckEnabled,
+      appSettings.statsCheckMinutes,
+      statsNextAt,
+      appSettings.updateStatsCheckEnabled,
       activeTimerBadges,
       timerNextFires,
       handleToggleTimer,

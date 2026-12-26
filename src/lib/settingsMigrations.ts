@@ -339,6 +339,9 @@ const MIGRATIONS: MigrationFn[] = [
     // Loadout panel — background held-equipment re-sync (gagged `equip held`)
     if (!('equipAutoRefreshEnabled' in data)) data.equipAutoRefreshEnabled = true;
     if (!('equipRefreshMinutes' in data)) data.equipRefreshMinutes = 5;
+    // Body panel's Stats tab: a quiet `show stats` now and then
+    if (!('statsCheckEnabled' in data)) data.statsCheckEnabled = true;
+    if (!('statsCheckMinutes' in data)) data.statsCheckMinutes = 5;
 
     return data;
   },

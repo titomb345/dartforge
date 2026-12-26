@@ -40,6 +40,10 @@ export function RunningChips() {
     equipRefreshMinutes,
     equipNextAt,
     onToggleEquipAutoRefresh,
+    statsCheckEnabled,
+    statsCheckMinutes,
+    statsNextAt,
+    onToggleStatsCheck,
     activeTimers,
     onToggleTimer,
     movementMode,
@@ -186,6 +190,21 @@ export function RunningChips() {
           <span>equip</span>
           <span className="text-text-label">
             {equipNextAt ? <Countdown at={equipNextAt} /> : `${equipRefreshMinutes}m`}
+          </span>
+        </StatusBadge>
+      )}
+
+      {showsTimer('stats') && statsCheckEnabled && (
+        <StatusBadge
+          kind="scheduled"
+          color={CHIP_ACCENT.stats}
+          title={`Stats check every ${statsCheckMinutes}m`}
+          onStop={onToggleStatsCheck}
+          stopTitle="Stop stats checks"
+        >
+          <span>stats</span>
+          <span className="text-text-label">
+            {statsNextAt ? <Countdown at={statsNextAt} /> : `${statsCheckMinutes}m`}
           </span>
         </StatusBadge>
       )}

@@ -221,6 +221,7 @@ const CHIPS: { kind: TimerBadgeKind; label: string }[] = [
   { kind: 'who', label: 'Who list' },
   { kind: 'alignment', label: 'Alignment' },
   { kind: 'equip', label: 'Held things' },
+  { kind: 'stats', label: 'Stats' },
   { kind: 'antiIdle', label: 'Keeping you logged in' },
 ];
 
@@ -299,6 +300,16 @@ export function ItselfPage() {
         max={30}
         on={s.equipAutoRefreshEnabled}
         onSwitch={s.updateEquipAutoRefreshEnabled}
+      />
+      <Every
+        label="Your stats"
+        note="Sends “show stats” for the Body panel, also when a strength spell begins or ends."
+        also="stats tracker attributes strength refresh interval timer"
+        minutes={s.statsCheckMinutes}
+        onMinutes={s.updateStatsCheckMinutes}
+        max={30}
+        on={s.statsCheckEnabled}
+        onSwitch={s.updateStatsCheckEnabled}
       />
       <Every
         label="Keep me logged in"

@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import type { BodyState } from '../lib/gmcpBody';
 import type { HealthColors } from '../hooks/useHealth';
 import type { LoadoutState } from '../lib/loadout';
+import type { StatsState } from '../lib/stats';
 
 export interface LoadoutContextValue {
   state: LoadoutState;
@@ -13,6 +14,11 @@ export interface LoadoutContextValue {
   refreshHands: () => void;
   /** Sends `view me` to re-sync everything (hands, worn, limb health) */
   refreshFull: () => void;
+  stats: StatsState;
+  /** Sends a silent `show stats` */
+  refreshStats: () => void;
+  /** The stats as they are now are the player's usual ones */
+  setUsualStats: () => void;
 }
 
 const LoadoutContext = createContext<LoadoutContextValue | null>(null);

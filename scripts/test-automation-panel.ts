@@ -126,6 +126,7 @@ let settings: Record<string, unknown> = {
   whoRefreshMinutes: 3,
   alignmentTrackingMinutes: 5,
   equipRefreshMinutes: 5,
+  statsCheckMinutes: 5,
   antiIdleMinutes: 10,
   alignmentTrackingEnabled: true,
   antiIdleCommand: 'hp',

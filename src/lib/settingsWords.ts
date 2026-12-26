@@ -56,6 +56,8 @@ export interface SettingsNow {
   alignmentTrackingMinutes: number;
   equipAutoRefreshEnabled: boolean;
   equipRefreshMinutes: number;
+  statsCheckEnabled: boolean;
+  statsCheckMinutes: number;
   antiIdleEnabled: boolean;
   antiIdleCommand: string;
   antiIdleMinutes: number;
@@ -132,6 +134,7 @@ export function saySettings(s: SettingsNow): Record<SettingsPage, string> {
         s.whoAutoRefreshEnabled && `who ${s.whoRefreshMinutes} min`,
         s.alignmentTrackingEnabled && `alignment ${s.alignmentTrackingMinutes} min`,
         s.equipAutoRefreshEnabled && `held ${s.equipRefreshMinutes} min`,
+        s.statsCheckEnabled && `stats ${s.statsCheckMinutes} min`,
         s.antiIdleEnabled && `${s.antiIdleCommand} ${s.antiIdleMinutes} min`,
       ],
       'nothing'

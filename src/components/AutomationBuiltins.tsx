@@ -21,7 +21,7 @@ import { Countdown } from './Countdown';
 import { MudInput, MudNumberInput } from './shared';
 import { XIcon } from './icons';
 
-export type BuiltinTimer = 'alignment' | 'who' | 'equip' | 'antiIdle';
+export type BuiltinTimer = 'alignment' | 'who' | 'equip' | 'stats' | 'antiIdle';
 export type Builtin = GagGroupId | 'npcs' | BuiltinTimer;
 
 const has = (search: string, ...texts: string[]) =>
@@ -193,6 +193,19 @@ function useBuiltinTimers() {
       setMinutes: s.updateEquipRefreshMinutes,
       max: 30,
       nextAt: c.equipNextAt,
+    },
+    {
+      id: 'stats' as const,
+      name: 'Stats',
+      does: 'show stats',
+      about:
+        'Looks at your stats, for the Body panel. It also looks right after a strength spell begins or ends. You do not see the answer.',
+      on: s.statsCheckEnabled,
+      set: s.updateStatsCheckEnabled,
+      minutes: s.statsCheckMinutes,
+      setMinutes: s.updateStatsCheckMinutes,
+      max: 30,
+      nextAt: c.statsNextAt,
     },
     {
       id: 'antiIdle' as const,

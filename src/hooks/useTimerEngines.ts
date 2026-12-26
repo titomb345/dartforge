@@ -36,6 +36,10 @@ function usePollingTimer(active: boolean, intervalMs: number, onTick: () => void
 /** The longest a browser timer can wait; anything longer goes off at once */
 const MAX_INTERVAL_MS = 2 ** 31 - 1;
 
+/** From a line that tells of a spell on the stats to the check. Several spells
+ *  in a row are one check (ms) */
+const STATS_SOON_MS = 1000;
+
 export interface ActiveTimerBadge {
   id: string;
   name: string;
@@ -54,6 +58,8 @@ interface TimerEnginesDeps {
   whoRefreshMinutes: number;
   equipAutoRefreshEnabled: boolean;
   equipRefreshMinutes: number;
+  statsCheckEnabled: boolean;
+  statsCheckMinutes: number;
   babelEnabled: boolean;
   babelLanguage: string;
   babelIntervalSeconds: number;
@@ -84,6 +90,8 @@ export function useTimerEngines({
   whoRefreshMinutes,
   equipAutoRefreshEnabled,
   equipRefreshMinutes,
+  statsCheckEnabled,
+  statsCheckMinutes,
   babelEnabled,
   babelLanguage,
   babelIntervalSeconds,
@@ -167,6 +175,37 @@ export function useTimerEngines({
     connected && loggedIn && equipAutoRefreshEnabled,
     equipRefreshMinutes * 60_000,
     refreshEquip
+  );
+
+  // Stats, for the Body panel: now and then, and soon after the game says that
+  // a spell on them began or ended (`statsSoon`). Quiet, like the button there.
+  const refreshStats = useCallback(() => {
+    if (!loggedInRef.current) return;
+    backgroundChecksRef.current.request('show stats', () => {
+      if (!sendCommandRef.current || !outputFilterRef.current) return;
+      outputFilterRef.current.startStatsSync();
+      sendCommandRef.current('show stats');
+    });
+  }, [loggedInRef, backgroundChecksRef, outputFilterRef, sendCommandRef]);
+
+  const statsNextAt = usePollingTimer(
+    connected && loggedIn && statsCheckEnabled,
+    statsCheckMinutes * 60_000,
+    refreshStats
+  );
+
+  const statsCheckEnabledRef = useLatestRef(statsCheckEnabled);
+  const statsSoonRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statsSoon = useCallback(() => {
+    if (!statsCheckEnabledRef.current) return;
+    if (statsSoonRef.current) clearTimeout(statsSoonRef.current);
+    statsSoonRef.current = setTimeout(refreshStats, STATS_SOON_MS);
+  }, [statsCheckEnabledRef, refreshStats]);
+  useEffect(
+    () => () => {
+      if (statsSoonRef.current) clearTimeout(statsSoonRef.current);
+    },
+    []
   );
 
   // Babel language trainer — sends a random phrase in a target language at interval
@@ -333,11 +372,14 @@ export function useTimerEngines({
     alignmentNextAt,
     whoNextAt,
     equipNextAt,
+    statsNextAt,
     babelNextAt,
     timerNextFires,
     activeTimerBadges,
     handleToggleTimer,
     refreshWho,
     refreshEquip,
+    refreshStats,
+    statsSoon,
   };
 }

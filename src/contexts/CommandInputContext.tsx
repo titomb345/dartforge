@@ -36,6 +36,10 @@ export interface CommandInputState {
   equipRefreshMinutes: number;
   equipNextAt: number | null;
   onToggleEquipAutoRefresh: () => void;
+  statsCheckEnabled: boolean;
+  statsCheckMinutes: number;
+  statsNextAt: number | null;
+  onToggleStatsCheck: () => void;
   // Action blocking
   actionBlocked: boolean;
   actionBlockLabel: string | null;

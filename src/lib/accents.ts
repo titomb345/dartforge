@@ -52,6 +52,7 @@ export const CHIP_ACCENT = {
   alignment: '#80e080',
   who: PANEL_ACCENT.who,
   equip: '#bd93f9',
+  stats: '#f0a868',
   antiIdle: PANEL_ACCENT.logs,
   timer: PANEL_ACCENT.timers,
 } as const;

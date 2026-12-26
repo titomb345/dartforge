@@ -1,6 +1,6 @@
 /**
- * BodyPanel — the player's body in three tabs: drawn part by part
- * (BodyFigure), as a list, and what is worn. How each part is comes from GMCP
+ * BodyPanel — the player's body in four tabs: drawn part by part
+ * (BodyFigure), as a list, what is worn, and the stats (StatsTab). How each part is comes from GMCP
  * Char.Body, what is held and worn from the loadout (lib/loadout.ts), where
  * hits land and who is fought from lib/bodyFight.ts. Words are the game's own
  * ("in perfect health", "supine"), in the game's colors once it has drawn them.
@@ -25,17 +25,28 @@ import { PanelHeader } from './PanelHeader';
 import { panelIconClass } from './MenuButton';
 import { readable } from '../lib/readable';
 import { aboutPart, BodyFigure } from './BodyFigure';
+import { StatsTab } from './StatsTab';
 
 const TABS = [
   { id: 'body', label: 'Body', title: 'Your body, drawn' },
   { id: 'list', label: 'List', title: 'Every part, its health and what it holds' },
   { id: 'worn', label: 'Worn', title: 'Your armor and clothes' },
+  { id: 'stats', label: 'Stats', title: 'Your stats, and what is not as usual' },
 ] as const;
 type Tab = (typeof TABS)[number]['id'];
 const TAB_KEY = 'bodyTab';
 
 export const BodyPanel = memo(function BodyPanel({ mode = 'slideout' }: PinnablePanelProps) {
-  const { body, state, healthColors, refreshHands, refreshFull } = useLoadoutContext();
+  const {
+    body,
+    state,
+    healthColors,
+    refreshHands,
+    refreshFull,
+    stats,
+    refreshStats,
+    setUsualStats,
+  } = useLoadoutContext();
   const { hits, foes, posture } = useBodyFightContext();
   const { panelFontSize } = useAppSettingsContext();
   const theme = useTerminalTheme();
@@ -53,6 +64,7 @@ export const BodyPanel = memo(function BodyPanel({ mode = 'slideout' }: Pinnable
     [healthColor]
   );
 
+  const ofBody = tab === 'body' || tab === 'list';
   const text = { fontSize: `${panelFontSize}px` };
   const nothing = (
     <div className="px-3 py-2 text-text-dim leading-relaxed font-mono" style={text}>
@@ -95,7 +107,15 @@ export const BodyPanel = memo(function BodyPanel({ mode = 'slideout' }: Pinnable
         panel="body"
         mode={mode}
         badge={
-          tab === 'worn' ? (
+          tab === 'stats' ? (
+            <button
+              onClick={refreshStats}
+              title={`Check your stats now (a silent "show stats").${lastDone(stats.at)}`}
+              className={panelIconClass}
+            >
+              <RotateCcwIcon size={11} />
+            </button>
+          ) : tab === 'worn' ? (
             <button
               onClick={refreshFull}
               title={`Look at yourself to refresh this (sends "view me").${lastDone(state.fullSyncAt)}`}
@@ -119,7 +139,7 @@ export const BodyPanel = memo(function BodyPanel({ mode = 'slideout' }: Pinnable
         }
       />
 
-      {tab !== 'worn' && body?.overall && (
+      {ofBody && body?.overall && (
         <div
           className="shrink-0 px-3 pt-1 pb-0.5 flex gap-2 border-b border-border-dim font-mono"
           style={text}
@@ -130,7 +150,9 @@ export const BodyPanel = memo(function BodyPanel({ mode = 'slideout' }: Pinnable
           <span style={{ color: readable(healthColor(body.overall)) }}>{body.overall}</span>
         </div>
       )}
-      {tab === 'worn' ? (
+      {tab === 'stats' ? (
+        <StatsTab stats={stats} onUsual={setUsualStats} fontSize={panelFontSize} />
+      ) : tab === 'worn' ? (
         <WornList state={state} fontSize={panelFontSize} />
       ) : tab === 'list' ? (
         parts.length === 0 ? (
@@ -172,7 +194,7 @@ export const BodyPanel = memo(function BodyPanel({ mode = 'slideout' }: Pinnable
       {tab === 'body' && body && (
         <Undrawn parts={body.parts} form={body.form} fontSize={panelFontSize} colorOf={colorOf} />
       )}
-      {foes.length > 0 && tab !== 'worn' && (
+      {foes.length > 0 && ofBody && (
         <FoeBar foes={foes} fontSize={panelFontSize} healthColor={healthColor} />
       )}
     </div>

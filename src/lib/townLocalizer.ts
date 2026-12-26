@@ -269,6 +269,7 @@ const APP_SYNC_COMMANDS: ReadonlySet<string> = new Set([
   'show combat allocation:all',
   'show magic allocation',
   'show alignment',
+  'show stats',
   'who',
   'equip held',
 ]);

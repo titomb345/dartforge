@@ -46,7 +46,7 @@ const DEFAULT_NOTIFICATIONS: ChatFilters = {
 
 export type TimestampFormat = '12h' | '24h';
 /** The countdown chips beside the quick buttons */
-export type TimerBadgeKind = 'alignment' | 'who' | 'equip' | 'antiIdle' | 'custom';
+export type TimerBadgeKind = 'alignment' | 'who' | 'equip' | 'stats' | 'antiIdle' | 'custom';
 
 export interface CharacterProfile {
   name: string;
@@ -154,6 +154,8 @@ export function useAppSettings() {
   // Loadout held-equipment refresh
   const [equipAutoRefreshEnabled, setEquipAutoRefreshEnabled] = useState(true);
   const [equipRefreshMinutes, setEquipRefreshMinutes] = useState(5);
+  const [statsCheckEnabled, setStatsCheckEnabled] = useState(true);
+  const [statsCheckMinutes, setStatsCheckMinutes] = useState(5);
   const [whoFontSize, setWhoFontSize] = useState<number | null>(null);
   const [chatFontSize, setChatFontSize] = useState<number | null>(null);
   const [allocFontSize, setAllocFontSize] = useState<number | null>(null);
@@ -284,6 +286,8 @@ export function useAppSettings() {
       await load('whoAutoRefreshEnabled', setWhoAutoRefreshEnabled);
       await load('equipAutoRefreshEnabled', setEquipAutoRefreshEnabled);
       await load('equipRefreshMinutes', setEquipRefreshMinutes, (v) => v >= 1);
+      await load('statsCheckEnabled', setStatsCheckEnabled);
+      await load('statsCheckMinutes', setStatsCheckMinutes, (v) => v >= 1);
       const savedPortrait = await ds.get<boolean>(SETTINGS_FILE, 'portraitMode');
       if (typeof savedPortrait === 'boolean') {
         setPortraitMode(savedPortrait);
@@ -464,6 +468,8 @@ export function useAppSettings() {
       // Loadout held-equipment refresh
       updateEquipAutoRefreshEnabled: make(setEquipAutoRefreshEnabled, 'equipAutoRefreshEnabled'),
       updateEquipRefreshMinutes: make(setEquipRefreshMinutes, 'equipRefreshMinutes'),
+      updateStatsCheckEnabled: make(setStatsCheckEnabled, 'statsCheckEnabled'),
+      updateStatsCheckMinutes: make(setStatsCheckMinutes, 'statsCheckMinutes'),
       updatePortraitMode: make(setPortraitMode, 'portraitMode'),
       // Gag groups
       updateGagGroups: make(setGagGroups, 'gagGroups'),
@@ -659,6 +665,8 @@ export function useAppSettings() {
       // Loadout held-equipment refresh
       equipAutoRefreshEnabled,
       equipRefreshMinutes,
+      statsCheckEnabled,
+      statsCheckMinutes,
       portraitMode,
       whoFontSize,
       updateWhoFontSize,
@@ -752,6 +760,8 @@ export function useAppSettings() {
       whoRefreshMinutes,
       equipAutoRefreshEnabled,
       equipRefreshMinutes,
+      statsCheckEnabled,
+      statsCheckMinutes,
       portraitMode,
       whoFontSize,
       updateWhoFontSize,

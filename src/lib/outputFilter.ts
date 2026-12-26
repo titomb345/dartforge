@@ -5,6 +5,7 @@ import { matchAuraLine, type AuraMatch } from './auraPatterns';
 import { matchEncumbranceLine, type EncumbranceMatch } from './encumbrancePatterns';
 import { matchMovementLine, type MovementMatch } from './movementPatterns';
 import { matchAlignmentLine, type AlignmentMatch } from './alignmentPatterns';
+import { statsLine } from './stats';
 import { goesOnAfter, isIncompleteChatLine, matchChatLine } from './chatPatterns';
 import { chatTwinKey, parseGmcpChat } from './gmcpChat';
 import { TwinFilter, type TwinSource } from './twinFilter';
@@ -31,6 +32,7 @@ type SyncGagFlags = {
   combatAlloc: boolean;
   magicAlloc: boolean;
   alignment: boolean;
+  stats: boolean;
   who: boolean;
   equip: boolean;
 };
@@ -42,6 +44,7 @@ const SYNC_GAGS_CLEAR: SyncGagFlags = {
   combatAlloc: false,
   magicAlloc: false,
   alignment: false,
+  stats: false,
   who: false,
   equip: false,
 };
@@ -203,6 +206,8 @@ export class OutputFilter {
   private syncAllocPending = false;
   /** True after at least one complete limb has been gagged. */
   private syncAllocHasData = false;
+  /** True inside the table `show stats` prints. */
+  private syncInStats = false;
   /** True after "elemental affinity:" header seen, waiting for values. */
   private syncMagicPending = false;
   /* ---- Equip response attribution (always on, independent of sync) ---- */
@@ -445,9 +450,14 @@ export class OutputFilter {
    * All other MUD output passes through immediately.
    * `vitals: false`: hp and score were not sent (the GMCP vitals fill
    * the status bar instead), so their replies are not waited for.
+   * `stats`: `show stats` was sent too.
    * `login`: `onLoginSynced` is called at its end.
    */
-  startSync({ vitals = true, login = false }: { vitals?: boolean; login?: boolean } = {}): void {
+  startSync({
+    vitals = true,
+    stats = false,
+    login = false,
+  }: { vitals?: boolean; stats?: boolean; login?: boolean } = {}): void {
     this.syncActive = true;
     this.loginSync = login;
     this.syncGags = {
@@ -456,10 +466,12 @@ export class OutputFilter {
       combatAlloc: true,
       magicAlloc: true,
       alignment: true,
+      stats,
       who: true,
       equip: true,
     };
     this.syncInScoreBlock = false;
+    this.syncInStats = false;
     this.syncAllocPending = false;
     this.syncAllocHasData = false;
     this.syncMagicPending = false;
@@ -485,6 +497,14 @@ export class OutputFilter {
   startAlignmentSync(): void {
     this.syncActive = true;
     this.syncGags.alignment = true;
+    this.startSyncTimer(5000);
+  }
+
+  /** Begin sync gagging for just the table `show stats` prints. */
+  startStatsSync(): void {
+    this.syncActive = true;
+    this.syncGags.stats = true;
+    this.syncInStats = false;
     this.startSyncTimer(5000);
   }
 
@@ -673,6 +693,20 @@ export class OutputFilter {
       this.syncGags.alignment = false;
       this.checkSyncDone();
       return true;
+    }
+
+    // Stats table — header, rule, a row for each stat
+    if (this.syncGags.stats) {
+      const part = statsLine(stripped);
+      if (part === 'header') this.syncInStats = true;
+      if (part && this.syncInStats) {
+        if (part === 'last') {
+          this.syncInStats = false;
+          this.syncGags.stats = false;
+          this.checkSyncDone();
+        }
+        return true;
+      }
     }
 
     // Who list block — multi-line (header → player rows → footer)

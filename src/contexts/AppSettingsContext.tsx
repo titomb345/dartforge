@@ -136,6 +136,10 @@ export interface AppSettingsState {
   equipRefreshMinutes: number;
   updateEquipAutoRefreshEnabled: (v: boolean) => void;
   updateEquipRefreshMinutes: (v: number) => void;
+  statsCheckEnabled: boolean;
+  statsCheckMinutes: number;
+  updateStatsCheckEnabled: (v: boolean) => void;
+  updateStatsCheckMinutes: (v: number) => void;
   // Chat font size
   chatFontSize: number | null;
   updateChatFontSize: (v: number | null) => void;

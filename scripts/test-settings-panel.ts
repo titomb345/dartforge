@@ -104,6 +104,8 @@ let now: Record<string, unknown> = {
   alignmentTrackingMinutes: 5,
   equipAutoRefreshEnabled: false,
   equipRefreshMinutes: 5,
+  statsCheckEnabled: false,
+  statsCheckMinutes: 5,
   antiIdleEnabled: true,
   antiIdleCommand: 'hp',
   antiIdleMinutes: 10,
