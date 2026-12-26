@@ -586,6 +586,7 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
               onWalkTo={(roomId) => walkToRoom(displayedTownId, roomId)}
               focus={focusRoom?.townId === displayedTownId ? focusRoom : null}
               onStairJump={handleStairJump}
+              onPortal={(end) => showRoom(end.townId, end.roomId, end.floor)}
               editing={editing}
               onEditDone={() => setEditing(false)}
             />
@@ -881,6 +882,8 @@ function MapKey({ town }: { town: boolean }) {
           <>
             <br />
             Double-click stairs: that floor
+            <br />
+            Double-click a portal: where it leads
           </>
         )}
       </div>

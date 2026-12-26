@@ -336,6 +336,7 @@ async function run(strict: boolean) {
       getCellAt: () => undefined,
       findPathTo: () => null,
       getWaysOut: () => new Map(),
+      getPortalsFrom: () => [],
       getHexTowns: () => new Map(),
       traveling: null,
       getTowns: () => [
@@ -850,6 +851,33 @@ async function run(strict: boolean) {
     getWaysOut: () => new Map([[roadB, { cmd: 'leave', terrains: ['plains'] }]]),
   });
   check(says('leave'), 'the way out is drawn');
+
+  // 6a'. A portal room: a double-click shows where it leads, and with several
+  // portals asks which; in the editor it does nothing
+  const other = {
+    dir: 'north',
+    townId: OTHER_TOWN,
+    townName: 'Other Town',
+    roomId: otherSquare.id,
+    floor: 0,
+  };
+  const upThere = { dir: 'west', townId: town.id, townName: town.name, roomId: loft, floor: 1 };
+  let ends = [{ ...other, dir: null as string | null }];
+  await setPanel({ getPortalsFrom: (t, r) => (t === town.id && r === roadB ? ends : []) });
+  await fire('dblclick', screenOf(cellOf(roadB)));
+  check(atOther() && !menu(), `one portal: straight to where it leads (${where()})`);
+  await goBack();
+  ends = [other, upThere];
+  await fire('dblclick', screenOf(cellOf(roadB)));
+  const offers = [...(menu()?.querySelectorAll('button') ?? [])] as HTMLButtonElement[];
+  check(
+    atHome() &&
+      offers.map((b) => b.textContent).join() === `Other Town (north),${town.name} (west)`,
+    `several: asks which (${offers.map((b) => b.textContent)})`
+  );
+  await click(offers[1]);
+  check(!menu() && onFloor1(), `the one picked, on its floor (${where()})`);
+  await goBack();
 
   // 6b. A name of one's own for a room
   const named: string[] = [];

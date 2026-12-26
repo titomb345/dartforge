@@ -49,6 +49,7 @@ import { focusCommandInput } from '../lib/commandFocus';
 import { ROOM_LABEL_MAX, roomTitle, type TownRoom } from '../lib/townMap';
 import { TOWN_REVERSE, type TownDir } from '../lib/townParser';
 import type { WayOut } from '../lib/townDoorways';
+import type { PortalEnd } from '../lib/mapReaders';
 import { TERRAIN_NAMES } from '../lib/hexTerrainPatterns';
 import {
   createTownDisplayLayoutCache,
@@ -201,6 +202,9 @@ interface TownMapCanvasProps {
    *  staircase leads to (the canvas then centers on the arrival room).
    *  Returns whether the panel switched to that floor. */
   onStairJump?: (floor: number) => boolean;
+  /** Double-clicking a portal room asks for the room its portal leads to
+   *  (one with several: picked from a menu) */
+  onPortal?: (end: PortalEnd) => void;
   /** The map editor is on (see the header) */
   editing?: boolean;
   /** The editor's Done button / Esc with nothing selected */
@@ -225,6 +229,7 @@ export function TownMapCanvas({
   onWalkTo,
   focus = null,
   onStairJump,
+  onPortal,
   editing = false,
   onEditDone,
 }: TownMapCanvasProps) {
@@ -244,6 +249,7 @@ export function TownMapCanvas({
     getTownKey,
     setTownLayout,
     getWaysOut,
+    getPortalsFrom,
     getUnreachableCopies,
     planRoomMerge,
     mergeRooms,
@@ -300,6 +306,8 @@ export function TownMapCanvas({
   );
   /** The right button dragged the map: its release opens no menu */
   const pannedRef = useRef(false);
+  /** Where the double-clicked room's portals lead, to pick from */
+  const [portals, setPortals] = useState<{ x: number; y: number; ends: PortalEnd[] } | null>(null);
   const [tooltip, setTooltip] = useState<{ x: number; y: number; room: TownRoom } | null>(null);
   const animFrameRef = useRef<number>(0);
   /** Measured label widths — one fixed font, so reusable across frames */
@@ -1251,9 +1259,18 @@ export function TownMapCanvas({
     (e: React.MouseEvent) => {
       // A click then a quick drag is a double-click too: a staircase room
       // just dropped there must not jump floors (and drop the selection)
-      if (!onStairJump || droppedRef.current) return;
+      if (droppedRef.current) return;
       const room = roomAtMouse(e);
       if (!room) return;
+      // (Not while editing: another town would end it)
+      const ends = onPortal && !editing ? getPortalsFrom(townId, room.id) : [];
+      if (ends.length > 0) {
+        cancelHover(true);
+        if (ends.length === 1) onPortal?.(ends[0]);
+        else setPortals({ x: e.clientX, y: e.clientY, ends });
+        return;
+      }
+      if (!onStairJump) return;
       const { rooms: all, byId: rooms, layout: lay } = viewRef.current;
       const floors = new Set(all.map((r) => r.z));
       const target = stairJumpTarget(room, (id) => rooms.get(id), floors);
@@ -1285,7 +1302,7 @@ export function TownMapCanvas({
       pendingCenterRef.current = cell ? { townId, z: target.z, cell } : null;
       if (!onStairJump(target.z)) pendingCenterRef.current = null;
     },
-    [roomAtMouse, onStairJump, townId]
+    [roomAtMouse, onStairJump, townId, onPortal, editing, getPortalsFrom, cancelHover]
   );
 
   // Edit mode: what the bar and the menu offer
@@ -1469,7 +1486,31 @@ export function TownMapCanvas({
           editing={editing}
           copy={copies.has(tooltip.room.id)}
           wayOut={outs.get(tooltip.room.id)}
+          portals={onPortal ? getPortalsFrom(townId, tooltip.room.id) : []}
         />
+      )}
+      {portals && (
+        <PopoverMenu
+          x={portals.x}
+          y={portals.y}
+          onClose={() => setPortals(null)}
+          className="flex flex-col py-1 bg-bg-secondary border border-border rounded-md shadow-lg min-w-[180px] max-w-[260px] text-[10px]"
+        >
+          <div className="px-2 pb-1 text-[9px] text-text-dim">See where a portal leads</div>
+          {portals.ends.map((end) => (
+            <button
+              key={end.dir ?? ''}
+              className={menuItem}
+              onClick={() => {
+                setPortals(null);
+                onPortal?.(end);
+              }}
+            >
+              {end.townName}
+              {end.dir && <span className="text-text-dim">{` (${end.dir})`}</span>}
+            </button>
+          ))}
+        </PopoverMenu>
       )}
       {picker && (
         <MarkerPicker
@@ -1801,6 +1842,7 @@ function RoomTooltip({
   editing,
   copy,
   wayOut,
+  portals,
 }: {
   room: TownRoom;
   /** Viewport (client) coords — rendered via portal with fixed positioning */
@@ -1814,6 +1856,8 @@ function RoomTooltip({
   copy: boolean;
   /** It leads out to the hexes */
   wayOut?: WayOut;
+  /** Where its portals lead, when a double-click shows it */
+  portals: readonly PortalEnd[];
 }) {
   const tipW = 230;
   const tipH = 100;
@@ -1855,6 +1899,12 @@ function RoomTooltip({
       {wayOut && (
         <div className="text-[9px]" style={{ color: WAY_OUT_COLOR }}>
           {wayOutText(wayOut)}
+        </div>
+      )}
+      {portals.length > 0 && (
+        <div className="text-[9px]" style={{ color: NAMED_COLOR }}>
+          {portals.length > 1 ? 'Portals' : 'Portal'} to {portals.map((p) => p.townName).join(', ')}
+          {!editing && ' (double-click to see)'}
         </div>
       )}
       {BOX_COLORS.map((color) => {

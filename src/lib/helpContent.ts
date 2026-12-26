@@ -257,6 +257,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         interaction: 'right-click',
       },
       {
+        title: 'See where a portal leads',
+        description:
+          'Double-click a portal room on a town map, and the map shows the room on the other side, ringed in cyan. A room with several portals asks which one. The map knows where a portal leads once you have gone through it; hover over the room to see. Double-click a staircase to see the floor it leads to.',
+        helpId: 'toolbar-map',
+        interaction: 'double-click',
+      },
+      {
         title: 'Landmark icons on the hex map',
         description:
           'Hexes whose landmarks name a known kind of place get a matching icon instead of the generic landmark diamond (scenery like wisps of smoke gets neither), towns, houses, castles and fortresses, towers, lighthouses, caves and chasms, temples, ruins, graveyards, camps, farms, oases and islands, and boats/ferry landings. Shift+click any hex to pick an icon yourself (portal, mine, danger, treasure, favorite and flag are there too), remove one ("No icon"), or hand it back to auto-detection, an explicit choice is never overwritten. "Clear this hex" in the same menu removes everything on it: the icon, the landmarks, and entrances to towns that are not really there. The hex itself and the town maps stay.',

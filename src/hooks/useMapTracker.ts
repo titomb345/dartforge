@@ -29,6 +29,7 @@ import { HexLocalizer } from '../lib/hexLocalizer';
 import { HexMapStore, type HexCell, type HexPos } from '../lib/hexMap';
 import { getDirectionOffset, type Direction, type HexCoord } from '../lib/hexUtils';
 import type { DoorAhead } from '../lib/doorSequence';
+import type { PortalEnd } from '../lib/mapReaders';
 import type { HexTerrainType } from '../lib/hexTerrainPatterns';
 import { HexWalkExecutor } from '../lib/hexWalk';
 import { JourneyExecutor, travelDistances, type JourneyPlace, type Trip } from '../lib/journey';
@@ -223,6 +224,8 @@ export interface MapTrackerActions {
   setTownLayout: (townId: number, cells: ManualLayout | null) => void;
   /** The rooms that lead out to the hexes, and how */
   getWaysOut: (townId: number) => ReadonlyMap<number, WayOut>;
+  /** Where the portals of a room lead, as far as anybody has gone through */
+  getPortalsFrom: (townId: number, roomId: number) => PortalEnd[];
   /** Rooms nothing leads into that copy a room the map does reach */
   getUnreachableCopies: (townId: number) => ReadonlySet<number>;
   /** What merging `dupId` into `keepId` would do: the rooms it folds, and why the map

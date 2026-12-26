@@ -22,6 +22,16 @@ export interface MapStores {
   towns: TownMapStore;
 }
 
+/** Where a portal of a room comes out */
+export interface PortalEnd {
+  /** The portal's word where a room has several ("north") */
+  dir: string | null;
+  townId: number;
+  townName: string;
+  roomId: number;
+  floor: number;
+}
+
 export type MapReaders = ReturnType<typeof mapReaders>;
 
 /** `stores` is asked each time: the maps can be replaced by others.
@@ -79,6 +89,17 @@ export function mapReaders(stores: () => MapStores) {
     getWaysOut: (townId: number): ReadonlyMap<number, WayOut> => {
       const town = stores().towns.get(townId);
       return town ? waysOut(town, stores().towns, stores().hexes) : new Map();
+    },
+    /** Where the portals of a room lead, as far as anybody has gone through */
+    getPortalsFrom: (townId: number, roomId: number): PortalEnd[] => {
+      const { towns } = stores();
+      return towns.portalLinks().flatMap(({ from, dir, to }) => {
+        const town = towns.get(to.townId);
+        const room = town?.rooms.get(to.roomId);
+        return town && room && from.townId === townId && from.roomId === roomId
+          ? [{ dir, townId: town.id, townName: town.name, roomId: room.id, floor: room.z }]
+          : [];
+      });
     },
     getUnreachableCopies: (townId: number): ReadonlySet<number> => {
       const town = stores().towns.get(townId);
