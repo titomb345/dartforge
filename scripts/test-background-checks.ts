@@ -196,4 +196,18 @@ function session() {
   check('commands after login are sent after the login only', after === 1);
 }
 
+// A summoning that never starts does not leave everything waiting
+for (const line of [
+  'You have already summoned your Starmail and Starplate!',
+  'A suit of amber Starplate armor materializes around you!',
+]) {
+  const s = session();
+  s.send('summon armor');
+  s.send('l');
+  s.mud('> You touch the pectoral on your chest.\r\n');
+  const waited = s.sent.join() === 'summon armor';
+  s.mud(`${line}\r\n`);
+  check(`summon armor ends at "${line}"`, waited && s.sent.join() === 'summon armor,l');
+}
+
 process.exit(failed);
