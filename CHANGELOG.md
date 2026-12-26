@@ -130,6 +130,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Fixed
 
+- Real dates on bulletin boards: posts of October showed a date around the year 2050, dates of the Adachian calendar were 20 days too early, and the arena's board and notes not read yet kept their in-game dates
 - Town maps: rooms whose way back is not the opposite direction, such as the balcony of the theater in Segliz, are no longer mapped again at each visit
 - Town maps: a mistyped "climb" is no longer kept as an exit
 - A button that sets a variable on one line and uses it on the next always sends the new value. It could send the old one, for example when the button was tapped on the phone
