@@ -520,14 +520,34 @@ function doorNounsOf(block: TownRoomBlock): Pick<TownRoom, 'doorNouns'> {
  * the union of all sightings, so world-state truncation (portcullis,
  * darkness) only bites rooms sighted exclusively in that state — and a
  * wrongly severed link re-forms on the next real walk.
+ *
+ * Not every way back is the opposite direction, though: the stairs east and
+ * west out of the theater's foyer (Segliz) both lead up to one balcony, whose
+ * northwest and northeast lead down again. See bentWayBack.
  */
 export function linkContradicted(from: TownRoom, dir: TownDir, to: TownRoom): boolean {
   if (from.exitsEver.length > 0 && !from.exitsEver.includes(dir)) return true;
   return (
     to.exitsEver.length > 0 &&
     !to.exitsEver.includes(TOWN_REVERSE[dir]) &&
-    to.namedExits.length === 0
+    to.namedExits.length === 0 &&
+    !bentWayBack(from, to)
   );
+}
+
+/**
+ * Does an exit of `to` lead back to `from` that is no straight way back? That
+ * is so when the opposite of that exit does not lead out of `from` to `to`:
+ * the balcony's northwest leads to the foyer, but southeast of the foyer is
+ * the auditorium. (A scar has no such proof: a dead `w` with a real `s` behind
+ * it files the room to the south as the one to the west, and that room's `n`
+ * is the way back from a move south, which `link` has recorded as such.)
+ */
+export function bentWayBack(from: TownRoom, to: TownRoom): boolean {
+  return (Object.entries(to.links) as [TownDir, number][]).some(([back, id]) => {
+    if (id !== from.id || !to.exitsEver.includes(back)) return false;
+    return from.links[TOWN_REVERSE[back]] !== to.id;
+  });
 }
 
 // ---------------------------------------------------------------------------

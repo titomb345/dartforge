@@ -113,7 +113,7 @@ export function ChatView() {
             ) : (
               <div className="flex-1 min-w-0 flex items-center overflow-x-auto scrollbar-none">
                 {VIEWS.map(([name], i) => (
-                  <Choice key={name} on={i === view} onClick={() => setView(i)}>
+                  <Choice key={name} narrow on={i === view} onClick={() => setView(i)}>
                     {name}
                   </Choice>
                 ))}

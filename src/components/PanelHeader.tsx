@@ -3,9 +3,9 @@ import type { PinnablePanel } from '../types';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
 import { usePinnedControls } from '../contexts/PinnedControlsContext';
 import { cn } from '../lib/cn';
-import { PANEL_INFO, PinnedControls, DockPlaceArrow } from './PinnedControls';
+import { PinnedControls, DockPlaceArrow } from './PinnedControls';
 import { PopoverMenu } from './PopoverMenu';
-import { ChevronDownIcon, ChevronRightIcon, PinIcon, XIcon } from './icons';
+import { ChevronDownIcon, PinIcon, XIcon } from './icons';
 import { dockCapacity, dockPlace, dockPlaceLabel } from '../lib/dockPlace';
 
 export interface PanelHeaderProps {
@@ -137,7 +137,7 @@ function PinControl({ panel }: { panel: PinnablePanel }) {
   );
 }
 
-/** A pinned panel's icon folds it to its title line, and opens it again */
+/** A pinned panel's icon folds it down to the line at the end of its side */
 function FoldIcon({ icon }: { icon: ReactNode }) {
   const pinned = usePinnedControls();
   if (!pinned?.onToggleFold) return icon;
@@ -146,13 +146,12 @@ function FoldIcon({ icon }: { icon: ReactNode }) {
       type="button"
       onClick={pinned.onToggleFold}
       data-fold
-      aria-expanded={!pinned.folded}
-      title={pinned.folded ? 'Open' : 'Fold to its title'}
+      title="Fold to its name"
       className="group/fold flex shrink-0 -m-1 p-1 cursor-pointer"
     >
-      <span className={cn('group-hover/fold:hidden', pinned.folded && 'opacity-60')}>{icon}</span>
+      <span className="group-hover/fold:hidden">{icon}</span>
       <span className="hidden group-hover/fold:block">
-        {pinned.folded ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
+        <ChevronDownIcon size={12} />
       </span>
     </button>
   );
@@ -168,20 +167,22 @@ export function PanelHeader({
   children,
 }: PanelHeaderProps) {
   const isPinned = mode === 'pinned';
-  // Folded to this line: the panel's name, not its tabs
-  const folded = !!usePinnedControls()?.folded && isPinned && !!panel;
 
   return (
     <>
-      {/* Row 1: Title + standard controls. py-2 + 24px controls keeps the
-          row at the same 40px it had with py-2.5 + 20px controls. */}
-      <div className="flex items-center justify-between pl-3 pr-1 py-2 border-b border-border-subtle shrink-0">
+      {/* Row 1: Title + standard controls. Lower where panels are pinned: five
+          of them share the height of the window */}
+      <div
+        className={cn(
+          'flex items-center justify-between pl-3 pr-1 border-b border-border-subtle shrink-0',
+          isPinned ? 'py-[3px]' : 'py-2'
+        )}
+      >
         <span className="flex-1 min-w-0 text-[13px] font-semibold text-text-heading flex items-center gap-1.5">
-          {isPinned ? <FoldIcon icon={icon} /> : icon}{' '}
-          {folded ? <span className="text-text-muted">{PANEL_INFO[panel].label}</span> : title}
+          {isPinned ? <FoldIcon icon={icon} /> : icon} {title}
         </span>
         <div className="flex items-center gap-1.5 shrink-0 min-h-6">
-          {!folded && badge}
+          {badge}
           {isPinned && panel && <PinnedControls />}
           {!isPinned && panel && <PinControl panel={panel} />}
           {!isPinned && (panel || onClose) && <CloseControl onClose={onClose} />}

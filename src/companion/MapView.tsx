@@ -63,6 +63,7 @@ export function MapView() {
 function Maps({ version }: { version: number }) {
   const { place } = useTold();
   const { town, currentPos, indoors, townActive, walking, townWalking, traveling } = place!;
+  const { stoppedWalk, lost, townLost } = place!;
   const [readers] = useState(() => mapReaders(() => link.get().maps!));
   const [view, setView] = useState<View>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -274,6 +275,23 @@ function Maps({ version }: { version: number }) {
             <b className="text-[#f08a80]">Stop</b>
             <span className="text-text-label"> {steps} left</span>
           </button>
+        )}
+        {!under && stoppedWalk && !lost && !townLost && !searching && (
+          <div className={cn(FLOAT, 'absolute left-2 bottom-2 max-w-[75%] h-[42px] text-[12.5px]')}>
+            <button
+              onClick={() => {
+                buzz();
+                link.ask({ do: 'resumeWalk' });
+              }}
+              className="h-full pl-3 pr-1 min-w-0 truncate"
+            >
+              <b className="text-amber">Go on</b>
+              <span className="text-text-label"> to {stoppedWalk.label}</span>
+            </button>
+            <IconTap label="Leave it" onClick={() => link.ask({ do: 'forgetWalk' })}>
+              <XIcon size={13} />
+            </IconTap>
+          </div>
         )}
       </div>
 

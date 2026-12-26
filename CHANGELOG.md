@@ -15,6 +15,8 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 ### Added
 
 - The Mobile Companion is new from top to bottom. It looks like DartForge on your computer, and Chat and the Map are on it now, beside Who and Counters: tap a name at the top to open it above the game. Unfold the phone, or use a tablet, and two of them stand beside the game
+- Go on with a walk that stopped. When a fight, a door or a step of your own stops a trip, the map offers "Go on to" the place for ten minutes, on the phone too
+- Put back your last allocations. A small arrow in the Allocations panel, or `/alloc undo`, sets again what was set before the last change
 - The map on your phone. Drag it, zoom with two fingers, find a room in any town, and tap a hex or a room to walk there
 - Triggers and aliases on your phone. Switch them on and off, change their words, commands and sounds, and make new ones. Scripts are still changed on the computer
 - Search all your settings. Type "font" or "idle" at the top of Settings and the settings themselves show up, ready to change
@@ -87,7 +89,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - Vitals in the game's darkest colors are bright enough to read. "near death" was dark red on dark red
 - When you disconnect yourself or `quit`, the game window says so in one line. The big red DROPPED is only for a lost connection
 - The Babel panel shows what is left to learn. Languages you are not fluent in come first, with how far each has come and a click to start; while Babel runs you see how often you improved and who answers you, or that nobody has for a while. It can repeat one line instead of picking any, and stops when the language is fluent (you can turn that off in its gear menu)
-- Up to five pinned panels a side instead of three, so all ten fit. Click a pinned panel's icon to fold it down to its title and leave the room to the others; click it again to open it. In Portrait Mode the top row holds three and the column seven. A panel keeps its height when you move it or pin another
+- Up to five pinned panels a side instead of three, so all ten fit. Click a pinned panel's icon to fold it and leave the room to the others: folded panels share one line at the bottom of their side, and a click on a name there opens that panel again. The titles of pinned panels are lower too, which leaves more room for what is in them. In Portrait Mode the top row holds three and the column seven. A panel keeps its height when you move it or pin another
 - Dragging the world map is smooth however much of it you have mapped, also zoomed all the way out
 - Cliffs on the world map are a light ledge with a shadow under it, so they stand out on every terrain, sand included. Each is drawn once, and zoomed far out they go when the lines between the hexes do
 - The world map zooms out until all of it fits in a pinned panel, and zooms toward the mouse: zoom out, point somewhere, and zoom back in to get there
@@ -128,6 +130,10 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Fixed
 
+- Town maps: rooms whose way back is not the opposite direction, such as the balcony of the theater in Segliz, are no longer mapped again at each visit
+- Town maps: a mistyped "climb" is no longer kept as an exit
+- A button that sets a variable on one line and uses it on the next always sends the new value. It could send the old one, for example when the button was tapped on the phone
+- `/counter clear` followed by `/counter start` in one button starts the counter on the phone too
 - Another web page open on a computer in your home can no longer connect to the Mobile Companion and send commands to your game
 - With auto-login on, DartForge sent your password to the game as a command whenever a line had "password:" in it, even in what someone said. It is now sent only while logging in
 - A password you type is sent exactly as typed. One with `;;` in it, or like "3n2e", went out as several commands, and part of it could end up in the session log. The number pad types digits in it

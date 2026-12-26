@@ -601,6 +601,40 @@ for (const strict of [false, true]) {
   same(p.state().data.profiles[1].limbs[R], sodas[R], 'saving keeps the limb not seen now');
   await p.close();
 
+  // Put back what was set before the last change, however it was set
+  p = await open(strict);
+  const goOut = async (cmds: string[]) => {
+    for (const cmd of cmds) await act(async () => p.state().followCommand(cmd));
+  };
+  const back = 'Put back what was set before the last change';
+  const button = () => document.querySelector<HTMLElement>(`[aria-label="${back}"]`);
+  same(!!button(), false, 'nothing was set yet: nothing to put back');
+  await goOut([CMD.killL, CMD.killR]);
+  same(p.state().data.liveAllocations, kill, 'Kill is set');
+  const clock = Date.now;
+  Date.now = () => clock() + 60_000;
+  p.sent.length = 0;
+  await act(async () => button()!.click());
+  same(
+    [p.state().data.liveAllocations, p.sent.length],
+    [sodas, 2],
+    'one click puts every limb back'
+  );
+  await p.close();
+  p = await open(strict);
+  await goOut([CMD.killR]);
+  await goOut(['set combat allocation = right hand,p,220,c,80,n,300']);
+  Date.now = () => clock() + 120_000;
+  await goOut(['set combat allocation = right hand,p,220,c,80,n,300']);
+  await act(async () => void (await p.state().putBack()));
+  same(p.state().data.liveAllocations, sodas, 'the same numbers sent again are no change');
+  p.link.how = 'queued';
+  await goOut([CMD.killL]);
+  await act(async () => void (await p.state().putBack()));
+  same(p.state().draft[L], sodas[L], 'while it waits it shows as a change');
+  Date.now = clock;
+  await p.close();
+
   // Names of new profiles
   p = await open(strict);
   await act(async () => p.state().createProfile());

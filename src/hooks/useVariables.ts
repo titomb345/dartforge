@@ -10,9 +10,28 @@ function generateId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+type Variables = Record<VariableId, Variable>;
+
 export function useVariables(dataStore: DataStore, activeCharacter: string | null) {
-  const [characterVariables, setCharacterVariables] = useState<Record<VariableId, Variable>>({});
-  const [globalVariables, setGlobalVariables] = useState<Record<VariableId, Variable>>({});
+  const [characterVariables, showCharacterVariables] = useState<Variables>({});
+  const [globalVariables, showGlobalVariables] = useState<Variables>({});
+  // What they are now, before anything is drawn: the next line of a button
+  // already uses what "/var" in the line before it set
+  const characterRef = useRef<Variables>({});
+  const globalRef = useRef<Variables>({});
+  /** All of them, the character's first (they win) */
+  const newestRef = useRef<Variable[]>([]);
+  const change = useCallback((scope: VariableScope, to: (prev: Variables) => Variables) => {
+    const ref = scope === 'character' ? characterRef : globalRef;
+    const next = to(ref.current);
+    if (next === ref.current) return;
+    ref.current = next;
+    newestRef.current = [
+      ...Object.values(characterRef.current),
+      ...Object.values(globalRef.current),
+    ];
+    (scope === 'character' ? showCharacterVariables : showGlobalVariables)(next);
+  }, []);
 
   const loadedRef = useRef(false);
   const charLoadedRef = useRef(false);
@@ -28,18 +47,18 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
     (async () => {
       try {
         const savedGlobal = await ds.get<Record<VariableId, Variable>>(VARIABLES_FILE, GLOBAL_KEY);
-        if (savedGlobal) setGlobalVariables(sanitizeRecordMap<Variable>(savedGlobal, 'name'));
+        if (savedGlobal) change('global', () => sanitizeRecordMap<Variable>(savedGlobal, 'name'));
       } catch (e) {
         console.error('Failed to load global variables:', e);
       }
       loadedRef.current = true;
     })();
-  }, [dataStore.ready]);
+  }, [dataStore.ready, change]);
 
   // Load character-specific variables when active character changes
   useEffect(() => {
     if (!dataStore.ready || !activeCharacter) {
-      setCharacterVariables({});
+      change('character', () => ({}));
       charLoadedRef.current = false;
       return;
     }
@@ -49,14 +68,14 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
     (async () => {
       try {
         const saved = await ds.get<Record<VariableId, Variable>>(VARIABLES_FILE, charKey);
-        setCharacterVariables(sanitizeRecordMap<Variable>(saved, 'name'));
+        change('character', () => sanitizeRecordMap<Variable>(saved, 'name'));
       } catch (e) {
         console.error('Failed to load character variables:', e);
-        setCharacterVariables({});
+        change('character', () => ({}));
       }
       charLoadedRef.current = true;
     })();
-  }, [dataStore.ready, activeCharacter]);
+  }, [dataStore.ready, activeCharacter, change]);
 
   // Persist global variables on change
   useEffect(() => {
@@ -95,14 +114,10 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
         updatedAt: now,
       };
 
-      if (scope === 'character') {
-        setCharacterVariables((prev) => ({ ...prev, [variable.id]: variable }));
-      } else {
-        setGlobalVariables((prev) => ({ ...prev, [variable.id]: variable }));
-      }
+      change(scope, (prev) => ({ ...prev, [variable.id]: variable }));
       return variable.id;
     },
-    []
+    [change]
   );
 
   const updateVariable = useCallback(
@@ -118,66 +133,61 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
         return { ...prev, [id]: { ...existing, ...updates, updatedAt: now } };
       };
 
-      if (scope === 'character') {
-        setCharacterVariables(updater);
-      } else {
-        setGlobalVariables(updater);
-      }
+      change(scope, updater);
     },
-    []
+    [change]
   );
 
-  const deleteVariable = useCallback((id: VariableId, scope: VariableScope) => {
-    const updater = (prev: Record<VariableId, Variable>) => {
-      if (!prev[id]) return prev;
-      const { [id]: _, ...rest } = prev;
-      return rest;
-    };
-
-    if (scope === 'character') {
-      setCharacterVariables(updater);
-    } else {
-      setGlobalVariables(updater);
-    }
-  }, []);
-
-  const toggleVariable = useCallback((id: VariableId, scope: VariableScope) => {
-    const updater = (prev: Record<VariableId, Variable>) => {
-      const existing = prev[id];
-      if (!existing) return prev;
-      return {
-        ...prev,
-        [id]: { ...existing, enabled: !existing.enabled, updatedAt: new Date().toISOString() },
+  const deleteVariable = useCallback(
+    (id: VariableId, scope: VariableScope) => {
+      const updater = (prev: Record<VariableId, Variable>) => {
+        if (!prev[id]) return prev;
+        const { [id]: _, ...rest } = prev;
+        return rest;
       };
-    };
 
-    if (scope === 'character') {
-      setCharacterVariables(updater);
-    } else {
-      setGlobalVariables(updater);
-    }
-  }, []);
+      change(scope, updater);
+    },
+    [change]
+  );
+
+  const toggleVariable = useCallback(
+    (id: VariableId, scope: VariableScope) => {
+      const updater = (prev: Record<VariableId, Variable>) => {
+        const existing = prev[id];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [id]: { ...existing, enabled: !existing.enabled, updatedAt: new Date().toISOString() },
+        };
+      };
+
+      change(scope, updater);
+    },
+    [change]
+  );
 
   /**
    * Set a variable by name (create or update). Used by the /var command.
    * If a variable with the same name already exists in the given scope, updates it.
    */
-  const setVariable = useCallback((name: string, value: string, scope: VariableScope): void => {
-    // Looked up in the state being updated, not in the last render's: one
-    // read from the game can set the same variable several times
-    const id = generateId();
-    const now = new Date().toISOString();
-    (scope === 'character' ? setCharacterVariables : setGlobalVariables)((prev) => {
-      const existing = Object.values(prev).find(
-        (v) => typeof v?.name === 'string' && v.name.toLowerCase() === name.toLowerCase()
-      );
-      if (existing?.value === value) return prev;
-      const next = existing
-        ? { ...existing, value, updatedAt: now }
-        : { id, name, value, enabled: true, createdAt: now, updatedAt: now };
-      return { ...prev, [next.id]: next };
-    });
-  }, []);
+  const setVariable = useCallback(
+    (name: string, value: string, scope: VariableScope): void => {
+      const id = generateId();
+      const now = new Date().toISOString();
+      change(scope, (prev) => {
+        const existing = Object.values(prev).find(
+          (v) => typeof v?.name === 'string' && v.name.toLowerCase() === name.toLowerCase()
+        );
+        if (existing?.value === value) return prev;
+        const next = existing
+          ? { ...existing, value, updatedAt: now }
+          : { id, name, value, enabled: true, createdAt: now, updatedAt: now };
+        return { ...prev, [next.id]: next };
+      });
+    },
+    [change]
+  );
 
   /**
    * Delete a variable by name. Used by the /var -d command.
@@ -185,7 +195,7 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
    */
   const deleteVariableByName = useCallback(
     (name: string): boolean => {
-      const charMatch = Object.values(characterVariables).find(
+      const charMatch = Object.values(characterRef.current).find(
         (v) => v.name.toLowerCase() === name.toLowerCase()
       );
       if (charMatch) {
@@ -193,7 +203,7 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
         return true;
       }
 
-      const globalMatch = Object.values(globalVariables).find(
+      const globalMatch = Object.values(globalRef.current).find(
         (v) => v.name.toLowerCase() === name.toLowerCase()
       );
       if (globalMatch) {
@@ -203,7 +213,7 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
 
       return false;
     },
-    [characterVariables, globalVariables, deleteVariable]
+    [deleteVariable]
   );
 
   // Merged list for expansion (character first for priority)
@@ -218,6 +228,7 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
       characterVariables,
       globalVariables,
       mergedVariables,
+      newestRef,
       createVariable,
       updateVariable,
       deleteVariable,

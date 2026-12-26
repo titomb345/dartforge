@@ -1165,8 +1165,12 @@ function AppMain() {
 
   // Variable system
   const variableState = useVariables(dataStore, activeCharacter);
-  const { mergedVariables, setVariable: setVar, deleteVariableByName } = variableState;
-  const mergedVariablesRef = useLatestRef(mergedVariables);
+  const {
+    mergedVariables,
+    newestRef: mergedVariablesRef,
+    setVariable: setVar,
+    deleteVariableByName,
+  } = variableState;
   const setVarRef = useLatestRef(setVar);
   // Toggle buttons show the step the game says they are on
   followToggleButtonsRef.current = (line) => {
@@ -1804,7 +1808,7 @@ function AppMain() {
     getCounter: (name: string) => {
       const ic = improveCountersRef.current;
       const lower = name.toLowerCase();
-      const named = ic.counters.filter((c) => c.name.toLowerCase() === lower);
+      const named = ic.newest().counters.filter((c) => c.name.toLowerCase() === lower);
       const counter = named.find((c) => !c.archived) ?? named[0];
       if (!counter) return null;
       return {
@@ -2675,7 +2679,7 @@ function AppMain() {
   const phoneCounterAct = useCallback(
     (id: string, act: 'toggle' | 'clear' | 'undo') => {
       const counters = counterValueRef.current;
-      const counter = counters.counters.find((c) => c.id === id);
+      const counter = counters.newest().counters.find((c) => c.id === id);
       if (!counter) return;
       if (act === 'clear') counters.clearCounter(id);
       else if (act === 'undo') counters.undoClearCounter(id);

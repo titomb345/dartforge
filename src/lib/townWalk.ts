@@ -75,6 +75,8 @@ export interface TownWalkDeps {
   echo(message: string): void;
   /** The walk started, advanced or ended (route preview) */
   changed(): void;
+  /** A walk ended before its goal, for a reason (not one that is a trip's leg) */
+  stopped?(reason: string): void;
   /** A walk passed its checks and is about to send its first step: stop
    *  whatever it replaces (the hex walk) */
   starting?(): void;
@@ -222,7 +224,10 @@ export class TownWalkExecutor {
     const { ended } = this.walk;
     this.walk = null;
     this.pacer.stop();
-    if (reason && !ended) this.deps.echo(`[Map] Walk stopped: ${reason}`);
+    if (reason && !ended) {
+      this.deps.echo(`[Map] Walk stopped: ${reason}`);
+      this.deps.stopped?.(reason);
+    }
     this.deps.changed();
     ended?.(reason ?? '');
   }

@@ -2198,8 +2198,11 @@ export class TownLocalizer {
         // Bedchambers differ ONLY in prose, name+exits are identical).
         const descVeto = (r: TownRoom) =>
           descUsable(block.desc) && descUsable(r.desc) && !this.map.descAgrees(r, block);
-        let reuse: TownRoom | null = null;
-        if (cands.length <= 1) {
+        const bent = this.bentReturn(town, current, move.dir, block);
+        let reuse: TownRoom | null = bent;
+        if (bent) {
+          // (settled: see bentReturn)
+        } else if (cands.length <= 1) {
           reuse = guarded.length === 1 && !descVeto(guarded[0]) ? guarded[0] : null;
         } else {
           // Uniform-fingerprint neighborhood (hall of mirrors): several
@@ -2229,7 +2232,9 @@ export class TownLocalizer {
         if (reuse) {
           this.shiftMove();
           if (missedLink) this.linkHeals++;
-          this.map.link(town, current, move.dir, reuse);
+          // (Of a bent way back the other side is not known)
+          if (bent) current.links[move.dir] = bent.id;
+          else this.map.link(town, current, move.dir, reuse);
           this.map.touchRoom(reuse, block, now);
           this.map.pos = { townId: town.id, roomId: reuse.id };
           return { kind: 'expected', pos: this.map.pos, moved: move };
@@ -2809,6 +2814,43 @@ export class TownLocalizer {
         block.exits.dirs.includes(TOWN_REVERSE[m.dir]) &&
         (current.exits.includes(m.dir) || current.links[m.dir] !== undefined)
     );
+  }
+
+  /**
+   * The room a first step `dir` out of `current` leads to when the two rooms
+   * are joined by exits that are no opposites: up the foyer's east stairs to
+   * the balcony, whose northwest leads down to the foyer again (Segliz).
+   * Everything else here takes the way back for the opposite direction, so
+   * each visit to the balcony made another foyer, street and balcony.
+   * Known from the exit already walked between them, the other way around:
+   * one of the two rooms lists no way straight back. The text must be that
+   * room's, word for word, and only one room may fit.
+   */
+  private bentReturn(
+    town: Town,
+    current: TownRoom,
+    dir: TownDir,
+    block: TownRoomBlock
+  ): TownRoom | null {
+    const lacks = (r: TownRoom, d: TownDir) =>
+      r.exitsEver.length > 0 && r.namedExits.length === 0 && !r.exitsEver.includes(d);
+    const fits: TownRoom[] = [];
+    for (const r of town.rooms.values()) {
+      if (r.id === current.id || r.links[TOWN_REVERSE[dir]] === current.id) continue;
+      const bent = (Object.entries(r.links) as [TownDir, number][]).some(
+        ([d, id]) =>
+          id === current.id &&
+          r.exitsEver.includes(d) &&
+          current.links[TOWN_REVERSE[d]] !== r.id &&
+          (lacks(current, TOWN_REVERSE[d]) || lacks(r, TOWN_REVERSE[dir]))
+      );
+      if (!bent || !this.map.matchesStrict(r, block)) continue;
+      if (!descUsable(block.desc) || !descUsable(r.desc) || !this.map.descAgrees(r, block)) {
+        continue;
+      }
+      fits.push(r);
+    }
+    return fits.length === 1 ? fits[0] : null;
   }
 
   /** The named moves at the queue head sent in one burst with it (one alias

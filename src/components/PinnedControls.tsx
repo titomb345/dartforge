@@ -90,7 +90,7 @@ export function PinnedControls() {
             <>
               {ctx.onToggleFold &&
                 item(
-                  ctx.folded ? 'Open' : 'Fold to its title',
+                  ctx.folded ? 'Open' : 'Fold to its name',
                   ctx.folded ? <ChevronRightIcon size={10} /> : <ChevronDownIcon size={10} />,
                   ctx.onToggleFold
                 )}

@@ -45,6 +45,8 @@ export type Ask =
   | { do: 'walkToHex'; q: number; r: number; island: number }
   | { do: 'walkToRoom'; townId: number; roomId: number }
   | { do: 'stopWalk' }
+  | { do: 'resumeWalk' }
+  | { do: 'forgetWalk' }
   | { do: 'search'; n: number; text: string }
   | { do: 'counter'; id: string; act: 'toggle' | 'clear' | 'undo' }
   | { do: 'switch'; kind: PhoneKind; id: string; on: boolean }

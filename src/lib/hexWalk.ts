@@ -32,6 +32,8 @@ export interface HexWalkDeps {
   echo(message: string): void;
   /** The walk started, advanced or ended (route preview) */
   changed(): void;
+  /** A walk ended before its goal, for a reason (not one that is a trip's leg) */
+  stopped?(reason: string): void;
   timers?: Timers;
 }
 
@@ -93,7 +95,10 @@ export class HexWalkExecutor {
     const { ended } = this.walk;
     this.walk = null;
     this.pacer.stop();
-    if (reason && !ended) this.deps.echo(`[Map] Walk stopped: ${reason}`);
+    if (reason && !ended) {
+      this.deps.echo(`[Map] Walk stopped: ${reason}`);
+      this.deps.stopped?.(reason);
+    }
     this.deps.changed();
     ended?.(reason ?? '');
   }

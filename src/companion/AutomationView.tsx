@@ -3,7 +3,7 @@
  * is written as a script stays with the computer (itemFromPhone).
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { ToggleSwitch } from '../components/shared';
 import { ChevronLeftIcon, PlayIcon, PlusIcon, SearchIcon, XIcon } from '../components/icons';
 import {
@@ -70,6 +70,26 @@ const EMPTY: Omit<PhoneItem, 'kind'> = {
   multiLine: false,
 };
 
+/** The phone's own Back does what the page's arrow does while this is open:
+ *  it would leave the page, and what was half typed with it */
+function usePhoneBack(back: () => void) {
+  const now = useRef(back);
+  now.current = back;
+  useEffect(() => {
+    const step = () => history.pushState({ dfBack: true }, '');
+    const onPop = () => {
+      step();
+      now.current();
+    };
+    step();
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      if (history.state?.dfBack) history.back();
+    };
+  }, []);
+}
+
 export function AutomationView({
   kind,
   onKind,
@@ -91,26 +111,25 @@ export function AutomationView({
     () => (automation?.items ?? []).filter((item) => item.kind === kind).map(asItem),
     [automation, kind]
   );
+  const leave = useRef<(() => void) | null>(null);
+  usePhoneBack(() => (editing && leave.current ? leave.current() : onClose()));
+  // A new one goes to the end of its group: shown once it is there
+  const [made, setMade] = useState<string | null>(null);
+  const rows = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = made && rows.current?.querySelector(`[data-item="${CSS.escape(made)}"]`);
+    if (!row) return;
+    row.scrollIntoView({ block: 'center' });
+    setMade(null);
+  }, [made, items]);
   const separator = automation?.separator ?? ';';
   const groups = useMemo(
     () => groupsOf(kind, search ? items.filter((item) => matchesSearch(item, search)) : items),
     [kind, items, search]
   );
 
-  if (editing)
-    return (
-      <Editor
-        key={editing.id}
-        item={editing}
-        character={automation?.character ?? null}
-        onDone={() => {
-          kept = null;
-          setEditing(null);
-        }}
-      />
-    );
-  return (
-    <div data-stay className="h-full flex flex-col">
+  const list = (
+    <div data-stay className={cn('h-full flex flex-col', editing && 'invisible')}>
       <div className="shrink-0 flex items-center px-1 border-b border-border-subtle">
         {search !== null ? (
           <SearchField
@@ -142,7 +161,7 @@ export function AutomationView({
           </>
         )}
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-3">
+      <div ref={rows} className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-3">
         {!automation && (
           <p className="p-4 text-[12px] text-text-dim text-center">Waiting for the computer…</p>
         )}
@@ -158,15 +177,16 @@ export function AutomationView({
               <span>{groupState(group.items, false)}</span>
             </h3>
             {group.items.map((item) => (
-              <div key={item.id} className="flex items-stretch">
+              <div key={item.id} data-item={item.id} className="flex items-stretch">
                 <button
                   onClick={() => setEditing(item)}
-                  className={cn(
-                    'flex-1 min-w-0 text-left pl-3 py-1.5 active:bg-white/5',
-                    !item.enabled && 'opacity-50'
-                  )}
+                  className="flex-1 min-w-0 text-left pl-3 py-1.5 active:bg-white/5"
                 >
-                  <span className="block truncate text-[13px]">{itemTitle(kind, item)}</span>
+                  <span
+                    className={cn('block truncate text-[13px]', !item.enabled && 'text-text-dim')}
+                  >
+                    {itemTitle(kind, item)}
+                  </span>
                   <span className="block truncate text-[11px] text-text-dim">
                     {whatItDoes(kind, item, separator)}
                   </span>
@@ -181,6 +201,27 @@ export function AutomationView({
           </section>
         ))}
       </div>
+    </div>
+  );
+  // (The list stays where it was scrolled to, behind the editor)
+  return (
+    <div className="h-full relative">
+      {list}
+      {editing && (
+        <div className="absolute inset-0 bg-bg-primary">
+          <Editor
+            key={editing.id}
+            item={editing}
+            character={automation?.character ?? null}
+            leave={leave}
+            onDone={(id) => {
+              kept = null;
+              if (id && !editing.id) setMade(id);
+              setEditing(null);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -205,11 +246,15 @@ function OnOff({
 function Editor({
   item: opened,
   character,
+  leave,
   onDone,
 }: {
   item: PhoneItem;
   character: string | null;
-  onDone: () => void;
+  /** Where the way out goes, for the phone's Back */
+  leave: RefObject<(() => void) | null>;
+  /** `id`: of what was saved */
+  onDone: (id?: string) => void;
 }) {
   const { kind } = opened;
   const isNew = opened.id === '';
@@ -229,6 +274,12 @@ function Editor({
   const { pattern, matchMode, script } = item;
   const bad = matchMode === 'regex' && pattern ? regexError(pattern) : null;
 
+  const goBack = () => (changed ? setLeaving(true) : onDone());
+  useEffect(() => {
+    leave.current = goBack;
+    return () => void (leave.current = null);
+  });
+
   const save = async () => {
     setSaving(true);
     const answer = await link.save({
@@ -245,14 +296,14 @@ function Editor({
       },
     });
     setSaving(false);
-    if (answer && !answer.why) onDone();
+    if (answer && !answer.why) onDone(answer.id ?? undefined);
     else setWhy(answer?.why ?? 'The computer did not answer. Try again.');
   };
 
   return (
     <div data-stay className="h-full flex flex-col">
       <div className="shrink-0 flex items-center border-b border-border-subtle">
-        <IconTap label="Back" onClick={() => (changed ? setLeaving(true) : onDone())}>
+        <IconTap label="Back" onClick={goBack}>
           <ChevronLeftIcon size={16} />
         </IconTap>
         <span className="flex-1 text-[13px] font-semibold">
@@ -260,16 +311,18 @@ function Editor({
           {WORDS[kind].one}
         </span>
         {changed && (
-          <TextButton tone="good" disabled={saving} onClick={() => void save()}>
-            Save
-          </TextButton>
+          <span className="mr-1">
+            <TextButton tone="good" disabled={saving} onClick={() => void save()}>
+              Save
+            </TextButton>
+          </span>
         )}
       </div>
       {leaving && changed && (
         <div className="shrink-0 pl-3 pr-1 py-1 flex items-center gap-1.5 text-[12.5px] bg-red/10">
           <span className="flex-1">Leave without saving?</span>
           <TextButton onClick={() => setLeaving(false)}>Stay</TextButton>
-          <TextButton tone="bad" onClick={onDone}>
+          <TextButton tone="bad" onClick={() => onDone()}>
             Leave
           </TextButton>
         </div>

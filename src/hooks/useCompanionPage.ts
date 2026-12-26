@@ -173,6 +173,7 @@ export function useCompanionPage(app: CompanionPageApp): number {
     townActive: map.townActive,
     townWalking: map.townWalking,
     traveling: map.traveling,
+    stoppedWalk: map.stoppedWalk,
   };
   const placeText = anyone && shows.map ? JSON.stringify(place) : '';
   useEffect(() => {
@@ -241,6 +242,12 @@ export function useCompanionPage(app: CompanionPageApp): number {
           return;
         case 'walkToRoom':
           now.map.walkToRoom(Number(ask.townId), Number(ask.roomId));
+          return;
+        case 'resumeWalk':
+          now.map.resumeWalk();
+          return;
+        case 'forgetWalk':
+          now.map.forgetStoppedWalk();
           return;
         case 'stopWalk':
           if (now.map.traveling) now.map.cancelTravel();

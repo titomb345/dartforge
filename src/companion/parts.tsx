@@ -8,10 +8,13 @@ import { cn } from '../lib/cn';
 /** One of a row of choices */
 export function Choice({
   on,
+  narrow = false,
   onClick,
   children,
 }: {
   on: boolean;
+  /** One of many in a row */
+  narrow?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }) {
@@ -20,7 +23,8 @@ export function Choice({
       aria-pressed={on}
       onClick={onClick}
       className={cn(
-        'shrink-0 h-9 px-2.5 rounded-md text-[12.5px] whitespace-nowrap',
+        'shrink-0 h-9 rounded-md text-[12.5px] whitespace-nowrap',
+        narrow ? 'px-2' : 'px-2.5',
         on ? 'bg-[#262626] text-white font-semibold' : 'text-text-label'
       )}
     >

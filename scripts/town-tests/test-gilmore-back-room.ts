@@ -24,6 +24,7 @@ const check = (cond: boolean, msg: string) => {
 for (const line of [
   "You aren't allowed back there.",
   '> You are not allowed back there.',
+  "You wouldn't get anywhere that way.",
   'You are too large to go that way.',
   'You try to squeeze under the portcullis but you are too large.',
   'You try to enter the backroom, but a powerful odor repels you.',

@@ -86,6 +86,9 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
     walkToRoom,
     cancelTownWalk,
     cancelTravel,
+    stoppedWalk,
+    resumeWalk,
+    forgetStoppedWalk,
     renameTown,
     deleteTown,
   } = useMapContext();
@@ -364,6 +367,7 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   // (A trip shows whichever leg it is on, in either view)
   const activeWalk = traveling ? (townWalking ?? walking) : townView ? townWalking : walking;
   const cancelActiveWalk = traveling ? cancelTravel : townView ? cancelTownWalk : cancelWalk;
+  const offered = !activeWalk && !traveling && !lost && !townLost ? stoppedWalk : null;
   const isLost = townView ? townLost && !browsing : lost;
 
   /** Where the walk or trip under way goes: its name, and how to see it */
@@ -393,7 +397,7 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   /** A short map: its buttons in one row, or they cover the rooms */
   const low = size.height < 340;
   /** (In a narrow panel the walk's own box needs the room) */
-  const backInWords = away && (!(activeWalk || traveling) || size.width >= 440) && !low;
+  const backInWords = away && (!(activeWalk || traveling || offered) || size.width >= 440) && !low;
 
   const tabs = (
     <span className="flex items-center gap-2.5">
@@ -731,7 +735,7 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
       </div>
 
       {/* The walk under way — bottom-left */}
-      {(activeWalk || traveling || isLost) && (
+      {(activeWalk || traveling || offered || isLost) && (
         <div
           className={cn(
             'absolute bottom-2 left-2 z-20 flex flex-col items-start gap-1 text-[10px]',
@@ -768,6 +772,25 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
                 className="px-1.5 flex items-center hover:text-red hover:bg-white/[0.06] cursor-pointer transition-colors"
                 title={traveling ? 'Stop the trip' : 'Stop walking'}
                 aria-label={traveling ? 'Stop the trip' : 'Stop walking'}
+              >
+                <XIcon size={9} />
+              </button>
+            </div>
+          )}
+          {offered && (
+            <div className="max-w-full h-6 flex items-stretch rounded-md border border-[#e8a849]/40 text-[#e8a849] bg-[#171512] shadow-lg overflow-hidden">
+              <button
+                onClick={resumeWalk}
+                className="min-w-0 pl-2 pr-1 flex items-center cursor-pointer hover:text-[#f0dcae] transition-colors"
+                title={`Go on to ${offered.label}`}
+              >
+                <span className="truncate">Go on to {offered.label}</span>
+              </button>
+              <button
+                onClick={forgetStoppedWalk}
+                className="px-1.5 flex items-center hover:text-red hover:bg-white/[0.06] cursor-pointer transition-colors"
+                title="Leave it"
+                aria-label="Leave the stopped walk"
               >
                 <XIcon size={9} />
               </button>

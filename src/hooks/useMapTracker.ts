@@ -40,6 +40,7 @@ import { TownParser } from '../lib/townParser';
 import { TownLocalizer } from '../lib/townLocalizer';
 import { dispatchTownLine } from '../lib/townLineEvents';
 import { STILL_MOVING_MS, TownWalkExecutor } from '../lib/townWalk';
+import { StoppedWalk } from '../lib/stoppedWalk';
 import { MapStoreSession, type HeldMapInput } from '../lib/mapSession';
 import { mapReaders } from '../lib/mapReaders';
 import { TownMapStore, hexAnchorKey, roomTitle, type TownRoom } from '../lib/townMap';
@@ -102,6 +103,8 @@ export interface MapTrackerState {
   /** Where the trip under way goes (between towns, or out of one: its walks
    *  show as `walking` / `townWalking`), null when there is none */
   traveling: Trip | null;
+  /** Where the walk or trip went that stopped on the way, to go on with it */
+  stoppedWalk: { label: string } | null;
 }
 
 export interface MapTrackerActions {
@@ -188,6 +191,10 @@ export interface MapTrackerActions {
   walkToRoom: (townId: number, roomId: number) => void;
   /** Find rooms and places on every town map, nearest to the player first */
   searchRooms: (text: string) => RoomSearchResult;
+  /** Go on with the walk or trip that stopped (`stoppedWalk`) */
+  resumeWalk: () => void;
+  /** Offer it no more */
+  forgetStoppedWalk: () => void;
   /** Stop the trip between towns */
   cancelTravel: () => void;
   cancelTownWalk: () => void;
@@ -271,6 +278,7 @@ export function useMapTracker(
     townActive: false,
     townWalking: null,
     traveling: null,
+    stoppedWalk: null,
   });
   const [centerVersion, setCenterVersion] = useState(0);
 
@@ -280,6 +288,8 @@ export function useMapTracker(
   const hexWalkRef = useRef<HexWalkExecutor | null>(null);
   const townWalkRef = useRef<TownWalkExecutor | null>(null);
   const journeyRef = useRef<JourneyExecutor | null>(null);
+  const stoppedRef = useRef(new StoppedWalk());
+  const onWalkStopped = useCallback((reason: string) => stoppedRef.current.onStopped(reason), []);
   /** Indoors, after the map of that town was deleted: the hex it is on */
   const keptHexRef = useRef<HexPos | null>(null);
   const sessionRef = useRef<MapStoreSession<SharedMap> | null>(null);
@@ -305,6 +315,16 @@ export function useMapTracker(
   sendsHeldRef.current = sendsHeld;
 
   const now = useCallback(() => clockRef.current ?? Date.now(), []);
+
+  /** Where the player stands, when the map knows */
+  const playerPlace = useCallback((): JourneyPlace | null => {
+    const town = townLocalizerRef.current;
+    const pos = townMapRef.current.pos;
+    if (town.active) return !town.lost && pos ? { kind: 'room', pos } : null;
+    const hex = localizerRef.current;
+    if (hex.indoors || hex.lost || hex.waitingForRoomInfo || !mapRef.current.pos) return null;
+    return { kind: 'hex', hex: mapRef.current.pos };
+  }, []);
 
   // Sync summary state from refs to React state
   const syncState = useCallback(() => {
@@ -344,6 +364,11 @@ export function useMapTracker(
     if (townPos || !localizerRef.current.indoors) keptHexRef.current = null;
     const townHex =
       inTown && townPos ? hexOfTown(townPos, map.pos, townMap, map) : keptHexRef.current;
+    const stopped = stoppedRef.current.offer(playerPlace(), (target) =>
+      target.kind === 'room'
+        ? !!townMap.get(target.townId)?.rooms.has(target.roomId)
+        : !!map.get(target.hex.island, target.hex.q, target.hex.r)
+    );
     setState((prev) => ({
       version: prev.version + 1,
       currentPos: samePos(prev.currentPos, townHex ?? map.pos),
@@ -365,8 +390,9 @@ export function useMapTracker(
       townActive: townLocalizerRef.current.active,
       townWalking,
       traveling: journeyRef.current?.trip ?? null,
+      stoppedWalk: stopped && { label: stopped.label },
     }));
-  }, []);
+  }, [playerPlace]);
 
   // ---------------------------------------------------------------------
   // Store ownership (whose map the refs hold; load / save / held input)
@@ -386,10 +412,11 @@ export function useMapTracker(
         sendsHeld: () => sendsHeldRef.current(),
         echo: (message) => echoRef.current(message),
         changed: () => syncState(),
+        stopped: onWalkStopped,
       });
     }
     return hexWalkRef.current;
-  }, [syncState]);
+  }, [syncState, onWalkStopped]);
 
   const townWalk = useCallback((): TownWalkExecutor => {
     if (!townWalkRef.current) {
@@ -402,22 +429,13 @@ export function useMapTracker(
         indoors: () => localizerRef.current.indoors,
         echo: (message) => echoRef.current(message),
         changed: () => syncState(),
+        stopped: onWalkStopped,
         // (Indoors no hex walk is under way: entering stopped it)
         starting: () => hexWalk().cancel(),
       });
     }
     return townWalkRef.current;
-  }, [syncState, hexWalk]);
-
-  /** Where the player stands, when the map knows */
-  const playerPlace = useCallback((): JourneyPlace | null => {
-    const town = townLocalizerRef.current;
-    const pos = townMapRef.current.pos;
-    if (town.active) return !town.lost && pos ? { kind: 'room', pos } : null;
-    const hex = localizerRef.current;
-    if (hex.indoors || hex.lost || hex.waitingForRoomInfo || !mapRef.current.pos) return null;
-    return { kind: 'hex', hex: mapRef.current.pos };
-  }, []);
+  }, [syncState, onWalkStopped, hexWalk]);
 
   /** The portals the character playing can take: none until they were seen
    *  lighting one */
@@ -446,10 +464,11 @@ export function useMapTracker(
         portals,
         echo: (message) => echoRef.current(message),
         changed: () => syncState(),
+        stopped: onWalkStopped,
       });
     }
     return journeyRef.current;
-  }, [syncState, playerPlace, portals, townWalk, hexWalk]);
+  }, [syncState, onWalkStopped, playerPlace, portals, townWalk, hexWalk]);
 
   // ---------------------------------------------------------------------
   // Parser wiring
@@ -719,6 +738,8 @@ export function useMapTracker(
   /** A new server session: the town localizer that resolves its burst resets */
   const applyLogin = useCallback(
     (resumed: boolean) => {
+      // (Of a trip the lost connection cut off, the rest can still be walked)
+      if (!resumed) stoppedRef.current.drop();
       journey().cancel();
       hexWalk().cancel();
       townWalk().cancel();
@@ -742,6 +763,7 @@ export function useMapTracker(
       install: (stores) => {
         // A walk planned on the old map, and parser state from its session
         // (a half-read block), must not carry over
+        stoppedRef.current.drop();
         journey().cancel();
         hexWalk().cancel();
         townWalk().cancel();
@@ -879,14 +901,15 @@ export function useMapTracker(
     (q: number, r: number, island?: number) => {
       const map = mapRef.current;
       const { active } = townLocalizerRef.current;
+      const hex = { island: island ?? homeIsland(), q, r };
+      const label = getHexTowns(hex.island).get(`${q},${r}`)?.[0].name ?? 'the hex you clicked';
       const away = map.pos !== null && island !== undefined && island !== map.pos.island;
       if ((localizerRef.current.indoors && active && townEnabledRef.current) || away) {
         // Inside a town the map knows: out of it first (this character may
         // not have been outside yet). To another piece of the map: only
         // portals go there
-        const hex = { island: island ?? homeIsland(), q, r };
-        const town = getHexTowns(hex.island).get(`${q},${r}`)?.[0];
-        journey().start({ kind: 'hex', hex }, town?.name ?? 'the hex you clicked');
+        stoppedRef.current.asked({ kind: 'hex', hex }, label);
+        journey().start({ kind: 'hex', hex }, label);
         return;
       }
       journey().cancel();
@@ -914,6 +937,7 @@ export function useMapTracker(
         echoRef.current('[Map] No known route there.');
         return;
       }
+      stoppedRef.current.asked({ kind: 'hex', hex: { island: map.pos.island, q, r } }, label);
       hexWalk().start(path, { q, r });
     },
     [homeIsland, hexWalk, journey, getHexTowns, now]
@@ -1039,6 +1063,8 @@ export function useMapTracker(
           (loc.lost || towns.findPath(town, pos.roomId, roomId)))
       ) {
         journey().cancel();
+        const goal = town?.rooms.get(roomId);
+        if (goal) stoppedRef.current.asked({ kind: 'room', townId, roomId }, roomTitle(goal));
         // (A walk that starts stops the hex walk: see `starting`)
         townWalk().start(roomId);
         return;
@@ -1046,6 +1072,7 @@ export function useMapTracker(
       const room = town.rooms.get(roomId);
       const name = room && roomTitle(room);
       const label = name && name !== town.name ? `${name} in ${town.name}` : town.name;
+      stoppedRef.current.asked({ kind: 'room', townId, roomId }, label);
       journey().start({ kind: 'room', townId, roomId }, label);
     },
     [townWalk, journey]
@@ -1098,6 +1125,22 @@ export function useMapTracker(
   );
 
   const cancelTownWalkAction = useCallback(() => townWalk().cancel('cancelled'), [townWalk]);
+  const resumeWalk = useCallback(() => {
+    const goal = stoppedRef.current.offer(null, () => true);
+    if (!goal) return;
+    const { target } = goal;
+    if (target.kind === 'room') walkToRoom(target.townId, target.roomId);
+    else walkTo(target.hex.q, target.hex.r, target.hex.island);
+    // ("Still moving...": the click after this one may do it)
+    if (!journey().trip && !townWalk().active && !hexWalk().active) {
+      stoppedRef.current.keep(goal);
+      syncState();
+    }
+  }, [walkTo, walkToRoom, journey, townWalk, hexWalk, syncState]);
+  const forgetStoppedWalk = useCallback(() => {
+    stoppedRef.current.drop();
+    syncState();
+  }, [syncState]);
   const cancelTravel = useCallback(() => journey().cancel('cancelled'), [journey]);
 
   // ---------------------------------------------------------------------
@@ -1185,6 +1228,8 @@ export function useMapTracker(
       centerVersion,
       walkToRoom,
       searchRooms,
+      resumeWalk,
+      forgetStoppedWalk,
       cancelTravel,
       cancelTownWalk: cancelTownWalkAction,
       renameTown,
@@ -1219,6 +1264,8 @@ export function useMapTracker(
       centerVersion,
       walkToRoom,
       searchRooms,
+      resumeWalk,
+      forgetStoppedWalk,
       cancelTravel,
       cancelTownWalkAction,
       renameTown,

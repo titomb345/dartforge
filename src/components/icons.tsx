@@ -899,6 +899,24 @@ export function CoinIcon({ size = 16 }: IconProps) {
   );
 }
 
+export function UndoIcon({ size = 14 }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M9 14L4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 010 11H11" />
+    </svg>
+  );
+}
+
 export function ChevronDownSmallIcon({ size = 14 }: IconProps) {
   return (
     <svg

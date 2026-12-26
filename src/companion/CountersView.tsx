@@ -28,7 +28,8 @@ function Readout({ counter: c, at }: { counter: PhoneCounter; at: number }) {
   const left = Math.max(0, c.leftMs - since);
   return (
     <>
-      <div className="shrink-0 px-3.5 pt-1.5">
+      {/* (All of it scrolls: over a low panel the skills had no room left) */}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-1.5">
         <div className="flex flex-wrap items-baseline gap-x-5">
           <Number value={c.totalImps.toLocaleString()} unit={c.totalImps === 1 ? 'imp' : 'imps'} />
           <Number
@@ -63,17 +64,17 @@ function Readout({ counter: c, at }: { counter: PhoneCounter; at: number }) {
             </span>
           )}
         </div>
-      </div>
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 text-[13px]">
-        {c.skills.map(({ skill, count }) => (
-          <div key={skill} className="flex justify-between gap-3 py-[3px]">
-            <span className="truncate">{skill}</span>
-            <b className="tabular-nums">{count}</b>
-          </div>
-        ))}
-        {c.skills.length === 0 && (
-          <p className="py-3 text-[12px] text-text-dim">No improves counted yet</p>
-        )}
+        <div className="text-[13px]">
+          {c.skills.map(({ skill, count }) => (
+            <div key={skill} className="flex justify-between gap-3 py-[3px]">
+              <span className="truncate">{skill}</span>
+              <b className="tabular-nums">{count}</b>
+            </div>
+          ))}
+          {c.skills.length === 0 && (
+            <p className="py-3 text-[12px] text-text-dim">No improves counted yet</p>
+          )}
+        </div>
       </div>
       <div className="shrink-0 flex gap-2 p-2">
         <TextButton

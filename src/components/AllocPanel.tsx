@@ -24,7 +24,7 @@ import { MenuButton, MenuDeleteItem, menuItemClass } from './MenuButton';
 import { PanelHeader } from './PanelHeader';
 import { PopoverMenu } from './PopoverMenu';
 import { MudButton } from './shared';
-import { AllocIcon, CheckIcon, ChevronDownSmallIcon, GearIcon } from './icons';
+import { AllocIcon, CheckIcon, ChevronDownSmallIcon, GearIcon, UndoIcon } from './icons';
 
 /* ------------------------------------------------------------------ */
 /*  Slots                                                              */
@@ -527,6 +527,8 @@ interface BoardProps {
   /** Change a slot on these rows, of the setup looked at or of the live ones */
   onEdit: (rows: string[], slot: string, change: SlotChange) => void;
   onUndo: () => void;
+  /** Set again what was set before the last change (left out: there is none) */
+  onPutBack?: () => void;
   /** Send the changes, of one row or all; `saveTo`: into that setup too */
   onSend: (row?: string, saveTo?: string) => void;
   /** `row`: only that one of it */
@@ -652,6 +654,16 @@ function Board(p: BoardProps) {
             title={`Save what is set now over ${base.name}`}
             className="!w-auto h-[20px] px-1 text-[10px] !text-text-label hover:!text-text-primary"
           />
+        )}
+        {!viewed && changes === 0 && p.onPutBack && (
+          <button
+            onClick={p.onPutBack}
+            title="Put back what was set before the last change"
+            aria-label="Put back what was set before the last change"
+            className="shrink-0 w-[20px] h-[20px] flex items-center justify-center rounded text-text-label hover:text-text-primary hover:bg-bg-secondary cursor-pointer transition-colors"
+          >
+            <UndoIcon size={12} />
+          </button>
         )}
         <MenuButton icon={<GearIcon size={12} />} title="Save, add a profile, text size">
           {(close) => {
@@ -972,6 +984,7 @@ function CombatBoard({ pinned }: { pinned: boolean }) {
         else for (const limb of limbs) a.setLimbSlotDelta(currentProfile.id, limb, s, change.by);
       }}
       onUndo={a.undoDraft}
+      onPutBack={a.canPutBack ? () => void a.putBack().catch(a.notSet) : undefined}
       onSend={a.sendDraft}
       onUse={(id, limb) => {
         if (limb) return a.applyLimb(id, limb);
@@ -1029,6 +1042,7 @@ function MagicBoard({ pinned }: { pinned: boolean }) {
         else a.setMagicProfileSlotDelta(currentMagicProfile.id, s, change.by);
       }}
       onUndo={a.undoMagicDraft}
+      onPutBack={a.canPutMagicBack ? () => void a.putMagicBack().catch(a.notSet) : undefined}
       onSend={(_, saveTo) => a.sendMagicDraft(saveTo)}
       onUse={(id) => {
         a.applyMagic(id).then(() => setMagicView('live'), a.notSet);

@@ -31,6 +31,7 @@ import {
 } from '../lib/allocPatterns';
 import { setupInUse, type Rows } from '../lib/allocBoard';
 import type { AllocParseResult, MagicParseResult } from '../lib/allocPatterns';
+import { useLastSet } from './useLastSet';
 import { useAllocDraft, type SlotChange } from './useAllocDraft';
 import type { DataStore } from '../contexts/DataStoreContext';
 
@@ -93,6 +94,9 @@ export interface AllocState {
   sendDraft: (limb?: string, saveTo?: string) => void;
   /** A profile's numbers as changes not sent yet */
   loadProfileToLive: (profileId: string) => void;
+  /** Something was set since the client started that `putBack` can undo */
+  canPutBack: boolean;
+  putBack: () => Promise<boolean>;
   setLimbAllocation: (limb: string, alloc: LimbAllocation) => Promise<string | null>;
   /** Reads a command that went out to the game */
   followCommand: (cmd: string) => void;
@@ -128,6 +132,8 @@ export interface AllocState {
   undoMagicDraft: () => void;
   sendMagicDraft: (saveTo?: string) => void;
   loadMagicProfileToLive: (profileId: string) => void;
+  canPutMagicBack: boolean;
+  putMagicBack: () => Promise<void>;
 }
 
 /**
@@ -207,6 +213,18 @@ export function useAllocations(
     [magicData.liveAllocation]
   );
   const magicRowDraft = useAllocDraft(magicLiveRows, updateMagicSlot, EMPTY_MAGIC);
+  const {
+    canPutBack,
+    get: getBefore,
+    note: noteSet,
+    forget: forgetSet,
+  } = useLastSet<LimbAllocation>(data.liveAllocations);
+  const {
+    canPutBack: canPutMagicBack,
+    get: getMagicBefore,
+    note: noteMagicSet,
+    forget: forgetMagicSet,
+  } = useLastSet<MagicAllocation>(magicLiveRows);
   const { undo: undoDraft } = limbDraft;
   const { undo: undoMagicDraft } = magicRowDraft;
 
@@ -217,6 +235,8 @@ export function useAllocations(
     magicLoadedRef.current = false;
     undoDraft();
     undoMagicDraft();
+    forgetSet();
+    forgetMagicSet();
     const ds = dataStoreRef.current; // via the ref: a data-dir switch does not reload
     let gone = false;
     (async () => {
@@ -267,7 +287,16 @@ export function useAllocations(
     return () => {
       gone = true;
     };
-  }, [dataStore.ready, activeCharacter, undoDraft, undoMagicDraft, change, changeMagic]);
+  }, [
+    dataStore.ready,
+    activeCharacter,
+    undoDraft,
+    undoMagicDraft,
+    forgetSet,
+    forgetMagicSet,
+    change,
+    changeMagic,
+  ]);
 
   // Persist combat data
   useEffect(() => {
@@ -622,6 +651,13 @@ export function useAllocations(
     [sendLimb, setProfileActive]
   );
 
+  /** Set again what was set before the last change. False: nothing to put back */
+  const putBack = useCallback(async (): Promise<boolean> => {
+    const before = getBefore();
+    for (const [limb, alloc] of before) await sendLimb(limb, alloc);
+    return before.length > 0;
+  }, [getBefore, sendLimb]);
+
   const sendDraft = useCallback(
     (only?: string, saveTo?: string) => {
       const draft = limbDraft.get();
@@ -895,18 +931,18 @@ export function useAllocations(
           ...setsRef.current.slice(-20),
           { limb: combat.limb, before: base, at: Date.now() },
         ];
+        noteSet(combat.limb, liveAllocations[combat.limb], alloc);
         handleAllocParse({ limbs: [{ limb: combat.limb, alloc, null: 0 }] });
       }
       const magic = parseMagicAllocCommand(cmd);
       if (magic) {
         const base = magicDataRef.current.liveAllocation;
-        handleMagicParse({
-          alloc: applyMagicAllocUpdates(base, magic.updates, magic.reset),
-          arcane: 0,
-        });
+        const alloc = applyMagicAllocUpdates(base, magic.updates, magic.reset);
+        noteMagicSet(MAGIC_ROW, base, alloc);
+        handleMagicParse({ alloc, arcane: 0 });
       }
     },
-    [handleAllocParse, handleMagicParse]
+    [handleAllocParse, handleMagicParse, noteSet, noteMagicSet]
   );
 
   const applyMagic = useCallback(
@@ -923,6 +959,14 @@ export function useAllocations(
     },
     [send, changeMagic, magicRowDraft, setMagicProfileActive]
   );
+
+  const putMagicBack = useCallback(async () => {
+    const alloc = getMagicBefore()[0]?.[1];
+    if (!alloc) return;
+    if (await send(buildMagicAllocCommand(alloc)))
+      changeMagic((prev) => ({ ...prev, liveAllocation: { ...alloc } }));
+    else magicRowDraft.setRow(MAGIC_ROW, { ...alloc });
+  }, [getMagicBefore, send, changeMagic, magicRowDraft]);
 
   const editMagicDraft = useCallback(
     (slot: MagicSlot, change: SlotChange) => magicRowDraft.edit([MAGIC_ROW], slot, change),
@@ -987,6 +1031,8 @@ export function useAllocations(
       undoDraft,
       sendDraft,
       loadProfileToLive,
+      canPutBack,
+      putBack,
       setLimbAllocation,
       followCommand,
       setRefused,
@@ -1019,6 +1065,8 @@ export function useAllocations(
       undoMagicDraft,
       sendMagicDraft,
       loadMagicProfileToLive,
+      canPutMagicBack,
+      putMagicBack,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- callbacks are stable (useCallback); only state/derived values trigger recomputation
     [

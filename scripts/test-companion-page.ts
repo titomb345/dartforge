@@ -338,6 +338,11 @@ try {
   input(true);
   await until('a password field', async () => (await kind()) === 'password');
   await run(`document.getElementById('cmd-input').focus()`);
+  // (Before the changed field is drawn, Chrome leaves the cursor in front of
+  // what is typed: a few thousandths of a second, too short for a person)
+  await run(
+    `new Promise(function(done) { requestAnimationFrame(function() { requestAnimationFrame(function() { done(1); }); }); })`
+  );
   await type('hunt');
   await pad('Numpad8', '8');
   check('the number pad types digits there', (await line()) === 'hunt8', await line());
@@ -409,6 +414,16 @@ try {
     return asks.length ? asks : null;
   });
   check('walks to the hex that was tapped', Number(walk.q) < 0 && walk.island === 0, walk);
+  send({
+    ...{ type: 'news', key: 'place' },
+    data: { ...place, walking: { target: { q: 3, r: 0 }, remaining: 3, path: [] } },
+  });
+  await tapWords('Stop 3 left', '[data-panel=map]');
+  await until('the walk to be stopped', () => asked({ do: 'stopWalk' }).length);
+  send({ type: 'news', key: 'place', data: { ...place, stoppedWalk: { label: 'Gilmore' } } });
+  await tapWords('Go on to Gilmore', '[data-panel=map]');
+  await until('the walk goes on', () => asked({ do: 'resumeWalk' }).length);
+  send({ type: 'news', key: 'place', data: place });
   hexes.paint(0, 9, 0, 'hills', 2);
   teller.tell(hexes, new TownMapStore(), false);
   hexes.paint(0, 10, 0, 'hills', 2);
@@ -437,6 +452,13 @@ try {
   await tapWords('Back');
   await shows('the question before leaving', 'body', 'Leave without saving?');
   await tapWords('Stay');
+  await run('history.back()');
+  await shows("the phone's own Back asks too", 'body', 'Leave without saving?');
+  check(
+    'and what was typed is there',
+    await run(`document.querySelectorAll('textarea')[1].value === 'eat fish'`)
+  );
+  await tapWords('Stay');
   await tapWords('Save');
   const [save] = await until('the save', () => {
     const asks = asked({ do: 'save' });
@@ -450,8 +472,10 @@ try {
   await until('the second save', () => asked({ do: 'save' }).length === 2);
   const { n } = asked({ do: 'save' })[1];
   send({ type: 'news', key: 'saved', data: { n, id: 't1', why: null } });
-  await until('the list again', () => run('!!document.querySelector("[role=switch]")'));
-  await tapWords('Close');
+  await until('the list again', () => run('!document.querySelector("textarea")'));
+  await run('history.back()');
+  await until('the lists to close', () => run('!document.querySelector("[role=switch]")'));
+  check('the page is still here', await run('!!document.querySelector("#cmd-input")'));
 
   // The connection
   await tap('#cmd-input');

@@ -414,6 +414,8 @@ export interface JourneyDeps {
   echo(message: string): void;
   /** The trip started, moved on or ended */
   changed(): void;
+  /** The trip ended before its goal, for a reason */
+  stopped?(reason: string): void;
   now?(): number;
   timers?: Timers;
 }
@@ -531,7 +533,10 @@ export class JourneyExecutor {
     this.clearTimer();
     this.deps.townWalk().cancel();
     this.deps.hexWalk().cancel();
-    if (reason) this.deps.echo(`[Map] Trip stopped: ${reason}`);
+    if (reason) {
+      this.deps.echo(`[Map] Trip stopped: ${reason}`);
+      this.deps.stopped?.(reason);
+    }
     this.deps.changed();
   }
 

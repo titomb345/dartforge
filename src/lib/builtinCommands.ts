@@ -62,8 +62,8 @@ export interface BuiltinContext {
   /** The status bar's live concentration and aura readings. */
   vitals: () => Vitals;
   improveCounters: () => {
-    counters: ImproveCounter[];
-    activeCounterId: string | null;
+    /** As they are now, though the page has not drawn it yet */
+    newest: () => { counters: ImproveCounter[]; activeCounterId: string | null };
     periodLengthMinutes: number;
     getElapsedMs: (c: ImproveCounter) => number;
     getPerMinuteRate: (c: ImproveCounter) => number;
@@ -93,6 +93,8 @@ export interface AllocCommandTarget {
   setLimbAllocation: (limb: string, alloc: LimbAllocation) => Promise<string | null>;
   applyAll: (profileId: string) => Promise<void>;
   updateProfileFromLive: (profileId: string) => void;
+  /** False: there is nothing to put back */
+  putBack: () => Promise<boolean>;
 }
 
 type Handler = (trimmed: string, ctx: BuiltinContext) => Promise<boolean>;
@@ -1027,8 +1029,8 @@ const handleCounter: Handler = async (trimmed, ctx) => {
   const argsLower = args.toLowerCase();
   const ic = ctx.improveCounters();
   const cv = ctx.counterValue();
+  const { counters: all, activeCounterId } = ic.newest();
   const {
-    activeCounterId,
     getElapsedMs,
     getPerMinuteRate,
     getPerPeriodRate,
@@ -1038,7 +1040,7 @@ const handleCounter: Handler = async (trimmed, ctx) => {
   } = ic;
 
   // (An archived one would run where nobody sees it)
-  const counters = ic.counters.filter((c) => !c.archived);
+  const counters = all.filter((c) => !c.archived);
 
   /** Find the active counter or show an error. */
   const requireActive = (): ImproveCounter | null => {
@@ -1367,6 +1369,7 @@ const ALLOC_USAGE = [
   '[Alloc]    the active profile is updated too, so it stays in step with the game',
   '[Alloc] /alloc apply <profile>      apply a saved profile and make it the active one',
   '[Alloc] /alloc save [profile]       copy what is set now into the active (or named) profile',
+  '[Alloc] /alloc undo                 put back what was set before the last change',
 ];
 
 /** A profile by name: exact (any case) first, then a single name starting with it. */
@@ -1423,6 +1426,16 @@ const handleAlloc: Handler = async (trimmed, ctx) => {
   }
   if (/^(help|\?)$/i.test(arg)) {
     for (const line of ALLOC_USAGE) echo(ctx, line);
+    return true;
+  }
+
+  if (/^undo$/i.test(arg)) {
+    try {
+      if (await target.putBack()) echo(ctx, '[Alloc] Put back what was set before the last change');
+      else error(ctx, '[Alloc] Nothing to put back');
+    } catch (e) {
+      error(ctx, `[Alloc] Could not send: ${e instanceof Error ? e.message : String(e)}`);
+    }
     return true;
   }
 

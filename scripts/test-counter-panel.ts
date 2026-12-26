@@ -221,6 +221,15 @@ await click(`Undo clear (${total} imps)`);
 await act(async () => improve('parry'));
 same([get('a').totalImps, get('a').status, notes], [total + 1, 'running', []], 'runs on after it');
 
+// "/counter clear" and "/counter start" in one button, from the phone: nothing is drawn between
+let between: unknown[] = [];
+await act(async () => {
+  hook.stopCounter('a');
+  between = [hook.newest().counters.find((c) => c.id === 'a')!.status];
+  hook.startCounter('a');
+});
+same([...between, get('a').status], ['stopped', 'running'], 'each command sees what the last did');
+
 // A mistake about an improve of the period before
 await act(async () => hook.handleCounterMatch({ type: 'mistake' } as never));
 same(get('a').totalImps, total, 'a mistake is taken back');

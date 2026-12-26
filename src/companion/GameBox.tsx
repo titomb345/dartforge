@@ -1,6 +1,6 @@
 /** Below the game's text: quick buttons, vitals, and the command line */
 
-import { memo, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { QuickButtonFace } from '../components/QuickButtonFace';
 import { VitalIcon } from '../components/VitalIcon';
 import {
@@ -101,7 +101,38 @@ const Vitals = memo(function Vitals({
   wide: boolean;
 }) {
   const [folded, setFolded] = useState(() => storedJson<Record<string, boolean>>(WORDS_KEY, {}));
-  if (vitals.length === 0 && !clock) return null;
+  const row = useRef<HTMLDivElement>(null);
+  // What does not fit gives up its words, the least important first and those
+  // the player asked for last: half a word says nothing
+  const fit = () => {
+    const box = row.current;
+    if (!box) return;
+    const words = vitals
+      .map((v) => ({ v, el: box.querySelector<HTMLElement>(`[data-words="${v.key}"]`) }))
+      .sort(
+        (a, b) =>
+          Number(folded[a.v.key] === false) - Number(folded[b.v.key] === false) ||
+          Number(a.v.danger) - Number(b.v.danger) ||
+          Number(!QUIET.has(a.v.key)) - Number(!QUIET.has(b.v.key)) ||
+          a.v.severity - b.v.severity
+      );
+    for (const { el } of words) if (el) el.style.display = '';
+    for (const { el } of words) {
+      if (box.scrollWidth <= box.clientWidth) return;
+      if (el) el.style.display = 'none';
+    }
+  };
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+  useLayoutEffect(() => fitRef.current());
+  const any = vitals.length > 0;
+  useEffect(() => {
+    if (!row.current) return;
+    const watch = new ResizeObserver(() => fitRef.current());
+    watch.observe(row.current);
+    return () => watch.disconnect();
+  }, [any]);
+  if (!any && !clock) return null;
   // Not said here: as on the computer, and where it is narrow only what is not
   // as good as it gets
   const isFolded = (v: PhoneVital) =>
@@ -110,14 +141,18 @@ const Vitals = memo(function Vitals({
     <div className="flex items-center pr-2.5 pt-0.5 pb-1 text-[11.5px] whitespace-nowrap">
       <div
         id="vitals"
+        ref={row}
         className="flex-1 min-w-0 flex items-center gap-0.5 pl-1.5 overflow-x-auto scrollbar-none"
       >
         {vitals.map((v) => (
           <button
             key={v.key}
             aria-label={`${v.key}: ${v.label}`}
-            onClick={() => {
-              const next = { ...folded, [v.key]: !isFolded(v) };
+            onClick={(e) => {
+              const words = e.currentTarget.querySelector<HTMLElement>('[data-words]');
+              // (Its words did not fit: they are what the tap is for)
+              const squeezed = words?.style.display === 'none';
+              const next = { ...folded, [v.key]: !squeezed && !isFolded(v) };
               setFolded(next);
               store(WORDS_KEY, JSON.stringify(next));
             }}
@@ -128,7 +163,7 @@ const Vitals = memo(function Vitals({
             style={{ color: v.color }}
           >
             <VitalIcon id={v.key} belief={v.belief} filled size={14} />
-            {!isFolded(v) && v.label}
+            {!isFolded(v) && <span data-words={v.key}>{v.label}</span>}
           </button>
         ))}
       </div>

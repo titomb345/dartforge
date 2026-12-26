@@ -33,7 +33,17 @@ await act(async () => {
   v.setVariable('whoState', '2', 'character');
 });
 same('whoState=2', 'the last one counts');
+let atOnce = '';
+await act(async () => {
+  v.setVariable('whoState', '7', 'character');
+  atOnce = v.newestRef.current.map((x) => x.value).join();
+  v.setVariable('whoState', '2', 'character');
+});
+if (atOnce !== '7') {
+  failures++;
+  console.error(`FAIL: the next line of a button knows it at once: ${atOnce}`);
+}
 await act(async () => v.setVariable('foe', 'ghoul', 'global'));
 same('whoState=2 foe=ghoul', 'global ones too');
-console.log(failures ? `${failures} failed` : '3/3 variable checks passed');
+console.log(failures ? `${failures} failed` : '4/4 variable checks passed');
 process.exit(failures ? 1 : 0);

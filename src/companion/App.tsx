@@ -92,7 +92,7 @@ export function App() {
     store('df-fontsize', String(size));
   };
 
-  const pad = padOut && !room.keyboard && !(automation && !wide) && (
+  const pad = padOut && !room.keyboard && !(automation && (!wide || room.full < TWO_PANELS)) && (
     <Pad key="pad" low={room.full < 640 || crowded} mode={told.walkMode} />
   );
   /** Typing below an open panel: the buttons make room for the panel */
@@ -368,7 +368,7 @@ function Bar({
         >
           {/* (The menu stays: one tap is rarely enough) */}
           <div className="flex items-center pl-3.5 pr-1.5 h-11">
-            <span className="flex-1">Text size</span>
+            <span className="flex-1">Game text</span>
             <button aria-label="Smaller text" onClick={() => onFont(-1)} className="w-10 h-10">
               A−
             </button>
