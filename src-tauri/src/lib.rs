@@ -254,6 +254,7 @@ pub fn run() {
             storage::claim_shared_map,
             storage::read_data_file,
             storage::write_data_file,
+            storage::data_file_changed,
             storage::read_text_file,
             storage::write_text_file,
             storage::delete_text_file,

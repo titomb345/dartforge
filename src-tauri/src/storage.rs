@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,8 @@ pub struct StorageState {
 /// `backup` before `files` when both are needed.
 #[derive(Default)]
 struct DiskLocks {
+    /// Each data file as this window last read or wrote it (see `is_as_seen`)
+    seen: Mutex<HashMap<PathBuf, Stamp>>,
     /// Held while a backup is made: two in the same second share a file name
     backup: Mutex<()>,
     /// Held while data files are written, or read for a backup, so a backup
@@ -165,9 +168,34 @@ pub fn get_active_data_dir(state: tauri::State<'_, StorageState>) -> String {
     state.get_dir().to_string_lossy().to_string()
 }
 
+/// When a file was written, and how long it is
+type Stamp = (std::time::SystemTime, u64);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Is the file as this window last read or wrote it? Another window or, through
+/// Dropbox, another computer may have saved it since: written over whole, their
+/// changes would be gone. (A file that is gone, or was never read, is no reason
+/// not to write.) A map's files have one writer (`claim_shared_map`), and their
+/// parts belong together, so they are never merged.
+fn is_as_seen(seen: &HashMap<PathBuf, Stamp>, path: &Path, filename: &str) -> bool {
+    filename.starts_with("map-")
+        || match (seen.get(path), stamp(path)) {
+            (Some(seen), Some(now)) => *seen == now,
+            _ => true,
+        }
+}
+
 /// The lock file for a data folder's shared map: in the computer's temp
 /// folder, since a file held open in the data folder would trouble Dropbox
 fn map_lock_path(data_dir: &Path) -> PathBuf {
+    lock_path("map", data_dir)
+}
+
+fn lock_path(what: &str, data_dir: &Path) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     data_dir
@@ -176,7 +204,22 @@ fn map_lock_path(data_dir: &Path) -> PathBuf {
         .replace('/', "\\")
         .trim_end_matches('\\')
         .hash(&mut hasher);
-    std::env::temp_dir().join(format!("dartforge-map-{:016x}.lock", hasher.finish()))
+    std::env::temp_dir().join(format!("dartforge-{what}-{:016x}.lock", hasher.finish()))
+}
+
+/// Held for the moment of a write, so that no other window writes between the
+/// look at the file and the write. One that does not come free is not waited
+/// for long: this is the main thread.
+fn hold_write_lock(data_dir: &Path) -> Option<fs::File> {
+    let path = lock_path("write", data_dir);
+    for _ in 0..50 {
+        match hold_lock_file(&path) {
+            Ok(Some(file)) => return Some(file),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Err(_) => break,
+        }
+    }
+    None
 }
 
 /// Open the lock file so that no other process can (`None`: one has it).
@@ -259,6 +302,14 @@ pub async fn read_data_file(
 ) -> Result<Option<serde_json::Value>, String> {
     validate_filename(&filename)?;
     let path = state.get_dir().join(&filename);
+    // (Before the reading: a save that comes in between counts as a change)
+    {
+        let mut seen = state.locks.seen.lock().unwrap_or_else(|e| e.into_inner());
+        match stamp(&path) {
+            Some(now) => seen.insert(path.clone(), now),
+            None => seen.remove(&path),
+        };
+    }
     read_file_with(&path, &filename, |contents| {
         serde_json::from_str(&contents).map_err(|e| e.to_string())
     })
@@ -378,11 +429,14 @@ fn split_data_file_write(body: &[u8]) -> Result<(&str, &[u8]), String> {
 ///
 /// Not async on purpose: commands on the main thread run in the order they
 /// were sent and finish before the app can exit.
+///
+/// False, and nothing is written, when the file is not as this window last saw
+/// it: the frontend reads it again and puts its own changes on top.
 #[tauri::command]
 pub fn write_data_file(
     request: tauri::ipc::Request<'_>,
     state: tauri::State<'_, StorageState>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let from_json: Vec<u8>;
     let body: &[u8] = match request.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => bytes,
@@ -398,8 +452,38 @@ pub fn write_data_file(
     let _files = lock(&state.locks.files);
     let dir = state.get_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create data dir: {e}"))?;
+    save_as_seen(&state.locks, &dir, filename, &bytes)
+}
+
+fn save_as_seen(
+    locks: &DiskLocks,
+    dir: &Path,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<bool, String> {
     let path = dir.join(filename);
-    replace_file(&path, &path.with_extension("json.tmp"), filename, &bytes)
+    let _writing = hold_write_lock(dir);
+    let mut seen = locks.seen.lock().unwrap_or_else(|e| e.into_inner());
+    if !is_as_seen(&seen, &path, filename) {
+        return Ok(false);
+    }
+    replace_file(&path, &path.with_extension("json.tmp"), filename, bytes)?;
+    if let Some(now) = stamp(&path) {
+        seen.insert(path, now);
+    }
+    Ok(true)
+}
+
+/// Has somebody else saved this file since this window last read or wrote it?
+#[tauri::command]
+pub fn data_file_changed(
+    filename: String,
+    state: tauri::State<'_, StorageState>,
+) -> Result<bool, String> {
+    validate_filename(&filename)?;
+    let path = state.get_dir().join(&filename);
+    let seen = state.locks.seen.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(!is_as_seen(&seen, &path, &filename))
 }
 
 #[tauri::command]
@@ -1348,6 +1432,34 @@ mod tests {
         assert!(!holds_only_own_maps(new.into_iter()));
         assert!(!holds_only_own_maps(["settings.json"].into_iter()));
         assert!(!holds_only_own_maps(std::iter::empty()));
+    }
+
+    #[test]
+    fn a_file_another_window_saved_is_not_written_over() {
+        let dir = temp_dir("two-windows");
+        let (one, two) = (DiskLocks::default(), DiskLocks::default());
+        let save = |locks: &DiskLocks, name: &str, text: &str| {
+            save_as_seen(locks, &dir, name, text.as_bytes()).unwrap()
+        };
+        assert!(save(&one, "variables.json", "{}"));
+        assert!(save(&one, "variables.json", "{\"a\":1}"));
+        let path = dir.join("variables.json");
+        let now = stamp(&path).unwrap();
+        two.seen.lock().unwrap().insert(path.clone(), now);
+        assert!(save(&two, "variables.json", "{\"b\":22}"));
+        assert!(!save(&one, "variables.json", "{\"a\":333}"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"b\":22}");
+        // Read again, it may; and one that is gone is written anew
+        let now = stamp(&path).unwrap();
+        one.seen.lock().unwrap().insert(path.clone(), now);
+        assert!(save(&one, "variables.json", "{\"a\":4444}"));
+        fs::remove_file(&path).unwrap();
+        assert!(save(&two, "variables.json", "{\"b\":5}"));
+        // A map has one writer
+        assert!(save(&one, "map-x.json", "{}"));
+        assert!(save(&two, "map-x.json", "{\"c\":1}"));
+        assert!(save(&one, "map-x.json", "{\"d\":12}"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

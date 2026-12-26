@@ -9,6 +9,10 @@ import { DataStoreContext, type DataStore } from './DataStoreContext';
 const LOCAL_CONFIG_FILE = 'local-config.json';
 const DATA_DIRS_KEY = 'dataDirs';
 const DEBOUNCE_MS = 200;
+/** How long a file counts as just looked at (see `lookAgain`) */
+const FRESH_MS = 1000;
+/** Tries to save a file that another window keeps changing at that moment */
+const MERGE_TRIES = 5;
 /** A file another program holds (Dropbox, a virus scanner) is tried again */
 const RETRY_MS = [2000, 5000, 10_000, 30_000];
 /** Failing for this long: the player hears of it */
@@ -184,25 +188,47 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     ).catch(() => {});
   }, []);
 
+  /** The write of each file that is under way */
+  const writingRef = useRef(new Map<string, Promise<boolean>>());
+
   /** Write a file as it is now. A failed write leaves it unsaved, and is
    *  tried again. True when the file is on disk. */
   const writeFile = useCallback(
-    async (filename: string): Promise<boolean> => {
-      if (restoringRef.current) await restoringRef.current;
-      const files = cacheRef.current;
-      const cache = files.peek(filename);
-      if (!cache) return true;
-      const change = files.unsaved(filename);
-      try {
-        await invoke('write_data_file', encodeDataFileWrite(filename, cache));
-        files.markSaved(filename, change);
-        failedRef.current.delete(filename);
-        return true;
-      } catch (e) {
-        console.error(`Failed to write ${filename}:`, e);
-        tryAgain(filename, e);
-        return false;
-      }
+    (filename: string): Promise<boolean> => {
+      const write = async (): Promise<boolean> => {
+        if (restoringRef.current) await restoringRef.current;
+        const files = cacheRef.current;
+        try {
+          for (let tries = 0; tries < MERGE_TRIES; tries++) {
+            const out = files.outgoing(filename);
+            if (!out) return true;
+            const written = await invoke<boolean>(
+              'write_data_file',
+              encodeDataFileWrite(filename, out.data)
+            );
+            if (written !== false) {
+              files.markSaved(filename, out.change, out);
+              failedRef.current.delete(filename);
+              return true;
+            }
+            // Another window saved it since: its changes stay, ours go on top
+            files.foundChanged(filename, await readDataFile(filename));
+          }
+          throw new Error(`${filename} keeps changing`);
+        } catch (e) {
+          console.error(`Failed to write ${filename}:`, e);
+          tryAgain(filename, e);
+          return false;
+        }
+      };
+      // One at a time for each file: the next has to know what this one left
+      const before = writingRef.current.get(filename);
+      const turn = before ? before.then(write) : write();
+      writingRef.current.set(filename, turn);
+      void turn.finally(() => {
+        if (writingRef.current.get(filename) === turn) writingRef.current.delete(filename);
+      });
+      return turn;
     },
     [tryAgain]
   );
@@ -223,19 +249,44 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     [writeFile]
   );
 
+  /**
+   * A file read long ago may hold more by now: another window played the
+   * character that this one switches to. (Its map has a way of its own.)
+   */
+  const lookedRef = useRef(new Map<string, number>());
+  const lookAgain = useCallback(async (filename: string) => {
+    const now = Date.now();
+    const known = cacheRef.current.peek(filename);
+    const looked = lookedRef.current.get(filename) ?? 0;
+    lookedRef.current.set(filename, now);
+    if (!known || now - looked < FRESH_MS || restoringRef.current || filename.startsWith('map-'))
+      return;
+    try {
+      if (!(await invoke<boolean>('data_file_changed', { filename }))) return;
+      const disk = await readDataFile(filename);
+      // (The data folder may have moved meanwhile)
+      if (disk && cacheRef.current.peek(filename) === known)
+        cacheRef.current.foundChanged(filename, disk);
+    } catch (e) {
+      console.warn(`Could not look at ${filename} again:`, e);
+    }
+  }, []);
+
   // A failed read hands back nothing (as before) but blocks writes to the file
   const get = useCallback(
     async <T,>(filename: string, key: string): Promise<T | null> => {
       try {
+        await lookAgain(filename);
         const cache = await cacheRef.current.load(filename);
         const value = cache[key];
+        cacheRef.current.noteGiven(filename, key, value);
         return value !== undefined ? (value as T) : null;
       } catch (e) {
         markUnreadable(filename, e);
         return null;
       }
     },
-    [markUnreadable]
+    [markUnreadable, lookAgain]
   );
 
   const set = useCallback(
@@ -249,7 +300,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       cache[key] = value;
-      cacheRef.current.set(filename, cache);
+      cacheRef.current.set(filename, cache, key);
       scheduleDebouncedWrite(filename);
     },
     [scheduleDebouncedWrite, markUnreadable, writeBlocked]
@@ -280,7 +331,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       delete cache[key];
-      cacheRef.current.set(filename, cache);
+      cacheRef.current.set(filename, cache, key);
       scheduleDebouncedWrite(filename);
     },
     [scheduleDebouncedWrite, markUnreadable, writeBlocked]

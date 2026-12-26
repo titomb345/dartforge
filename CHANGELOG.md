@@ -133,6 +133,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Fixed
 
+- Two DartForge windows open at once no longer undo each other's changes. The one that saved last used to put the other character's variables, chat, typed commands and counters back to what they were when it started. The same goes for two computers that share a Dropbox folder
 - `/door`, and your own door commands like "open w door", work on gates and trapdoors: DartForge uses the word the room gives the door, since some gates don't answer to "door"
 - Real dates on bulletin boards: posts of October showed a date around the year 2050, dates of the Adachian calendar were 20 days too early, and the arena's board and notes not read yet kept their in-game dates
 - Town maps: rooms whose way back is not the opposite direction, such as the balcony of the theater in Segliz, are no longer mapped again at each visit
