@@ -18,6 +18,7 @@
  * Purely a town module: never touches the hex engine.
  */
 
+import { DOOR_COMMAND_RE, doorCommandNoun, type DoorAhead } from './doorSequence';
 import {
   BOAT_ROOM_NAMES,
   LISTED_NAMED_EXITS,
@@ -627,9 +628,82 @@ export class TownLocalizer {
       : { kind: 'named', cmd: word, at: now };
   }
 
-  /** A movement failure arrived — the oldest pending move never happened. */
-  onMoveFailed(): void {
-    this.shiftMove();
+  /**
+   * The room the next command sent will run in: the one the player stands
+   * in, or the one the moves still on their way lead to. No `room` when the
+   * last of them goes where nobody has been (`from` and `dir` tell which it
+   * was); null when even that is not known.
+   */
+  private roomAhead(): { town: Town; room?: TownRoom; from?: TownRoom; dir?: TownDir } | null {
+    const pos = this.boat ? null : this.where();
+    const town = pos ? this.map.get(pos.townId) : undefined;
+    let room = pos ? town?.rooms.get(pos.roomId) : undefined;
+    if (!town || !room) return null;
+    let from: TownRoom | undefined;
+    let dir: TownDir | undefined;
+    for (const m of this.queue) {
+      if (m.kind === 'look') continue;
+      if (!room) return null;
+      from = room;
+      dir = m.kind === 'dir' ? m.dir : undefined;
+      const next: number | undefined =
+        m.kind === 'dir' ? room.links[m.dir] : room.namedLinks[m.cmd];
+      room = next === undefined ? undefined : town.rooms.get(next);
+    }
+    return { town, room, from, dir };
+  }
+
+  /** The door this move would meet, with the words the game knows it by on
+   *  both sides; null when the map knows of none */
+  doorAhead(command: string): DoorAhead | null {
+    const move = classifyTownCommand(command, 0);
+    if (move?.kind !== 'dir') return null;
+    const { dir } = move;
+    const ahead = this.roomAhead();
+    const room = ahead?.room;
+    if (!ahead || !room?.doorDirs.includes(dir)) return null;
+    const far = room.links[dir];
+    const noun = room.doorNouns?.[dir];
+    const farRoom = far === undefined ? undefined : ahead.town.rooms.get(far);
+    return {
+      dir,
+      open: room.openDoorDirs.includes(dir),
+      noun: doorCommandNoun(noun),
+      farNoun: doorCommandNoun(farRoom?.doorNouns?.[TOWN_REVERSE[dir]] ?? noun),
+      outdoors:
+        !farRoom &&
+        !!ahead.town.ways?.some(
+          (w) => w.roomId === room.id && !!w.out && TOWN_DIR_ALIASES[w.out.cmd] === dir
+        ),
+    };
+  }
+
+  /**
+   * "open w door" where the exits line calls it a gate (or a trapdoor, a
+   * curtain): some gates only answer to their own word (doorCommandNoun), so
+   * the player's "door" becomes that. Anything else stays as it is.
+   */
+  withDoorWord(command: string): string {
+    const m = DOOR_COMMAND_RE.exec(command);
+    const ahead = m && this.roomAhead();
+    if (!m || !ahead) return command;
+    const dir = TOWN_DIR_ALIASES[m[2]];
+    // (Just gone through where nobody has been: the door behind is the one gone through)
+    const noun = ahead.room
+      ? ahead.room.doorNouns?.[dir]
+      : ahead.dir && TOWN_REVERSE[ahead.dir] === dir
+        ? ahead.from?.doorNouns?.[ahead.dir]
+        : undefined;
+    const word = doorCommandNoun(noun);
+    return word === 'door' ? command : `${m[1]} ${word}${command.slice(m[0].length)}`;
+  }
+
+  /** A movement failure arrived — the oldest pending move never happened.
+   *  `shut`: a closed door stopped it, whatever the map had it down as */
+  onMoveFailed(shut = false): void {
+    const move = this.shiftMove();
+    const pos = this.where();
+    if (shut && pos && move?.kind === 'dir') this.map.markDoorClosed(pos, move.dir);
   }
 
   /**

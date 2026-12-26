@@ -97,6 +97,7 @@ let now: Record<string, unknown> = {
   commandEchoEnabled: false,
   selectOnSend: false,
   doorKeys: 5,
+  keypadDoors: false,
   whoAutoRefreshEnabled: true,
   whoRefreshMinutes: 3,
   alignmentTrackingEnabled: false,

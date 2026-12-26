@@ -1,5 +1,5 @@
 import type { ActionBlocker } from './actionBlocker';
-import { buildDoorSequence } from './doorSequence';
+import { buildDoorSequence, type DoorAhead } from './doorSequence';
 import { applyMovementMode, type MovementMode } from './movementMode';
 import type { AutoInscriber } from './autoInscriber';
 import {
@@ -44,6 +44,8 @@ export interface BuiltinContext {
   autoRefresh: AutoRefresh;
   autoPowercast: AutoPowercast;
   cycleMovementMode: () => void;
+  /** The door this way, as the town map knows it */
+  doorAhead: (dir: string) => DoorAhead | null;
   /** The live movement mode (lead / row / sneak prefix for bare moves) */
   movementMode: () => MovementMode;
   appSettings: {
@@ -1276,7 +1278,9 @@ const handleDoor: Handler = async (trimmed, ctx) => {
     error(ctx, 'Usage: /door <direction>  (n/s/e/w/u/d, diagonals, in/out)');
     return true;
   }
-  const cmds = buildDoorSequence(m[1], ctx.appSettings.doorKeys);
+  // A gate or a trapdoor goes by its own word, as the room's exits have it
+  const door = ctx.doorAhead(m[1].toLowerCase());
+  const cmds = buildDoorSequence(m[1], ctx.appSettings.doorKeys, door?.noun, door?.farNoun);
   if (!cmds) {
     error(ctx, `/door: unknown direction "${m[1]}"`);
     return true;

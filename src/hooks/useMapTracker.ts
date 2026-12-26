@@ -28,6 +28,7 @@ import { RoomParser } from '../lib/roomParser';
 import { HexLocalizer } from '../lib/hexLocalizer';
 import { HexMapStore, type HexCell, type HexPos } from '../lib/hexMap';
 import { getDirectionOffset, type Direction, type HexCoord } from '../lib/hexUtils';
+import type { DoorAhead } from '../lib/doorSequence';
 import type { HexTerrainType } from '../lib/hexTerrainPatterns';
 import { HexWalkExecutor } from '../lib/hexWalk';
 import { JourneyExecutor, travelDistances, type JourneyPlace, type Trip } from '../lib/journey';
@@ -115,6 +116,10 @@ export interface MapTrackerActions {
   feedLine: (line: string, raw?: string) => void;
   /** Track an outgoing command (all sends — user, triggers, walk steps) */
   trackCommand: (command: string) => void;
+  /** The door a move sent now would meet, null when the map knows of none */
+  doorAhead: (command: string) => DoorAhead | null;
+  /** "open w door" with the word this door goes by ("open w gate") */
+  withDoorWord: (command: string) => string;
   /** A GMCP message arrived (only Room.Info is used), in stream order with
    *  the lines: call it after the text that came before it */
   feedGmcp: (payload: GmcpPayload) => void;
@@ -547,7 +552,7 @@ export function useMapTracker(
             journey().onMoveFailed();
             if (townLocalizerRef.current.active) {
               // Indoors: the failure belongs to a room move, not a hex move
-              townLocalizerRef.current.onMoveFailed();
+              townLocalizerRef.current.onMoveFailed(event.shut);
               townWalk().onMoveFailed();
             } else {
               localizer.onMoveFailed(event.hard);
@@ -864,6 +869,17 @@ export function useMapTracker(
       processCommand(command);
     },
     [session, processCommand]
+  );
+
+  const doorAhead = useCallback(
+    (command: string) =>
+      townEnabledRef.current ? townLocalizerRef.current.doorAhead(command) : null,
+    []
+  );
+  const withDoorWord = useCallback(
+    (command: string) =>
+      townEnabledRef.current ? townLocalizerRef.current.withDoorWord(command) : command,
+    []
   );
 
   const feedGmcp = useCallback(
@@ -1209,6 +1225,8 @@ export function useMapTracker(
       ...readers,
       feedLine,
       trackCommand,
+      doorAhead,
+      withDoorWord,
       feedGmcp,
       beginCharacter,
       noteLogin,
@@ -1247,6 +1265,8 @@ export function useMapTracker(
       readers,
       feedLine,
       trackCommand,
+      doorAhead,
+      withDoorWord,
       feedGmcp,
       beginCharacter,
       noteLogin,

@@ -20,7 +20,7 @@ import { useLatestRef } from '../hooks/useLatestRef';
 import { typesNowhere } from '../lib/commandFocus';
 
 interface CommandInputProps {
-  onSend: (command: string) => void | Promise<void>;
+  onSend: (command: string, byKeypad?: boolean) => void | Promise<void>;
   onReconnect: () => void;
   promptChar?: string;
   promptColor?: string;
@@ -245,7 +245,7 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
         const walks = numpadRef.current[e.code] ?? NUMPAD_DIRECTIONS[e.code];
         if (walks && !passwordMode && !skipHistory) {
           e.preventDefault();
-          onSendRef.current(walks);
+          onSendRef.current(walks, true);
           return;
         }
         line.focus({ preventScroll: true });
@@ -298,7 +298,7 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
         const numpadDir = numpadRef.current[e.code] ?? NUMPAD_DIRECTIONS[e.code];
         if (numpadDir && !passwordMode && !skipHistory) {
           e.preventDefault();
-          onSend(numpadDir);
+          onSend(numpadDir, true);
           return;
         }
 

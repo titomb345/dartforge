@@ -27,7 +27,8 @@
  *     nothing.
  *  G. Portals: used when shorter and the character can light them (known by
  *     their own touch lighting one); through the hub and on; one that stays
- *     dead sends the trip on foot; a look on the way changes nothing.
+ *     dead sends the trip on foot; a look on the way changes nothing. From
+ *     the hexes, through a town that is not the goal, for its portal.
  */
 import { HexMapStore, type HexPos } from '../../src/lib/hexMap';
 import { applyDirection, parseDirection, type Direction } from '../../src/lib/hexUtils';
@@ -683,6 +684,22 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   c.trip.start(toHex(1), 'x');
   await c.g.run();
   check(!c.sent.some((s) => s.includes('portal')), `G: not out of the way (${c.sent})`);
+
+  // From the hexes, in at a town that is not the goal, for its portal (Dec 25
+  // 2026: every trip through Soriktos ended at its gate)
+  for (const far of ['room', 'hex'] as const) {
+    const t = setupPortals();
+    for (const q of [1, 2, 3]) t.hexes.paint(0, q, 0, 'mountains', 0);
+    t.g.ways.set('0,0', ['enter town', t.alder, t.gate]);
+    t.g.put({ q: 0 });
+    t.trip.start(far === 'room' ? goal(t.g) : toHex(5), 'x');
+    await t.g.run(200);
+    const there = far === 'room' ? inRoom(t.g, t.deep) : !t.loc.active && t.hexes.pos?.q === 5;
+    check(
+      there && t.sent.includes('enter west portal') && !t.g.stopped().length,
+      `G: through a town on the way to a ${far} (${JSON.stringify(t.echoes)} ${t.sent})`
+    );
+  }
 
   // The first portal stays dead: on foot from there
   const d = setupPortals();

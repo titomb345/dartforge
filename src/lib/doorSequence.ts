@@ -67,7 +67,9 @@ export const DOOR_DIRECTIONS = Object.keys(DOOR_OPPOSITE);
  * gate", "open u trapdoor" and "unlock w gate with key" work). A plural
  * noun names a door pair by its singular — "unlock w door with key"
  * answers "You unlock the pair of oak doors." (session_2026-06-19), while
- * the plural form was never sent.
+ * the plural form was never sent. Some gates answer to "door" as well (the
+ * Garrison's wrought iron ones, 954 times), others don't (cedar, steel,
+ * timber, wooden: "What ?"); "gate" worked at every gate it was tried on.
  */
 export function doorCommandNoun(noun: string | undefined): string {
   if (!noun) return 'door';
@@ -80,8 +82,8 @@ export function doorCommandNoun(noun: string | undefined): string {
  * in `dirWord` (any long/short direction, plus in/out), trying `keys`
  * keyring slots ("key", "key 2", … "key N") on both sides. `noun` is the
  * word for the door on this side, `farNoun` the same door's on the far side
- * (the walker reads both from the exits lines; the /door built-in, which
- * knows neither, says "door"). Returns null for unrecognized directions.
+ * (the walker reads both from the exits lines, the /door built-in asks the
+ * map and says "door" when it does not know). Returns null for unrecognized directions.
  */
 export function buildDoorSequence(
   dirWord: string,
@@ -105,3 +107,27 @@ export function buildDoorSequence(
   for (let i = 1; i <= n; i++) cmds.push(`lock ${opp} ${farNoun} with ${keyName(i)}`);
   return cmds;
 }
+
+/** The door a move is about to meet, as the map knows it (TownLocalizer.doorAhead) */
+export interface DoorAhead {
+  /** The direction, short */
+  dir: string;
+  open: boolean;
+  /** What door commands call it on this side, and on the far one */
+  noun: string;
+  farNoun: string;
+  /** It leads out to the hexes: nothing there to close behind */
+  outdoors: boolean;
+}
+
+/** Through a closed door by a key of the number pad: `step` is the move as it is sent ("lead w") */
+export function throughDoor(door: DoorAhead, step: string, keys: number): string[] {
+  const all = buildDoorSequence(door.dir, keys, door.noun, door.farNoun) ?? [door.dir];
+  const at = all.indexOf(door.dir);
+  const cmds = door.outdoors ? all.slice(0, at + 1) : all;
+  return cmds.map((cmd, i) => (i === at ? step : cmd));
+}
+
+/** "open w door", "unlock ne door with key 2": a door, by the direction it is in */
+export const DOOR_COMMAND_RE =
+  /^((?:open|close|lock|unlock|pick) (n|s|e|w|u|d|ne|nw|se|sw|north|south|east|west|up|down|northeast|northwest|southeast|southwest)) door(?=$| with )/;

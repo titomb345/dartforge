@@ -38,6 +38,8 @@ export type RoomParserEvent =
       type: 'move-failed';
       /** True when the block is physical terrain (worth marking on the map) */
       hard: boolean;
+      /** A closed door did it */
+      shut?: boolean;
     }
   | {
       type: 'forced-move';
@@ -144,6 +146,9 @@ const FORCED_MOVE_RE = /^(?:> )*\w+ leads you (north(?:east|west)?|south(?:east|
  * ("You pull the boat up onto the shore." is followed by a view.)
  */
 const HARBOR_RE = /^(?:> )*You pull into the harbor\./;
+
+/** Of those, a closed door ("The oak door is closed.") */
+const DOOR_SHUT_RE = /^(?:> )*The .{1,40} is closed\./;
 
 /** A reply to a move command: it ends the wait for a view's description */
 function isMoveReply(line: string): boolean {
@@ -259,7 +264,7 @@ export class RoomParser {
       return;
     }
     if (MOVE_FAIL_SOFT_RE.test(line)) {
-      this.onEvent({ type: 'move-failed', hard: false });
+      this.onEvent({ type: 'move-failed', hard: false, shut: DOOR_SHUT_RE.test(line) });
       return;
     }
     const forced = FORCED_MOVE_RE.exec(line);

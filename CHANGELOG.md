@@ -15,6 +15,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 ### Added
 
 - The Mobile Companion is new from top to bottom. It looks like DartForge on your computer, and Chat and the Map are on it now, beside Who and Counters: tap a name at the top to open it above the game. Unfold the phone, or use a tablet, and two of them stand beside the game
+- Walk through closed doors with the number pad. Turn on "Number pad opens doors" in Settings, and a direction with a closed door or gate in the way unlocks it, opens it, goes through, and closes and locks it behind you. It works in rooms the town map knows, and a door that stands open is left open
 - Go on with a walk that stopped. When a fight, a door or a step of your own stops a trip, the map offers "Go on to" the place for ten minutes, on the phone too
 - Put back your last allocations. A small arrow in the Allocations panel, or `/alloc undo`, sets again what was set before the last change
 - The map on your phone. Drag it, zoom with two fingers, find a room in any town, and tap a hex or a room to walk there
@@ -130,6 +131,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ### Fixed
 
+- `/door`, and your own door commands like "open w door", work on gates and trapdoors: DartForge uses the word the room gives the door, since some gates don't answer to "door"
 - Real dates on bulletin boards: posts of October showed a date around the year 2050, dates of the Adachian calendar were 20 days too early, and the arena's board and notes not read yet kept their in-game dates
 - Town maps: rooms whose way back is not the opposite direction, such as the balcony of the theater in Segliz, are no longer mapped again at each visit
 - Town maps: a mistyped "climb" is no longer kept as an exit

@@ -137,6 +137,8 @@ export function useAppSettings() {
 
   // /door command — keyring slots to try when unlocking/locking
   const [doorKeys, setDoorKeys] = useState(5);
+  // The number pad's directions go through closed doors
+  const [keypadDoors, setKeypadDoors] = useState(false);
 
   // Town mapper kill switch (off = hex map only)
   const [townMapperEnabled, setTownMapperEnabled] = useState(true);
@@ -277,6 +279,7 @@ export function useAppSettings() {
       await load('mapShowLabels', setMapShowLabels);
       await load('mapShowTerrainArt', setMapShowTerrainArt);
       await load('doorKeys', setDoorKeys, (v) => v >= 1 && v <= 10);
+      await load('keypadDoors', setKeypadDoors);
       await load('townMapperEnabled', setTownMapperEnabled);
       await load('whoAutoRefreshEnabled', setWhoAutoRefreshEnabled);
       await load('equipAutoRefreshEnabled', setEquipAutoRefreshEnabled);
@@ -452,6 +455,7 @@ export function useAppSettings() {
       updateMapShowTerrainArt: make(setMapShowTerrainArt, 'mapShowTerrainArt'),
       // /door keyring slots
       updateDoorKeys: make(setDoorKeys, 'doorKeys'),
+      updateKeypadDoors: make(setKeypadDoors, 'keypadDoors'),
       // Town mapper kill switch
       updateTownMapperEnabled: make(setTownMapperEnabled, 'townMapperEnabled'),
       // Who list
@@ -646,6 +650,7 @@ export function useAppSettings() {
       mapShowTerrainArt,
       // /door keyring slots
       doorKeys,
+      keypadDoors,
       // Town mapper kill switch
       townMapperEnabled,
       // Who list
@@ -741,6 +746,7 @@ export function useAppSettings() {
       mapShowLabels,
       mapShowTerrainArt,
       doorKeys,
+      keypadDoors,
       townMapperEnabled,
       whoAutoRefreshEnabled,
       whoRefreshMinutes,

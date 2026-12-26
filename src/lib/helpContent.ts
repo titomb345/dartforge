@@ -449,7 +449,8 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Numpad movement',
         description:
-          'Use the numpad for instant directional movement without typing. Numpad 0 = Up, Numpad + = Back.',
+          'Use the numpad for instant directional movement without typing. Numpad 0 = Up, Numpad + = Back. With "Number pad opens doors" on in Settings, it goes through closed doors and gates too: it unlocks and opens, steps through, then closes and locks behind you.',
+        also: 'door gate locked unlock keypad',
         kbd: ['Numpad 0-9'],
         helpId: 'command-input',
       },
@@ -528,7 +529,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: '/door',
         description:
-          '"/door <dir>" passes through a (possibly locked) door in one go: unlocks trying each keyring slot (key, key 2, …, how many is in Settings > Command line), opens, steps through (as "lead w", "row w" or "sneak w" when that movement mode is on), then closes and locks behind you. Accepts n/s/e/w/u/d, diagonals, in/out. The town map\'s auto-walk runs the same sequence automatically when a route crosses a known door, but leaves doors as it found them: a door already standing open is walked through and left open, not closed behind you.',
+          '"/door <dir>" passes through a (possibly locked) door in one go: unlocks trying each keyring slot (key, key 2, …, how many is in Settings > Command line), opens, steps through (as "lead w", "row w" or "sneak w" when that movement mode is on), then closes and locks behind you. Accepts n/s/e/w/u/d, diagonals, in/out. Gates and trapdoors work as well: where the town map knows the room, its word for the door is used, also when you type "open w door". The town map\'s auto-walk runs the same sequence automatically when a route crosses a known door, but leaves doors as it found them: a door already standing open is walked through and left open, not closed behind you.',
       },
       {
         title: '/convert',

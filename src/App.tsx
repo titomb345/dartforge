@@ -56,6 +56,7 @@ import { buildXtermTheme } from './lib/defaultTheme';
 import { OutputProcessor } from './lib/outputProcessor';
 import { TwinFilter } from './lib/twinFilter';
 import { expandInput } from './lib/aliasEngine';
+import { throughDoor } from './lib/doorSequence';
 import { executeCommands, type CommandRunner } from './lib/commandUtils';
 import { OutputFilter, DEFAULT_FILTER_FLAGS, type FilterFlags } from './lib/outputFilter';
 import { matchSkillLine } from './lib/skillPatterns';
@@ -1347,6 +1348,8 @@ function AppMain() {
   );
   const mapFeedLineRef = useLatestRef(mapTracker.feedLine);
   const mapTrackCommandRef = useLatestRef(mapTracker.trackCommand);
+  const doorAheadRef = useLatestRef(mapTracker.doorAhead);
+  const withDoorWordRef = useLatestRef(mapTracker.withDoorWord);
   const mapBeginCharacterRef = useLatestRef(mapTracker.beginCharacter);
   const mapNoteLoginRef = useLatestRef(mapTracker.noteLogin);
   const mapFeedGmcpRef = useLatestRef(mapTracker.feedGmcp);
@@ -1683,7 +1686,9 @@ function AppMain() {
   /** Another number after every connect and disconnect (CommandRunner.connection) */
   const connectionRef = useRef(0);
 
-  sendReleasedRef.current = async (command: string) => {
+  sendReleasedRef.current = async (asSaid: string) => {
+    // "open w door" where it is a gate
+    const command = withDoorWordRef.current(asSaid);
     backgroundChecksRef.current.noteSent(command);
     // Automapper — track outgoing movement commands (post movement-mode)
     mapTrackCommandRef.current(command);
@@ -1873,6 +1878,8 @@ function AppMain() {
     };
   }, [postSyncEnabledRef, postSyncCommandsRef, writeToTerm, expandLine]);
 
+  const keypadDoorsRef = useLatestRef(appSettings.keypadDoors);
+  const doorKeysRef = useLatestRef(appSettings.doorKeys);
   // Command echo ref (used in handleSend callback)
   const commandEchoRef = useLatestRef(appSettings.commandEchoEnabled);
   const promptCharRef = useLatestRef(display.promptChar);
@@ -1900,6 +1907,7 @@ function AppMain() {
     autoPowercast: autoPowercastRef.current,
     cycleMovementMode,
     movementMode: () => movementModeRef.current,
+    doorAhead: (dir) => doorAheadRef.current(dir),
     appSettings: {
       announceMode: appSettings.announceMode,
       announcePetMode: appSettings.announcePetMode,
@@ -1922,9 +1930,30 @@ function AppMain() {
     },
   };
 
+  /** The door the number pad is going through: the next key waits for its commands to be out */
+  const keypadDoorRef = useRef<Promise<void> | null>(null);
+  /** A command from the number pad: through the door, when one is closed that way */
+  const sendFromKeypad = useCallback(
+    async (command: string) => {
+      while (keypadDoorRef.current) await keypadDoorRef.current;
+      const door = doorAheadRef.current(command);
+      if (!door || door.open) return sendCommandRef.current?.(command);
+      keypadDoorRef.current = (async () => {
+        try {
+          for (const cmd of throughDoor(door, command, doorKeysRef.current))
+            await sendCommandRef.current?.(cmd);
+        } finally {
+          keypadDoorRef.current = null;
+        }
+      })();
+      return keypadDoorRef.current;
+    },
+    [doorAheadRef, doorKeysRef]
+  );
+
   // Alias-expanded send: preprocesses input through the alias engine
   const handleSend = useCallback(
-    async (rawInput: string) => {
+    async (rawInput: string, byKeypad = false) => {
       const trimmed = rawInput.trim();
 
       // Command echo — write dimmed line to terminal before processing
@@ -1979,7 +2008,8 @@ function AppMain() {
             movementModeRef.current !== 'normal'
               ? applyMovementMode(text, movementModeRef.current)
               : text;
-          await sendCommandRef.current?.(finalText);
+          if (byKeypad && keypadDoorsRef.current) await sendFromKeypad(finalText);
+          else await sendCommandRef.current?.(finalText);
         },
       });
     },
@@ -1992,6 +2022,8 @@ function AppMain() {
       sendCommand,
       movementModeRef,
       expandLine,
+      keypadDoorsRef,
+      sendFromKeypad,
     ]
   );
 

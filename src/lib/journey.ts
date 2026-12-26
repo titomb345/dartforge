@@ -49,8 +49,9 @@ export type JourneyLeg =
   /** From this room out to the world map */
   | { kind: 'leave'; cmd: string }
   | { kind: 'hexes'; path: Direction[]; to: HexPos }
-  /** From this hex into the target's town (commands to try) */
-  | { kind: 'enter'; cmds: string[] }
+  /** From this hex into a town, the target's or one with a portal on the way
+   *  (commands to try) */
+  | { kind: 'enter'; townId: number; cmds: string[] }
   /** Through a portal of this room */
   | { kind: 'portal'; dir: string | null };
 
@@ -152,7 +153,10 @@ function planOnFoot(
   } else if (route.dirs.length > 0) {
     leg = { kind: 'hexes', path: route.dirs, to: end.hex };
   } else {
-    leg = end.door ? { kind: 'enter', cmds: end.door.enter } : { kind: 'arrived' };
+    leg =
+      end.door && goal
+        ? { kind: 'enter', townId: goal.id, cmds: end.door.enter }
+        : { kind: 'arrived' };
   }
   return {
     leg,
@@ -440,6 +444,8 @@ interface Journey {
     cmds: string[];
     next: number;
     through?: boolean;
+    /** The town an 'enter' goes into */
+    townId?: number;
   } | null;
   /** A portal stayed dead: no more of them on this trip */
   onFoot: boolean;
@@ -598,7 +604,11 @@ export class JourneyExecutor {
     }
     if (!res.pos || res.kind === 'lost') {
       this.cancel('position lost');
-    } else if (j.target.kind !== 'room' || res.pos.townId !== j.target.townId) {
+    } else if (
+      res.pos.townId !== j.crossing.townId &&
+      // (The town was folded into another as the player came in)
+      !(res.merged?.from === j.crossing.townId && res.merged?.into === res.pos.townId)
+    ) {
       this.cancel('that led somewhere else');
     } else {
       j.crossing = null;
@@ -764,6 +774,7 @@ export class JourneyExecutor {
                 ? portalCommands(leg.dir)
                 : [leg.cmd],
           next: 0,
+          ...(leg.kind === 'enter' && { townId: leg.townId }),
         };
         this.cross();
         return;
