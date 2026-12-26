@@ -248,6 +248,15 @@ await click('Save');
 same(saved(), ['Who: hidden', 'Who: desc', 'Who: visible'], 'moved');
 same(vars.whoDescMode, '1', 'and the step it was on is still the one it is on');
 
+await render();
+await fire(pill(), 'contextmenu', 'pill');
+await click('Edit');
+vars.whoDescMode = '2';
+await click('Save');
+same(vars.whoDescMode, '2', 'moved on while its editor was open: it stays there');
+vars.whoDescMode = '1';
+await render();
+
 await fire(pill(), 'contextmenu', 'pill');
 await click('Edit');
 await click('Button');

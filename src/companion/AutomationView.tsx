@@ -53,7 +53,7 @@ const asItem = (item: PhoneItem): PhoneItem & AutoItem =>
 
 /** What was being changed when the lists were closed: it is still there when
  *  they are opened again */
-let kept: { opened: PhoneItem; item: PhoneItem } | null = null;
+let kept: { opened: PhoneItem; item: PhoneItem; key: string } | null = null;
 
 const EMPTY: Omit<PhoneItem, 'kind'> = {
   id: '',
@@ -214,6 +214,7 @@ function Editor({
   const { kind } = opened;
   const isNew = opened.id === '';
   const [item, setItem] = useState(() => kept?.item ?? opened);
+  const [key] = useState(() => kept?.key ?? `${Date.now()} ${Math.random()}`);
   const [why, setWhy] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = (change: Partial<PhoneItem>) => {
@@ -222,7 +223,7 @@ function Editor({
   };
   const changed = JSON.stringify(item) !== JSON.stringify(opened);
   useEffect(() => {
-    kept = changed ? { opened, item } : null;
+    kept = changed ? { opened, item, key } : null;
   });
   const [leaving, setLeaving] = useState(false);
   const { pattern, matchMode, script } = item;
@@ -233,6 +234,7 @@ function Editor({
     const answer = await link.save({
       kind,
       id: isNew ? null : item.id,
+      ...(isNew && { key }),
       scope: item.scope,
       fields: {
         name: item.name,

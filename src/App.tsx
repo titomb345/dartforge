@@ -153,8 +153,20 @@ import {
   MIN_PANEL_WIDTH,
   MIN_PANEL_HEIGHT,
 } from './hooks/useViewportBudget';
-import { canMoveAcross, dockCapacity, fitLayoutToMode, withoutLoadout } from './lib/dockPlace';
-import { AllocLineParser, MagicLineParser, calcNull, calcArcane } from './lib/allocPatterns';
+import {
+  canMoveAcross,
+  dockCapacity,
+  fitLayoutToMode,
+  withLoadout,
+  withoutLoadout,
+} from './lib/dockPlace';
+import {
+  AllocLineParser,
+  MagicLineParser,
+  REFUSED_ALLOC,
+  calcNull,
+  calcArcane,
+} from './lib/allocPatterns';
 import type { LimbAllocation } from './types/alloc';
 import { useAppSettings } from './hooks/useAppSettings';
 import type { AutoLoginConfig } from './hooks/useMudConnection';
@@ -559,7 +571,7 @@ function AppMain() {
   // Persist panel layout, widths, heights, and collapsed state
   useEffect(() => {
     if (!panelLayoutLoadedRef.current) return;
-    dataStore.set('settings.json', 'panelLayout', panelLayout).catch(console.error);
+    dataStore.set('settings.json', 'panelLayout', withLoadout(panelLayout)).catch(console.error);
     dataStore.set('settings.json', 'pinnedWidths', pinnedWidths).catch(console.error);
     dataStore.set('settings.json', 'pinnedHeights', pinnedHeights).catch(console.error);
     dataStore.set('settings.json', 'panelHeights', panelHeights).catch(console.error);
@@ -778,6 +790,7 @@ function AppMain() {
         bodyFight.feedLine(stripped);
 
         // Feed to allocation parser
+        if (REFUSED_ALLOC.test(stripped)) allocStateRef.current.setRefused();
         const allocResult = allocParserRef.current?.feedLine(stripped);
         if (allocResult) {
           handleAllocParseRef.current(allocResult);
@@ -989,6 +1002,7 @@ function AppMain() {
     activeCharacter,
     skillData,
     setActiveCharacter,
+    dropRankChecks,
     handleSkillMatch,
     receiveSkillList,
     showInlineImproves,
@@ -1557,16 +1571,18 @@ function AppMain() {
   );
 
   const onCharacterName = useCallback(
-    (name: string) => {
+    (name: string, late?: boolean) => {
       // Synchronous, from the login line, before the rest of the login chunk
       // is filtered: the map stores switch to this character now. Waiting for
       // setActiveCharacter (a settings write, then a render, then the map
       // read) let the login burst's first room block land in the previous
       // character's map.
+      if (late && name.toLowerCase() === activeCharacterRef.current?.toLowerCase()) return;
       mapBeginCharacterRef.current(name);
       setActiveCharacter(name);
+      if (late) mapNoteLoginRef.current(false);
     },
-    [mapBeginCharacterRef, setActiveCharacter]
+    [mapBeginCharacterRef, mapNoteLoginRef, activeCharacterRef, setActiveCharacter]
   );
 
   const autoLoginActiveSlotRef = useLatestRef(autoLoginActiveSlot);
@@ -1990,6 +2006,7 @@ function AppMain() {
   useEffect(() => {
     if (!connected) {
       setLoggedIn(false);
+      dropRankChecks();
       resetTriggerCooldowns();
       sayNotSent(actionBlockerRef.current.getState().queue);
       actionBlockerRef.current.reset();
@@ -2022,6 +2039,7 @@ function AppMain() {
     }
   }, [
     connected,
+    dropRankChecks,
     sayNotSent,
     stopGmcpVitalsWait,
     clearHealth,
@@ -2569,8 +2587,9 @@ function AppMain() {
 
   // The phone masks its input and keeps the password out of history
   useEffect(() => {
-    tauriInvoke?.('broadcast_companion_state', { key: 'input', data: { passwordMode } });
-  }, [passwordMode]);
+    const data = { passwordMode, atPrompt: passwordMode || skipHistory };
+    tauriInvoke?.('broadcast_companion_state', { key: 'input', data });
+  }, [passwordMode, skipHistory]);
 
   // Mirror the user's customizable numpad mappings and terminal color theme to
   // companion clients so the companion's keypad movement and output/who colors

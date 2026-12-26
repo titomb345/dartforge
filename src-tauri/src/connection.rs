@@ -426,6 +426,9 @@ pub async fn connect(
     let gmcp_on_for_cmds = gmcp_on.clone();
     let offers = Arc::new(GmcpOffers::default());
     let offers_for_cmds = offers.clone();
+    // What was sent while connecting (a walk going on, say) was not meant for
+    // the login prompt
+    while cmd_rx.try_recv().is_ok() {}
     let cmd_handle = tokio::spawn(async move {
         while let Some(out) = cmd_rx.recv().await {
             let frames = match out {

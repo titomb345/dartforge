@@ -36,6 +36,8 @@ export interface Told {
   /** Something could not be sent just now */
   refused: number;
   password: boolean;
+  /** The game asks for a name or a password */
+  atPrompt: boolean;
   walkMode: MovementMode;
   history: string[];
   vitals: PhoneVital[];
@@ -62,6 +64,7 @@ const NOTHING: Told = {
   turnedOff: false,
   refused: 0,
   password: false,
+  atPrompt: false,
   walkMode: 'normal',
   history: [],
   vitals: [],
@@ -86,6 +89,36 @@ const SILENCE_LIMIT_MS = 45_000;
 const CONNECT_LIMIT_MS = 15_000;
 
 type Shown = Extract<Ask, { do: 'show' }>['what'];
+
+/**
+ * Browsers keep `wakeLock` from pages that come over plain http, as this one
+ * does. A phone's screen also stays on while a video plays: one of a still
+ * picture, made here, out of sight and without sound.
+ */
+let still: HTMLVideoElement | null = null;
+function playStill(): void {
+  try {
+    if (!still) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 2;
+      const pen = canvas.getContext('2d');
+      const stream = canvas.captureStream?.(1);
+      if (!pen || !stream) return;
+      still = document.createElement('video');
+      Object.assign(still, { muted: true, playsInline: true, srcObject: stream });
+      still.setAttribute('aria-hidden', 'true');
+      still.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none';
+      document.body.append(still);
+      // (A stream has a picture only once something is drawn)
+      const draw = () => pen.fillRect(0, 0, 2, 2);
+      draw();
+      setInterval(() => !still!.paused && draw(), 5000);
+    }
+    if (still.paused) void still.play().catch(() => {});
+  } catch {
+    // The screen goes dark as it always does
+  }
+}
 
 class Link {
   private told = NOTHING;
@@ -121,7 +154,8 @@ class Link {
 
   command(text: string) {
     this.ws?.send(text);
-    if (!text.trim() || this.told.password || this.told.history[0] === text) return;
+    if (!text.trim() || this.told.password || this.told.atPrompt || this.told.history[0] === text)
+      return;
     this.set({ history: [text, ...this.told.history].slice(0, 100) });
   }
 
@@ -227,9 +261,10 @@ class Link {
     else if (key === 'counters')
       this.set({ counters: (data as PhoneCounter[]) ?? [], countersAt: Date.now() });
     else if (key === 'quickbuttons') this.set({ buttons: (data as PhoneButton[]) ?? [] });
-    else if (key === 'input')
-      this.set({ password: !!(data as { passwordMode?: boolean } | null)?.passwordMode });
-    else if (key === 'walk')
+    else if (key === 'input') {
+      const { passwordMode, atPrompt } = (data ?? {}) as Record<string, unknown>;
+      this.set({ password: !!passwordMode, atPrompt: !!atPrompt });
+    } else if (key === 'walk')
       this.set({ walkMode: (data as { mode?: MovementMode } | null)?.mode ?? 'normal' });
     else if (key === 'sounds') sounds.load(data as { names?: string[]; rev?: number });
   }
@@ -373,8 +408,9 @@ class Link {
   // ── The phone's screen stays on while connected ───────────────────
 
   private keepAwake() {
-    if (!navigator.wakeLock || this.wakeLock || this.wakeLockPending) return;
     if (document.visibilityState !== 'visible' || !this.open()) return;
+    if (!navigator.wakeLock) return playStill();
+    if (this.wakeLock || this.wakeLockPending) return;
     this.wakeLockPending = true;
     navigator.wakeLock.request('screen').then(
       (lock) => {
@@ -396,6 +432,7 @@ class Link {
     const lock = this.wakeLock;
     this.wakeLock = null;
     lock?.release().catch(() => {});
+    still?.pause();
   }
 }
 

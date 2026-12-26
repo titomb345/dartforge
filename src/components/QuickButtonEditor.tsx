@@ -14,8 +14,9 @@ interface QuickButtonEditorProps {
   anchorRect: DOMRect | null;
   /** The step of a toggle to open on */
   startStep?: number | null;
-  /** `stepNow`: where the step it was on stands now (null: it was no toggle) */
-  onSave: (data: Omit<QuickButton, 'id'>, stepNow: number | null) => void;
+  /** `stepNow`: where a step it had stands now (the first when it is gone;
+   *  null: it was no toggle) */
+  onSave: (data: Omit<QuickButton, 'id'>, stepNow: (before: number) => number | null) => void;
   onCancel: () => void;
 }
 
@@ -160,6 +161,9 @@ const newSteps = () => [blankStep(COLOR_PRESETS[1].hex), blankStep(COLOR_PRESETS
 const smallClass =
   'text-[11px] text-text-muted hover:text-text-primary cursor-pointer disabled:opacity-30 disabled:cursor-default transition-colors';
 
+/** The large window for a script takes the clicks and the Escape */
+const scriptWindowOpen = () => document.querySelector('[data-script-window]') !== null;
+
 /* ── Main Editor ──────────────────────────────────────────────── */
 
 export function QuickButtonEditor({
@@ -207,8 +211,8 @@ export function QuickButtonEditor({
     showStep(step.key);
   };
 
-  /** The step the toggle is on, wherever it is moved */
-  const [onKey] = useState(() => (button?.toggle ? steps[startStep ?? 0]?.key : undefined));
+  /** The steps the toggle had, wherever they are moved */
+  const [keysBefore] = useState(() => (button?.toggle ? steps.map((s) => s.key) : null));
 
   // The first step of a button turned into a toggle is what the button was
   const chooseKind = (toggle: boolean) => {
@@ -231,7 +235,7 @@ export function QuickButtonEditor({
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       // (A click beside it must not cost what was typed: Cancel does that)
-      if (changedRef.current) return;
+      if (changedRef.current || scriptWindowOpen()) return;
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         onCancel();
       }
@@ -243,7 +247,7 @@ export function QuickButtonEditor({
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // (An open "Del?" takes the first one)
-      if (e.key === 'Escape' && !e.defaultPrevented) onCancel();
+      if (e.key === 'Escape' && !e.defaultPrevented && !scriptWindowOpen()) onCancel();
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
@@ -264,7 +268,6 @@ export function QuickButtonEditor({
           when: s.when?.trim() || undefined,
         })
       );
-      const stands = steps.findIndex((s) => s.key === onKey);
       // The root label and color are the first step's
       onSave(
         {
@@ -275,7 +278,12 @@ export function QuickButtonEditor({
           enabled: button?.enabled ?? true,
           toggle: toggleFromSteps(variable.trim() || variableFor(saved[0].label), saved),
         },
-        onKey === undefined ? null : Math.max(0, stands)
+        (before) =>
+          keysBefore &&
+          Math.max(
+            0,
+            steps.findIndex((s) => s.key === keysBefore[before])
+          )
       );
     } else {
       if (!label.trim()) return;
@@ -288,7 +296,7 @@ export function QuickButtonEditor({
           enabled: button?.enabled ?? true,
           toggle: undefined, // (it may have been one)
         },
-        null
+        () => null
       );
     }
   };

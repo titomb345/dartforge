@@ -797,8 +797,16 @@ export class HexMapStore {
    * Merge island `from` into island `into`, translating all cells so that
    * `fromAnchor` (a position in `from`) lands on `intoAnchor` (in `into`).
    * Cell data at colliding coordinates is merged (visited wins, landmarks union).
+   * `otherMap`: `from` is of another map, which may be a copy of this one, so
+   * visits are not added up.
    */
-  mergeIslands(from: number, fromAnchor: HexCoord, into: number, intoAnchor: HexCoord): void {
+  mergeIslands(
+    from: number,
+    fromAnchor: HexCoord,
+    into: number,
+    intoAnchor: HexCoord,
+    otherMap = false
+  ): void {
     if (from === into) return;
     const dq = intoAnchor.q - fromAnchor.q;
     const dr = intoAnchor.r - fromAnchor.r;
@@ -842,15 +850,21 @@ export class HexMapStore {
           if (!existing.bridgeEdges.includes(be)) existing.bridgeEdges.push(be);
         }
         existing.visited = existing.visited || cell.visited;
-        existing.visitCount += cell.visitCount;
+        existing.visitCount = otherMap
+          ? Math.max(existing.visitCount, cell.visitCount)
+          : existing.visitCount + cell.visitCount;
         existing.lastSeen = Math.max(existing.lastSeen, cell.lastSeen);
+        // (A marker the player chose, or took off, over one that came by itself)
+        const own = (c: HexCell) => c.marker !== classifyLandmarks(c.landmarks);
+        const takesMarker =
+          existing.marker === null || (cell.marker !== null && own(cell) && !own(existing));
         for (const l of cell.landmarks) {
           if (!existing.landmarks.some((e) => e.toLowerCase() === l.toLowerCase())) {
             existing.landmarks.push(l);
           }
         }
         existing.landmarks = existing.landmarks.slice(-MAX_LANDMARKS_PER_CELL);
-        if (existing.marker === null) existing.marker = cell.marker;
+        if (takesMarker) existing.marker = cell.marker;
         if (!existing.notes) existing.notes = cell.notes;
         else if (cell.notes && !existing.notes.includes(cell.notes)) {
           existing.notes += `\n${cell.notes}`;

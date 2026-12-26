@@ -265,10 +265,17 @@ export const QuickButtonBar = memo(function QuickButtonBar({
           onSave={(data, stepNow) => {
             if (editorState.mode === 'edit' && editorState.button) {
               onUpdate(editorState.button.id, data);
-              // The step it is on may have a new number, or a new variable
-              const now = data.toggle && stepNow !== null && String(stepNow);
-              if (data.toggle && now && getVariable(data.toggle.variable) !== now)
-                onSetVariable(data.toggle.variable, now);
+              // The step it is on (it may have moved on meanwhile) may have a
+              // new number, or a new variable
+              const was = editorState.button.toggle;
+              const step = quickButtonFace(editorState.button, getVariable).step;
+              const now = step === null ? null : stepNow(step);
+              if (
+                data.toggle &&
+                now !== null &&
+                (now !== step || data.toggle.variable !== was?.variable)
+              )
+                onSetVariable(data.toggle.variable, String(now));
             } else {
               onAdd(data);
             }

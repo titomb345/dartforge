@@ -54,6 +54,12 @@ export function dockPlaceLabel(place: DockPlace): string {
   return place.charAt(0).toUpperCase() + place.slice(1);
 }
 
+/** As it is saved: 1.32 knows no Body and could not start with it pinned */
+export function withLoadout(layout: PanelLayout): PanelLayout {
+  const fix = (side: string[]) => side.map((p) => (p === 'body' ? 'loadout' : p));
+  return { left: fix(layout.left), right: fix(layout.right) } as PanelLayout;
+}
+
 /** A layout saved while the loadout had a panel of its own: Body shows it now */
 export function withoutLoadout(layout: PanelLayout): PanelLayout {
   const all: string[] = [...layout.left, ...layout.right];

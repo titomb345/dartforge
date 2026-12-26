@@ -55,6 +55,8 @@ export type Ask =
       /** Null: a new one */
       id: string | null;
       scope: ItemScope;
+      /** Of a new one, the same at each try: an answer can get lost */
+      key?: string;
       fields: PhoneItemFields;
     }
   | { do: 'remove'; kind: PhoneKind; id: string };

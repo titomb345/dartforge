@@ -228,6 +228,12 @@ export function useSkillTracker(
     await loadCharacterSkills(lower);
   }, []);
 
+  /** The connection is gone: a login prompt must not get these questions */
+  const dropRankChecks = useCallback(() => {
+    rankWaitsRef.current.forEach(clearTimeout);
+    rankWaitsRef.current.clear();
+  }, []);
+
   const toggleInlineImproves = useCallback(async (value: boolean) => {
     showInlineImprovesRef.current = value;
     setShowInlineImproves(value);
@@ -467,6 +473,7 @@ export function useSkillTracker(
     activeCharacter,
     skillData,
     setActiveCharacter,
+    dropRankChecks,
     handleSkillMatch,
     receiveSkillList,
     showInlineImproves,

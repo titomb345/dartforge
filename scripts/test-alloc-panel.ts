@@ -587,6 +587,12 @@ for (const strict of [false, true]) {
   same(p.state().data.detectedLimbs, [L, R], 'no such limb: the game refuses it');
   await act(async () => p.state().followCommand('set combat allocation = left hand,b,5'));
   same(p.state().data.liveAllocations[L].bonus, 5, 'one it has is followed');
+  const held = structuredClone(p.state().data.liveAllocations);
+  await act(async () => p.state().followCommand('set combat allocation = left hand,b,50'));
+  await act(async () => p.state().followCommand('set combat allocation = right hand,b,60'));
+  await act(async () => p.state().setRefused());
+  await act(async () => p.state().setRefused());
+  same(p.state().data.liveAllocations, held, 'refused ("You are TOO MAD!"): as it was');
   await p.game([
     [L, kill[L]],
     ['tail', limb({ parry: 9 })],

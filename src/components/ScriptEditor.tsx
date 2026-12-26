@@ -292,7 +292,10 @@ export function PopoutModal({
   const helpRows = [...(extraHelpRows ?? []), ...(plain ? [] : SCRIPT_API_HELP_ROWS)];
 
   return createPortal(
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[9999]">
+    <div
+      data-script-window
+      className="fixed inset-0 bg-black/60 flex items-center justify-center z-[9999]"
+    >
       <div
         ref={modalRef}
         className="w-[70vw] min-w-[480px] border border-[#4a443e] rounded-lg bg-bg-primary flex flex-col overflow-hidden"

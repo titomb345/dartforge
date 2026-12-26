@@ -80,9 +80,28 @@ function sameIsland(base: HexMapStore, cells: readonly HexCell[]): boolean {
   return cells.length >= 7 && terrains.size >= 2;
 }
 
+/** Is it the island `base` has under the same number, both walked on since one
+ *  was copied from the other? A hex untouched since then says so, by when it
+ *  was seen, however small the island is. */
+function copiedIsland(base: HexMapStore, cells: readonly HexCell[]): boolean {
+  let untouched = 0;
+  let agree = 0;
+  let differ = 0;
+  for (const c of cells) {
+    const b = base.get(c.island, c.q, c.r);
+    if (!b) continue;
+    if (b.addr && c.addr && b.addr !== c.addr) return false;
+    if (b.terrain !== c.terrain) differ++;
+    else if (b.lastSeen === c.lastSeen) untouched++;
+    else agree++;
+  }
+  return untouched > 0 && differ * DIFFER_PER <= agree + untouched;
+}
+
 /** Where island `cells` of another map lies on `base`; null when not certain */
 export function alignIsland(base: HexMapStore, cells: readonly HexCell[]): Alignment | null {
-  if (sameIsland(base, cells)) return { island: cells[0].island, dq: 0, dr: 0 };
+  if (sameIsland(base, cells) || copiedIsland(base, cells))
+    return { island: cells[0].island, dq: 0, dr: 0 };
   const votes = new Map<string, { at: Alignment; n: number }>();
   const vote = (b: { island: number; q: number; r: number }, c: HexCell, n: number) => {
     const at = { island: b.island, dq: b.q - c.q, dr: b.r - c.r };
@@ -221,6 +240,9 @@ function sameLineage(a: Town, b: Town): boolean {
   return same >= 3 && differ * 4 <= same;
 }
 
+/** Has the player named the town? (By itself it is called like a room) */
+const ownName = (t: Town) => ![...t.rooms.values()].some((r) => r.name === t.name);
+
 /** The room of `into` that is `r`, in towns of one lineage. (Look-alikes the
  *  two maps added since can share an id: an exit they share tells.) */
 function twinOf(r: TownRoom, into: Town): number | undefined {
@@ -246,15 +268,43 @@ function joinTown(map: TownMapStore, town: Town, base: ReadonlySet<Town>, report
   const targets = () => [...base].filter((t) => map.get(t.id) === t);
   const into = new Set<Town>();
   const kin = targets().filter((t) => sameLineage(town, t));
+  const { size } = town.rooms;
+  const layout = town.layout && new Map(town.layout);
+  const named = ownName(town);
+  /** Most of the town is in `t` now: its name and arrangement come along when
+   *  they are the newer ones, or `t` has none from the player */
+  const takeWords = (t: Town, rooms: ReadonlyMap<number, number>) => {
+    const newer = (what: 'namedAt' | 'arrangedAt') => (town[what] ?? 0) > (t[what] ?? 0);
+    if (newer('namedAt') || (named && !ownName(t))) {
+      t.name = town.name;
+      if (town.namedAt) t.namedAt = town.namedAt;
+    }
+    if (!newer('arrangedAt') && !(layout && !t.layout)) return;
+    if (town.arrangedAt) t.arrangedAt = town.arrangedAt;
+    const cells = new Map<number, { x: number; y: number }>();
+    for (const [id, cell] of layout ?? []) {
+      const at = rooms.get(id);
+      if (at !== undefined) cells.set(at, cell);
+    }
+    // (Rooms it did not have keep their place where that is still free)
+    const taken = new Set([...cells.values()].map((c) => `${c.x},${c.y}`));
+    for (const [id, cell] of (layout && t.layout) || []) {
+      if (!cells.has(id) && !taken.has(`${cell.x},${cell.y}`)) cells.set(id, cell);
+    }
+    if (cells.size > 0) t.layout = cells;
+    else delete t.layout;
+  };
   const attempt = (roomId: number, t: Town, tRoomId: number, sure = false): boolean => {
     const done = map.mergeTowns(town, roomId, t, tRoomId, {
       sameSeed: sure,
+      otherMap: true,
       ...(kin.includes(t) ? { twin: (r: TownRoom) => twinOf(r, t) } : {}),
     });
     if (!done) return false;
     report.roomsShared += done.fused;
     report.roomsAdded += done.placed;
     into.add(t);
+    if (done.moved * 2 >= size) takeWords(t, done.rooms);
     return true;
   };
   const joinOne = (): boolean => {
@@ -357,7 +407,7 @@ export function joinMaps(base: MapStores, other: MapStores, character: string): 
     const at = alignIsland(base.hex, cells);
     const adopted = base.hex.adopt(cells, other.hex.cellsByHand(island));
     if (at) {
-      base.hex.mergeIslands(adopted, { q: 0, r: 0 }, at.island, { q: at.dq, r: at.dr });
+      base.hex.mergeIslands(adopted, { q: 0, r: 0 }, at.island, { q: at.dq, r: at.dr }, true);
       moved.set(island, at);
     } else {
       if (had > 0) report.islandsApart++;

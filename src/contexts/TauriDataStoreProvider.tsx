@@ -9,6 +9,8 @@ import { DataStoreContext, type DataStore } from './DataStoreContext';
 const LOCAL_CONFIG_FILE = 'local-config.json';
 const DATA_DIRS_KEY = 'dataDirs';
 const DEBOUNCE_MS = 200;
+/** A file another program holds (Dropbox, a virus scanner) is tried again */
+const RETRY_MS = [2000, 5000, 10_000, 30_000];
 const BACKUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
 /**
@@ -147,20 +149,58 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(interval);
   }, [ready]);
 
-  /** Write a file as it is now. A failed write leaves it unsaved. */
-  const writeFile = useCallback(async (filename: string): Promise<void> => {
-    if (restoringRef.current) await restoringRef.current;
-    const files = cacheRef.current;
-    const cache = files.peek(filename);
-    if (!cache) return;
-    const change = files.unsaved(filename);
-    try {
-      await invoke('write_data_file', encodeDataFileWrite(filename, cache));
-      files.markSaved(filename, change);
-    } catch (e) {
-      console.error(`Failed to write ${filename}:`, e);
+  /** How often in a row a file could not be written */
+  const failedRef = useRef(new Map<string, number>());
+  const writeFileRef = useRef<(filename: string) => Promise<boolean>>(async () => false);
+
+  /** Not written: later again, and the player hears of it when that goes on */
+  const tryAgain = useCallback((filename: string, e: unknown) => {
+    const failed = (failedRef.current.get(filename) ?? 0) + 1;
+    failedRef.current.set(filename, failed);
+    // (A change made meanwhile has its own write waiting)
+    if (!dirtyRef.current.has(filename)) {
+      const timer = setTimeout(
+        () => {
+          dirtyRef.current.delete(filename);
+          void writeFileRef.current(filename);
+        },
+        RETRY_MS[Math.min(failed, RETRY_MS.length) - 1]
+      );
+      dirtyRef.current.set(filename, timer);
     }
+    if (failed !== RETRY_MS.length) return;
+    message(
+      `DartForge can't save ${filename}. It keeps trying, so leave it open if you can: ` +
+        `what changed there since is not on disk yet.\n\n` +
+        `Another program may be holding the file, or the disk may be full.\n\n` +
+        errorText(e),
+      { title: 'DartForge could not save a file', kind: 'error' }
+    ).catch(() => {});
   }, []);
+
+  /** Write a file as it is now. A failed write leaves it unsaved, and is
+   *  tried again. True when the file is on disk. */
+  const writeFile = useCallback(
+    async (filename: string): Promise<boolean> => {
+      if (restoringRef.current) await restoringRef.current;
+      const files = cacheRef.current;
+      const cache = files.peek(filename);
+      if (!cache) return true;
+      const change = files.unsaved(filename);
+      try {
+        await invoke('write_data_file', encodeDataFileWrite(filename, cache));
+        files.markSaved(filename, change);
+        failedRef.current.delete(filename);
+        return true;
+      } catch (e) {
+        console.error(`Failed to write ${filename}:`, e);
+        tryAgain(filename, e);
+        return false;
+      }
+    },
+    [tryAgain]
+  );
+  writeFileRef.current = writeFile;
 
   /** Schedule a debounced write for a file. */
   const scheduleDebouncedWrite = useCallback(
@@ -210,15 +250,15 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const save = useCallback(
-    async (filename: string): Promise<void> => {
+    async (filename: string): Promise<boolean> => {
       // Cancel any pending debounced write
       const existing = dirtyRef.current.get(filename);
       if (existing) {
         clearTimeout(existing);
         dirtyRef.current.delete(filename);
       }
-      if (unreadableRef.current.has(filename)) return;
-      await writeFile(filename);
+      if (unreadableRef.current.has(filename)) return false;
+      return writeFile(filename);
     },
     [writeFile]
   );
@@ -270,10 +310,22 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     async (filename: string, content: string): Promise<void> => {
       if (writeBlocked(filename)) return;
       if (restoringRef.current) await restoringRef.current;
-      try {
-        await invoke('write_text_file', { filename, content });
-      } catch (e) {
-        console.error(`Failed to write text file ${filename}:`, e);
+      for (let failed = 0; ; failed++) {
+        try {
+          await invoke('write_text_file', { filename, content });
+          return;
+        } catch (e) {
+          console.error(`Failed to write text file ${filename}:`, e);
+          if (failed < 2) await new Promise((r) => setTimeout(r, 1000));
+          else {
+            message(
+              `DartForge couldn't save ${filename}. What you wrote there last is not on disk: ` +
+                `keep a copy of it, or change it again to save it.\n\n${errorText(e)}`,
+              { title: 'DartForge could not save a file', kind: 'error' }
+            ).catch(() => {});
+            return;
+          }
+        }
       }
     },
     [writeBlocked]

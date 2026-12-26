@@ -39,7 +39,7 @@ import { hexOfTown, type HexTown, type MapRegion, type WayOut } from '../lib/tow
 import { TownParser } from '../lib/townParser';
 import { TownLocalizer } from '../lib/townLocalizer';
 import { dispatchTownLine } from '../lib/townLineEvents';
-import { TownWalkExecutor } from '../lib/townWalk';
+import { STILL_MOVING_MS, TownWalkExecutor } from '../lib/townWalk';
 import { MapStoreSession, type HeldMapInput } from '../lib/mapSession';
 import { mapReaders } from '../lib/mapReaders';
 import { TownMapStore, hexAnchorKey, roomTitle, type TownRoom } from '../lib/townMap';
@@ -902,6 +902,13 @@ export function useMapTracker(
         echoRef.current('[Map] You are already there.');
         return;
       }
+      // Moves on their way would take the new walk past its first hexes
+      hexWalk().cancel('new destination');
+      const last = localizerRef.current.pendingMoves.slice(-1)[0];
+      if (last && now() - last.at < STILL_MOVING_MS) {
+        echoRef.current('[Map] Still moving...');
+        return;
+      }
       const path = map.findPath(map.pos, { island: map.pos.island, q, r });
       if (!path || path.length === 0) {
         echoRef.current('[Map] No known route there.');
@@ -909,7 +916,7 @@ export function useMapTracker(
       }
       hexWalk().start(path, { q, r });
     },
-    [homeIsland, hexWalk, journey, getHexTowns]
+    [homeIsland, hexWalk, journey, getHexTowns, now]
   );
 
   const setCellNotes = useCallback(

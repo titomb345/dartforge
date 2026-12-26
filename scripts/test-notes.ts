@@ -115,6 +115,21 @@ same(
   'typed and switched at once: each text in its own file'
 );
 
+// 1.32 let two notes share a file
+{
+  const { loadNotes, deleteNote, readNote } = await import('../src/lib/notes');
+  metas.set('notes-kit-meta.json/tabs', ['Eris', 'Eris!']);
+  texts.set('notes-kit-eris.txt', 'the bank');
+  const { notes: two } = await loadNotes(store, 'kit');
+  same(two.length, 2, 'both are listed');
+  await deleteNote(store, 'kit', two[1]);
+  same(
+    await readNote(store, 'kit', two[0]),
+    'the bank',
+    'deleting one leaves the text of the other'
+  );
+}
+
 // Closed right after typing, and open again somewhere else (unpinned)
 await act(async () => notes.write('general, more'));
 await act(async () => root.unmount());

@@ -58,6 +58,7 @@
  *     went missing
  */
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
+import { joinBoxes } from '../../src/lib/demonBoxes';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
 import { parseTownExits, type TownDir, type TownRoomBlock } from '../../src/lib/townParser';
 import { parseRoomInfo, type GmcpRoomInfo } from '../../src/lib/gmcpRoom';
@@ -1114,7 +1115,7 @@ function walker(loc: TownLocalizer, start = 5000) {
 
 // 18. A room the arrival invented goes when the number moves on
 {
-  const setup = (opts: { firm: boolean; note?: string }) => {
+  const setup = (opts: { firm: boolean; note?: string; named?: boolean }) => {
     const store = new TownMapStore();
     const town = store.createTown('Gate');
     const r = build(
@@ -1139,6 +1140,10 @@ function walker(loc: TownLocalizer, start = 5000) {
     const arrived = walker(loc)('n', block('Onyx Street', ['e', 'w']));
     const invented = store.room(store.pos)!;
     if (opts.note) invented.notes = opts.note;
+    if (opts.named) {
+      invented.label = 'My street';
+      invented.boxes = joinBoxes(undefined, undefined);
+    }
     const res = loc.onRoomInfo(info('Onyx Street', ['e', 'w'], 'o1'));
     return { store, town, r, arrived, invented, res };
   };
@@ -1149,6 +1154,13 @@ function walker(loc: TownLocalizer, start = 5000) {
     check(!town.rooms.has(invented.id) && town.rooms.size === 3, 'invented: the new room is gone');
     check(r[0].links.n === r[1].id, 'invented: the way in leads to the numbered room');
     check(store.unreachableCopies(town).size === 0, 'invented: no copy left for the editor');
+  }
+  {
+    const { town, r, invented } = setup({ firm: true, named: true });
+    check(
+      !town.rooms.has(invented.id) && r[1].label === 'My street' && r[1].boxes !== undefined,
+      'invented: its name and boxes go to the room it was'
+    );
   }
   {
     const { town, invented, res } = setup({ firm: true, note: 'mine' });

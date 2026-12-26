@@ -376,6 +376,23 @@ await click(row('v1'));
 await type('Value of $foe', 'orc');
 same(await key('Escape', field('Value of $foe')!), true, 'Escape');
 same(state()[0], 'foe=ogre', 'keeps what it was');
+const blur = async (label: string) => {
+  const { onBlur } = propsOf(field(label)!) as unknown as { onBlur: (e: object) => void };
+  await act(async () => onBlur({}));
+  await settle();
+};
+await click(row('v1'));
+await act(async () => vars.setVariable('foe', 'dragon', 'character'));
+await settle();
+await blur('Value of $foe');
+same(state()[0], 'foe=dragon', 'opened and left: what a trigger set meanwhile stays');
+await act(async () => vars.setVariable('foe', 'ogre', 'character'));
+await click(button('New variable'));
+await type('Name', 'half');
+await click(button('Macros'));
+await click(button('Variables'));
+same(value('Name'), 'half', 'one that was begun is still there after another tab');
+await key('Escape', field('Name')!);
 await click(button('New variable'));
 await type('Name', 'foe');
 same(

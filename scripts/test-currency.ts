@@ -114,7 +114,7 @@ same(
 same(
   [
     "Gordon says in common, 'You have twelve gold suns and two groats deposited here, Mazorn.'",
-    "Gordon says in common, 'You have one hundred and two suns and one groat deposited here.'",
+    "Gordon says in common, 'You have one hundred and two suns and one groat deposited here, Mazorn.'",
   ].map(heard),
   [
     ['Gordon', ['ferdarchian', 12 * 1500 + 2 * 500]],
@@ -123,6 +123,8 @@ same(
   'two kinds of coin come without a comma'
 );
 same(heard(NOTHING), ['Gordon', null], 'nothing');
+same(hear(SORIKTOS)!.to, 'Mazorn', 'whose it is');
+same(heard("Bob says in common, 'You have two bits deposited here.'"), null, 'no teller speaks so');
 same(
   [
     "Malik says in common, 'You don't have enough deposited here to cover that and\nthe transaction charge.'",

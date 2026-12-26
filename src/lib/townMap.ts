@@ -159,6 +159,10 @@ export interface Town {
    * beside a linked neighbor (applyManualLayout).
    */
   layout?: Map<number, { x: number; y: number }>;
+  /** When the player last named it, and last arranged it:
+   *  of two windows' maps the newer one's holds (mapJoin.ts) */
+  namedAt?: number;
+  arrangedAt?: number;
 }
 
 export interface TownPos {
@@ -181,6 +185,8 @@ export interface TownMergeResult {
   /** ... that were new to the target: copied into it, or (same-town merge)
    *  moved beside their aligned neighbors */
   placed: number;
+  /** Where each room of the moved component is now */
+  rooms: ReadonlyMap<number, number>;
 }
 
 /** Where one character stands on a map several share (TownMapStore.places) */
@@ -196,6 +202,9 @@ export interface TownMergeOptions {
   /** The target's room that is this very room (one map was copied from the
    *  other), if known: rooms the walk did not reach are matched by it */
   twin?: (r: TownRoom) => number | undefined;
+  /** `from` is of another map, which may be a copy of this one: visits are not
+   *  added up, and icons the player chose there are kept */
+  otherMap?: boolean;
 }
 
 /** How TownMapStore.fusePlan / fuseRooms treat a contradiction (see fusePlan) */
@@ -217,6 +226,10 @@ function linkedIds(r: TownRoom): number[] {
   for (const id of Object.values(r.namedLinks)) ids.push(id);
   return ids;
 }
+
+/** Did the player choose the room's icon (or none)? */
+export const ownIcon = (r: TownRoom): boolean =>
+  r.icon !== null && r.icon !== classifyRoomIcon(r.name, r.desc);
 
 /** Two rooms' notes as one: both kept, a note the other already holds once */
 function joinNotes(keep: string, add: string): string {
@@ -810,7 +823,9 @@ export class TownMapStore {
 
   renameTown(townId: number, name: string): void {
     const town = this.towns.get(townId);
-    if (town) town.name = name;
+    if (!town) return;
+    town.name = name;
+    town.namedAt = Date.now();
   }
 
   clear(): void {
@@ -1640,6 +1655,7 @@ export class TownMapStore {
     const town = this.towns.get(townId);
     if (!town) return;
     const kept = [...(cells ?? [])].filter(([id]) => town.rooms.has(id));
+    town.arrangedAt = Date.now();
     if (kept.length === 0) delete town.layout;
     else town.layout = new Map(kept.map(([id, c]) => [id, { x: c.x, y: c.y }]));
   }
@@ -2268,13 +2284,13 @@ export class TownMapStore {
       const t = into.rooms.get(placed.get(id)!)!;
       const isFused = fused.has(id);
       if (isFused) {
-        t.visits += r.visits;
+        t.visits = opts.otherMap ? Math.max(t.visits, r.visits) : t.visits + r.visits;
         if (r.lastSeen > t.lastSeen) t.lastSeen = r.lastSeen;
         t.notes = joinNotes(t.notes, r.notes);
         if (r.boxes) t.boxes = joinBoxes(t.boxes, r.boxes);
         if (r.label && !t.label) t.label = r.label;
         if (r.portal) t.portal = true;
-        if (t.icon === null) t.icon = r.icon;
+        if (t.icon === null || (opts.otherMap && ownIcon(r) && !ownIcon(t))) t.icon = r.icon;
         takeNum(t, r);
         // Exits seen only from the fragment's side are still real exits —
         // without them, the load-time linkContradicted cleanse would sever
@@ -2394,7 +2410,12 @@ export class TownMapStore {
     // moved same-fingerprint twins (Eris market plaza) relative to each
     // other and broke the proximity heuristics tuned on organically-grown
     // layouts (corpus replay: +3 duplicate plaza rooms).
-    return { moved: order.length, fused: fused.size, placed: order.length - fused.size };
+    return {
+      moved: order.length,
+      fused: fused.size,
+      placed: order.length - fused.size,
+      rooms: placed,
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -2651,6 +2672,8 @@ export class TownMapStore {
         nextRoomId: t.nextRoomId,
         entryRoomId: t.entryRoomId,
         rooms: [...t.rooms.values()],
+        ...(t.namedAt ? { namedAt: t.namedAt } : {}),
+        ...(t.arrangedAt ? { arrangedAt: t.arrangedAt } : {}),
         ...(t.layout && t.layout.size > 0
           ? {
               layout: [...t.layout]
@@ -2676,6 +2699,8 @@ export class TownMapStore {
         entryRoomId: number | null;
         rooms: TownRoom[];
         layout?: unknown;
+        namedAt?: unknown;
+        arrangedAt?: unknown;
         ways?: unknown;
       }>;
     };
@@ -2740,6 +2765,8 @@ export class TownMapStore {
         town.rooms.set(r.id, room);
         town.grid.set(gridKey(r.x, r.y, r.z), r.id);
       }
+      if (typeof t.namedAt === 'number') town.namedAt = t.namedAt;
+      if (typeof t.arrangedAt === 'number') town.arrangedAt = t.arrangedAt;
       if (Array.isArray(t.layout)) {
         const layout = new Map<number, { x: number; y: number }>();
         for (const e of t.layout) {

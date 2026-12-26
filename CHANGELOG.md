@@ -131,6 +131,17 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - Another web page open on a computer in your home can no longer connect to the Mobile Companion and send commands to your game
 - With auto-login on, DartForge sent your password to the game as a command whenever a line had "password:" in it, even in what someone said. It is now sent only while logging in
 - A password you type is sent exactly as typed. One with `;;` in it, or like "3n2e", went out as several commands, and part of it could end up in the session log. The number pad types digits in it
+- With a wrong password saved for auto-login you could not log in by hand either: DartForge answered every password prompt with the saved one. It now tries that once, then leaves it to you
+- Logging in with your email address and picking a character kept the one you played before: skills, counters and chat of the new one went into the old one's files. DartForge now switches as soon as the game says who you are
+- After quitting and connecting again at once, DartForge no longer types its own `equip held` at the name prompt, nor the walking keys you pressed while it was connecting
+- A login line that arrives in two pieces is noticed. Without it nothing DartForge does at a login happened
+- A file that can't be saved because another program is holding it (Dropbox, a virus scanner) is tried again until it works, and DartForge tells you when that takes long. It used to give up without a word
+- Backups hold the shared script too
+- Two notes whose names differ only in a sign ("Eris" and "Eris!") shared one file, and deleting one emptied the other
+- Escape in the large script window of a quick button closes only that window. It closed the button's editor too, and what you had typed was gone
+- Clicking another hex while you are still walking no longer takes you past it
+- On your phone, half a typed password no longer turns readable when the connection drops, the number pad types digits into it, and colors no longer stop in the middle of a text
+- Your phone's screen stays on while the Mobile Companion is open. Browsers did not allow that the way it was done
 - Commands given while you are not logged in can no longer hold back your name and password at the next login
 - Enter connects again after a lost connection, also with something on the command line, which is kept until you are back in. It used to wipe the line and do nothing
 - Several lines sent at once go out in order. `look;;hp` with `who` on the next line sent the `who` before the `hp`

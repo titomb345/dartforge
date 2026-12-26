@@ -16,6 +16,7 @@ import { CHIP_ACCENT } from '../lib/accents';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { useCommandInputContext } from '../contexts/CommandInputContext';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
+import { useLatestRef } from '../hooks/useLatestRef';
 import { typesNowhere } from '../lib/commandFocus';
 
 interface CommandInputProps {
@@ -99,6 +100,7 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
     closePanelRef.current = closePanel;
     const numpadRef = useRef(numpadMappings);
     numpadRef.current = numpadMappings;
+    const onSendRef = useLatestRef(onSend);
     const onHistoryChangeRef = useRef(onHistoryChange);
     onHistoryChangeRef.current = onHistoryChange;
     const [value, setValue] = useState('');
@@ -239,6 +241,13 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
         }
         const line = internalRef.current;
         if (!line || !typesNowhere(e)) return;
+        // (The number pad walks, from here too)
+        const walks = numpadRef.current[e.code] ?? NUMPAD_DIRECTIONS[e.code];
+        if (walks && !passwordMode && !skipHistory) {
+          e.preventDefault();
+          onSendRef.current(walks);
+          return;
+        }
         line.focus({ preventScroll: true });
         // (A letter still lands on the line by itself, an Enter would break it)
         if (e.key === 'Enter') {
@@ -248,7 +257,7 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
       };
       window.addEventListener('keydown', handler);
       return () => window.removeEventListener('keydown', handler);
-    }, [passwordMode]);
+    }, [passwordMode, skipHistory, onSendRef]);
 
     const submit = useCallback(() => {
       // (Pasted lines often end with a line break: no command of its own)

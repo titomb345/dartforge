@@ -150,13 +150,17 @@ export function useTimerEngines({
   // Shared held-equipment refresh: gag output via sync, then send `equip held`.
   // Used by the Body panel's re-sync button AND the background timer, so
   // manual re-syncs are just as silent as automatic ones.
+  // (Asked for a moment after the hands changed: by then the player may have
+  // quit, and a login prompt would take it for a name)
+  const loggedInRef = useLatestRef(loggedIn);
   const refreshEquip = useCallback(() => {
+    if (!loggedInRef.current) return;
     backgroundChecksRef.current.request('equip held', () => {
       if (!sendCommandRef.current || !outputFilterRef.current) return;
       outputFilterRef.current.startEquipSync();
       sendCommandRef.current('equip held');
     });
-  }, [backgroundChecksRef, outputFilterRef, sendCommandRef]);
+  }, [loggedInRef, backgroundChecksRef, outputFilterRef, sendCommandRef]);
 
   // Held-equipment auto-refresh — keeps the Body panel's hands verified
   const equipNextAt = usePollingTimer(

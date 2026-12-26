@@ -26,6 +26,8 @@ export interface Bank {
 
 export interface TellerWords {
   teller: string;
+  /** Whom the teller speaks to: another customer's balance is not ours */
+  to: string;
   /** Null: "You have nothing deposited here" */
   balance: { system: CurrencySystem; base: number } | null;
 }
@@ -92,7 +94,7 @@ function readBalance(text: string): TellerWords['balance'] | undefined {
 }
 
 const START = /^(?:> )*([^,']+?) says in [^,']+, '(You have .*)$/;
-const WHOLE = /^You have (.+) deposited here(?:, [^']+)?\.'$/;
+const WHOLE = /^You have (.+) deposited here, ([^']+)\.'$/;
 const MAX_LINES = 5;
 
 /** Finds what a teller says in the lines of the game */
@@ -114,7 +116,7 @@ export class TellerReader {
     this.lines = [];
     const said = WHOLE.exec(text);
     const balance = said ? readBalance(said[1]) : undefined;
-    return balance === undefined ? null : { teller: this.teller, balance };
+    return balance === undefined ? null : { teller: this.teller, to: said![2], balance };
   }
 }
 

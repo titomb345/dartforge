@@ -53,6 +53,8 @@ const EMPTY_MAGIC_DATA: MagicData = {
 
 /** Magic has one row where combat has limbs */
 const MAGIC_ROW = 'magic';
+/** A refusal later than this is not of that set */
+const REFUSAL_MS = 5000;
 
 let nextId = 1;
 function genId(): string {
@@ -94,6 +96,8 @@ export interface AllocState {
   setLimbAllocation: (limb: string, alloc: LimbAllocation) => Promise<string | null>;
   /** Reads a command that went out to the game */
   followCommand: (cmd: string) => void;
+  /** The game refused the set it answers now */
+  setRefused: () => void;
   getData: () => AllocData;
 
   // Tab toggle
@@ -866,6 +870,17 @@ export function useAllocations(
     [changeMagic]
   );
 
+  /** The sets that went out just now, and what each limb held before */
+  const setsRef = useRef<{ limb: string; before: LimbAllocation; at: number }[]>([]);
+  const setRefused = useCallback(() => {
+    const since = Date.now() - REFUSAL_MS;
+    setsRef.current = setsRef.current.filter((s) => s.at > since);
+    // (The last first: while it refuses, it refuses all, and says nothing of
+    // those it did before)
+    const set = setsRef.current.pop();
+    if (set) handleAllocParse({ limbs: [{ limb: set.limb, alloc: set.before, null: 0 }] });
+  }, [handleAllocParse]);
+
   /** The commands that set allocations, as they go out to the game, whoever sent them */
   const followCommand = useCallback(
     (cmd: string) => {
@@ -876,6 +891,10 @@ export function useAllocations(
         if (detectedLimbs.length > 0 && !detectedLimbs.includes(combat.limb)) return;
         const base = liveAllocations[combat.limb] ?? EMPTY_LIMB;
         const alloc = applyAllocUpdates(base, combat.updates, combat.reset);
+        setsRef.current = [
+          ...setsRef.current.slice(-20),
+          { limb: combat.limb, before: base, at: Date.now() },
+        ];
         handleAllocParse({ limbs: [{ limb: combat.limb, alloc, null: 0 }] });
       }
       const magic = parseMagicAllocCommand(cmd);
@@ -970,6 +989,7 @@ export function useAllocations(
       loadProfileToLive,
       setLimbAllocation,
       followCommand,
+      setRefused,
       notSet,
       getData,
 

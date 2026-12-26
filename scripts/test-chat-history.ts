@@ -29,6 +29,8 @@ const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 let disk: Files = {};
 let states: Files[] = [];
 let writes: Record<string, number> = {};
+const held = new Set<string>();
+let onDisk: Files = {};
 let duringLoad: (() => Promise<void> | void) | null = null;
 const store = {
   ready: true,
@@ -42,7 +44,13 @@ const store = {
     states.push(disk);
   },
   delete: async () => {},
-  save: async () => {},
+  /** False when another program holds the file */
+  save: async (f: string) => {
+    if (!held.has(f)) return true;
+    disk = { ...disk, [f]: onDisk[f] };
+    states.push(disk);
+    return false;
+  },
 };
 
 let chat!: ReturnType<typeof useChatMessages>;
@@ -196,6 +204,31 @@ await settle();
 same([told, texts(), unique()], [true, ['old1', 'old2', 'meanwhile'], true], 'is kept, last');
 await start(disk);
 same(texts(), ['old1', 'old2', 'meanwhile'], 'and saved');
+
+// Another program holds the large file (or it can't be read): what is folded
+// into it stays in the small one
+const lately = (n: number, message: string) => ({ ...old(n), message, raw: message });
+const both: Files = {
+  'chat-history.json': { 'messages:mazorn': [lately(1, 'old1'), lately(2, 'old2')] },
+  'chat-recent.json': { 'messages:mazorn': [lately(3, 'a'), lately(4, 'b')] },
+};
+onDisk = both;
+held.add('chat-history.json');
+await start(both);
+await hear('c');
+await settle();
+const stopped = disk;
+same(texts(), ['old1', 'old2', 'a', 'b', 'c'], 'the history is held: all are there');
+await hear('d');
+await settle();
+held.clear();
+await hear('e');
+await settle();
+same((disk['chat-recent.json']['messages:mazorn'] as unknown[]).length, 0, 'let go: folded in');
+await start(disk);
+same(texts(), ['old1', 'old2', 'a', 'b', 'c', 'd', 'e'], 'and nothing lost or doubled');
+await start(stopped);
+same(texts(), ['old1', 'old2', 'a', 'b', 'c'], 'nor when stopped while it was held');
 
 console.log(`${checks - failures}/${checks} chat history checks passed`);
 process.exit(failures ? 1 : 0);

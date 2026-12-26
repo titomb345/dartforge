@@ -326,6 +326,42 @@ try {
   check('folding too', (await line()) === 'say hel');
   await run(`document.getElementById('cmd-input').value = ''`);
 
+  // The game asks for a password, and the connection drops halfway through it
+  const input = (passwordMode: boolean, atPrompt = passwordMode) =>
+    send({ type: 'state', key: 'input', data: { passwordMode, atPrompt } });
+  const kind = () => run<string>(`document.getElementById('cmd-input').type`);
+  const pad = async (code: string, digit: string) => {
+    const press = { key: digit, code, text: digit, windowsVirtualKeyCode: 96 + Number(digit) };
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', ...press });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', ...press });
+  };
+  input(true);
+  await until('a password field', async () => (await kind()) === 'password');
+  await run(`document.getElementById('cmd-input').focus()`);
+  await type('hunt');
+  await pad('Numpad8', '8');
+  check('the number pad types digits there', (await line()) === 'hunt8', await line());
+  check('and walks nowhere', !commands.includes('n'));
+  input(false);
+  await until('a plain field', async () => (await kind()) === 'text');
+  check('half a password does not turn readable', (await line()) === '');
+  await pad('Numpad8', '8');
+  await until('the number pad to walk again', () => commands.includes('n'));
+
+  // A color that goes on in the next piece
+  send({ type: 'output', data: '\x1b[31mred one ' });
+  send({ type: 'output', data: 'red two\x1b[0m plain\r\n' });
+  await settle();
+  const colorOf = (words: string) =>
+    run<string>(
+      `Array.from(document.querySelectorAll('#output span')).filter(function(s) { return s.textContent.indexOf('${words}') >= 0; }).map(function(s) { return s.className; })[0]`
+    );
+  check(
+    'a color goes on in the next piece of text',
+    (await colorOf('red two')) === (await colorOf('red one')) && !(await colorOf('plain')),
+    [await colorOf('red one'), await colorOf('red two'), await colorOf('plain')]
+  );
+
   // Chat
   const said = (id: number, sender: string, message: string): PhoneChatMessage => ({
     ...{ id, type: 'tell', sender, message, raw: '', at: Date.now() + id, color: '#ffffff' },

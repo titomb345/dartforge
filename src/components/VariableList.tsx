@@ -18,6 +18,9 @@ export interface VariableEdit {
   value: string;
   scope: VariableScope;
   part: 'name' | 'value';
+  /** What it was at opening: only what the player changed is saved, since a
+   *  trigger may set the variable meanwhile */
+  was?: { name: string; value: string };
 }
 
 const said = ({ kind, name }: Source) =>
@@ -49,7 +52,8 @@ export function VariableRow({
 }) {
   const { toggleVariable } = useVariableContext();
   const { id, name, value, enabled } = variable;
-  const start = (part: 'name' | 'value') => onEdit({ id, name, value, scope, part });
+  const start = (part: 'name' | 'value') =>
+    onEdit({ id, name, value, scope, part, was: { name, value } });
   const field = (part: 'name' | 'value') => (
     <input
       autoFocus={edit?.part === part}

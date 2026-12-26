@@ -32,6 +32,7 @@ import {
   descUsable,
   isPortalCommand,
   linkContradicted,
+  ownIcon,
   parseHexAnchor,
   type FuseOptions,
   type Town,
@@ -39,8 +40,8 @@ import {
   type TownRoom,
   type TownPos,
 } from './townMap';
+import { joinBoxes } from './demonBoxes';
 import { roomInfoNames, townExitsOf, type GmcpRoomInfo } from './gmcpRoom';
-import { classifyRoomIcon } from './mapMarkers';
 import { linkedDirectly } from './townMapEdit';
 import { EnterTracker, learnWay, remapWays } from './townDoorways';
 
@@ -1744,7 +1745,7 @@ export class TownLocalizer {
     this.arrival = arrival && !stayed ? { ...arrival, to, created: false } : null;
     this.visitAt = to;
     if (walkedIn && arrival.created && wrong.id !== to.roomId) {
-      this.dropInvented(to.townId, wrong, arrival.from);
+      this.dropInvented(to, wrong, arrival.from);
     }
   }
 
@@ -1780,11 +1781,12 @@ export class TownLocalizer {
    * back, no link into it from another room, no note, number or portal,
    * no icon the player chose, no anchor, not the entry room.
    */
-  private dropInvented(townId: number, room: TownRoom, fromPos: TownPos | null): void {
+  private dropInvented(to: TownPos, room: TownRoom, fromPos: TownPos | null): void {
+    const { townId } = to;
     const town = this.map.get(townId);
     if (!town || town.rooms.get(room.id) !== room || town.rooms.size < 2) return;
     if (room.visits !== 1 || room.notes || room.num || room.portal) return;
-    if (room.icon !== null && room.icon !== classifyRoomIcon(room.name, room.desc)) return;
+    if (ownIcon(room)) return;
     const fromId = fromPos?.townId === townId ? fromPos.roomId : null;
     const touches = (r: TownRoom) => [...Object.values(r.links), ...Object.values(r.namedLinks)];
     if (touches(room).some((id) => id !== fromId)) return;
@@ -1792,6 +1794,10 @@ export class TownLocalizer {
       if (r.id !== room.id && r.id !== fromId && touches(r).includes(room.id)) return;
     }
     if (town.entryRoomId === room.id || Object.values(town.anchors).includes(room.id)) return;
+    // (Named, or its boxes read, while it was taken for a room of its own)
+    const real = town.rooms.get(to.roomId);
+    if (real && room.label) real.label ??= room.label;
+    if (real && room.boxes) real.boxes = joinBoxes(real.boxes, room.boxes);
     this.map.deleteRooms(town, [room.id]);
     this.onRoomsRemoved(townId, new Map([[room.id, null]]));
   }

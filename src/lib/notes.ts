@@ -122,6 +122,20 @@ export const loadNotes = (store: DataStore, character: string) =>
       ...(own ?? ['General']).map((name) => ({ name, shared: false })),
       ...(shared ?? []).map((name) => ({ name, shared: true })),
     ];
+    // Two that share a file (1.32 let a note be renamed so): the second one gets
+    // its own, or deleting it would take the text of both
+    notes.forEach((note, i) => {
+      const file = noteFile(note, character);
+      const before = notes.slice(0, i);
+      if (before.some((n) => noteFile(n, character) === file))
+        notes[i] = {
+          ...note,
+          name: freeName(
+            note.name,
+            notes.filter((_, j) => j !== i)
+          ),
+        };
+    });
     if (notes.length === 0) notes.push({ name: 'General', shared: false });
     const active = await store.get<string>(metaFile(character), 'activeTab');
     const inShared = (await store.get<boolean>(metaFile(character), 'activeShared')) ?? false;

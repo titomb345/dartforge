@@ -151,6 +151,21 @@ const copy = (m: MapStores): MapStores => ({
   joinMaps(b4, copy(b4), 'kit');
   check(b4.hex.islandCount === 1 && b4.hex.size === 9, 'A: a copied island fits at any size');
 
+  // A piece of one or two hexes, walked on in a second window since it was
+  // copied: known by the hex untouched since
+  const b6 = { hex: hexes(0, 11), town: new TownMapStore() };
+  const piece = b6.hex.adopt(hexes(500, 502, 500, 0, 1).cellsOfIsland(0), []);
+  const window2 = copy(b6);
+  window2.hex.paint(piece, 3, 0, 'hills', 9000);
+  const visits = () => [...b6.hex.allCells()].map((c) => c.visitCount).join();
+  const visitsBefore = visits();
+  for (let i = 0; i < 2; i++) joinMaps(b6, copy(window2), 'kit');
+  check(
+    b6.hex.islandCount === 2 && b6.hex.size === window2.hex.size,
+    `A: a small piece that grew is no new one (${b6.hex.islandCount}, ${b6.hex.size})`
+  );
+  check(visits().startsWith(visitsBefore), 'A: visits are not added up');
+
   // Another world altogether
   const b5 = { hex: hexes(0, 11), town: new TownMapStore() };
   joinMaps(b5, { hex: hexes(500, 511, 500), town: new TownMapStore() }, 'kit');
@@ -202,6 +217,28 @@ const copy = (m: MapStores): MapStores => ({
         JSON.stringify(barn),
     'C: the position and the portal lead to the joined rooms'
   );
+
+  // What the player did to the towns in a second window
+  const second = copy(base);
+  const theirsNow = second.town.get(mine.id)!;
+  const cells = new Map([...theirsNow.rooms.keys()].map((id, i) => [id, { x: i, y: 9 }]));
+  second.town.setLayout(mine.id, cells);
+  second.town.renameTown(mine.id, 'Birch');
+  second.town.setRoomIcon(mine.id, roomOf(theirsNow, 'Smithy').id, 'none');
+  const visits = [...mine.rooms.values()].map((r) => r.visits).join();
+  joinMaps(base, second, 'kit');
+  check(
+    mine.name === 'Birch' &&
+      JSON.stringify([...(mine.layout ?? [])]) === JSON.stringify([...cells]) &&
+      roomOf(mine, 'Smithy').icon === 'none',
+    `B: a second window's name, arrangement and icons (${mine.name}, ${mine.layout?.size})`
+  );
+  check([...mine.rooms.values()].map((r) => r.visits).join() === visits, 'B: visits stay');
+  const old = copy(base);
+  old.town.get(mine.id)!.namedAt = 1;
+  old.town.get(mine.id)!.name = 'Older';
+  joinMaps(base, old, 'kit');
+  check(mine.name === 'Birch', 'B: the name given last holds');
 
   // Joined with a copy of itself: nothing new
   const before = [...base.town.towns.values()].map((t) => t.rooms.size).join();

@@ -16,6 +16,7 @@ import {
   dockIsRow,
   dockPlace,
   fitLayoutToMode,
+  withLoadout,
   withoutLoadout,
 } from '../../src/lib/dockPlace';
 import type { PanelLayout } from '../../src/types';
@@ -135,11 +136,18 @@ check('one more: an average share', shares('ab', [0.7, 0.3], 'abc') === '53 23 2
 check('one less: the rest grow alike', shares('abc', [0.5, 0.3, 0.2], 'ac') === '71 29');
 check('swapped: the place keeps its height', shares('abc', [0.5, 0.3, 0.2], 'axc') === '50 30 20');
 
-// The Loadout panel became part of the Body panel
+// The Loadout panel became part of the Body panel. Saved under its old name:
+// 1.32 cannot start with a panel it does not know
+const bodyPinned = { left: ['chat', 'body'], right: ['who'] } as PanelLayout;
+check(
+  'saved as 1.32 knows it, and read back',
+  JSON.stringify(withLoadout(bodyPinned)).includes('"loadout"') &&
+    JSON.stringify(withoutLoadout(withLoadout(bodyPinned))) === JSON.stringify(bodyPinned)
+);
 const old = (left: string[], right: string[]) =>
   JSON.stringify(withoutLoadout({ left, right } as unknown as PanelLayout));
 check(
-  'a pinned Loadout panel becomes the Body panel',
+  'a bodyPinned Loadout panel becomes the Body panel',
   old(['chat', 'loadout'], ['who']) === JSON.stringify({ left: ['chat', 'body'], right: ['who'] })
 );
 check(

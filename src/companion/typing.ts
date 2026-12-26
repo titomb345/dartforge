@@ -16,9 +16,16 @@ export function buzz(ms: number | number[] = 10): void {
 /** The field itself. Not held by React: a line that is being typed must not
  *  wait for anything, nor be touched by it */
 let field: HTMLInputElement | null = null;
+let wasPassword = false;
 export const setField = (input: HTMLInputElement | null) => {
   field = input;
 };
+/** What is left of a password must not turn readable, nor be sent as a command */
+link.subscribe(() => {
+  const { password } = link.get();
+  if (wasPassword && !password && field) field.value = '';
+  wasPassword = password;
+});
 export const focusLine = () => field?.focus({ preventScroll: true });
 
 let historyIndex = -1;
@@ -106,6 +113,7 @@ document.addEventListener(
   (e) => {
     // (By `code`: the same with and without NumLock)
     if (!e.code?.startsWith('Numpad') || otherField(e.target)) return;
+    if (link.get().atPrompt) return; // (digits of a password)
     const command = link.get().numpad[e.code] ?? DEFAULT_NUMPAD[e.code];
     if (!command) return;
     e.preventDefault();

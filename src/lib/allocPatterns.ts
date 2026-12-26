@@ -25,6 +25,10 @@ export interface AllocParseResult {
   limbs: ParsedLimb[];
 }
 
+/** Answers to "set combat allocation" that set nothing (the first: enraged) */
+export const REFUSED_ALLOC =
+  /^(?:> )*(?:You are TOO MAD!|You can only allocate a total of \d+ points\.)$/;
+
 /**
  * State machine for multi-line allocation parsing.
  * Feed lines one at a time; returns parsed limbs when a non-matching line

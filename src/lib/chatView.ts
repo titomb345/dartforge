@@ -231,6 +231,10 @@ export function trimChat(messages: ChatMessage[], max: number): ChatMessage[] {
   return messages.filter((m) => (m.type === 'tell' ? spareTells-- <= 0 : spareOthers-- <= 0));
 }
 
+/** The same message in two files. Not by its number, which can be given anew,
+ *  nor by its sender, which can be corrected */
+export const savedKey = (m: ChatMessage) => `${m.timestamp.getTime()} ${m.type} ${m.raw}`;
+
 /**
  * The saved history with the messages saved since. A message can be in both
  * (the app stopped while folding them together), and an older version that
@@ -238,9 +242,8 @@ export function trimChat(messages: ChatMessage[], max: number): ChatMessage[] {
  */
 export function joinRecent(history: ChatMessage[], recent: ChatMessage[]): ChatMessage[] {
   if (recent.length === 0) return history;
-  const key = (m: ChatMessage) => `${m.id} ${m.timestamp.getTime()}`;
-  const known = new Set(history.map(key));
-  const joined = [...history, ...recent.filter((m) => !known.has(key(m)))];
+  const known = new Set(history.map(savedKey));
+  const joined = [...history, ...recent.filter((m) => !known.has(savedKey(m)))];
   if (joined.every((m, i) => i === 0 || m.id > joined[i - 1].id)) return joined;
   return joined
     .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime())

@@ -117,7 +117,8 @@ function Panel({ macros, onMacros, buttons, globalScript, onSaveScript }: ToolsP
   useEffect(() => {
     setCursor(null);
     setSure(null);
-    setEdit(null);
+    // (A new one that was begun is there again on coming back)
+    setEdit((e) => (e && e.id === null && (e.name.trim() || e.value.trim()) ? e : null));
   }, [tab, isOpen]);
   // (Those of another character are not in the list any more)
   useEffect(() => {
@@ -253,6 +254,8 @@ function Panel({ macros, onMacros, buttons, globalScript, onSaveScript }: ToolsP
     const change = { name: now.name.trim(), value: now.value.trim() };
     if (now.id) {
       const was = listOf(now.scope).find((v) => v.id === now.id);
+      if (was && now.name === now.was?.name) change.name = was.name;
+      if (was && now.value === now.was?.value) change.value = was.value;
       if (was && (was.name !== change.name || was.value !== change.value))
         vars.updateVariable(now.id, change, now.scope);
       setCursor(now.id);
@@ -299,10 +302,14 @@ function Panel({ macros, onMacros, buttons, globalScript, onSaveScript }: ToolsP
     setGone(null);
   };
   const goneHere = gone && 'macro' in gone === (tab === 'macros') && tab !== 'scripts';
+  const editVariable = (v: Variable, scope: VariableScope, part: VariableEdit['part']) => {
+    const { id, name, value } = v;
+    setEdit({ id, name, value, scope, part, was: { name, value } });
+  };
   const openRow = (id: string) => {
     if (tab === 'macros') return editMacro(id);
     const v = variable(id);
-    if (v) setEdit({ id, name: v.name, value: v.value, scope: scopeOf(id), part: 'value' });
+    if (v) editVariable(v, scopeOf(id), 'value');
   };
   const switchRow = (id: string) =>
     tab === 'macros' ? switchMacro(id) : vars.toggleVariable(id, scopeOf(id));
@@ -772,9 +779,7 @@ function Panel({ macros, onMacros, buttons, globalScript, onSaveScript }: ToolsP
           )}
           {menuVar && (
             <button
-              onClick={act(() =>
-                setEdit({ ...menuVar, id: menuVar.id, scope: menuScope, part: 'name' })
-              )}
+              onClick={act(() => editVariable(menuVar, menuScope, 'name'))}
               className={menuItemClass}
             >
               Rename

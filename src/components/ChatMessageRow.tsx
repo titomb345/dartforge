@@ -91,6 +91,8 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     <div
       data-chat-row
       onContextMenu={(e) => {
+        // (On the phone that is a long press, which marks text to copy)
+        if (!onIdentify) return;
         e.preventDefault();
         onMenu(msg, e.clientX, e.clientY);
       }}

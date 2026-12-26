@@ -43,19 +43,25 @@ const ESC_SPLIT_RE =
   // eslint-disable-next-line no-useless-escape
   /(\x1b\[[0-?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -\/]+[0-~]|\x1b[0-Z\\^-~])/;
 
+export interface Pen {
+  bold: boolean;
+  inverse: boolean;
+  fg: Color | null;
+  bg: Color | null;
+}
+export const newPen = (): Pen => ({ bold: false, inverse: false, fg: null, bg: null });
+
 /**
  * One span per run of text. Parameters are taken in order, so that the long
  * forms (`38;5;N`, `38;2;R;G;B`) don't leak into 30-37. Bold makes a normal
  * color its bright one, as in the terminal of the computer: DartMUD sends its
  * bright colors that way. Inverse swaps the two, which it uses for guild tags.
+ * `pen` is the color the text before this one ended in; it is left as this one ends.
  */
-export function ansiToHtml(text: string): string {
+export function ansiToHtml(text: string, pen: Pen = newPen()): string {
   let result = '';
   let spanOpen = false;
-  let bold = false;
-  let inverse = false;
-  let fg: Color | null = null;
-  let bg: Color | null = null;
+  let { bold, inverse, fg, bg } = pen;
 
   const reopenSpan = () => {
     if (spanOpen) result += '</span>';
@@ -82,6 +88,7 @@ export function ansiToHtml(text: string): string {
     spanOpen = true;
   };
 
+  if (bold || inverse || fg || bg) reopenSpan();
   // Only the "m" sequences change anything; every other escape is dropped
   for (const part of text.split(ESC_SPLIT_RE)) {
     if (!part) continue;
@@ -124,5 +131,6 @@ export function ansiToHtml(text: string): string {
     }
     reopenSpan();
   }
+  Object.assign(pen, { bold, inverse, fg, bg });
   return spanOpen ? result + '</span>' : result;
 }

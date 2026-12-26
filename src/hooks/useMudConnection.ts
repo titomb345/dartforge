@@ -4,6 +4,7 @@ import type { MudTransport } from '../lib/transport';
 import { MudOutputPayload, ConnectionStatusPayload, GmcpPayload } from '../types';
 import { LoginBannerFilter } from '../lib/loginBanner';
 import { promptIn } from '../lib/loginPrompts';
+import { parseCharName } from '../lib/gmcpSkills';
 import { GmcpRestart } from '../lib/gmcpRestart';
 import { getConnectingSplash, getConnectedSplash, getDisconnectSplash } from '../lib/splash';
 import { rawWrite, screenTextWidth, smartWrite } from '../lib/terminalUtils';
@@ -130,12 +131,19 @@ export interface AutoLoginConfig {
   password: string;
 }
 
+/** What was typed at the name prompt. Null when it is no name, such as an email
+ *  address (the account menu): the game says who it is (Char.Base) */
+const characterName = (typed: string): string | null =>
+  /^[a-z'-]+$/i.test(typed.trim()) ? typed.trim() : null;
+
 export function useMudConnection(
   terminalRef: React.MutableRefObject<Terminal | null>,
   debugModeRef: React.RefObject<boolean>,
   transport: MudTransport,
   onOutputChunk?: (data: string) => void,
-  onCharacterName?: (name: string) => void,
+  /** Who is playing: from the login, or `late`, from the game's own word soon
+   *  after a login by email address (picked from the account's menu) */
+  onCharacterName?: (name: string, late?: boolean) => void,
   outputFilterRef?: React.RefObject<OutputFilter | null>,
   /** Fired when a login is detected, or (restored = true) when a reload finds a session already logged in. */
   onLogin?: (restored: boolean, resumed?: boolean) => void,
@@ -210,6 +218,13 @@ export function useMudConnection(
       if (outputFilterRef?.current) outputFilterRef.current.loginScreen = on;
     };
 
+    /** Logged in, and the login did not say as whom */
+    let unnamed = false;
+    /** The saved name went out: the password prompt it leads to is for the saved password */
+    let owesPassword = false;
+    /** The end of what came before */
+    let lastOutput = '';
+
     async function setup() {
       const cleanup = await transportRef.current.connect({
         onOutput: (payload: MudOutputPayload) => {
@@ -217,20 +232,21 @@ export function useMudConnection(
           const term = terminalRef.current;
 
           const detectPrompts = (data: string) => {
-            const prompt = promptIn(data, loginFiredRef.current);
+            // The network can cut a prompt, or the login line, in two
+            const joined = lastOutput + data;
+            const loggedIn = loginFiredRef.current;
+            const prompt = promptIn(loggedIn ? data : joined, loggedIn);
+            // (A prompt is told once)
+            lastOutput = prompt ? '' : joined.slice(-40);
             if (prompt === 'password') {
               passwordModeRef.current = true;
               skipHistoryRef.current = true;
               setPasswordMode(true);
               setSkipHistory(true);
-              // Auto-login: auto-send password (no attemptedRef check — this always follows a name send)
+              // Auto-login: the saved password answers once, right after the
+              // saved name. Refused, the player types from there on
               const al = autoLoginRef?.current;
-              if (
-                al?.enabled &&
-                al.password &&
-                autoLoginAttemptedRef.current &&
-                !loginFiredRef.current
-              ) {
+              if (al?.enabled && al.password && owesPassword && !loginFiredRef.current) {
                 setTimeout(() => {
                   transportRef.current.sendCommand(al.password);
                   passwordModeRef.current = false;
@@ -239,7 +255,9 @@ export function useMudConnection(
                   setSkipHistory(false);
                 }, 100);
               }
+              owesPassword = false;
             } else if (prompt === 'name') {
+              owesPassword = false;
               captureNameRef.current = true;
               skipHistoryRef.current = true;
               setSkipHistory(true);
@@ -248,7 +266,8 @@ export function useMudConnection(
               if (al?.enabled && al.name && !autoLoginAttemptedRef.current) {
                 autoLoginAttemptedRef.current = true;
                 captureNameRef.current = false;
-                pendingNameRef.current = al.name;
+                owesPassword = true;
+                pendingNameRef.current = characterName(al.name);
                 setTimeout(() => {
                   transportRef.current.sendCommand(al.name);
                   skipHistoryRef.current = false;
@@ -259,7 +278,7 @@ export function useMudConnection(
             // Detect successful login or reconnect
             if (
               !loginFiredRef.current &&
-              (/Running under version/i.test(data) || /reconnecting to old object/i.test(data))
+              (/Running under version/i.test(joined) || /reconnecting to old object/i.test(joined))
             ) {
               loginFiredRef.current = true;
               waitTracker.finish();
@@ -272,9 +291,9 @@ export function useMudConnection(
               if (pendingNameRef.current) {
                 onCharacterNameRef.current?.(pendingNameRef.current);
                 pendingNameRef.current = null;
-              }
+              } else unnamed = true;
               // "reconnecting to old object": the character never left
-              const resumed = /reconnecting to old object/i.test(data);
+              const resumed = /reconnecting to old object/i.test(joined);
               onLoginRef.current?.(false, resumed);
               if (resumed) gmcpRestart.start();
             }
@@ -326,6 +345,9 @@ export function useMudConnection(
             rawWrite(term, getConnectedSplash(screenTextWidth(term)));
             banner.start();
             loginFiredRef.current = false;
+            unnamed = false;
+            owesPassword = false;
+            lastOutput = '';
             outputFilterRef?.current?.reset();
             setLoginScreen(true);
           } else if (!payload.connected && wasConnectedRef.current && term) {
@@ -360,6 +382,11 @@ export function useMudConnection(
           if (cancelled) return;
           recordGmcp(payload);
           gmcpRestart.received(payload.package);
+          if (unnamed && payload.package === 'Char.Base') {
+            const name = parseCharName(payload.data);
+            unnamed = false;
+            if (name) onCharacterNameRef.current?.(name, true);
+          }
           onGmcpRef.current?.(payload);
           const term = terminalRef.current;
           if (term && isGmcpShown()) {
@@ -420,10 +447,7 @@ export function useMudConnection(
       // Capture character name if we just saw a "name:" prompt (deferred until login succeeds)
       if (captureNameRef.current) {
         captureNameRef.current = false;
-        // An email address (the account menu) is not a character name: the
-        // character picked from that menu stays unknown
-        const entered = command.trim();
-        pendingNameRef.current = entered.includes('@') ? null : entered;
+        pendingNameRef.current = characterName(command);
       }
       if (passwordModeRef.current) {
         passwordModeRef.current = false;

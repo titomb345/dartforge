@@ -201,6 +201,7 @@ export function useCompanionPage(app: CompanionPageApp): number {
     anyone,
     shows.automation,
     hellos,
+    wholeMaps,
     aliasList,
     ownAliases,
     triggerList,
@@ -209,6 +210,9 @@ export function useCompanionPage(app: CompanionPageApp): number {
     character,
     invoke,
   ]);
+
+  /** The ids that new ones of a page got, by the page's key for them */
+  const savedRef = useRef(new Map<string, string>());
 
   // ── What the page asks ────────────────────────────────────────────
   useEffect(() => {
@@ -224,6 +228,8 @@ export function useCompanionPage(app: CompanionPageApp): number {
         case 'show':
           if (ask.what === 'map' || ask.what === 'automation')
             setShows((s) => ({ ...s, [ask.what]: ask.on === true }));
+          // (Another page may show it already: this one has nothing of it)
+          if (ask.on === true) setWholeMaps((n) => n + 1);
           // (Another phone may still show it, and asks again then)
           if (ask.on !== true) news('hidden', ask.what);
           return;
@@ -256,11 +262,14 @@ export function useCompanionPage(app: CompanionPageApp): number {
           store(ask.kind).remove([ask.id]);
           return;
         case 'save': {
-          const { kind, id, n, fields } = ask;
+          const { kind, n, fields, key } = ask;
           if (kind !== 'alias' && kind !== 'trigger') return;
           const items = store(kind);
+          // (A new one may have been saved at the try before, just now even)
+          const before = ask.id === null && key ? savedRef.current.get(key) : undefined;
+          const id = ask.id ?? before ?? null;
           const was = id === null ? null : (items.merged.find((i) => i.id === id) ?? null);
-          if (id !== null && !was) {
+          if (ask.id !== null && !was) {
             news('saved', { n, id, why: 'It is not there any more' });
             return;
           }
@@ -272,7 +281,9 @@ export function useCompanionPage(app: CompanionPageApp): number {
               ? 'character'
               : 'global';
           const { item, why } = itemFromPhone(kind, was, scope, fields, now.character);
+          if (item && before) item.id = before;
           if (item) items.put(item, scope);
+          if (item && ask.id === null && key) savedRef.current.set(key, item.id);
           news('saved', { n, id: item?.id ?? id, why });
         }
       }

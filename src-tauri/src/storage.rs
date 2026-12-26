@@ -102,7 +102,8 @@ fn is_dir_writable(path: &Path) -> bool {
     }
 }
 
-/// List all data files (*.json + *.txt, excluding backups dir) in a directory.
+/// List all data files (*.json, *.txt and the shared script, excluding the
+/// backups dir) in a directory.
 fn list_data_files(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return vec![];
@@ -112,8 +113,10 @@ fn list_data_files(dir: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| {
             p.is_file()
-                && p.extension()
+                && (p
+                    .extension()
                     .is_some_and(|ext| ext == "json" || ext == "txt")
+                    || p.file_name().is_some_and(|name| name == "global-script.js"))
                 && p.file_name()
                     .is_some_and(|name| name != "local-config.json")
         })
@@ -273,8 +276,21 @@ fn replace_file(path: &Path, tmp_path: &Path, filename: &str, bytes: &[u8]) -> R
         return Ok(());
     }
     fs::write(tmp_path, bytes).map_err(|e| format!("Failed to write {filename}: {e}"))?;
-    fs::rename(tmp_path, path).map_err(|e| format!("Failed to rename {filename}: {e}"))
+    // Dropbox and virus scanners hold a file for a moment: a short wait is
+    // enough for most (the frontend tries again later for the rest)
+    let mut renamed = fs::rename(tmp_path, path);
+    for _ in 0..RENAME_RETRIES {
+        if renamed.is_ok() {
+            break;
+        }
+        std::thread::sleep(RENAME_RETRY_DELAY);
+        renamed = fs::rename(tmp_path, path);
+    }
+    renamed.map_err(|e| format!("Failed to rename {filename}: {e}"))
 }
+
+const RENAME_RETRIES: u32 = 4;
+const RENAME_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(15);
 
 /// Accepts exactly the JSON that `serde_json::Value` accepts, keeping
 /// nothing. (`IgnoredAny` is laxer: it lets through string escapes the

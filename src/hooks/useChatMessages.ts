@@ -14,7 +14,7 @@ import {
   forgetLanguage as forgetIn,
   togglePingLanguage as togglePingIn,
 } from '../lib/chatLanguages';
-import { joinRecent, trimChat } from '../lib/chatView';
+import { joinRecent, savedKey, trimChat } from '../lib/chatView';
 
 const SETTINGS_FILE = 'settings.json';
 const CHAT_HISTORY_FILE = 'chat-history.json';
@@ -236,14 +236,18 @@ export function useChatMessages(
         // Trim to current max, then set the ID counters past the highest
         // restored ID so new messages can't collide with the loaded log.
         const recent = deserializeMessages(rawRecent);
-        const trimmed = trimChat(joinRecent(deserializeMessages(raw), recent), max);
+        const history = deserializeMessages(raw);
+        const trimmed = trimChat(joinRecent(history, recent), max);
         const lastId = trimmed.reduce((m, msg) => Math.max(m, msg.id), 0);
         // What came in meanwhile, after it (saved with the next save, as new)
         const held = heldRef.current.splice(0).map((msg, i) => ({ ...msg, id: lastId + 1 + i }));
         // Fold what the last session left in the recent file into the history
         rewrite.current = recent.length > 0;
         recentCount.current = recent.length;
-        writtenId.current = lastId;
+        // (What is folded in only counts as written once it is)
+        const known = new Set(history.map(savedKey));
+        const unwritten = recent.length > 0 && trimmed.find((m) => !known.has(savedKey(m)));
+        writtenId.current = unwritten ? unwritten.id - 1 : lastId;
         setChatIdCounter(lastId + held.length + 1);
         setMessages(held.length > 0 ? [...trimmed, ...held] : trimmed);
 
@@ -279,6 +283,7 @@ export function useChatMessages(
     const fresh = messages.filter((m) => m.id > writtenId.current);
     const whole = rewrite.current || fresh.length > MAX_RECENT;
     if (!whole && fresh.length === 0) return;
+    const before = writtenId.current;
     if (whole) {
       // (This can still be the list from just before a delete)
       const stale = messages.some((m) => deletedIds.current.has(m.id));
@@ -286,16 +291,26 @@ export function useChatMessages(
       if (!stale) deletedIds.current.clear();
       writtenId.current = messages.reduce((m, msg) => Math.max(m, msg.id), 0);
     }
-    const clearRecent = whole && recentCount.current > 0;
-    recentCount.current = whole ? 0 : fresh.length;
     saving.current = saving.current
       .then(async () => {
-        if (!whole) return ds.set(CHAT_RECENT_FILE, key, serializeMessages(fresh));
+        const saveRecent = () => {
+          // (By what is written by now: a write that failed meanwhile left more)
+          const recent = messages.filter((m) => m.id > writtenId.current);
+          recentCount.current = recent.length;
+          return ds.set(CHAT_RECENT_FILE, key, serializeMessages(recent));
+        };
+        if (!whole) return saveRecent();
         // The history first, on disk: until it is, the recent file holds the
         // only copy. Stopped in between, both have them (joinRecent)
         await ds.set(CHAT_HISTORY_FILE, key, serializeMessages(messages));
-        await ds.save(CHAT_HISTORY_FILE);
-        if (clearRecent) await ds.set(CHAT_RECENT_FILE, key, []);
+        if ((await ds.save(CHAT_HISTORY_FILE)) === false) {
+          // Something holds the file: all of it again with the next message
+          writtenId.current = Math.min(writtenId.current, before);
+          rewrite.current = true;
+          return saveRecent();
+        }
+        if (recentCount.current > 0) await ds.set(CHAT_RECENT_FILE, key, []);
+        recentCount.current = 0;
       })
       .catch((e) => console.error('Failed to persist chat history:', e));
   }, [messages]);

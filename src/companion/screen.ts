@@ -3,7 +3,7 @@
  * the most there is, and only ever added to.
  */
 
-import { ansiToHtml } from './ansi';
+import { ansiToHtml, newPen } from './ansi';
 
 /** Pieces of text kept, as they came */
 const MAX_PIECES = 2000;
@@ -11,6 +11,8 @@ const MAX_PIECES = 2000;
 class Screen {
   private box: HTMLElement | null = null;
   private waiting: string[] = [];
+  /** A color can begin in one piece and end in the next */
+  private pen = newPen();
   private follow = true;
   private userScrollUntil = 0;
   private listeners = new Set<() => void>();
@@ -27,7 +29,7 @@ class Screen {
       box.addEventListener(event, this.byUser, { passive: true });
     box.addEventListener('scroll', this.scrolled);
     new ResizeObserver(this.keepUp).observe(box);
-    box.innerHTML = this.waiting.map(ansiToHtml).join('');
+    box.innerHTML = this.waiting.map((text) => ansiToHtml(text, this.pen)).join('');
     this.waiting = [];
     this.keepUp();
   };
@@ -72,7 +74,7 @@ class Screen {
     const first = !this.something;
     this.something = true;
     if (this.box) {
-      this.box.insertAdjacentHTML('beforeend', ansiToHtml(text));
+      this.box.insertAdjacentHTML('beforeend', ansiToHtml(text, this.pen));
       while (this.box.childNodes.length > MAX_PIECES) this.box.firstChild!.remove();
       this.keepUp();
     } else this.waiting.push(text);
@@ -81,6 +83,7 @@ class Screen {
 
   clear = () => {
     this.waiting = [];
+    this.pen = newPen();
     if (this.box) this.box.innerHTML = '';
     this.something = false;
     this.follow = true;

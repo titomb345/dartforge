@@ -49,7 +49,7 @@ export function useBank(dataStore: DataStore, character: string | null) {
   const feedLine = useCallback((line: string) => {
     const said = readerRef.current.feed(line);
     const now = heldRef.current;
-    if (!said || !now) return;
+    if (!said || !now || said.to.toLowerCase() !== now.character.toLowerCase()) return;
     const banks = learnBalance(now.banks, said, placeRef.current, Date.now());
     if (banks === now.banks) return;
     heldRef.current = { ...now, banks };
