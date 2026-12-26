@@ -118,7 +118,7 @@ export interface AppSettingsState {
   // /door command — keyring slots to try when unlocking/locking
   doorKeys: number;
   updateDoorKeys: (v: number) => void;
-  /** The number pad's directions go through closed doors */
+  /** Directions, typed or from the number pad, go through closed doors */
   keypadDoors: boolean;
   updateKeypadDoors: (v: boolean) => void;
   // Town mapper kill switch (off = hex map only)

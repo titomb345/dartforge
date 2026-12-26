@@ -16,7 +16,7 @@
  *     same key goes through the next time.
  *  E. The way out to the hexes: nothing is closed behind.
  */
-import { throughDoor } from '../../src/lib/doorSequence';
+import { DOOR_LOCKED_RE, seesToDoor, throughDoor } from '../../src/lib/doorSequence';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
 import { TownMapStore } from '../../src/lib/townMap';
 import { parseTownExits, type TownRoomBlock } from '../../src/lib/townParser';
@@ -139,6 +139,48 @@ same(loc.doorAhead('e')?.open, true, 'D: stopped by something else, the gate is 
 go('e');
 loc.onMoveFailed(true);
 same(loc.doorAhead('e')?.open, false, 'D: the bump shut it on the map');
+
+// --- F: opened by hand (Bill types "oe", then "e")
+same(loc.doorAhead('w')?.open, false, 'F: the cedar gate is closed');
+go('open w gate');
+same(loc.doorAhead('w')?.open, true, 'F: opened by hand: a plain step');
+same(loc.doorAhead('n')?.open, false, 'F: the other doors are not');
+same(map.room(map.pos)?.openDoorDirs.includes('w'), false, 'F: the map waits for the exits line');
+loc.onDoorLocked();
+same(loc.doorAhead('w')?.open, false, 'F: it was locked');
+go('open w door');
+go('w');
+loc.onMoveFailed(true);
+same(loc.doorAhead('w')?.open, false, 'F: it never opened: the bump tells');
+go('open door');
+same(loc.doorAhead('n')?.open, true, 'F: "open door" where only one goes by that word');
+go('close n door');
+same(loc.doorAhead('n')?.open, false, 'F: closed again');
+go('open chest');
+go('open s door');
+same(loc.doorAhead('n')?.open, false, 'F: a chest is no door');
+go('open w gate');
+go('w');
+same(loc.doorAhead('e')?.open, false, 'F: in the next room it counts for nothing');
+see('Keep', KEEP);
+go('e');
+see('Yard', YARD);
+for (const [line, locked] of [
+  ['The oak door is locked!', true],
+  ['> The pair of oak doors is locked.', true],
+  ['The oak door has no lock!', false],
+  ["Kyfiri says 'The door is locked!'", false],
+] as const)
+  same(DOOR_LOCKED_RE.test(line), locked, `F: "${line}"`);
+for (const [cmd, own] of [
+  ['open w door', true],
+  ['pick e door', true],
+  ['/door w', true],
+  ['w', false],
+  ['lead w', false],
+  ['look', false],
+] as const)
+  same(seesToDoor(cmd), own, `F: "${cmd}" sees to a door`);
 
 // --- E
 const pos = map.pos!;

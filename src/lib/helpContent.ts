@@ -456,8 +456,8 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Numpad movement',
         description:
-          'Use the numpad for instant directional movement without typing. Numpad 0 = Up, Numpad + = Back. With "Number pad opens doors" on in Settings, it goes through closed doors and gates too: it unlocks and opens, steps through, then closes and locks behind you.',
-        also: 'door gate locked unlock keypad',
+          'Use the numpad for instant directional movement without typing. Numpad 0 = Up, Numpad + = Back.',
+        also: 'keypad directions walk',
         kbd: ['Numpad 0-9'],
         helpId: 'command-input',
       },
@@ -533,6 +533,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
     title: 'Commands',
     about: 'everything that starts with /',
     items: [
+      {
+        title: 'Walk through closed doors',
+        description:
+          'Turn it on in Settings, under Command line. Then a direction with a closed door or gate in the way, typed or from the number pad, goes right through: it unlocks and opens the door, steps through, then closes and locks it behind you. While you lead, your party comes along. It works in rooms the town map knows. A door that stands open, or that you opened yourself, is left open, and an alias with door commands of its own is sent as you wrote it.',
+        also: 'gate locked unlock keypad numpad number pad lead key',
+        helpId: 'command-input',
+      },
       {
         title: '/door',
         description:

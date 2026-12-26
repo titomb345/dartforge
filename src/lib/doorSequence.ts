@@ -120,7 +120,15 @@ export interface DoorAhead {
   outdoors: boolean;
 }
 
-/** Through a closed door by a key of the number pad: `step` is the move as it is sent ("lead w") */
+/** The game's word that a door did not open: "The oak door is locked!" */
+export const DOOR_LOCKED_RE = /^(?:> )*The .{1,60} is locked[.!]/;
+
+/** Does this command see to a door itself? Then the steps beside it (an
+ *  alias "open w door;;w;;close e door") are sent as they are */
+export const seesToDoor = (command: string): boolean =>
+  /^(?:open|close|lock|unlock|pick|\/door)\b/i.test(command.trim());
+
+/** Through a closed door by a typed direction or the number pad: `step` is the move as it is sent ("lead w") */
 export function throughDoor(door: DoorAhead, step: string, keys: number): string[] {
   const all = buildDoorSequence(door.dir, keys, door.noun, door.farNoun) ?? [door.dir];
   const at = all.indexOf(door.dir);

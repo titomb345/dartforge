@@ -351,6 +351,8 @@ function isTeleportCommand(cmd: string): boolean {
 /** "close e door", "close u trapdoor", "close trapdoor", "close s" — see
  *  noteDoorClose */
 const DOOR_CLOSE_RE = /^close (?:([a-z]+) )?([a-z]+)$/;
+/** The same for "open": see noteDoorOpen */
+const DOOR_OPEN_RE = /^open (?:([a-z]+) )?([a-z]+)$/;
 
 // ---------------------------------------------------------------------------
 // Localizer
@@ -358,6 +360,8 @@ const DOOR_CLOSE_RE = /^close (?:([a-z]+) )?([a-z]+)$/;
 
 export class TownLocalizer {
   private queue: TownMove[] = [];
+  /** The door the player opened by hand last (see noteDoorOpen) */
+  private opened: { townId: number; roomId: number; dir: TownDir } | null = null;
   /** True while the player is inside a town (activated by room blocks) */
   active = false;
   /** True when inside a town but position is unknown */
@@ -525,6 +529,7 @@ export class TownLocalizer {
       if (cmd && !APP_SYNC_COMMANDS.has(cmd)) this.sends++;
       const norm = cmd.replace(/\s+/g, ' ');
       if (norm === PLANE_SHIFT) this.teleportSend = this.sends;
+      this.noteDoorOpen(norm);
       this.noteDoorClose(norm);
       return false;
     }
@@ -556,6 +561,7 @@ export class TownLocalizer {
   private noteDoorClose(cmd: string): void {
     const m = DOOR_CLOSE_RE.exec(cmd);
     if (!m) return;
+    this.opened = null;
     const [, first, last] = m;
     const dir: TownDir | undefined = TOWN_DIR_ALIASES[first ?? last];
     if (dir) {
@@ -575,6 +581,28 @@ export class TownLocalizer {
       ([, noun]) => noun === last
     );
     if (doors.length === 1) this.map.markDoorClosed(pos, doors[0][0]);
+  }
+
+  /**
+   * A door the player opens by hand: the step after it is a plain one
+   * (doorAhead), not one that closes and locks it behind them. No exits line
+   * tells of it, and the command alone is no proof (it may be locked), so
+   * the map is left as it is: the walker would send a bare move into it.
+   */
+  private noteDoorOpen(cmd: string): void {
+    const m = DOOR_OPEN_RE.exec(cmd);
+    const ahead = m && this.roomAhead();
+    if (!m || !ahead?.room) return;
+    const { town, room } = ahead;
+    const [, first, last] = m;
+    const named = room.doorDirs.filter((d) => doorCommandNoun(room.doorNouns?.[d]) === last);
+    const dir = TOWN_DIR_ALIASES[first ?? last] ?? (named.length === 1 ? named[0] : undefined);
+    if (dir && room.doorDirs.includes(dir)) this.opened = { townId: town.id, roomId: room.id, dir };
+  }
+
+  /** The game says a door is locked: it did not open */
+  onDoorLocked(): void {
+    this.opened = null;
   }
 
   /**
@@ -668,7 +696,11 @@ export class TownLocalizer {
     const farRoom = far === undefined ? undefined : ahead.town.rooms.get(far);
     return {
       dir,
-      open: room.openDoorDirs.includes(dir),
+      open:
+        room.openDoorDirs.includes(dir) ||
+        (this.opened?.townId === ahead.town.id &&
+          this.opened.roomId === room.id &&
+          this.opened.dir === dir),
       noun: doorCommandNoun(noun),
       farNoun: doorCommandNoun(farRoom?.doorNouns?.[TOWN_REVERSE[dir]] ?? noun),
       outdoors:
@@ -704,6 +736,7 @@ export class TownLocalizer {
   onMoveFailed(shut = false): void {
     const move = this.shiftMove();
     const pos = this.where();
+    if (shut) this.opened = null;
     if (shut && pos && move?.kind === 'dir') this.map.markDoorClosed(pos, move.dir);
   }
 

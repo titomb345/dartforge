@@ -28,7 +28,7 @@ import { RoomParser } from '../lib/roomParser';
 import { HexLocalizer } from '../lib/hexLocalizer';
 import { HexMapStore, type HexCell, type HexPos } from '../lib/hexMap';
 import { getDirectionOffset, type Direction, type HexCoord } from '../lib/hexUtils';
-import type { DoorAhead } from '../lib/doorSequence';
+import { DOOR_LOCKED_RE, type DoorAhead } from '../lib/doorSequence';
 import type { PortalEnd } from '../lib/mapReaders';
 import type { HexTerrainType } from '../lib/hexTerrainPatterns';
 import { HexWalkExecutor } from '../lib/hexWalk';
@@ -646,6 +646,7 @@ export function useMapTracker(
           }
         }
       }
+      if (DOOR_LOCKED_RE.test(line)) townLocalizerRef.current.onDoorLocked();
       parserRef.current?.feedLine(line, raw);
       if (townEnabledRef.current) {
         townParserRef.current?.feedLine(line);

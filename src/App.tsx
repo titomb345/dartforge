@@ -56,7 +56,7 @@ import { buildXtermTheme } from './lib/defaultTheme';
 import { OutputProcessor } from './lib/outputProcessor';
 import { TwinFilter } from './lib/twinFilter';
 import { expandInput } from './lib/aliasEngine';
-import { throughDoor } from './lib/doorSequence';
+import { seesToDoor, throughDoor } from './lib/doorSequence';
 import { executeCommands, type CommandRunner } from './lib/commandUtils';
 import { OutputFilter, DEFAULT_FILTER_FLAGS, type FilterFlags } from './lib/outputFilter';
 import { matchSkillLine } from './lib/skillPatterns';
@@ -1954,30 +1954,30 @@ function AppMain() {
     },
   };
 
-  /** The door the number pad is going through: the next key waits for its commands to be out */
-  const keypadDoorRef = useRef<Promise<void> | null>(null);
-  /** A command from the number pad: through the door, when one is closed that way */
-  const sendFromKeypad = useCallback(
+  /** The door a step is going through: what is sent next waits for its commands to be out */
+  const doorStepRef = useRef<Promise<void> | null>(null);
+  /** A command of the player's: through the door, when it is a step and one is closed that way */
+  const sendThroughDoors = useCallback(
     async (command: string) => {
-      while (keypadDoorRef.current) await keypadDoorRef.current;
+      while (doorStepRef.current) await doorStepRef.current;
       const door = doorAheadRef.current(command);
       if (!door || door.open) return sendCommandRef.current?.(command);
-      keypadDoorRef.current = (async () => {
+      doorStepRef.current = (async () => {
         try {
           for (const cmd of throughDoor(door, command, doorKeysRef.current))
             await sendCommandRef.current?.(cmd);
         } finally {
-          keypadDoorRef.current = null;
+          doorStepRef.current = null;
         }
       })();
-      return keypadDoorRef.current;
+      return doorStepRef.current;
     },
     [doorAheadRef, doorKeysRef]
   );
 
   // Alias-expanded send: preprocesses input through the alias engine
   const handleSend = useCallback(
-    async (rawInput: string, byKeypad = false) => {
+    async (rawInput: string) => {
       const trimmed = rawInput.trim();
 
       // Command echo — write dimmed line to terminal before processing
@@ -2021,7 +2021,10 @@ function AppMain() {
           ? applyMovementMode(rawInput, movementModeRef.current)
           : rawInput;
 
-      await executeCommands(expandLine(effectiveInput), {
+      const commands = expandLine(effectiveInput);
+      const throughDoors =
+        keypadDoorsRef.current && !commands.some((c) => c.type === 'send' && seesToDoor(c.text));
+      await executeCommands(commands, {
         ...triggerRunnerRef.current,
         send: async (text) => {
           // Dispatch built-in slash commands produced by alias expansion
@@ -2032,7 +2035,7 @@ function AppMain() {
             movementModeRef.current !== 'normal'
               ? applyMovementMode(text, movementModeRef.current)
               : text;
-          if (byKeypad && keypadDoorsRef.current) await sendFromKeypad(finalText);
+          if (throughDoors) await sendThroughDoors(finalText);
           else await sendCommandRef.current?.(finalText);
         },
       });
@@ -2047,7 +2050,7 @@ function AppMain() {
       movementModeRef,
       expandLine,
       keypadDoorsRef,
-      sendFromKeypad,
+      sendThroughDoors,
     ]
   );
 

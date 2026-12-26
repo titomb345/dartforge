@@ -193,9 +193,9 @@ export function CommandsPage() {
         onChange={s.updateSelectOnSend}
       />
       <SwitchSetting
-        label="Number pad opens doors"
-        note="A direction with a closed door or gate in the way unlocks it, goes through, and closes and locks it behind you. It needs the town map."
-        also="keypad numpad gate locked unlock key walk"
+        label="Walk through closed doors"
+        note="A direction with a closed door or gate in the way, typed or from the number pad, unlocks it, goes through, and closes and locks it behind you. It needs the town map."
+        also="number pad opens doors keypad numpad gate locked unlock key lead"
         checked={s.keypadDoors}
         onChange={s.updateKeypadDoors}
       />

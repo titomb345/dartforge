@@ -15,7 +15,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 ### Added
 
 - The Mobile Companion is new from top to bottom. It looks like DartForge on your computer, and Chat and the Map are on it now, beside Who and Counters: tap a name at the top to open it above the game. Unfold the phone, or use a tablet, and two of them stand beside the game
-- Walk through closed doors with the number pad. Turn on "Number pad opens doors" in Settings, and a direction with a closed door or gate in the way unlocks it, opens it, goes through, and closes and locks it behind you. It works in rooms the town map knows, and a door that stands open is left open
+- Walk through closed doors. Turn on "Walk through closed doors" in Settings, and a direction with a closed door or gate in the way, typed or from the number pad, unlocks it, opens it, goes through, and closes and locks it behind you. While you lead, your party comes along. It works in rooms the town map knows. A door that stands open, or that you opened yourself, is left open
 - Go on with a walk that stopped. When a fight, a door or a step of your own stops a trip, the map offers "Go on to" the place for ten minutes, on the phone too
 - Put back your last allocations. A small arrow in the Allocations panel, or `/alloc undo`, sets again what was set before the last change
 - The map on your phone. Drag it, zoom with two fingers, find a room in any town, and tap a hex or a room to walk there
