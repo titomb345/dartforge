@@ -11,6 +11,8 @@ const DATA_DIRS_KEY = 'dataDirs';
 const DEBOUNCE_MS = 200;
 /** A file another program holds (Dropbox, a virus scanner) is tried again */
 const RETRY_MS = [2000, 5000, 10_000, 30_000];
+/** Failing for this long: the player hears of it */
+const TELL_AFTER_MS = 15_000;
 const BACKUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
 /**
@@ -149,14 +151,17 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(interval);
   }, [ready]);
 
-  /** How often in a row a file could not be written */
-  const failedRef = useRef(new Map<string, number>());
+  /** Files that could not be written: how often in a row, since when, and
+   *  whether the player was told */
+  const failedRef = useRef(new Map<string, { times: number; since: number; told: boolean }>());
   const writeFileRef = useRef<(filename: string) => Promise<boolean>>(async () => false);
 
   /** Not written: later again, and the player hears of it when that goes on */
   const tryAgain = useCallback((filename: string, e: unknown) => {
-    const failed = (failedRef.current.get(filename) ?? 0) + 1;
+    const now = Date.now();
+    const failed = failedRef.current.get(filename) ?? { times: 0, since: now, told: false };
     failedRef.current.set(filename, failed);
+    failed.times++;
     // (A change made meanwhile has its own write waiting)
     if (!dirtyRef.current.has(filename)) {
       const timer = setTimeout(
@@ -164,11 +169,12 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
           dirtyRef.current.delete(filename);
           void writeFileRef.current(filename);
         },
-        RETRY_MS[Math.min(failed, RETRY_MS.length) - 1]
+        RETRY_MS[Math.min(failed.times, RETRY_MS.length) - 1]
       );
       dirtyRef.current.set(filename, timer);
     }
-    if (failed !== RETRY_MS.length) return;
+    if (failed.told || now - failed.since < TELL_AFTER_MS) return;
+    failed.told = true;
     message(
       `DartForge can't save ${filename}. It keeps trying, so leave it open if you can: ` +
         `what changed there since is not on disk yet.\n\n` +
@@ -306,11 +312,16 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     [markUnreadable]
   );
 
+  /** The last write asked for of each text file: an older one is not tried again */
+  const textTurnRef = useRef(new Map<string, number>());
   const writeText = useCallback(
     async (filename: string, content: string): Promise<void> => {
       if (writeBlocked(filename)) return;
+      const turn = (textTurnRef.current.get(filename) ?? 0) + 1;
+      textTurnRef.current.set(filename, turn);
       if (restoringRef.current) await restoringRef.current;
       for (let failed = 0; ; failed++) {
+        if (failed > 0 && textTurnRef.current.get(filename) !== turn) return;
         try {
           await invoke('write_text_file', { filename, content });
           return;

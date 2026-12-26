@@ -295,22 +295,27 @@ export function useChatMessages(
       .then(async () => {
         const saveRecent = () => {
           // (By what is written by now: a write that failed meanwhile left more)
-          const recent = messages.filter((m) => m.id > writtenId.current);
-          recentCount.current = recent.length;
+          // Another character's list is up by now: its numbers say nothing here
+          const same = historyCharRef.current === char;
+          const recent = same ? messages.filter((m) => m.id > writtenId.current) : fresh;
+          if (same) recentCount.current = recent.length;
           return ds.set(CHAT_RECENT_FILE, key, serializeMessages(recent));
         };
         if (!whole) return saveRecent();
         // The history first, on disk: until it is, the recent file holds the
         // only copy. Stopped in between, both have them (joinRecent)
+        const hadRecent = historyCharRef.current !== char || recentCount.current > 0;
         await ds.set(CHAT_HISTORY_FILE, key, serializeMessages(messages));
         if ((await ds.save(CHAT_HISTORY_FILE)) === false) {
           // Something holds the file: all of it again with the next message
-          writtenId.current = Math.min(writtenId.current, before);
-          rewrite.current = true;
+          if (historyCharRef.current === char) {
+            writtenId.current = Math.min(writtenId.current, before);
+            rewrite.current = true;
+          }
           return saveRecent();
         }
-        if (recentCount.current > 0) await ds.set(CHAT_RECENT_FILE, key, []);
-        recentCount.current = 0;
+        if (hadRecent) await ds.set(CHAT_RECENT_FILE, key, []);
+        if (historyCharRef.current === char) recentCount.current = 0;
       })
       .catch((e) => console.error('Failed to persist chat history:', e));
   }, [messages]);
