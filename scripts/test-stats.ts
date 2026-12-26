@@ -150,7 +150,7 @@ same(
   const again = learnStats(s, { ...calm }, 2000);
   same([again.now === s.now, again.at], [true, 2000], 'the same again only moves the time');
   s = learnStats(again, strong, 3000);
-  same(s.since, { Strength: 3000, Dexterity: 3000, Agility: 3000, Intelligence: 3000 }, 'since');
+  same(s.since, { Strength: 3000, Intelligence: 3000, Dexterity: 3000, Agility: 3000 }, 'since');
   const sorted = (o: object | null) => Object.entries(o ?? {}).sort();
   const back = sanitizeStats(JSON.parse(JSON.stringify(s)));
   same(
@@ -269,7 +269,13 @@ const press = () =>
 await play('Tester');
 same(text().includes('Nothing yet.'), true, 'before the first table');
 await feed(table());
-same(host.querySelectorAll('[data-stat]').length, 14, 'fourteen rows');
+same(
+  [...host.querySelectorAll('[data-stat]')].map((r) => r.getAttribute('data-stat')),
+  table()
+    .slice(2)
+    .map((l) => l.slice(0, 17).trim()),
+  "fourteen rows, in the game's order"
+);
 same([marked(), text().includes('This is my usual')], [[], true], 'no marks, and the button');
 await press();
 same([marked(), text().includes('All as usual')], [[], true], 'after pressing it');
@@ -279,7 +285,7 @@ same(writes, before, 'the same table again is not written');
 await feed(table(SPELL));
 same(
   marked(),
-  ['Strength up', 'Dexterity down', 'Agility down', 'Intelligence down'],
+  ['Strength up', 'Intelligence down', 'Dexterity down', 'Agility down'],
   'what the spell did'
 );
 same(row('Strength').textContent, 'Strength▲ Very strong', 'the word with its arrow');

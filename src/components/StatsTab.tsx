@@ -4,7 +4,7 @@
  */
 
 import { cn } from '../lib/cn';
-import { allUsual, STAT_GROUPS, statChange, type Stat, type StatsState } from '../lib/stats';
+import { allUsual, STATS, statChange, type Stat, type StatsState } from '../lib/stats';
 import { MudButton } from './shared';
 
 const MARKS = {
@@ -33,18 +33,14 @@ export function StatsTab({
     );
   return (
     <div className="flex-1 min-h-0 overflow-y-auto font-mono py-1 leading-[1.5]" style={style}>
-      {STAT_GROUPS.map((group, i) => (
-        <div key={i} className={cn(i > 0 && 'mt-1.5')}>
-          {group.map((s) => (
-            <StatRow
-              key={s.name}
-              stat={s}
-              now={now[s.name]}
-              usual={usual?.[s.name]}
-              since={since[s.name]}
-            />
-          ))}
-        </div>
+      {STATS.map((s) => (
+        <StatRow
+          key={s.name}
+          stat={s}
+          now={now[s.name]}
+          usual={usual?.[s.name]}
+          since={since[s.name]}
+        />
       ))}
       <div className="px-3 pt-2 pb-1 text-text-dim">
         {allUsual(stats) ? (

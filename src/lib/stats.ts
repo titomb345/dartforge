@@ -21,31 +21,25 @@ const stat = (name: string, about: string): Stat => ({
   about,
 });
 
-/** The stats as the panel lists them: body, mind, senses */
-export const STAT_GROUPS: readonly (readonly Stat[])[] = [
-  [
-    stat('Strength', 'lifting power'),
-    stat('Dexterity', 'hand-eye coordination'),
-    stat('Agility', 'overall coordination'),
-    stat('Constitution', 'physical toughness'),
-    stat('Resilience', 'how quickly you recover from wounds'),
-    stat('Size', 'how large your body is'),
-  ],
-  [
-    stat('Intelligence', 'memory and learning speed'),
-    stat('Power', 'how well you tap into magical energy'),
-    stat('Will', 'stubbornness'),
-  ],
-  [
-    stat('Detail Vision', 'how well you see small things'),
-    stat('Distance Vision', 'how well you see far things'),
-    stat('Night Vision', 'how well you see with little or no light'),
-    stat('Smell', 'your sense of smell'),
-    stat('Hearing', 'how well you hear'),
-  ],
+/** In the order the game lists them, which the panel keeps */
+export const STATS: readonly Stat[] = [
+  stat('Strength', 'lifting power'),
+  stat('Intelligence', 'memory and learning speed'),
+  stat('Detail Vision', 'how well you see small things'),
+  stat('Distance Vision', 'how well you see far things'),
+  stat('Night Vision', 'how well you see with little or no light'),
+  stat('Smell', 'your sense of smell'),
+  stat('Hearing', 'how well you hear'),
+  stat('Dexterity', 'hand-eye coordination'),
+  stat('Agility', 'overall coordination'),
+  stat('Constitution', 'physical toughness'),
+  stat('Resilience', 'how quickly you recover from wounds'),
+  stat('Size', 'how large your body is'),
+  stat('Power', 'how well you tap into magical energy'),
+  stat('Will', 'stubbornness'),
 ];
 
-const NAMES = STAT_GROUPS.flat().map((s) => s.name);
+const NAMES = STATS.map((s) => s.name);
 
 /** The game's words for each stat, by its name */
 export type StatWords = Record<string, string>;
