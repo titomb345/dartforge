@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { QuickButtonFace } from '../components/QuickButtonFace';
+import { PauseSign } from '../components/PauseSign';
 import { VitalIcon } from '../components/VitalIcon';
 import {
   ArrowRightIcon,
@@ -12,7 +13,7 @@ import {
   SunriseIcon,
   SunsetIcon,
 } from '../components/icons';
-import type { PhoneButton, PhoneVital } from '../lib/companion';
+import type { PhoneButton, PhoneVital, PhoneWaiting } from '../lib/companion';
 import { cn } from '../lib/cn';
 import { link, type Told } from './link';
 import { RunningButton } from './Running';
@@ -262,6 +263,26 @@ const Vitals = memo(function Vitals({
   );
 });
 
+/** What the commands wait for, and which ones, where there is room for it */
+function Waiting({ label, next, count }: PhoneWaiting) {
+  const more = count - next.length;
+  return (
+    <div
+      id="waiting"
+      className="shrink-0 max-w-[36%] flex items-center pl-3 pr-3 text-[12px] whitespace-nowrap"
+    >
+      {count > 0 && (
+        <span className="min-w-0 truncate mr-3 text-text-label">
+          <span className="text-text-dim">next: </span>
+          {next.join(', ')}
+          {more > 0 && <span className="text-text-dim"> +{more}</span>}
+        </span>
+      )}
+      <span className="text-amber">{label}</span>
+    </div>
+  );
+}
+
 export function GameBox({
   told,
   wide,
@@ -293,6 +314,12 @@ export function GameBox({
   useLayoutEffect(() => {
     if (told.password) freshCursor();
   }, [told.password]);
+  const { waiting } = told;
+  // (Said at the end of the line where that has room)
+  const word =
+    waiting && !wide
+      ? `${waiting.label}, ${waiting.count > 0 ? `${waiting.count} waiting` : 'commands wait'}`
+      : 'Command';
   return (
     <div className="ph-box shrink-0 min-w-0">
       {buttons && told.buttons.length + told.running.length > 0 && (
@@ -314,19 +341,25 @@ export function GameBox({
         </div>
       )}
       <Vitals vitals={told.vitals} clock={told.clock} wide={wide} />
-      <div className="flex items-center h-12 border-t border-border-dim">
+      <div
+        data-waiting={waiting ? true : undefined}
+        className={cn(
+          'flex items-center h-12 border-t border-border-dim rounded-b-[inherit] transition-colors duration-200',
+          waiting && 'bg-amber/[0.12]'
+        )}
+      >
         <button
           onClick={onHistory}
           aria-label="Commands sent before"
-          className="w-10 h-full shrink-0 text-[16px] font-bold text-connected"
+          className="relative w-10 h-full shrink-0 text-[16px] font-bold text-connected"
         >
-          &gt;
+          {waiting ? <PauseSign className="inset-0 m-auto w-[9px] h-[11px]" /> : '>'}
         </button>
         <input
           id="cmd-input"
           ref={setField}
           type={told.password ? 'password' : 'text'}
-          placeholder={told.password ? 'Password' : 'Command'}
+          placeholder={told.password ? 'Password' : word}
           autoComplete="off"
           autoCapitalize="none"
           autoCorrect="off"
@@ -344,8 +377,12 @@ export function GameBox({
             else return;
             e.preventDefault();
           }}
-          className="flex-1 min-w-0 h-full bg-transparent outline-none text-text-primary placeholder:text-[#666]"
+          className={cn(
+            'flex-1 min-w-0 h-full bg-transparent outline-none text-text-primary',
+            waiting && !wide ? 'placeholder:text-amber' : 'placeholder:text-[#666]'
+          )}
         />
+        {waiting && wide && <Waiting {...waiting} />}
         {!mouse && (
           <>
             <LineButton

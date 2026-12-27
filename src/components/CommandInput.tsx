@@ -11,8 +11,8 @@ import {
 } from 'react';
 import { cn } from '../lib/cn';
 import { BlockedInfo } from './BlockedInfo';
+import { PauseSign } from './PauseSign';
 import { HistoryPanel } from './HistoryPanel';
-import { CHIP_ACCENT } from '../lib/accents';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { useCommandInputContext } from '../contexts/CommandInputContext';
 import { usePanelContext } from '../contexts/PanelLayoutContext';
@@ -455,16 +455,7 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
         >
           {isMultiLine && <span className="text-comment">{lineCount}</span>}
           <span className={actionBlocked ? 'invisible' : undefined}>{promptChar}</span>
-          {actionBlocked && (
-            <span
-              data-paused
-              className="absolute right-[7px] top-[10px] flex gap-[3px]"
-              style={{ color: CHIP_ACCENT.blocked }}
-            >
-              <i className="w-[3px] h-[11px] rounded-[1px] bg-current" />
-              <i className="w-[3px] h-[11px] rounded-[1px] bg-current" />
-            </span>
-          )}
+          {actionBlocked && <PauseSign className="right-[7px] top-[10px]" />}
         </button>
 
         <textarea

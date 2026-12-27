@@ -16,6 +16,7 @@ import type {
   PhoneMapState,
   PhoneRunning,
   PhoneVital,
+  PhoneWaiting,
   PhoneWho,
 } from '../lib/companion';
 import { PHONE_CHAT_MAX } from '../lib/companion';
@@ -41,6 +42,7 @@ export interface Told {
   /** The game asks for a name or a password */
   atPrompt: boolean;
   walkMode: MovementMode;
+  waiting: PhoneWaiting | null;
   history: string[];
   vitals: PhoneVital[];
   clock: { hour: number; timeOfDay: string; date: string; holiday: string | null } | null;
@@ -72,6 +74,7 @@ const NOTHING: Told = {
   password: false,
   atPrompt: false,
   walkMode: 'normal',
+  waiting: null,
   history: [],
   vitals: [],
   clock: null,
@@ -278,6 +281,7 @@ class Link {
       this.set({ password: !!passwordMode, atPrompt: !!atPrompt });
     } else if (key === 'walk')
       this.set({ walkMode: (data as { mode?: MovementMode } | null)?.mode ?? 'normal' });
+    else if (key === 'waiting') this.set({ waiting: data as PhoneWaiting | null });
     else if (key === 'sounds') sounds.load(data as { names?: string[]; rev?: number });
   }
 

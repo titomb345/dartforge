@@ -821,6 +821,21 @@ try {
   await until('the lists to close', () => run('!document.querySelector("[role=switch]")'));
   check('the page is still here', await run('!!document.querySelector("#cmd-input")'));
 
+  // Commands wait for an action to end
+  const amber = () => run<boolean>('!!document.querySelector("[data-waiting] [data-paused]")');
+  const word = () => run<string>('document.getElementById("cmd-input").placeholder');
+  const waits = async (data: unknown) => {
+    send({ type: 'state', key: 'waiting', data });
+    await settle();
+  };
+  await waits({ label: 'Casting', next: [], count: 0 });
+  check('an amber line while a cast lasts', await amber());
+  check('and why', (await word()) === 'Casting, commands wait', await word());
+  await waits({ label: 'Casting', next: ['look', 'n'], count: 3 });
+  check('how many wait', (await word()) === 'Casting, 3 waiting', await word());
+  await waits(null);
+  check('over: as it was', !(await amber()) && (await word()) === 'Command');
+
   // What was sent before, and finding it
   send({ type: 'history', history: ['get bread', 'open east door', 'look', 'open west door'] });
   await settle();

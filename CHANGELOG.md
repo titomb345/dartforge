@@ -39,6 +39,7 @@ DartForge 2.0. Nearly every panel is new, the map knows the way between towns, a
 - A layout for laptops, with all four open around the game. Your macro keys work there, and the browser tab counts the tells you have not seen
 - Triggers and aliases can be switched, changed and made on the phone. Scripts are still changed on the computer
 - A list of what runs by itself, with a Stop button for each
+- The command line turns amber while your commands wait for a cast or a study to end, and says how many wait
 - A tap on the `>` lists the commands you sent before, with a search
 
 #### Counters, skills and allocations

@@ -30,7 +30,14 @@ import { useImproveCounters, activeElapsed } from './hooks/useImproveCounters';
 import { useGameClock } from './hooks/useGameClock';
 import { useCompanionServer } from './hooks/useCompanionServer';
 import { useCompanionPage } from './hooks/useCompanionPage';
-import { phoneButton, phoneCounter, phoneMacros, phoneRunning } from './lib/companion';
+import {
+  PHONE_WAITING_SHOWN,
+  phoneButton,
+  phoneCounter,
+  phoneMacros,
+  phoneRunning,
+  type PhoneWaiting,
+} from './lib/companion';
 import { runningThings, type RunningThing } from './lib/runningThings';
 import { useStopped } from './hooks/useAutomationRuns';
 import { useAliases } from './hooks/useAliases';
@@ -2766,6 +2773,19 @@ function AppMain() {
   useEffect(() => {
     tauriInvoke?.('broadcast_companion_state', { key: 'walk', data: { mode: movementMode } });
   }, [movementMode]);
+
+  // What the phone's commands wait for
+  useEffect(() => {
+    const { blocked, blockLabel, queue } = blockerState;
+    const data: PhoneWaiting | null = blocked
+      ? {
+          label: blockLabel ?? 'Blocked',
+          next: queue.slice(0, PHONE_WAITING_SHOWN),
+          count: queue.length,
+        }
+      : null;
+    tauriInvoke?.('broadcast_companion_state', { key: 'waiting', data });
+  }, [blockerState]);
 
   // The phone masks its input and keeps the password out of history
   useEffect(() => {

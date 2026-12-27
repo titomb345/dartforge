@@ -189,6 +189,17 @@ export type PhoneRunning = Omit<RunningThing, 'at' | 'busy' | 'run'> & {
   leftMs: number | null;
 };
 
+/** Commands wait until an action is over */
+export interface PhoneWaiting {
+  /** What is being done: "Casting" */
+  label: string;
+  /** The first to go out */
+  next: string[];
+  count: number;
+}
+/** Of the commands that wait, named on the page's line */
+export const PHONE_WAITING_SHOWN = 2;
+
 export interface PhoneWho {
   players: PhonePlayer[];
   totalEstimated: number | null;
