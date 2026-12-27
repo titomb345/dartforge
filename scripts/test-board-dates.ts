@@ -45,16 +45,16 @@ for (const r of [Reckoning.Common, Reckoning.Thorpian, Reckoning.Adachian]) {
 }
 
 // Real dates stay as they are, October too; Octarine is still converted
-is('October', shown(' 498 [Oct 15, 2026] October Reboot (Sindri)'), null);
-is('August', shown(' 497 [Aug 15, 2026] August Reboot (Sindri)'), null);
+is('October', shown(' 498 [Oct 15, 2026] October Reboot (Sander)'), null);
+is('August', shown(' 497 [Aug 15, 2026] August Reboot (Sander)'), null);
 is('Octarine', /2026|2027/.test(shown('   7 [Oct  2, 1749] Test') ?? ''), true);
 
 // Every way a line can begin
 const bry = convertDartmudDate('Bry  7, 589');
-is('a note', shown('  29 [Bry  7, 589] One more (Lixen)'), `  29 [${bry}] One more (Lixen)`);
+is('a note', shown('  29 [Bry  7, 589] One more (Lunet)'), `  29 [${bry}] One more (Lunet)`);
 is('not read yet', shown(' *155 [Bry  7, 589] Test (Tester)'), ` *155 [${bry}] Test (Tester)`);
-is('behind a prompt', shown('>    1 [Bry  7, 589] Lixen'), `>    1 [${bry}] Lixen`);
-is('the arena', shown('[Bry  7, 589] Jnari challenged Dragon'), `[${bry}] Jnari challenged Dragon`);
+is('behind a prompt', shown('>    1 [Bry  7, 589] Lunet'), `>    1 [${bry}] Lunet`);
+is('the arena', shown('[Bry  7, 589] Jorik challenged Dragon'), `[${bry}] Jorik challenged Dragon`);
 is(
   'colors stay',
   transformBoardDateLine(
@@ -64,7 +64,7 @@ is(
   `\x1b[1;32m  29\x1b[0m [${bry}] One`
 );
 is('no date', shown(' [RoE] Tester the spyder'), null);
-is("somebody's words", shown("Kail says, '[Bry  7, 589] was the day'"), null);
+is("somebody's words", shown("Kell says, '[Bry  7, 589] was the day'"), null);
 
 if (failed > 0) process.exit(1);
 console.log('board dates: all passed');

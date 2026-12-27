@@ -164,6 +164,7 @@ DartForge 2.0. Nearly every panel is new, the map knows the way between towns, a
 - Walking out at night after a portal no longer draws your walk in the wrong place
 - Cliffs, rivers and bridges that are not there go away, on maps you already have too
 - Rooms whose way back is not the opposite direction are no longer mapped again at each visit
+- Escape closes the full screen map while the cursor is on the command line too
 - `/door` and "open w door" work on gates and trapdoors
 - Confirming "Del?" after your character walked on can't delete something else
 - Dragging with the right mouse button no longer sends you walking, and clicking another hex during a walk no longer takes you past it
@@ -482,7 +483,7 @@ DartForge 2.0. Nearly every panel is new, the map knows the way between towns, a
 ### Added
 
 - Town map: plane shift and the warriors' temple pools are recognized as teleports. The OOC area now gets its own map instead of being drawn inside whichever town you shifted from, and shifting back puts you on the entrance you left from
-- Town map: being led by a group leader ("Esira leads you up.") is tracked indoors, including up, down, east, west and exits like "enter clearing"
+- Town map: being led by a group leader ("Elvia leads you up.") is tracked indoors, including up, down, east, west and exits like "enter clearing"
 - Town map: rooms with no exits at all ("There are no obvious exits.", like the Arena) are mapped instead of being skipped
 - Town map: room-specific exits such as `hole`, `path` or `pool` are recognized, so typing one maps the room on the other side and auto-walk can use it
 - Town map: walking into a pitch-black room no longer puts the mapper one room behind. It follows the known connection, or waits for the next room it can see

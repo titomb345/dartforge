@@ -61,13 +61,13 @@ const heal = 'You are surrounded in a tranquil mist and your wounds close.  You 
 check("health: at the end of a heal's line", matchHealthLine(heal)?.level.key === 'bad-off');
 check(
   "health: not someone else's words",
-  matchHealthLine("Kate says in common, 'Good.  You are now healthy.'") === null
+  matchHealthLine("Kora says in common, 'Good.  You are now healthy.'") === null
 );
 const shown: string[] = [];
 const filter = new OutputFilter({ onHealth: (m) => shown.push(m.level.key) });
 const out = filter.filter(`${heal}\r\n`);
 check('health: a heal line reaches the readout', shown.join() === 'bad-off', shown.join());
-filter.filter('Kate heals you.  You are now healthy.\r\n');
+filter.filter('Kora heals you.  You are now healthy.\r\n');
 check("health: someone else's heal", shown.at(-1) === 'healthy', shown.join());
 check('health: and still shows', out.includes('tranquil mist'));
 const drawn = (raw: string) => matchHealthLine(stripAnsi(raw), raw)?.level;

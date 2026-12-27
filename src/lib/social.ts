@@ -76,13 +76,13 @@ const flownOf = (person: Person | undefined, kind: HouseKind) =>
 
 const REAL_NAME_RE = /^((?:[A-Z][\w'-]* )*)([A-Z][\w'-]+) the (\w+)$/;
 
-/** "Baron Merkle the braman" in its parts; null for a who title */
+/** "Baron Merrin the braman" in its parts; null for a who title */
 export function readWhoName(listed: string) {
   const m = REAL_NAME_RE.exec(listed);
   return m && { honor: m[1].trim(), name: m[2], race: m[3] };
 }
 
-/** The name in what somebody typed: "Baron Merkle the braman" is Merkle */
+/** The name in what somebody typed: "Baron Merrin the braman" is Merrin */
 export function typedName(text: string): string | null {
   const words = text
     .trim()

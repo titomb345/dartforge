@@ -96,7 +96,7 @@ function chargeUp(count: number) {
   }
 }
 
-// --- Shent's report: no wait after a powercast ---
+// --- No wait after a powercast ---
 start({ auraTarget: 'intense-violet' });
 check('nothing is channelled before the settling pause ends', channels() === 0);
 advance(5000);
@@ -203,7 +203,7 @@ check('eight lost channels in a row stop the loop', stoppedWith('8 channels in a
 // --- A channel the game never answers ---
 start();
 advance(5000);
-game('Moot waves.');
+game('Moss waves.');
 advance(59000);
 check('still waiting just under a minute', pc.active);
 advance(1000);
@@ -315,7 +315,7 @@ check('without a student nothing about teaching is sent', !sent.some((c) => /tea
 start({ channelCount: 3 });
 check('a channel typed before its first one shows', !pc.processServerLine(CHANNELLED));
 advance(5000);
-check('other lines show', !pc.processServerLine('Moot waves.'));
+check('other lines show', !pc.processServerLine('Moss waves.'));
 check('its own channel is hidden', pc.processServerLine(CHANNELLED));
 check('and counted', pc.getState().channelsDone === 1);
 check('one typed in between shows', !pc.processServerLine(CHANNELLED));

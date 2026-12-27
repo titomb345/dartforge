@@ -4,10 +4,10 @@ import { convertDartmudDate } from './dartDate';
  * Matches a line that begins with a date in brackets, as boards print them.
  *
  * Examples (stripped text):
- *   "  29 [Sap  1, 605] One more to strike a blow against the demons. (Lixen)"
+ *   "  29 [Sap  1, 605] One more to strike a blow against the demons. (Lunet)"
  *   " *155 [Sap 13, 646] Test (Tester)"     (a note not read yet)
- *   ">   1 [Crn  8, 643] Lixen"             (behind a prompt)
- *   "[Bry  7, 589] Jnari challenged Dragon" (the arena's board: no numbers)
+ *   ">   1 [Crn  8, 643] Lunet"             (behind a prompt)
+ *   "[Bry  7, 589] Jorik challenged Dragon" (the arena's board: no numbers)
  *
  * Capture group 1: the date inside the brackets
  */

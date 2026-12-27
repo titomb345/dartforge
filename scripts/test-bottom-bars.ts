@@ -245,6 +245,13 @@ same(
 await typeLine('tell bob a long story');
 await key('ArrowDown');
 same(line(), 'tell bob a long story', 'Down with nothing looked up keeps what is typed');
+const over = document.createElement('div');
+over.setAttribute('data-over-window', '');
+document.body.append(over);
+let kept = false;
+await act(async () => lineBox().onKeyDown({ key: 'Escape', preventDefault: () => (kept = true) }));
+same([line(), kept], ['tell bob a long story', false], 'Escape is for the large map over it');
+over.remove();
 await show({ connected: false, loggedIn: false });
 same(lineBox().placeholder, 'Press Enter to connect', 'offline: it says what to do');
 await key('Enter');

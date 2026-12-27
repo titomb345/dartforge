@@ -135,7 +135,7 @@ same(
     'The spell critically fails!  Your abilities wane.',
     'You feel your preternatural strength ebb.',
     'The spell critically fails!  You feel less healthy.',
-    "Gaborn says in common, 'Your abilities return to normal.'",
+    "Gerold says in common, 'Your abilities return to normal.'",
   ].map(mayChangeStats),
   [true, true, true, true, false, false],
   'lines that tell of a spell on the stats'

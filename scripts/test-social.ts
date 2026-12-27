@@ -38,39 +38,39 @@ function read(text: string, time = 1000): ListRead | null {
 const MAGES = `                            The Mages Guild                           
                     ==============================                    
                                Archmage                               
-  Castlehoff, Fizban (Earth Master), Moirai (Air Master), Radulf (Water
-                      Master), Rikter (Guildmaster)
+  Cattlemore, Fennok (Earth Master), Morwyn (Air Master), Radmer (Water
+                      Master), Rolman (Guildmaster)
 
                                 Master                                
-                           Neo (Fire Master)
+                           Ned (Fire Master)
 
                                  Adept                                
-                 Auril (Intendant), Esira, Lyell, Pato
+                 Aumil (Intendant), Elvia, Lyman, Perr
 
                               Journeyman                              
-                            Braid, Lavender
+                            Brend, Lorianna
 
                               Apprentice                              
-                         Dema, Dreys, Stringer
+                         Deka, Drews, Strumond
 
                                 Novice                                
 
                                Emeritus                               
-  Abraxas, Alastor, Alhia, Arphaxad, Calyx, Camber, Danor, Darlanyu,
-                    Quell, Rith, Scarlet, Vladymir
+  Abelard, Alberon, Alisa, Arbennor, Carol, Cassen, Dalen, Darwenlo,
+                    Quint, Rook, Selwyna, Valdemar
 
                                Associate                              
 `;
 const PLAQUE = `The golden plaque reads:
 
-       Blackhold: Baron Merkle
-                  Baron Moot
-                  Sir Kraxx
-                  Master Rukthar
-    Dawn's Glory: Baron Deohji
-     Dismal Keep: Marquis Wuorlu, Overlord of Blackhold
-                  Marquis Jnari
-Silverwood Reach: Baroness Zorp`;
+       Blackhold: Baron Merrin
+                  Baron Moss
+                  Sir Krust
+                  Master Rothgar
+    Dawn's Glory: Baron Derrik
+     Dismal Keep: Marquis Wulmar, Overlord of Blackhold
+                  Marquis Jorik
+Silverwood Reach: Baroness Zeke`;
 
 const mages = read(MAGES);
 const roster = mages?.kind === 'guild' ? mages.roster : null;
@@ -91,7 +91,7 @@ same(
 );
 same(
   roster?.groups[0].members[3],
-  { name: 'Radulf', post: 'Water Master' },
+  { name: 'Radmer', post: 'Water Master' },
   'a post broken over two lines'
 );
 const bells = MAGES.replace(
@@ -122,10 +122,10 @@ same(
       n.map((x) => `${x.honor} ${x.name}`),
     ]),
   [
-    ['BH', ['Baron Merkle', 'Baron Moot', 'Sir Kraxx', 'Master Rukthar']],
-    ['DG', ['Baron Deohji']],
-    ['DK', ['Marquis Wuorlu', 'Marquis Jnari']],
-    ['SR', ['Baroness Zorp']],
+    ['BH', ['Baron Merrin', 'Baron Moss', 'Sir Krust', 'Master Rothgar']],
+    ['DG', ['Baron Derrik']],
+    ['DK', ['Marquis Wulmar', 'Marquis Jorik']],
+    ['SR', ['Baroness Zeke']],
   ],
   'the plaque'
 );
@@ -149,7 +149,7 @@ const who = (day: string, ...lines: string[]) => ({
   ...buildWhoSnapshot(lines.map((l) => `${l}      Vibrant`)),
   timestamp: at(day),
 });
-const titles: Record<string, string> = { 'a silver insomniac': 'Jane', 'a black soul': 'Neo' };
+const titles: Record<string, string> = { 'a silver insomniac': 'Jane', 'a black soul': 'Ned' };
 const learn = (book: SocialBook, day: string, ...lines: string[]) =>
   learnFromWho(book, who(day, ...lines), (t) => titles[t] ?? null);
 
@@ -163,9 +163,9 @@ let book = learn(
   EMPTY_BOOK,
   '2026-11-01',
   '[SR] Jane the human',
-  '[DK] Destiny the gnome',
-  '[BH] Relic the rowan',
-  '[DK] Duke Wuorlu the braman'
+  '[DK] Delphie the gnome',
+  '[BH] Reeve the rowan',
+  '[DK] Duke Wulmar the braman'
 );
 if (plaque)
   book = applyList(book, {
@@ -180,44 +180,44 @@ book = learn(
   'a silver insomniac',
   'a black soul',
   'a crafty hatchling',
-  'Gorjin the braman',
-  '[DG] Mistress Destiny the gnome',
-  'Lady Zorp the braman'
+  'Gorlam the braman',
+  '[DG] Mistress Delphie the gnome',
+  'Lady Zeke the braman'
 );
 same([castleOf(book, 'Jane')?.tag, likelyFlag(book, 'jane')], ['SR', 'SR'], 'Jane keeps her flag');
 same(
-  [guildOf(book, 'Neo')?.tag, likelyFlag(book, 'Neo')],
+  [guildOf(book, 'Ned')?.tag, likelyFlag(book, 'Ned')],
   ['MG', null],
   'on the list, but never seen with the flag: none (trial members may not fly it)'
 );
 same(
-  likelyFlag(learn(book, '2026-12-20', '[MG] Neo the human'), 'Neo'),
+  likelyFlag(learn(book, '2026-12-20', '[MG] Ned the human'), 'Ned'),
   'MG',
   'seen with it once: his'
 );
 same(book.people.jane.seen, new Date(at('2026-12-24')).setHours(0, 0, 0, 0), 'seen behind a title');
 same(Object.keys(book.people).includes('a crafty hatchling'), false, 'an unknown title is nobody');
-same(likelyFlag(book, 'Gorjin'), null, 'none for one nothing is known of');
-same(castleOf(book, 'Destiny'), { tag: 'DG', from: 'who' }, 'the newest flag counts');
-same(learn(book, '2026-12-24', 'Gorjin the braman') === book, true, 'nothing new, the same book');
+same(likelyFlag(book, 'Gorlam'), null, 'none for one nothing is known of');
+same(castleOf(book, 'Delphie'), { tag: 'DG', from: 'who' }, 'the newest flag counts');
+same(learn(book, '2026-12-24', 'Gorlam the braman') === book, true, 'nothing new, the same book');
 
 const sr = houseView(book, 'SR');
 same(
   sr.groups.map((g) => [g.label, g.members.map((m) => [m.name, m.post])]),
   [
-    [null, [['Zorp', 'Lady']]],
+    [null, [['Zeke', 'Lady']]],
     ['Others', [['Jane', null]]],
   ],
   'a newer title than on the plaque'
 );
 same(
   houseView(book, 'BH').groups.map((g) => g.members.map((m) => m.name)),
-  [['Merkle', 'Moot', 'Kraxx', 'Rukthar'], ['Relic']],
+  [['Merrin', 'Moss', 'Krust', 'Rothgar'], ['Reeve']],
   'nobles in order, then the others'
 );
 same(
   houseView(book, 'DK').groups[0].members[0],
-  { name: 'Wuorlu', post: 'Marquis', seen: new Date(at('2026-11-01')).setHours(0, 0, 0, 0) },
+  { name: 'Wulmar', post: 'Marquis', seen: new Date(at('2026-11-01')).setHours(0, 0, 0, 0) },
   'the plaque was newer'
 );
 
@@ -235,19 +235,19 @@ same(
   ['Not on the list', 'Emeritus'],
   'joined since: shown apart, before those who left'
 );
-same(guildOf(left, 'Quell'), null, 'an emeritus gets no flag');
+same(guildOf(left, 'Quint'), null, 'an emeritus gets no flag');
 
 // The player's word
 const titled = (b: SocialBook, tag: 'BH' | 'DK') =>
   houseView(b, tag).groups.flatMap((g) => g.members.map((m) => `${m.post ?? '-'} ${m.name}`));
-let mine = changePerson(book, 'Vana', { castle: 'BH', title: 'Castellan' });
-same(titled(mine, 'BH').slice(-2), ['Castellan Vana', '- Relic'], 'added by hand');
+let mine = changePerson(book, 'Vera', { castle: 'BH', title: 'Castellan' });
+same(titled(mine, 'BH').slice(-2), ['Castellan Vera', '- Reeve'], 'added by hand');
 mine = changePerson(mine, 'Jane', { castle: null });
 same([castleOf(mine, 'Jane'), likelyFlag(mine, 'Jane')], [null, null], 'taken out by hand');
 same(castleOf(changePerson(mine, 'Jane', { castle: undefined }), 'Jane')?.tag, 'SR', 'and undone');
-mine = changePerson(mine, 'Neo', { guild: null });
+mine = changePerson(mine, 'Ned', { guild: null });
 same(
-  houseView(mine, 'MG').groups.some((g) => g.members.some((m) => m.name === 'Neo')),
+  houseView(mine, 'MG').groups.some((g) => g.members.some((m) => m.name === 'Ned')),
   false,
   'over a guild list too'
 );
@@ -259,21 +259,21 @@ const oneCastle = read(PLAQUE.split('\n').slice(0, 6).join('\n'))!;
 same(applyList(book, oneCastle) === book, true, 'nor a plaque with only its first castle');
 
 // Titles that went, and flags of both kinds
-const later2 = learn(book, '2026-12-25', '[BH] Kraxx the spyder', '[HG] Jane the human');
-same(titled(later2, 'BH')[2], 'Master Rukthar', 'Kraxx is on without his "Sir": it is gone');
+const later2 = learn(book, '2026-12-25', '[BH] Krust the spyder', '[HG] Jane the human');
+same(titled(later2, 'BH')[2], 'Master Rothgar', 'Krust is on without his "Sir": it is gone');
 same(
   [castleOf(later2, 'Jane')?.tag, guildOf(later2, 'Jane')?.tag, likelyFlag(later2, 'Jane')],
   ['SR', 'HG', 'HG'],
   "a guild's flag flown later leaves her in the castle"
 );
 same(
-  titled(changePerson(book, 'Merkle', { castle: 'DK' }), 'DK').at(-1),
-  '- Merkle',
+  titled(changePerson(book, 'Merrin', { castle: 'DK' }), 'DK').at(-1),
+  '- Merrin',
   'the title of the old castle does not come along'
 );
 same(
-  ['Baron Merkle', 'merkle', 'Lady Rowena the elf', '  ', 'Master'].map(typedName),
-  ['Merkle', 'Merkle', 'Rowena', null, 'Master'],
+  ['Baron Merrin', 'merrin', 'Lady Rowena the elf', '  ', 'Master'].map(typedName),
+  ['Merrin', 'Merrin', 'Rowena', null, 'Master'],
   'a name typed with its title'
 );
 same(sanitizeBook(JSON.parse(JSON.stringify(mine))), mine, 'saved and loaded');
@@ -284,43 +284,43 @@ const plaqueOn = (b: SocialBook, day: string) =>
   plaque?.kind === 'plaque'
     ? applyList(b, { kind: 'plaque', plaque: { ...plaque.plaque, at: at(day) } })
     : b;
-let dk = learn(EMPTY_BOOK, '2026-07-29', '[DK] Princess Kate the mohnkee');
-same(titled(dk, 'DK'), ['Princess Kate'], 'a title from who');
+let dk = learn(EMPTY_BOOK, '2026-07-29', '[DK] Princess Kora the mohnkee');
+same(titled(dk, 'DK'), ['Princess Kora'], 'a title from who');
 dk = plaqueOn(dk, '2026-11-29');
-same(titled(dk, 'DK'), ['Marquis Wuorlu', 'Marquis Jnari', '- Kate'], 'not on a newer plaque');
-dk = learn(dk, '2026-12-02', '[DK] Count Wuorlu the braman');
-same(titled(dk, 'DK').slice(0, 2), ['Count Wuorlu', 'Count Jnari'], 'fealty moves both titles');
-dk = learn(dk, '2026-12-05', '[DK] Countess Sonea the mohnkee');
+same(titled(dk, 'DK'), ['Marquis Wulmar', 'Marquis Jorik', '- Kora'], 'not on a newer plaque');
+dk = learn(dk, '2026-12-02', '[DK] Count Wulmar the braman');
+same(titled(dk, 'DK').slice(0, 2), ['Count Wulmar', 'Count Jorik'], 'fealty moves both titles');
+dk = learn(dk, '2026-12-05', '[DK] Countess Selma the mohnkee');
 same(
   titled(dk, 'DK'),
-  ['Count Wuorlu', 'Countess Sonea', '- Kate', '- Jnari'],
+  ['Count Wulmar', 'Countess Selma', '- Kora', '- Jorik'],
   'a third one takes the place of who was seen longest ago'
 );
-dk = learn(dk, '2026-12-06', '[DK] Wuorlu the braman');
+dk = learn(dk, '2026-12-06', '[DK] Wulmar the braman');
 same(
   titled(dk, 'DK').slice(0, 2),
-  ['Count Jnari', 'Countess Sonea'],
+  ['Count Jorik', 'Countess Selma'],
   'on who without a title: no longer has it'
 );
-let cleared = changePerson(dk, 'Jnari', { title: '' });
-same(titled(cleared, 'DK').includes('- Jnari'), true, 'cleared by hand');
-cleared = changePerson(cleared, 'Jnari', { title: undefined });
-same(titled(cleared, 'DK').includes('Count Jnari'), true, 'and undone');
+let cleared = changePerson(dk, 'Jorik', { title: '' });
+same(titled(cleared, 'DK').includes('- Jorik'), true, 'cleared by hand');
+cleared = changePerson(cleared, 'Jorik', { title: undefined });
+same(titled(cleared, 'DK').includes('Count Jorik'), true, 'and undone');
 same(
   titled(plaqueOn(EMPTY_BOOK, '2026-11-29'), 'BH'),
-  ['Baron Merkle', 'Baron Moot', 'Sir Kraxx', 'Master Rukthar'],
+  ['Baron Merrin', 'Baron Moss', 'Sir Krust', 'Master Rothgar'],
   'knights and masters do not count as rulers'
 );
-const bh = learn(plaqueOn(EMPTY_BOOK, '2026-11-29'), '2026-12-10', '[BH] Mistress Vana the elf');
+const bh = learn(plaqueOn(EMPTY_BOOK, '2026-11-29'), '2026-12-10', '[BH] Mistress Vera the elf');
 same(
   titled(bh, 'BH'),
-  ['Baron Merkle', 'Baron Moot', 'Sir Kraxx', 'Mistress Vana', '- Rukthar'],
+  ['Baron Merrin', 'Baron Moss', 'Sir Krust', 'Mistress Vera', '- Rothgar'],
   'a new mage takes over from the old one'
 );
 let office = mages?.kind === 'guild' ? applyList(EMPTY_BOOK, mages) : EMPTY_BOOK;
-office = changePerson(office, 'Neo', { post: '' });
-same(postIn(office, 'MG', 'Neo'), '', 'an office cleared by hand');
-same(postIn(office, 'MG', 'Fizban'), 'Earth Master', 'the others keep theirs');
+office = changePerson(office, 'Ned', { post: '' });
+same(postIn(office, 'MG', 'Ned'), '', 'an office cleared by hand');
+same(postIn(office, 'MG', 'Fennok'), 'Earth Master', 'the others keep theirs');
 
 console.log(`${checks - failures}/${checks} social checks passed`);
 process.exit(failures ? 1 : 0);

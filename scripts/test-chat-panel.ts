@@ -72,24 +72,24 @@ function line(text: string, sender?: string): ChatMessage {
 const to = (text: string) => spokenTo(line(text));
 same(
   [
-    to("Ynsriel asks Kyfiri in magic, 'Would you mind?'"),
-    to("Gaborn says to Zorp, 'Thats a dangerous game'"),
-    to("Yirrict says to you in common, 'hi'"),
-    to("Gaborn asks you, 'New bug?'"),
-    to("Destiny says in magic, 'I told Sora in common, she said'"),
-    to("Gaborn says, 'he said to Sora, ok'"),
-    to("Nyerte says (OOC), 'says to Sora, x'"),
-    to("Gaborn tells you 'bingo'"),
-    to("A mental touch tells you: 'am I allowed to help? -Neo'"),
-    to("You tell Gaborn 'yep'"),
+    to("Yasmeen asks Kymber in magic, 'Would you mind?'"),
+    to("Gerold says to Zeke, 'Thats a dangerous game'"),
+    to("Yorrick says to you in common, 'hi'"),
+    to("Gerold asks you, 'New bug?'"),
+    to("Delphie says in magic, 'I told Sibb in common, she said'"),
+    to("Gerold says, 'he said to Sibb, ok'"),
+    to("Nyssel says (OOC), 'says to Sibb, x'"),
+    to("Gerold tells you 'bingo'"),
+    to("A mental touch tells you: 'am I allowed to help? -Ned'"),
+    to("You tell Gerold 'yep'"),
     to("You say in common, 'My inscription'"),
-    to("You say to Donovan in common, 'We have 3 members'"),
-    to("You ask Sora in common, 'What are you doing?'"),
+    to("You say to Dunstan in common, 'We have 3 members'"),
+    to("You ask Sibb in common, 'What are you doing?'"),
     to("Cap'n shouts in common, 'All aboard'"),
   ],
   [
-    'Kyfiri',
-    'Zorp',
+    'Kymber',
+    'Zeke',
     'you',
     'you',
     null,
@@ -97,36 +97,36 @@ same(
     null,
     'you',
     'you',
-    'Gaborn',
+    'Gerold',
     null,
-    'Donovan',
-    'Sora',
+    'Dunstan',
+    'Sibb',
     null,
   ],
   'whom each was said to'
 );
-const own = line("You ask Sora in common, 'What, again?'");
+const own = line("You ask Sibb in common, 'What, again?'");
 same(
   [own.isOwn, own.sender, own.to, own.language, own.message],
-  [true, 'tester', 'Sora', 'common', 'What, again?'],
+  [true, 'tester', 'Sibb', 'common', 'What, again?'],
   'what you say to one person is chat too'
 );
 same(typeTag(line("Hidetora yells in common, 'Dai!'")), 'YELL', 'a yell says so');
 
 // --- what is shown ----------------------------------------------------------
 
-const says = line("Destiny says in magic, 'Hiya'");
-const ooc = line("Nyerte says (OOC), 'wrapping presents'");
-const tell = line("Gaborn tells you 'bingo'");
-const named = line("Kyfiri says in common, 'ask Tester about it'");
-const mine = line("You say to Destiny in common, 'hello there'");
+const says = line("Delphie says in magic, 'Hiya'");
+const ooc = line("Nyssel says (OOC), 'wrapping presents'");
+const tell = line("Gerold tells you 'bingo'");
+const named = line("Kymber says in common, 'ask Tester about it'");
+const mine = line("You say to Delphie in common, 'hello there'");
 const shout = line("Cap'n shouts in common, 'All aboard'");
 const npc = line("Carrion says in common, 'grr'");
 const others = [
-  line("Bob says to Destiny in common, 'two'"),
-  line("Destiny says to Bob in common, 'three'"),
+  line("Bob says to Delphie in common, 'two'"),
+  line("Delphie says to Bob in common, 'three'"),
 ];
-const secret = line("Destiny says in adachian, 'xx'");
+const secret = line("Delphie says in adachian, 'xx'");
 const messages = [says, ooc, tell, named, mine, shout, npc, secret];
 const allOn: ChatFilters = { say: true, tell: true, ooc: true, shout: true, sz: true };
 const rules: ChatViewRules = {
@@ -149,22 +149,22 @@ same(
 );
 same(shows({ focus: { kind: 'me' } }), [tell, named], 'to me: said to you, or your name in it');
 same(
-  shows({ focus: { kind: 'person', name: 'Destiny' } }),
+  shows({ focus: { kind: 'person', name: 'Delphie' } }),
   [says, mine],
   'one person: both sides, though own lines are hidden'
 );
 same(
-  visibleChat([...messages, ...others], { ...rules, focus: { kind: 'person', name: 'Destiny' } }),
+  visibleChat([...messages, ...others], { ...rules, focus: { kind: 'person', name: 'Delphie' } }),
   [says, mine],
   'and not what goes on between them and others'
 );
 same(shows({ search: ' BINGO ' }), [tell], 'search');
-same(shows({ search: 'nyer' }), [ooc], 'search a name');
-same(shows({ search: 'gaborn bin' }), [tell], 'a name and a word');
-same(shows({ search: 'gaborn wrapping' }), [], 'both have to be in it');
+same(shows({ search: 'nyss' }), [ooc], 'search a name');
+same(shows({ search: 'gerold bin' }), [tell], 'a name and a word');
+same(shows({ search: 'gerold wrapping' }), [], 'both have to be in it');
 
 // A talk: what I say to the room around the time they speak belongs to it
-const asks = line("Destiny says in common, 'are you coming?'");
+const asks = line("Delphie says in common, 'are you coming?'");
 const answer = line("You say in common, 'yes, in a minute'");
 const early = { ...answer, timestamp: new Date(asks.timestamp.getTime() - 9 * 60_000) };
 const later = { ...answer, timestamp: new Date(asks.timestamp.getTime() + 9 * 60_000) };
@@ -172,14 +172,14 @@ const toBob = line("You say to Bob in common, 'not you'");
 same(
   visibleChat([early, asks, answer, toBob, later], {
     ...rules,
-    focus: { kind: 'person', name: 'Destiny' },
+    focus: { kind: 'person', name: 'Delphie' },
   }),
   [asks, answer],
   'one person: my answers to the room too, not all I ever said'
 );
 
 // Improve announcements stay out, talk with a plus in it does not
-const plus = (text: string) => !!matchChatLine(`Kliesta says (OOC), '${text}'`, 'tester');
+const plus = (text: string) => !!matchChatLine(`Klarina says (OOC), '${text}'`, 'tester');
 same(
   ['+', 'parry+', 'spell casting +', '+hafted', 'magic theory ++', 'multi + (212)'].map(plus),
   [false, false, false, false, false, false],
@@ -194,8 +194,8 @@ same(
 );
 same(
   [
-    signedWith('hi there -Neo', '-Neo'),
-    signedWith('hello-Neo', '-Neo'),
+    signedWith('hi there -Ned', '-Ned'),
+    signedWith('hello-Ned', '-Ned'),
     signedWith('come here now', 'w'),
     signedWith('see you, W', 'W'),
     signedWith('hi', ''),
@@ -228,13 +228,13 @@ same(
   );
 }
 same(
-  concernsMe(line("Sora says in common, 'Testerite is a stone'"), 'tester'),
+  concernsMe(line("Sibb says in common, 'Testerite is a stone'"), 'tester'),
   false,
   'whole names'
 );
 
-const two = line("Destiny says in magic, 'Again'");
-const three = line("Destiny says in common, 'Again'");
+const two = line("Delphie says in magic, 'Again'");
+const three = line("Delphie says in common, 'Again'");
 const late = { ...two, timestamp: new Date(two.timestamp.getTime() + 600_000) };
 same(
   [sameTurn(two, { ...two }), sameTurn(two, three), sameTurn(two, late), sameTurn(two, ooc)],
@@ -281,8 +281,8 @@ let chat = {
   hiddenLanguages: ['adachian'],
   pingEvery: false,
   nameColors: {
-    picked: { nyerte: '#6cb6ff' },
-    who: { gaborn: 'red', destiny: 'brightMagenta', nyerte: 'yellow' },
+    picked: { nyssel: '#6cb6ff' },
+    who: { gerold: 'red', delphie: 'brightMagenta', nyssel: 'yellow' },
     ready: true,
   } as ChatState['nameColors'],
   pingLanguages: ['common', 'magic'],
@@ -354,7 +354,7 @@ same(host.textContent!.includes('azorn)'), false, 'no character name in the titl
 const colorOf = (name: string) =>
   [...(button(name)!.getAttribute('style') ?? '').matchAll(/(?:^|;)color: ?([^;]+)/g)][0]?.[1];
 same(
-  [colorOf('Gaborn'), colorOf('Destiny'), colorOf('Nyerte')],
+  [colorOf('Gerold'), colorOf('Delphie'), colorOf('Nyssel')],
   ['#f90000', '#ff00ff', '#6cb6ff'],
   'names as on the who list, dark ones made readable, a picked color first'
 );
@@ -362,7 +362,7 @@ await click('Tell');
 same(holds('bingo'), true, 'only tells');
 await click('Tell');
 same(rows().length, 4, 'and back');
-chat = { ...chat, personToShow: 'Gaborn' };
+chat = { ...chat, personToShow: 'Gerold' };
 await render();
 same(
   [holds('bingo'), chat.personToShow],
@@ -404,8 +404,8 @@ same(
 await fire(button('OOC'), 'contextmenu', 'OOC');
 same(calls.splice(0), [['toggleSoundAlert', 'ooc']], 'right-click: its sound');
 
-await fire(button('Destiny'), 'click', 'Destiny');
-await click('Only Destiny and me');
+await fire(button('Delphie'), 'click', 'Delphie');
+await click('Only Delphie and me');
 same(holds('hello there', 'Hiya'), true, 'one person, with your side');
 await click('Show everyone again');
 await fire(all('[data-chat-row]')[1], 'contextmenu', 'row');
@@ -417,13 +417,13 @@ same(calls.splice(0), [], 'a double click is not a yes');
 await act(async () => new Promise((done) => setTimeout(done, 520)));
 await click('Click again to delete');
 same(calls.splice(0), [['deleteMessage', tell.id]], 'then does it');
-await fire(button('Destiny'), 'click', 'Destiny');
-await fire(all('[title="Always show Destiny in this color"]')[1], 'click', 'a color');
-same(calls.splice(0), [['pickNameColor', 'Destiny', '#ffb86c']], 'pick a color for a name');
-await click('Mute Destiny');
-same(calls.splice(0), [['muteSender', 'Destiny']], 'mute from the menu');
+await fire(button('Delphie'), 'click', 'Delphie');
+await fire(all('[title="Always show Delphie in this color"]')[1], 'click', 'a color');
+same(calls.splice(0), [['pickNameColor', 'Delphie', '#ffb86c']], 'pick a color for a name');
+await click('Mute Delphie');
+same(calls.splice(0), [['muteSender', 'Delphie']], 'mute from the menu');
 await click('Undo');
-same(calls.splice(0), [['unmuteSender', 'Destiny']], 'and take it back at once');
+same(calls.splice(0), [['unmuteSender', 'Delphie']], 'and take it back at once');
 
 await click('Search');
 await type('input[placeholder="Search names and messages"]', 'bingo');
@@ -458,11 +458,11 @@ same(!!button('Say'), true, 'Escape goes back to the chat');
 // A tell that comes in while something else is shown
 await click('OOC');
 const wasThere = chat.messages;
-const secretly = { ...line("Gaborn tells you 'psst'"), timestamp: new Date(Date.now() + 1000) };
+const secretly = { ...line("Gerold tells you 'psst'"), timestamp: new Date(Date.now() + 1000) };
 chat = { ...chat, messages: [...wasThere, secretly] };
 await render();
 same(
-  [host.textContent!.includes('Gaborn told you something'), rows().length],
+  [host.textContent!.includes('Gerold told you something'), rows().length],
   [true, 1],
   'is mentioned'
 );
@@ -518,7 +518,7 @@ setList();
 top = 2000;
 await fire(list(), 'scroll', 'list');
 const add = (n: number) =>
-  Array.from({ length: n }, (_, i) => ({ ...line(`Sora says in common, 'n${i}'`) }));
+  Array.from({ length: n }, (_, i) => ({ ...line(`Sibb says in common, 'n${i}'`) }));
 chat = { ...chat, messages: [...messages, ...add(3)] };
 await render();
 same([top, !!button('3 new')], [2000, true], 'stays where you read, and says how many are new');

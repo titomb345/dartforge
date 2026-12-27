@@ -49,8 +49,8 @@ const is = (color: 'blue' | 'green', want: string, label: string) => {
 
 // What is no box, or no box in this room
 look('an oak desk, and a bed.', "You say in common, 'There was a gibbering blue box'");
-look("Lixen tells you 'a gibbering green box was there'", 'a small blue box.');
-look('> You open a tinder box.', 'Lixen says (OOC), a heavily gilded blue box!');
+look("Lunet tells you 'a gibbering green box was there'", 'a small blue box.');
+look('> You open a tinder box.', 'Lunet says (OOC), a heavily gilded blue box!');
 is('blue', 'none', 'talk');
 w.onRoom(null, now);
 check(!w.onLine('a heavily gilded blue box.', now), 'an unknown room');

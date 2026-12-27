@@ -4,7 +4,7 @@
  *   { "channel": "say", "subtype": "say", "talker": "",
  *     "text": "Jane says in magic, 'Hello'" }             the whole line
  *   { "channel": "ooc", "talker": "Jane", "text": "hi" }  the words alone
- *   { "channel": "tell", "talker": "Gaborn", "text": "hi" }
+ *   { "channel": "tell", "talker": "Gerold", "text": "hi" }
  *   { "channel": "magic", "subtype": "zephyr" or "tell", "talker": "",
  *     "text": "hi -Jane" }
  *   { "channel": "system", "subtype": "announcement", "talker": "",

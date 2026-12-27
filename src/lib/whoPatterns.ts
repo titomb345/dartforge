@@ -3,7 +3,7 @@ import { extractAnsiColor, styledText, withoutColors } from './ansiColorExtract'
 
 /** A player entry from the `who` output */
 export interface WhoPlayer {
-  /** Display name, e.g. "Braid the rowan" */
+  /** Display name, e.g. "Brend the rowan" */
   name: string;
   /** Guild tag, e.g. "MG", "HG", or null */
   guild: string | null;

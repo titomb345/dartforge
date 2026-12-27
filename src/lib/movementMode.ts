@@ -56,7 +56,7 @@ export function getNextMode(current: MovementMode, hasSneaking: boolean): Moveme
  * "enter <thing>" walks a named exit ("enter town", "enter portal"), and
  * the mode verb leads it like a direction: "lead enter town" took the
  * party through, and the
- * party sees "Arthur leads you enter clearing." Only bare "enter" was
+ * party sees "Aldwin leads you enter clearing." Only bare "enter" was
  * prefixed before, so "enter town" left the party behind.
  */
 const NAMED_ENTER = /^enter\s+\S/i;

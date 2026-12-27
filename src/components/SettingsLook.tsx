@@ -58,7 +58,7 @@ const SAMPLE: [ThemeColorKey, string][][] = [
   [['foreground', 'A beaten path. (n, s and enter)']],
   [['red', 'You are hungry.']],
   [
-    ['magenta', 'Neo, a black soul'],
+    ['magenta', 'Ned, a black soul'],
     ['foreground', ' is here.'],
   ],
   [['brightGreen', 'You think you improved.']],

@@ -229,10 +229,10 @@ same(
   'a script takes its own line of a list, and all of it'
 );
 resetTriggerCooldowns();
-const tell = trigger('Neo tells', { multiLine: true, endPattern: "'$", cooldownMs: 60_000 });
+const tell = trigger('Ned tells', { multiLine: true, endPattern: "'$", cooldownMs: 60_000 });
 const feed = (line: string) => matchTriggers(line, line, [tell]).matches.length;
 same(
-  [feed("Neo tells you, 'one"), feed("two'"), feed("Neo tells you, 'three'")],
+  [feed("Ned tells you, 'one"), feed("two'"), feed("Ned tells you, 'three'")],
   [0, 1, 0],
   'a block waits like any other'
 );

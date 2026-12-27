@@ -19,7 +19,7 @@
  * 2. Login → character. Each login segment belongs to the character its
  *    auto-`score` line names (bare, two-sentence or with parentheticals)
  *    within the login burst (30 s / 150 lines), else the "Saving <Name>."
- *    quit line; in-game prose like a shapeshifter's "You are Danor the
+ *    quit line; in-game prose like a shapeshifter's "You are Dalen the
  *    rabbit." outside the burst never counts. A login is TYPED only when
  *    the character's own name was logged at the Name: prompt.
  * 3. Concurrent app instances: a session file inside an earlier file's time
@@ -276,7 +276,7 @@ const logins = loginInfos([
   S('You are Tester the spyder (grappling with Carrion demon).'),
   S('Running under version 3.2.10-dev.608.'),
   S('a bat.', T + 60_000),
-  S('You are Danor the rabbit.  You are a rabbit.', T + 60_000),
+  S('You are Dalen the rabbit.  You are a rabbit.', T + 60_000),
   S('Saving Helper.', T + 90_000),
   // a stray one-word input at the Name: prompt is not the typed NAME
   S('Name: ', T + 95_000),
@@ -287,7 +287,7 @@ const logins = loginInfos([
   // the burst ends after 150 lines even within the same second
   S('Running under version 3.2.10-dev.608.', T + 100_000),
   ...Array.from({ length: 160 }, () => S('You wear a leather boot.', T + 100_000)),
-  S('You are Danor the rabbit.', T + 100_000),
+  S('You are Dalen the rabbit.', T + 100_000),
   S('Saving Helper.', T + 120_000),
   S('Running under version 3.2.10-dev.608.', T + 130_000),
 ]);

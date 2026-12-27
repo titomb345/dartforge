@@ -364,6 +364,8 @@ const CommandInputBase = forwardRef<HTMLTextAreaElement, CommandInputProps>(
           if (skipHistory && value.trim() === '') return;
           submit();
         } else if (e.key === 'Escape') {
+          // Something large lies over the window: it closes, and the text stays
+          if (document.querySelector('[data-over-window]')) return;
           e.preventDefault();
           // A slide-out that is open takes the Escape; the input keeps its text.
           if (activePanelRef.current) {

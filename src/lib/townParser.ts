@@ -208,8 +208,8 @@ export const TELEPORT_TRANSIT_RE =
   /^(?:> )*(?:Your body becomes insubstantial\.|You step into the pool and feel power well up from deep within the ground, taking you elsewhere!)/;
 
 /**
- * Forced movement — a group leader moved the player: "Esira leads you up.",
- * "Arthur leads you enter clearing.", "Rikter leads you off to the west"
+ * Forced movement — a group leader moved the player: "Elvia leads you up.",
+ * "Aldwin leads you enter clearing.", "Rolman leads you off to the west"
  * (the one form without a period). Captures the move as a command ("up",
  * "enter clearing", "path"); the owner hands it to
  * TownLocalizer.onForcedMove. All 3,666 "leads you" lines of both corpora
@@ -703,10 +703,10 @@ type ScanLineKind =
 
 /**
  * Short unterminated lines that are never a room name (none in five years
- * of logs is): speech ends in a quote ("Moirai asks in common, 'Ro
- * please?'"), who-list rows pad their columns ("Verite the troll   Online"),
+ * of logs is): speech ends in a quote ("Morwyn asks in common, 'Ro
+ * please?'"), who-list rows pad their columns ("Vernon the troll   Online"),
  * "Label: value" echoes ("Movement mode: WALKING", peeks "Name: short desc
- * < n s u >"), party-formation rows ("Row 3:Moirai"), "Autosaving
+ * < n s u >"), party-formation rows ("Row 3:Morwyn"), "Autosaving
  * character...Ok". A colon counts only before a space (a line ENDING in one
  * is a list intro, classified first), so a colon inside a word no longer
  * rejects a name; the formation rows are matched by their own shape.

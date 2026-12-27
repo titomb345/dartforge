@@ -32,6 +32,7 @@ export function LargeWindow({
 
   return createPortal(
     <div
+      data-over-window
       className="fixed inset-0 z-[9990] bg-black/60 flex items-center justify-center"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();

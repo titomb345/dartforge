@@ -169,7 +169,7 @@ for (const [line, locked] of [
   ['The oak door is locked!', true],
   ['> The pair of oak doors is locked.', true],
   ['The oak door has no lock!', false],
-  ["Kyfiri says 'The door is locked!'", false],
+  ["Kymber says 'The door is locked!'", false],
 ] as const)
   same(DOOR_LOCKED_RE.test(line), locked, `F: "${line}"`);
 for (const [cmd, own] of [

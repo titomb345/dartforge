@@ -176,7 +176,7 @@ const SAVING_RE = /^(?:> )*Saving ([A-Z][a-z]+)\.\s*$/;
 const NAME_PROMPT_RE = /^(?:> )*Name:\s*$/;
 /** The login burst: the score reply lands within ~3 s / 70 lines of the
  *  login line in the corpus (335 logins). Generous bounds, but well short of
- *  in-game prose like a shapeshifter's "You are Danor the rabbit." */
+ *  in-game prose like a shapeshifter's "You are Dalen the rabbit." */
 const BURST_MS = 30_000;
 const BURST_LINES = 150;
 

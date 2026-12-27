@@ -16,7 +16,7 @@
  *  3. names ending in . ! ? are found by position (directly above the long
  *     first description line, no ordinary name line reachable above) — they
  *     were lost or replaced by the line before the block: speech, who rows,
- *     "Row 3:Moirai" — while a short closing sentence of a multi-paragraph
+ *     "Row 3:Morwyn" — while a short closing sentence of a multi-paragraph
  *     description is still description (the nameLineAbove guard), and so is
  *     every terminal line that fails one of the name conditions;
  *  4. foreign short lines (speech, who rows, "Label: value", formation rows,
@@ -241,7 +241,7 @@ one(
 const cave = one(
   'terminal name below a speech line',
   [
-    "> Moirai asks in common, 'Ro please?'",
+    "> Morwyn asks in common, 'Ro please?'",
     'A circular cave.',
     'This is a damp and smelly cave.  It is too circular to have been formed in the',
     'rock naturally, yet not regular enough to be a product of normal mining',
@@ -260,7 +260,7 @@ check(
 one(
   'terminal name ending in ?',
   [
-    'Rikter leads you up.',
+    'Rolman leads you up.',
     'Demonic Ridge - Is this the last one?',
     'You are balanced on a ledge-like feature of a demonic sea monster!  It towers',
     'over the landscape like a siege tower made of knots of nightmarish marine life! ',
@@ -356,7 +356,7 @@ for (const [why, lines] of [
 // (synthetic, corpus line shapes) no name line at all: the speech above the
 // description used to become the room's name — now there is no block
 const speechOnly = parseBoth('speech above a nameless block', [
-  "Moirai says in common, 'Fair'",
+  "Morwyn says in common, 'Fair'",
   'This is a damp and smelly cave.  It is too circular to have been formed in the',
   'rock naturally.  It is blindingly bright here.',
   'There are two exits: down and up.',
@@ -366,10 +366,10 @@ check(
   `a speech line is never a room name (got ${JSON.stringify(speechOnly.map((b) => b.name))})`
 );
 for (const foreign of [
-  'Verite the troll                         Online',
+  'Vernon the troll                         Online',
   'Movement mode: WALKING',
   'Autosaving character...Ok',
-  'Row 3:Moirai',
+  'Row 3:Morwyn',
   'A circular cave.: A cave, damp and smelly. < s >',
   // a peek wrapped after its colon ("Felora's Backroom: " / this line): only the exits tag gives it away
   'A small storeroom < w >',
@@ -505,7 +505,7 @@ one(
 one(
   '15-line description',
   [
-    'Verite leads you west.',
+    'Vernon leads you west.',
     'Garden',
     'This is a pleasant garden which occupies the rear part of the bailey of the',
     'castle.  Tall curtain walls flank two sides of the area and a much lower garden',

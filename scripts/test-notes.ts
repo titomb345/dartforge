@@ -60,11 +60,11 @@ const { NotesProvider, useNotesContext } = await import('../src/contexts/NotesCo
 
 const texts = new Map([
   ['notes-tester.txt', 'general'],
-  ['notes-tester-kliesta.txt', 'sodas'],
+  ['notes-tester-klarina.txt', 'sodas'],
 ]);
 const metas = new Map<string, unknown>([
-  ['notes-tester-meta.json/tabs', ['General', 'Kliesta']],
-  ['notes-tester-meta.json/activeTab', 'Kliesta'],
+  ['notes-tester-meta.json/tabs', ['General', 'Klarina']],
+  ['notes-tester-meta.json/activeTab', 'Klarina'],
 ]);
 const slow = () => new Promise((r) => setTimeout(r, 3));
 const store = {
@@ -103,14 +103,14 @@ const names = () => notes.state!.notes.map((n) => (n.shared ? '*' : '') + n.name
 const named = (name: string) => notes.state!.notes.find((n) => n.name === name)!;
 
 await open('tester');
-same([names(), notes.state!.text], [['General', 'Kliesta'], 'sodas'], 'opens where it was left');
+same([names(), notes.state!.text], [['General', 'Klarina'], 'sodas'], 'opens where it was left');
 
 await run(() => {
   notes.write('sodas and climbing');
   notes.select(named('General'));
 });
 same(
-  [notes.state!.text, texts.get('notes-tester-kliesta.txt'), texts.get('notes-tester.txt')],
+  [notes.state!.text, texts.get('notes-tester-klarina.txt'), texts.get('notes-tester.txt')],
   ['general', 'sodas and climbing', 'general'],
   'typed and switched at once: each text in its own file'
 );
@@ -146,10 +146,10 @@ await run(() => {
 });
 same(
   [names(), texts.get('notes-tester-to-do.txt'), texts.has('notes-tester.txt')],
-  [['To do', 'Kliesta'], 'renamed', false],
+  [['To do', 'Klarina'], 'renamed', false],
   'renamed with what was just typed'
 );
-await run(() => notes.change(named('Kliesta'), { name: 'To do!' }));
+await run(() => notes.change(named('Klarina'), { name: 'To do!' }));
 same(names(), ['To do', 'To do! 2'], 'a name that would share a file gets a number');
 same(texts.get('notes-tester-to-do-2.txt'), 'sodas and climbing', 'and keeps its text');
 

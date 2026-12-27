@@ -131,7 +131,7 @@ async function main() {
         body: 'if (!isMuted($1)) echo($line);',
       }),
     ];
-    for (const line of ["Hassan says, 'Buy!'", "Gaborn says, 'Hi'"]) {
+    for (const line of ["Hassan says, 'Buy!'", "Gerold says, 'Hi'"]) {
       applyTriggerMatches(matchTriggers(line, line, triggers).matches, {
         activeCharacter: null,
         runner: recorder('runner', log),
@@ -141,7 +141,7 @@ async function main() {
       });
     }
     await tick();
-    check('isMuted in a script', log.join() === "runner echo Gaborn says, 'Hi'", log.join());
+    check('isMuted in a script', log.join() === "runner echo Gerold says, 'Hi'", log.join());
   }
 
   // A trigger rewrite wins over an earlier one (e.g. skill-count injection)

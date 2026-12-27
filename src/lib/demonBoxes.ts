@@ -31,7 +31,7 @@ const BOX_RE = /\b(heavily gilded|gibbering) (blue|green) box\b/g;
 const OPENED_RE = /^(?:> )*You open an? heavily gilded (blue|green) box\.\s*$/;
 /** How a line of the list starts: "a ...", "3 gold rials", "Tarb's severed
  *  head", or a word carried over from the line before ("Blur_other, a ...").
- *  Not "You say ..." or "Lixen tells you ...". */
+ *  Not "You say ..." or "Lunet tells you ...". */
 const LIST_RE = /^(?:> )*(?:[a-z\d]|[A-Z][\w-]*(?:'s |,|\.))/;
 /** The list comes with the room */
 const LIST_MS = 2_000;

@@ -10,7 +10,7 @@ const SAY_DIRECTED_RE = /^([\w'-]+) (?:says|asks|exclaims) (?:to )?you in /;
 // filter); isYell tells them apart for the label.
 const SHOUT_RE = /^([\w'-]+) (shouts|yells) in (\w+), '(.+)'$/;
 
-// Speech with no language: Creators ("Sindri says, 'msg'"), and also animals
+// Speech with no language: Creators ("Sander says, 'msg'"), and also animals
 // and NPCs ("Duck says, 'Quack'"); the text can't tell them apart, so noisy
 // ones are muted by name. Players always speak in a language.
 const SAY_NO_LANG_RE = /^([\w'-]+) (?:says|asks|exclaims)(?: (?:to )?[\w'-]+)?, '(.+)'$/;
@@ -20,7 +20,7 @@ const SHOUT_NO_LANG_RE = /^([\w'-]+) (?:shouts|yells), '(.+)'$/;
 // OOC: "Name says (OOC), 'msg'" — comma may or may not have trailing space
 const OOC_RE = /^([\w'-]+) says \(OOC\),\s*'(.+)'$/;
 
-// To the whole game, from a Creator: "[announcement] Gaborn : msg"
+// To the whole game, from a Creator: "[announcement] Gerold : msg"
 const ANNOUNCEMENT_RE = /^\[announcement\] (?:([\w'-]+) : )?(.+)$/;
 
 /** An announcement, as text or from GMCP: kept as OOC, and shown as what it is */
@@ -39,7 +39,7 @@ const OOC_IMPROVE_RE = /^(?=.*\+)\+? ?[\w#' -]{0,35} ?\+*(?: \(?\d+\)?)?$/;
 // Tell (mental touch): "A mental touch tells you: 'msg -Sender'." — single or double quotes
 const TELL_RE = /^A mental touch tells you:\s*['"](.+?)['"]\.?$/;
 
-// Tell by name: "Gaborn tells you 'msg'", and one ending in "?" "Gaborn asks
+// Tell by name: "Gerold tells you 'msg'", and one ending in "?" "Gerold asks
 // you 'msg?'". A shopkeeper's has a comma ("Felora
 // tells you, 'Here's what I've got:'") and is not one.
 const NAMED_TELL_RE = /^([\w'-]+) (?:tells|asks) you '(.+)'$/;
@@ -49,7 +49,7 @@ const OWN_TELL_RE = /^You (?:tell|ask) ([\w'-]+) '(.+)'$/;
 const SZ_RE = /^A voice seems to say: '(.+)'$/;
 
 // Own messages
-// "You say in common, 'hi'", "You ask Sora in common, 'hi?'", "You say, 'hi'"
+// "You say in common, 'hi'", "You ask Sibb in common, 'hi?'", "You say, 'hi'"
 const OWN_SAY_RE =
   /^You (?:say|ask|exclaim)(?:(?: to)? (?!in \w+,)([\w'-]+(?: [\w'-]+)*?))?(?: in (\w+))?, '(.+)'$/;
 const OWN_SHOUT_RE = /^You (shout|yell) in (\w+), '(.+)'$/;
@@ -69,7 +69,7 @@ function extractSender(msg: string): { sender: string; message: string } {
 const ANY_SPEECH_RE =
   /^(.+?) (says|asks|exclaims|shouts|yells)(?: (?:to )?([^,]+?))??(?: in (\w+))?, '(.+)'$/;
 
-/** "Wazir yells ..." / "You yell ..." at the start of a message's line */
+/** "Walto yells ..." / "You yell ..." at the start of a message's line */
 const YELL_RE = /^[^,]+? yells?\b/;
 
 /**

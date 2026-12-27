@@ -710,7 +710,7 @@ export const ChatPanel = memo(function ChatPanel({ mode = 'slideout' }: Pinnable
                 {(
                   [
                     ['muted', mutedSenders.length, 'Whom you keep out of chat'],
-                    ['signatures', sortedMappings.length, 'Whose tells end in what, like "-Neo"'],
+                    ['signatures', sortedMappings.length, 'Whose tells end in what, like "-Ned"'],
                     [
                       'languages',
                       hiddenLanguages.length > 0 && `${hiddenLanguages.length} hidden`,

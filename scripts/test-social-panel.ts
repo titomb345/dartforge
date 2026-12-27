@@ -61,8 +61,8 @@ const stub = (base: object) =>
 const snapshot = buildWhoSnapshot([
   'a silver insomniac       Vibrant',
   'a crafty hatchling       Distant',
-  '[BH] Baron Merkle the braman     Vibrant',
-  'Gorjin the braman        Vibrant',
+  '[BH] Baron Merrin the braman     Vibrant',
+  'Gorlam the braman        Vibrant',
   'There are roughly 15 people on.  Only 4 of them are friendly, though.',
   'Ferdarchi was last renewed 8 days 19 hours 24 minutes  ago.',
 ]);
@@ -70,7 +70,7 @@ const start: SocialBook = {
   ...EMPTY_BOOK,
   people: {
     jane: { name: 'Jane', race: 'human', flag: { tag: 'SR', day: 1 }, seen: 1 },
-    relic: { name: 'Relic', flag: { tag: 'BH', day: 1 }, seen: 1 },
+    reeve: { name: 'Reeve', flag: { tag: 'BH', day: 1 }, seen: 1 },
   },
 };
 let book = start;
@@ -181,8 +181,8 @@ same(
   [
     '[SR]Jane a silver insomniac',
     'a crafty hatchling?distant',
-    '[BH]Baron Merkle the braman',
-    'Gorjin the braman',
+    '[BH]Baron Merrin the braman',
+    'Gorlam the braman',
   ],
   'known behind a title: name and flag; unknown: the title alone'
 );
@@ -190,44 +190,44 @@ same(host.textContent!.includes('4 shown of about 15 on'), true, 'the line at th
 same(host.textContent!.includes('up 8d 19h'), true, 'time in short');
 
 await row('a crafty hatchling');
-await type('Name', 'relic');
+await type('Name', 'reeve');
 await fire(
   all('[role="switch"], input[type="checkbox"]')[0] ?? all('label button')[0],
   'click',
   'sure'
 );
 await fire(all('form')[0], 'submit', 'save');
-same(titles[1]?.playerName, 'Relic', 'named, with a capital');
+same(titles[1]?.playerName, 'Reeve', 'named, with a capital');
 same(titles[1]?.confirmed, false, 'as a guess');
-same(rows()[1], '[BH]Relic? a crafty hatchlingdistant', 'a guess has a question mark');
+same(rows()[1], '[BH]Reeve? a crafty hatchlingdistant', 'a guess has a question mark');
 await row('a crafty hatchling');
-await click('Yes, this is Relic');
+await click('Yes, this is Reeve');
 same(titles[1]?.confirmed, true, 'and is confirmed');
 await row('a silver insomniac');
 await click('Our chat');
 same(said, ['chat Jane', 'open chat'], 'the chat opened');
 
-await row('Gorjin the braman');
+await row('Gorlam the braman');
 await click('In Healers Guild');
-same(book.people.gorjin?.guild, 'HG', 'put in a guild');
-same(rows()[3], 'Gorjin the braman', 'whose flag shows only once it was seen');
+same(book.people.gorlam?.guild, 'HG', 'put in a guild');
+same(rows()[3], 'Gorlam the braman', 'whose flag shows only once it was seen');
 await type('Office', 'Porter');
-same(book.people.gorjin?.post, 'Porter', 'given an office');
+same(book.people.gorlam?.post, 'Porter', 'given an office');
 await type('Office', '');
-same(book.people.gorjin?.post, '', 'which is cleared');
+same(book.people.gorlam?.post, '', 'which is cleared');
 await click('Not in Healers Guild');
-same(book.people.gorjin?.guild, null, 'and taken out');
+same(book.people.gorlam?.guild, null, 'and taken out');
 
 await click('Social');
 same(words(all('[aria-pressed="true"]').at(-1)!).startsWith('[BH]'), true, 'a castle is open');
 same(roster().length, 1, 'those with its flag');
 await click('Add someone');
-await type('Add someone to Blackhold', 'vana the elf', 'Enter');
-same(book.people.vana, { name: 'Vana', castle: 'BH' }, 'added by hand, only the name');
-same(roster().includes('Vana'), true, 'and on the roster');
-await member('Vana');
-await click('Forget Vana');
-same(!!book.people.vana, true, 'one click does not forget');
+await type('Add someone to Blackhold', 'vera the elf', 'Enter');
+same(book.people.vera, { name: 'Vera', castle: 'BH' }, 'added by hand, only the name');
+same(roster().includes('Vera'), true, 'and on the roster');
+await member('Vera');
+await click('Forget Vera');
+same(!!book.people.vera, true, 'one click does not forget');
 await click('Silverwood Reach: 1 on now');
 same(roster(), ['Jane'], 'on now behind a title');
 same([stored.socialTab, stored.socialHouse], ['social', 'SR'], 'kept for next time');

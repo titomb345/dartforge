@@ -829,7 +829,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Search messages',
         description:
-          'Click the magnifying glass icon in the chat toolbar to search through message history. Type words from the message, a name, or both: "gaborn bug". Press Escape to close.',
+          'Click the magnifying glass icon in the chat toolbar to search through message history. Type words from the message, a name, or both: "jane bug". Press Escape to close.',
         interaction: 'click',
       },
       {

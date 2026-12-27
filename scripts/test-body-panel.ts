@@ -62,7 +62,7 @@ same(
     hit('Gazing into the orb causes a sharp pain in your head making you cry out!'),
     hit('My gesture and a mythril longsword appears in your upper left hand!'),
     hit('Jane lays her hands on your body and it feels a lot better.  Tester is now in'),
-    hit("Neo says in common, 'It hit your head!'"),
+    hit("Ned says in common, 'It hit your head!'"),
     hit('The rain soaked your body.'),
     hit('You missed your head!'),
     hit('Rabbit hit your handbag!', ['hand']),

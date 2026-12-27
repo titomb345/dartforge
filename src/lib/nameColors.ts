@@ -5,7 +5,7 @@ import type { WhoPlayer } from './whoPatterns';
 /** Colors by name, in lower case */
 export type NameColors = Record<string, MudColor>;
 
-/** The name chat uses for someone on the who list: "Master Rukthar the spyder" is Rukthar */
+/** The name chat uses for someone on the who list: "Master Rothgar the spyder" is Rothgar */
 export function whoChatName(listed: string): string | null {
   return /^(?:[A-Z][\w'-]* )*([A-Z][\w'-]+) the \w+$/.exec(listed)?.[1].toLowerCase() ?? null;
 }

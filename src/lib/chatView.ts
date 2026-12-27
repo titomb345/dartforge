@@ -24,7 +24,7 @@ export function typeTag(msg: ChatMessage): string | null {
   return isYell(msg) ? 'YELL' : CHAT_TYPES[msg.type].label.toUpperCase();
 }
 
-// "Ynsriel asks Kyfiri in magic, '", "Gaborn says to you, '", "You say to Sora in common, '"
+// "Yasmeen asks Kymber in magic, '", "Gerold says to you, '", "You say to Sibb in common, '"
 const SPOKEN_TO_RE =
   /^[^,']+(?:'[^,']+)?? (?:says?|asks?|exclaims?)(?: to)? (?!in \w+,)([\w'-]+(?: [\w'-]+)*?)(?: in \w+)?, ?'/;
 
@@ -104,7 +104,7 @@ function talkWith(messages: readonly ChatMessage[], person: string): Set<ChatMes
 export function visibleChat(messages: ChatMessage[], rules: ChatViewRules): ChatMessage[] {
   const { filters, focus, hideOwn, hiddenLanguages, me } = rules;
   const muted = new Set(rules.muted.map((name) => name.toLowerCase()));
-  // "gaborn bug": each word, in the name or in what was said
+  // "jane bug": each word, in the name or in what was said
   const words = rules.search.toLowerCase().split(/\s+/).filter(Boolean);
   const talk = focus?.kind === 'person' ? talkWith(messages, focus.name.toLowerCase()) : null;
   return messages.filter((msg) => {

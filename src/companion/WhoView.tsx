@@ -6,7 +6,7 @@ import { useTold } from './link';
 
 function Player({ player: p }: { player: PhonePlayer }) {
   const tag = p.guild ?? p.likelyFlag;
-  // "Kyfiri the human": the race is no part of the name
+  // "Kymber the human": the race is no part of the name
   const [, name, race] = /^(.+?)( the \w+)$/.exec(p.name) ?? [null, p.name, ''];
   return (
     <div className="flex items-center gap-2 min-h-[31px] px-3 text-[13px]">

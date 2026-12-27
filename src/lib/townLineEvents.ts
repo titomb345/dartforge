@@ -16,7 +16,7 @@
  *
  *   PORTAL_TRANSIT_RE   → onPortalTransit   ("You step into the north portal.")
  *   TELEPORT_TRANSIT_RE → onTeleport        (plane shift, temple pools)
- *   TOWN_FORCED_MOVE_RE → onForcedMove      ("Esira leads you up.")
+ *   TOWN_FORCED_MOVE_RE → onForcedMove      ("Elvia leads you up.")
  *   TOWN_DARK_RE        → onDarkArrival     ("It is pitch black.")
  *   UNKNOWN_COMMAND_RE  → onUnknownCommand  ("What ?" / "<Verb> what?",
  *                                            which fail dead named moves)

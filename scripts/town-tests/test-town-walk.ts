@@ -809,7 +809,7 @@ async function heldDoorChain() {
   const reasons: [string, string][] = [
     ['You step into the portal.', 'stepped through a portal'],
     ['Your body becomes insubstantial.  Red and green lights swirl around you as', 'teleported'],
-    ['Esira leads you up.', 'someone led you away'],
+    ['Elvia leads you up.', 'someone led you away'],
   ];
   for (const [line, reason] of reasons) {
     const h = setup(corridor, corridorLinks, 'Hall');

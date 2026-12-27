@@ -29,12 +29,12 @@ const snapshot = (raw: string[]) =>
 const E = '\x1b[';
 const on = `              ${E}38;5;10mVibrant${E}0m`;
 const { players } = snapshot([
-  `  ${E}37m${E}1m${E}7m[HG]${E}0m ${E}0m${E}38;5;13mKyfiri the human${E}0m${on}`,
-  `  ${E}0m${E}38;5;5m[${E}0m${E}0m${E}38;5;11mBH${E}0m${E}0m${E}38;5;5m]${E}0m ${E}0m${E}38;5;11mMaster Rukthar the spyder${E}0m${on}`,
+  `  ${E}37m${E}1m${E}7m[HG]${E}0m ${E}0m${E}38;5;13mKymber the human${E}0m${on}`,
+  `  ${E}0m${E}38;5;5m[${E}0m${E}0m${E}38;5;11mBH${E}0m${E}0m${E}38;5;5m]${E}0m ${E}0m${E}38;5;11mMaster Rothgar the spyder${E}0m${on}`,
   ` ${E}37m${E}1m${E}41m[RoE]${E}0m ${E}0m${E}38;5;8mTester the spyder${E}0m${on}`,
-  `  ${E}37m${E}1m${E}7m[HG]${E}0m ${E}0m${E}38;5;1mTrampin the ogre${E}0m${on}`,
-  `  [BH] Mistress Destiny the gnome${on}`,
-  `  ${E}48;5;22;38;2;255;128;0m[BH]${E}0m Relic the ogre${on}`,
+  `  ${E}37m${E}1m${E}7m[HG]${E}0m ${E}0m${E}38;5;1mTremont the ogre${E}0m${on}`,
+  `  [BH] Mistress Delphie the gnome${on}`,
+  `  ${E}48;5;22;38;2;255;128;0m[BH]${E}0m Reeve the ogre${on}`,
 ]);
 same(
   players.map((p) => p.flag?.map((f) => [f.text, f.color, f.bg]) ?? null),
@@ -79,16 +79,16 @@ same(
 );
 
 same(
-  ['Master Rukthar the spyder', 'Relic the ogre', "Cap'n the human", 'A shadow of doom'].map(
+  ['Master Rothgar the spyder', 'Reeve the ogre', "Cap'n the human", 'A shadow of doom'].map(
     whoChatName
   ),
-  ['rukthar', 'relic', "cap'n", null],
+  ['rothgar', 'reeve', "cap'n", null],
   'the name chat uses'
 );
-const known = learnWhoColors({ sora: 'cyan', destiny: 'red' }, players);
+const known = learnWhoColors({ sibb: 'cyan', delphie: 'red' }, players);
 same(
   known,
-  { sora: 'cyan', kyfiri: 'brightMagenta', rukthar: 'brightYellow', trampin: 'red' },
+  { sibb: 'cyan', kymber: 'brightMagenta', rothgar: 'brightYellow', tremont: 'red' },
   'colors kept for those away, dropped for those without, no grays'
 );
 same(learnWhoColors(known, players) === known, true, 'nothing new, nothing saved');
@@ -112,7 +112,7 @@ Object.assign(window.document, { oninput: null });
 const { act, createElement } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { useNameColors } = await import('../src/hooks/useNameColors');
-const file: Record<string, unknown> = { picked: { neo: '#6cb6ff' }, who: { sora: 'cyan' } };
+const file: Record<string, unknown> = { picked: { ned: '#6cb6ff' }, who: { sibb: 'cyan' } };
 const store = {
   ready: true,
   get: async (_: string, k: string) => file[k] ?? null,
@@ -130,13 +130,13 @@ await act(async () => {
   await Promise.resolve();
 });
 await act(async () => names.learnWho(players));
-await act(async () => names.pick('Neo', null));
-await act(async () => names.pick('Sora', '#ffb86c'));
+await act(async () => names.pick('Ned', null));
+await act(async () => names.pick('Sibb', '#ffb86c'));
 same(
   file,
   {
-    picked: { sora: '#ffb86c' },
-    who: { sora: 'cyan', kyfiri: 'brightMagenta', rukthar: 'brightYellow', trampin: 'red' },
+    picked: { sibb: '#ffb86c' },
+    who: { sibb: 'cyan', kymber: 'brightMagenta', rothgar: 'brightYellow', tremont: 'red' },
   },
   'what is saved'
 );

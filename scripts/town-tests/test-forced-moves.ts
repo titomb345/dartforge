@@ -10,13 +10,13 @@
  * destination became a floater with no link, and with moves of the player's
  * own queued the led room was filed under the player's move.
  *
- *  A. Esira leads Tester up
+ *  A. Elvia leads Tester up
  *     from the Healer's Hall to the Landing, then south to the Library —
  *     both rooms unmapped: linked u and s like typed moves.
  *  B. A move the player queued runs AFTER the led step (the look of
  *     :12347): the led room is not filed under it.
- *  C. Every corpus form: named moves ("Arthur leads you enter clearing."),
- *     exit words ("leads you path."), the period-less "Rikter leads you off
+ *  C. Every corpus form: named moves ("Aldwin leads you enter clearing."),
+ *     exit words ("leads you path."), the period-less "Rolman leads you off
  *     to the west".
  *  D. A forced move draws no reply: "What ?" / "Enter what?" answering one
  *     of the player's own commands never fails it.
@@ -67,14 +67,14 @@ const HEALERS_HALL = `|Healer's Hall
 |of broad stairs ascends in a gentle curve to the north.  It is blindingly
 |bright.
 |There are three exits: north, an open rosewood door leading south, and up.
-|Esira the halfling.`;
+|Elvia the halfling.`;
 const LANDING = `|Landing
 |This is a short hallway on the second floor of the guest hall.  The walls are
 |finished a gleaming white and the floor is white travertine.  Daylight streams
 |in through a circular window to the east.  An elegant staircase curves down to
 |the lower floor.  It is bright.
 |There are two exits: an open rosewood door leading south and down.
-|Esira climbs up the staircase from the down.`;
+|Elvia climbs up the staircase from the down.`;
 const LIBRARY = `|Library
 |This is a peaceful and comfortable library on the second floor of the guild
 |hall.  The walls are covered in a mosaic of many colored tiles and on the floor
@@ -83,17 +83,17 @@ const LIBRARY = `|Library
 |grouping in front of a stone fireplace.  It is bright.
 |There are two exits: an open rosewood door leading north and a closed rosewood
 |door leading west.
-|Esira shuffles in from the north.`;
+|Elvia shuffles in from the north.`;
 
 // --- A: led into unmapped rooms ---------------------------------------------
 {
   const h = replay(
     [
       HEALERS_HALL,
-      '|Esira waves.',
-      '|Esira leads you up.',
+      '|Elvia waves.',
+      '|Elvia leads you up.',
       LANDING,
-      '|Esira leads you south.',
+      '|Elvia leads you south.',
       LIBRARY,
     ].join('\n')
   );
@@ -116,9 +116,9 @@ const LIBRARY = `|Library
     [
       HEALERS_HALL,
       '>> l',
-      '|Esira leads you up.',
+      '|Elvia leads you up.',
       LANDING,
-      LANDING.replace(/\|Esira.*$/m, ''),
+      LANDING.replace(/\|Elvia.*$/m, ''),
     ].join('\n')
   );
   check(
@@ -136,18 +136,18 @@ const SWAMP = `|Swamp\n|You can't see anything but swamp all around.  It is blin
 const TRAIL = `|Trail\n|A narrow trail winds between the dunes toward the sea.  It is bright.\n|There are two exits: path and north.`;
 const BEACH = `|Beach\n|Waves roll in over the sand of a wide, empty beach.  It is bright.\n|There are two exits: path and south.`;
 {
-  const h = replay([FIELD, '|> Arthur leads you enter clearing.', CLEARING].join('\n'));
+  const h = replay([FIELD, '|> Aldwin leads you enter clearing.', CLEARING].join('\n'));
   const field = h.named('Field')[0];
   check(
     !!field && field.namedLinks['enter clearing'] === h.named('Clearing')[0]?.id,
     `C: Field -[enter clearing]-> Clearing (${JSON.stringify(field?.namedLinks)})`
   );
-  const s = replay([FIELD, '|Rikter leads you off to the west', SWAMP].join('\n'));
+  const s = replay([FIELD, '|Rolman leads you off to the west', SWAMP].join('\n'));
   check(
     s.named('Field')[0]?.links.w === s.named('Swamp')[0]?.id,
     `C: "off to the west" is the w move (${s.kinds()})`
   );
-  const t = replay([TRAIL, '|Arthur leads you path.', BEACH].join('\n'));
+  const t = replay([TRAIL, '|Aldwin leads you path.', BEACH].join('\n'));
   const trail = t.named('Trail')[0];
   check(
     !!trail && trail.namedLinks.path === t.named('Beach')[0]?.id,
@@ -159,7 +159,7 @@ const BEACH = `|Beach\n|Waves roll in over the sand of a wide, empty beach.  It 
 {
   // "What ?" for the player's typo arrives between the lead and its block
   const h = replay(
-    [FIELD, '>> xyzzy', '|Arthur leads you enter clearing.', '|What ?', CLEARING].join('\n')
+    [FIELD, '>> xyzzy', '|Aldwin leads you enter clearing.', '|What ?', CLEARING].join('\n')
   );
   check(
     h.named('Field')[0]?.namedLinks['enter clearing'] === h.named('Clearing')[0]?.id,
@@ -167,7 +167,7 @@ const BEACH = `|Beach\n|Waves roll in over the sand of a wide, empty beach.  It 
   );
   // "Enter what?" names the player's own failed enter, not the leader's
   const k = replay(
-    [FIELD, '>> enter tent', '|Arthur leads you enter clearing.', '|Enter what?', CLEARING].join(
+    [FIELD, '>> enter tent', '|Aldwin leads you enter clearing.', '|Enter what?', CLEARING].join(
       '\n'
     )
   );
@@ -188,20 +188,20 @@ const BEACH = `|Beach\n|Waves roll in over the sand of a wide, empty beach.  It 
 
 // --- F: the line pattern ------------------------------------------------------
 for (const [line, move] of [
-  ['Esira leads you up.', 'up'],
-  ['> Arthur leads you enter clearing.', 'enter clearing'],
-  ['Rikter leads you off to the west', 'west'],
-  ['Baroness Zorp leads you north.', 'north'],
+  ['Elvia leads you up.', 'up'],
+  ['> Aldwin leads you enter clearing.', 'enter clearing'],
+  ['Rolman leads you off to the west', 'west'],
+  ['Baroness Zeke leads you north.', 'north'],
   ["Mash'al leads you southwest.", 'southwest'],
-  ['Arthur leads you enter north portal.', 'enter north portal'],
+  ['Aldwin leads you enter north portal.', 'enter north portal'],
 ] as const) {
   const m = TOWN_FORCED_MOVE_RE.exec(line);
   check(m?.[1] === move, `F: "${line}" -> "${move}" (got ${m?.[1]})`);
 }
 for (const line of [
-  "Moirai asks in common, 'Is that when ricky leads you around?'",
-  'You lead Esira north.',
-  'Esira leads Rikter north.',
+  "Morwyn asks in common, 'Is that when ricky leads you around?'",
+  'You lead Elvia north.',
+  'Elvia leads Rolman north.',
 ]) {
   check(!TOWN_FORCED_MOVE_RE.test(line), `F: not a forced move: "${line}"`);
 }

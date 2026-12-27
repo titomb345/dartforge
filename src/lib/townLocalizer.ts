@@ -736,8 +736,8 @@ export class TownLocalizer {
   }
 
   /**
-   * A group leader moved the player (TOWN_FORCED_MOVE_RE: "Esira leads you
-   * up.", "Arthur leads you enter clearing."); `text` is the move as a
+   * A group leader moved the player (TOWN_FORCED_MOVE_RE: "Elvia leads you
+   * up.", "Aldwin leads you enter clearing."); `text` is the move as a
    * command ("up", "enter clearing", "path"). The arrival block comes next,
    * ahead of anything the player has queued, so the move goes to the FRONT
    * of the queue and the block resolves — and links — like a typed move.

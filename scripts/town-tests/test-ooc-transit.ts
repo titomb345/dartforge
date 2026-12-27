@@ -488,7 +488,7 @@ for (const line of [
   'You feel reality bend around you as you are taken bodily to the spirit plane.',
   'You finish the incantation and the spell is unleashed!',
   'You step into the north portal.',
-  "Moirai says in common, 'Your body becomes insubstantial.'",
+  "Morwyn says in common, 'Your body becomes insubstantial.'",
 ]) {
   check(!TELEPORT_TRANSIT_RE.test(line), `F: no teleport: "${line.slice(0, 50)}..."`);
 }

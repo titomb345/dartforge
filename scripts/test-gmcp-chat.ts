@@ -27,7 +27,7 @@ function chat(...steps: Step[]): ChatMessage[] {
   const filter = new OutputFilter({ onChat: (m) => out.push(m) });
   filter.activeCharacter = 'tester';
   filter.signatureResolver = (body) =>
-    body.endsWith(' -Neo') ? { playerName: 'Neo', message: body.slice(0, -5) } : null;
+    body.endsWith(' -Ned') ? { playerName: 'Ned', message: body.slice(0, -5) } : null;
   for (const s of steps) {
     if (typeof s === 'string') filter.filter(`${s}\r\n`);
     else filter.gmcpChat(JSON.stringify(s));
@@ -65,37 +65,37 @@ reaches(
 const tell = (talker: string, text: string) => ({ channel: 'tell', talker, text });
 reaches(
   'tell by name',
-  ["Gaborn tells you 'not that one.'", tell('Gaborn', 'not that one.')],
-  'tell Gaborn: not that one.'
+  ["Gerold tells you 'not that one.'", tell('Gerold', 'not that one.')],
+  'tell Gerold: not that one.'
 );
 {
-  const own = chat("You tell Gaborn 'oh?'", tell('Tester', 'oh?'));
+  const own = chat("You tell Gerold 'oh?'", tell('Tester', 'oh?'));
   check(
     'own tell once, with whom it went to',
-    own.length === 1 && own[0].isOwn === true && own[0].to === 'Gaborn',
+    own.length === 1 && own[0].isOwn === true && own[0].to === 'Gerold',
     own
   );
 }
 reaches(
   'a question by tell',
-  ["Gaborn asks you 'oh?'", tell('Gaborn', 'oh?'), "You ask Gaborn 'eh?'", tell('Tester', 'eh?')],
-  'tell Gaborn: oh?; tell tester: eh?'
+  ["Gerold asks you 'oh?'", tell('Gerold', 'oh?'), "You ask Gerold 'eh?'", tell('Tester', 'eh?')],
+  'tell Gerold: oh?; tell tester: eh?'
 );
 reaches("a shopkeeper's list is no tell", ["Felora tells you, 'Here's what I've got:'"], '');
 const magic = (subtype: string, text: string) => ({ channel: 'magic', subtype, talker: '', text });
 reaches(
   'mental touch, signed',
-  ["A mental touch tells you: 'may I help? -Neo'", magic('tell', 'may I help? -Neo')],
-  'tell Neo: may I help?'
+  ["A mental touch tells you: 'may I help? -Ned'", magic('tell', 'may I help? -Ned')],
+  'tell Ned: may I help?'
 );
-reaches('zephyr', [magic('zephyr', 'hi -Neo'), "A voice seems to say: 'hi -Neo'"], 'sz Neo: hi');
+reaches('zephyr', [magic('zephyr', 'hi -Ned'), "A voice seems to say: 'hi -Ned'"], 'sz Ned: hi');
 
 const ooc = (talker: string, text: string) => ({ channel: 'ooc', talker, text });
 reaches('OOC', ["Jane says (OOC),'hi'", ooc('Jane', 'hi')], 'ooc Jane: hi');
 reaches('own OOC once', ["You say (OOC), 'hi'", ooc('Tester', 'hi')], 'ooc tester: hi');
 reaches(
   'improvements announced on OOC: kept out',
-  ["Relic says (OOC),'hafted+'", ooc('Relic', 'hafted+')],
+  ["Reeve says (OOC),'hafted+'", ooc('Reeve', 'hafted+')],
   ''
 );
 reaches(
@@ -106,10 +106,10 @@ reaches(
 reaches(
   'announcement',
   [
-    '[announcement] Gaborn : back soon',
-    { channel: 'system', subtype: 'announcement', talker: '', text: 'Gaborn : back soon' },
+    '[announcement] Gerold : back soon',
+    { channel: 'system', subtype: 'announcement', talker: '', text: 'Gerold : back soon' },
   ],
-  'ooc Gaborn: back soon'
+  'ooc Gerold: back soon'
 );
 
 const DEMON = "Carrion demon exclaims in dark_tongue, 'Mmmm, fresh meat!'";

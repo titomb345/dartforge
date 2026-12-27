@@ -494,7 +494,7 @@ try {
   send({
     type: 'news',
     key: 'chat',
-    data: { whole: false, messages: [said(1, 'Zorp', 'hello'), said(2, 'Nimit', 'buy!')], rules },
+    data: { whole: false, messages: [said(1, 'Zeke', 'hello'), said(2, 'Nimit', 'buy!')], rules },
   });
   await shows('a tell on the bar', '#bar', 'Chat1');
   check('someone muted does not count', !(await text('#bar'))!.includes('Chat2'));
@@ -746,7 +746,7 @@ try {
     ...{ type: 'news', key: 'chat' },
     data: {
       whole: false,
-      messages: [{ ...said(3, 'Zorp', 'are you there'), at: Date.now() + 60_000 }],
+      messages: [{ ...said(3, 'Zeke', 'are you there'), at: Date.now() + 60_000 }],
       rules,
     },
   });

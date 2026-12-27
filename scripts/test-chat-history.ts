@@ -82,7 +82,7 @@ async function start(files: Files, who = 'Tester', max = 1000) {
   await show(who, max);
 }
 let clock = Date.now() - 1e8;
-const hear = (text: string, sender = 'Sora') =>
+const hear = (text: string, sender = 'Sibb') =>
   act(async () => {
     const m = matchChatLine(`${sender} says in common, '${text}'`, 'tester') as ChatMessage;
     chat.handleChatMessage({ ...m, timestamp: new Date((clock += 1000)) });
@@ -95,7 +95,7 @@ const at = (n: number) => new Date(clock - 1e7 + n * 1000).toISOString();
 const old = (n: number) => ({
   id: n,
   type: 'say',
-  sender: 'Neo',
+  sender: 'Ned',
   message: `old${n}`,
   raw: '',
   timestamp: at(n),
@@ -195,7 +195,7 @@ let told = false;
 duringLoad = () => {
   if (told || !chat) return;
   told = true;
-  const m = matchChatLine("Sora says in common, 'meanwhile'", 'tester')!;
+  const m = matchChatLine("Sibb says in common, 'meanwhile'", 'tester')!;
   chat.handleChatMessage(m);
 };
 await start({ 'chat-history.json': { 'messages:tester': [old(1), old(2)] } });

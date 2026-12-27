@@ -76,12 +76,12 @@ const WESTMORE_DOCK = `|Westmore Dock
 |chilly.
 |There is one obvious exit: northeast.
 |a wooden rowboat christened "The Minnow".
-|Dryfter the centaur.`;
+|Dravock the centaur.`;
 const IN_A_ROWBOAT = `|In a Rowboat
 |You are in a rowboat docked at the Westmore Dock.  It is well lit.  The air is
 |quite chilly.
 |There is one obvious exit: exit.
-|Dryfter the centaur.`;
+|Dravock the centaur.`;
 const ROW_SW = `>> row sw
 |You take hold of the oars.
 |You try to row to the southwest.
@@ -126,7 +126,7 @@ const ROW_NE = `>> row ne
       '>> l',
       WESTMORE_DOCK,
       '>> lead enter rowboat',
-      '|Dryfter boards a wooden rowboat christened "The Minnow"',
+      '|Dravock boards a wooden rowboat christened "The Minnow"',
       '|You board the boat.',
       IN_A_ROWBOAT,
       '>> l',

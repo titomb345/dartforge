@@ -47,7 +47,7 @@ line("John says in adachian, 'Still, I like to think.'", 1100);
 same(run.get().answer, { who: 'John', at: 1000 }, 'John answers, once for several lines');
 same(run.get().unanswered, null, 'and no line is left without one');
 line(OWN, 31000);
-line("Kliesta says in common, 'hi'", 31000);
+line("Klarina says in common, 'hi'", 31000);
 same(run.get().unanswered, { since: 31000, lines: 1 }, 'another language is no answer');
 line(JOHN, 45000);
 same(run.get().answer?.at, 1000, 'nor is what comes much later');

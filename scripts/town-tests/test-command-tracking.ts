@@ -34,7 +34,7 @@
  *     next leap finds the same tunnel instead of building another.
  *  K. Each new failure line is a (soft) move failure on its own — the
  *     scenarios above can also be rescued by the queue repair — and someone
- *     else's sparks ("Sparks flare up around Moirai as he tries...") are not.
+ *     else's sparks ("Sparks flare up around Morwyn as he tries...") are not.
  */
 import * as fs from 'fs';
 import * as os from 'os';
@@ -341,7 +341,7 @@ const ISLET_FULL = `|Shady Islet
   }
   check(
     !failure(
-      'Sparks flare up around Moirai as he tries to push through the shimmering field spanning up.'
+      'Sparks flare up around Morwyn as he tries to push through the shimmering field spanning up.'
     ),
     "K: someone else's sparks are not our failure"
   );

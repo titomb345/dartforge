@@ -125,9 +125,9 @@ same(
   [
     '  [RoE] Tester the spyder                        Engaged',
     'Tester the spyder distant',
-    '  [RoE] Tester the spyder         Vibrant     [HG] Elendir the human     Receptive',
-    '  [HG] Elendir the human          Receptive   [RoE] Tester the spyder    Vibrant',
-    '  [HG] Elendir the human                         Receptive',
+    '  [RoE] Tester the spyder         Vibrant     [HG] Eldomar the human     Receptive',
+    '  [HG] Eldomar the human          Receptive   [RoE] Tester the spyder    Vibrant',
+    '  [HG] Eldomar the human                         Receptive',
   ].map((l) => stepSaidBy(state, l)),
   [2, 3, 0, 0, null],
   'only the own line of a who list, in one column or two'
