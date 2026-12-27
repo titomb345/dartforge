@@ -149,7 +149,7 @@ export function calcNull(alloc: LimbAllocation): number {
  * Format: set combat allocation = <limb>,<slot>,<val>,...,n,300
  *
  * Slots at zero are left out: "n,300" at the end takes every point the named
- * slots do not hold, so the game empties the others (checked in the logs).
+ * slots do not hold, so the game empties the others.
  *
  * Defensively keeps the slots within POINTS_PER_LIMB.
  * If the 6 slots already exceed the limit, they're proportionally scaled down.

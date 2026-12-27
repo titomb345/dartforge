@@ -224,7 +224,7 @@ export function guessWayOut(room: TownRoom): string | null {
 }
 
 /** What the landmarks call a place -> the word "enter" takes there, in the
- *  order to try them (from the ways in used in the session logs) */
+ *  order to try them */
 const ENTER_WORDS: [RegExp, string][] = [
   [/\b(?:town|city|village|hamlet|settlement)\b/i, 'town'],
   [/\bcity\b/i, 'city'],

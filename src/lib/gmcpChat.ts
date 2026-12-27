@@ -8,9 +8,9 @@
  *   { "channel": "magic", "subtype": "zephyr" or "tell", "talker": "",
  *     "text": "hi -Jane" }
  *   { "channel": "system", "subtype": "announcement", "talker": "",
- *     "text": "Gaborn : hi" }
+ *     "text": "Jane : hi" }
  *
- * Seen in the logs of Dec 13 to 24 2026: it has everything others say,
+ * It has everything others say,
  * including speakers the text patterns can't tell from other lines ("Carrion
  * demon exclaims ..."). It lacks the player's own says and shouts, and whom
  * an own tell went to, so own messages are left to the text.

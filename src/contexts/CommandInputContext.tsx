@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { ActiveTimerBadge } from '../hooks/useTimerEngines';
 import type { MovementMode } from '../lib/movementMode';
+import type { AutoChannelState } from '../lib/autoChannel';
 import type { AutoPowercastNext, AutoPowercastPhase } from '../lib/autoPowercast';
 import type { AnnounceMode } from '../types';
 
@@ -99,6 +100,11 @@ export interface CommandInputState {
   powercastChannelCount: number;
   powercastCycleCount: number;
   onStopPowercast: () => void;
+  // Auto-channel
+  channelState: AutoChannelState;
+  /** What a powercast costs: the spell casting count (0: not known) */
+  castCost: number;
+  onStopChannel: () => void;
   // Announce
   announceMode: AnnounceMode;
   onStopAnnounce: () => void;

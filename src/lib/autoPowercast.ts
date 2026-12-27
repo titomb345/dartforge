@@ -22,7 +22,7 @@
  *
  * With a student set, it stops teaching once the round's last channel is
  * stored and teaches the student again when the cast has come back. Teaching
- * costs concentration (a dip about every 18 seconds in the logs), which would
+ * costs concentration (a dip about every 18 seconds), which would
  * hold up the discharge and the cast.
  *
  * Every wait starts with a short settling pause before the readings are
@@ -54,6 +54,15 @@
 
 import type { ConcentrationLevel } from './concentrationPatterns';
 import { findAuraLevel, type AuraLevel } from './auraPatterns';
+import {
+  CHANNEL_LOST,
+  CHANNEL_NO_AURA,
+  CHANNEL_OK,
+  CHANNEL_REFUSED,
+  CHANNEL_WASTED,
+  DISCHARGE_EMPTY,
+  DISCHARGE_OK,
+} from './storedAura';
 
 /**
  * The status bar's live concentration and aura, read straight out of the
@@ -138,21 +147,7 @@ export function sanitizePowercastConfig(
   };
 }
 
-/** The item name echoed back isn't always what was typed, so match the stem only. */
-const CHANNEL_OK = /You channel (?:some )?power to /;
-/** Some of the power went to waste, which is worth seeing. */
-const CHANNEL_WASTED = /dissipates/;
-/** The game says "You appear to have no aura."; the shorter form is accepted too. */
-const CHANNEL_NO_AURA = /You (?:appear to )?have no aura\./;
-/** The channel went off but nothing was stored. The next try usually works. */
-const CHANNEL_LOST = /None of the power got outside your head\./;
-const CHANNEL_REFUSED = /You cannot channel to /;
 const UNCONSCIOUS = 'You fall unconscious!';
-
-/** The discharge gave you the stored power ("You feel some power enter you."). */
-const DISCHARGE_OK = /You feel .*power enter you/;
-/** The focus had nothing in it. */
-const DISCHARGE_EMPTY = /You feel nothing\./;
 
 /** The powercast went through (the practice cast always ends on this line). */
 const CAST_DONE = /You finish practicing\./;
@@ -189,7 +184,7 @@ const MAX_LOST_CHANNELS = 8;
 /**
  * How long every wait holds before trusting the status bar (ms). The MUD
  * reports a cast's cost about two seconds after the cast ends, and almost
- * always within four (1,314 of 1,320 practice casts in the logs).
+ * always within four.
  */
 const SETTLE_MS = 5_000;
 

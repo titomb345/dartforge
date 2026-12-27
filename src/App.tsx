@@ -121,6 +121,7 @@ import { AutoConc } from './lib/autoConc';
 import { AutoStudy } from './lib/autoStudy';
 import { keepAutoLast } from './lib/autoLast';
 import { AutoRefresh, sanitizeRefreshConfig } from './lib/autoRefresh';
+import { AutoChannel, sanitizeChannelConfig } from './lib/autoChannel';
 import { AutoPowercast, sanitizePowercastConfig } from './lib/autoPowercast';
 import { useEngineConfig } from './hooks/useEngineConfig';
 import { useEngineRef } from './hooks/useEngineRef';
@@ -809,8 +810,10 @@ function AppMain() {
         autoRefreshRef.current.processServerLine(stripped);
 
         // Auto-powercast — count channels, then discharge and powercast
-        // (its own channels that worked stay off the game screen: the chip counts them)
-        const ownChannel = autoPowercastRef.current.processServerLine(stripped);
+        // Auto-channel: fill a focus, and count what is in it
+        // (their own channels that worked stay off the game screen: the chip counts them)
+        const powercastChannel = autoPowercastRef.current.processServerLine(stripped);
+        const ownChannel = autoChannelRef.current.processServerLine(stripped) || powercastChannel;
 
         // Feed to loadout tracker (hands/worn state)
         loadoutFeedLineRef.current(stripped, raw);
@@ -1016,6 +1019,9 @@ function AppMain() {
   // Auto-powercast — charge a focus, discharge, powercast, repeat
   const [autoPowercastRef, powercastState] = useEngineRef(() => new AutoPowercast());
 
+  // Auto-channel: store aura in a focus
+  const [autoChannelRef, channelState] = useEngineRef(() => new AutoChannel());
+
   // Sync persisted action to auto-conc when settings load
   useEffect(() => {
     autoConcRef.current.setAction(appSettings.autoConcAction);
@@ -1101,6 +1107,15 @@ function AppMain() {
     'autopowercast.json',
     sanitizePowercastConfig
   );
+  useEngineConfig(
+    dataStore,
+    activeCharacter,
+    autoChannelRef.current,
+    'autochannel.json',
+    sanitizeChannelConfig
+  );
+  autoChannelRef.current.aura = () => auraRef.current;
+  autoChannelRef.current.castCost = () => skillDataRef.current.skills['spell casting']?.count ?? 0;
 
   // Command history — also scoped to the active character
   const {
@@ -1601,6 +1616,7 @@ function AppMain() {
         if (v?.aura) {
           updateAuraRef.current(v.aura);
           autoPowercastRef.current.vitalsChanged();
+          autoChannelRef.current.vitalsChanged();
         }
       }
     },
@@ -1610,6 +1626,7 @@ function AppMain() {
       applyGmcpHealth,
       updateAuraRef,
       autoPowercastRef,
+      autoChannelRef,
       loggedInRef,
       stopGmcpVitalsWait,
       mapFeedGmcpRef,
@@ -1795,6 +1812,7 @@ function AppMain() {
     outputFilterRef.current?.noteEquipCommand(command);
     // Session log: the command as sent (the typed line shows only the input)
     logSentRef.current?.(command);
+    autoChannelRef.current.noteSent(command);
     notePowercast(command, skillDataRef.current.skills['spell casting']?.count ?? 0);
     const sent = await sendCommand(command);
     if (sent) allocStateRef.current.followCommand(command);
@@ -2017,6 +2035,7 @@ function AppMain() {
     autoStudy: autoStudyRef.current,
     autoRefresh: autoRefreshRef.current,
     autoPowercast: autoPowercastRef.current,
+    autoChannel: autoChannelRef.current,
     powercasts: () => powercastJournalRef.current,
     autoLast: autoLastRef.current,
     cycleMovementMode,
@@ -2174,6 +2193,7 @@ function AppMain() {
       autoStudyRef.current.reset();
       autoRefreshRef.current.reset();
       autoPowercastRef.current.reset();
+      autoChannelRef.current.reset();
       npcGagTrackerRef.current.reset();
       setMovementMode('normal');
       setWhoSnapshot(null);
@@ -2214,6 +2234,7 @@ function AppMain() {
     autoStudyRef,
     autoRefreshRef,
     autoPowercastRef,
+    autoChannelRef,
   ]);
 
   const toggleDebug = useCallback(() => {
@@ -3203,6 +3224,10 @@ function AppMain() {
       powercastCycleCount: powercastState.cycleCount,
       onStopPowercast: () =>
         autoPowercastRef.current.stop((msg) => writeToTerm(`\x1b[36m${msg}\x1b[0m\r\n`)),
+      channelState,
+      castCost: skillData.skills['spell casting']?.count ?? 0,
+      onStopChannel: () =>
+        autoChannelRef.current.stop((msg) => writeToTerm(`\x1b[36m${msg}\x1b[0m\r\n`)),
       announceMode: appSettings.announceMode,
       onStopAnnounce: () => {
         appSettings.updateAnnounceMode('off');
@@ -3221,6 +3246,9 @@ function AppMain() {
       autoStudyRef,
       autoRefreshRef,
       autoPowercastRef,
+      autoChannelRef,
+      channelState,
+      skillData,
       sayNotSent,
       connected,
       loggedIn,

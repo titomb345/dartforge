@@ -39,7 +39,7 @@ export const PEACE: BodyFightState = { hits: {}, foes: [], posture: null };
 export const QUIET_MS = 60_000;
 
 const LIGHT_HITS = new Set(['tapped', 'grazed', 'nicked', 'nipped']);
-/** Every other hit word in the logs that doesn't end in "-ed" */
+/** The game's other hit words, those that don't end in "-ed" */
 const HIT_WORDS = new Set(['hit', 'cut', 'froze', 'struck', 'bit', 'tore', 'stung', 'split']);
 const NO_HIT = new Set(['missed', 'healed', 'touched']);
 

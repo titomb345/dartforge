@@ -1691,8 +1691,7 @@ export class TownLocalizer {
   /**
    * Do the room's exits, as its latest room text listed them, all appear in
    * the message? The message can list one the text hides (the Coastal
-   * Ruins' "down"); in the logs it never left one out (332 of 336 matched
-   * exactly, and the other four were a Market or Path next to another).
+   * Ruins' "down"), but it never leaves one out.
    */
   private exitsFit(room: TownRoom, info: GmcpRoomInfo): boolean {
     const { dirs, named } = townExitsOf(info);

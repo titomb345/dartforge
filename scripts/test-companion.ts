@@ -83,6 +83,7 @@ const wire = (news: MapNews | null) => JSON.parse(JSON.stringify(news)) as MapNe
     activeTimers: [{ id: 't1', name: 'heal', nextAt: 9000 }],
     onToggleTimer: (id: string) => did.push(id),
     ...{ movementMode: 'leading', onToggleMovementMode: () => did.push('mode') },
+    ...{ channelState: { active: false } },
     ...{ powercastActive: true, powercastPhase: 'channelling', powercastPaused: false },
     ...{ powercastChannelsDone: 3, powercastChannelCount: 13, powercastCycleCount: 5 },
     onStopPowercast: () => did.push('powercast'),

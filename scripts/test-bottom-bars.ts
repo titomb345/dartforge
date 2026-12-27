@@ -137,6 +137,7 @@ const base = {
   onReleaseQueue: () => did.push('release'),
   movementMode: 'normal',
   refreshTargets: [],
+  channelState: { active: false },
   announceMode: 'off',
   onStopStudy: () => did.push('stop study'),
   onDoneBy: (c: string) => did.push(`done by ${c}`),

@@ -48,6 +48,7 @@ export const CHIP_ACCENT = {
   study: PANEL_ACCENT.skills,
   refresh: '#22d3ee',
   powercast: '#f472b6',
+  channel: '#a78bfa',
   announce: '#fb923c',
   alignment: '#80e080',
   who: PANEL_ACCENT.who,

@@ -14,6 +14,8 @@ import { formatDelay, formatStudies, type AutoStudy } from './autoStudy';
 import { MAX_REFRESH_TARGETS, type AutoRefresh } from './autoRefresh';
 import type { PowercastJournal } from '../contexts/PowercastContext';
 import { byModifier, castTable, percentText, sayBest } from './powercasts';
+import { channelPace, type AutoChannel } from './autoChannel';
+import { sayStored, SCINT } from './storedAura';
 import { auraPhrase, formatModifier, type AutoPowercast, type Vitals } from './autoPowercast';
 import { AURA_LEVELS, findAuraLevel } from './auraPatterns';
 import { parseConvertCommand, formatMultiConversion } from './currency';
@@ -46,6 +48,7 @@ export interface BuiltinContext {
   autoStudy: AutoStudy;
   autoRefresh: AutoRefresh;
   autoPowercast: AutoPowercast;
+  autoChannel: AutoChannel;
   /** The powercast journal, oldest first */
   powercasts: () => PowercastJournal;
   /** What /autocast, /autoinscribe and /autostudy were last started with */
@@ -762,7 +765,7 @@ const handleAutorefresh: Handler = async (trimmed, ctx) => {
   return true;
 };
 
-/** Words that mean "switch this setting back off" in /autopowercast set. */
+/** Words that mean "switch this setting back off" */
 const CLEARING_WORDS = ['off', 'none', 'clear', 'any', 'no'];
 const isClearingWord = (value: string) => !value || CLEARING_WORDS.includes(value.toLowerCase());
 
@@ -809,7 +812,9 @@ const handleAutopowercast: Handler = async (trimmed, ctx) => {
   }
 
   if (isOn(args) && !pc.getState().active) {
-    if (!pc.getConfig().item) {
+    if (ctx.autoChannel.getState().active) {
+      error(ctx, '[Autopowercast] Autochannel is using your aura. Stop it first: /autochannel off');
+    } else if (!pc.getConfig().item) {
       error(ctx, '[Autopowercast] No focus yet. Say what to charge: /autopowercast item orb');
     } else if (!ctx.skillData().skills['spell casting']?.count) {
       error(
@@ -932,6 +937,104 @@ const handleAutopowercast: Handler = async (trimmed, ctx) => {
   }
 
   error(ctx, '[Autopowercast] That does not work. Like this:');
+  showExamples();
+  return true;
+};
+
+const handleAutochannel: Handler = async (trimmed, ctx) => {
+  if (!/^\/autochannel\b/i.test(trimmed)) return false;
+  const args = autoArgs(trimmed, '/autochannel');
+  const ch = ctx.autoChannel;
+  const showExamples = () =>
+    examples(ctx, [
+      ['/autochannel pearl', 'Store aura in it until you stop'],
+      ['/autochannel pearl 5', 'Until it holds enough for 5 powercasts'],
+      ['/autochannel power 17', 'Percent of your aura with each channel'],
+      ['/autochannel delay 30', 'Seconds between channels'],
+      ['/autochannel aura dim violet', 'Wait for this aura before each one (off: do not)'],
+      ['/autochannel casts 5', 'Stop at this many powercasts (off: go on)'],
+      ['/autochannel stored 2.5', 'It holds this many scints: correct the count (0: empty)'],
+      ['/autochannel on', 'Start again'],
+      ['/autochannel off', 'Stop'],
+    ]);
+  const start = async () => {
+    if (ctx.autoPowercast.getState().active) {
+      error(
+        ctx,
+        '[Autochannel] Autopowercast is using your aura. Stop it first: /autopowercast off'
+      );
+    } else if (!ch.getState().item) {
+      error(ctx, '[Autochannel] No focus yet. Say what to fill: /autochannel pearl');
+    } else {
+      const send = await ctx.sendCommandViaRef();
+      ch.start(async (cmd) => await send(cmd), echoFn(ctx));
+    }
+    return true;
+  };
+  const holds = () => sayStored(ch.getState().stored, ch.castCost());
+
+  if (isOff(args)) {
+    ch.stop(echoFn(ctx));
+    return true;
+  }
+  if (isOn(args) && !ch.getState().active) return start();
+  if (asksHow(args) || isOn(args)) {
+    const s = ch.getState();
+    const level = s.auraTarget ? findAuraLevel(s.auraTarget) : null;
+    echo(ctx, `[Autochannel: ${s.active ? 'ON' : 'OFF'}]`);
+    echo(ctx, `  Item:      ${s.item || '(not set)'}`);
+    echo(ctx, `  Holds:     ${holds()}`);
+    echo(ctx, `  Channels:  ${s.power}% of your aura every ${s.delaySec}s`);
+    echo(ctx, `  Waits for: ${level ? auraPhrase(level.label) : 'nothing'}`);
+    echo(ctx, `  Stops at:  ${s.goal ? `${s.goal} powercasts` : '(only when you stop it)'}`);
+    const pace = channelPace(s, ch.castCost());
+    if (pace) echo(ctx, `  Pace:      ${pace}`);
+    showExamples();
+    return true;
+  }
+
+  const setting = /^(item|power|delay|aura|casts|stored)\b\s*(.*)$/i.exec(args);
+  if (setting) {
+    const key = setting[1].toLowerCase();
+    const value = setting[2].trim();
+    const n = /^\d+(\.\d+)?$/.test(value) ? Number(value) : NaN;
+    const done = (patch: Parameters<AutoChannel['updateConfig']>[0], said: () => string) => {
+      ch.updateConfig(patch);
+      echo(ctx, `[Autochannel: ${said()}]`);
+      return true;
+    };
+    if (key === 'item' && value) return done({ item: value }, () => `fills ${value}, ${holds()}`);
+    if (key === 'power' && Number.isInteger(n) && n >= 1 && n <= 100)
+      return done({ power: n }, () => `${n}% of your aura with each channel`);
+    if (key === 'delay' && n >= 0) return done({ delaySec: n }, () => `${n}s between channels`);
+    if (key === 'stored' && n >= 0)
+      return done({ stored: n * SCINT }, () => `${ch.getState().item || 'focus'}: ${holds()}`);
+    if (key === 'casts' && value && (isClearingWord(value) || n === 0))
+      return done({ goal: 0 }, () => 'goes on until you stop it');
+    if (key === 'casts' && n > 0) return done({ goal: n }, () => `stops at ${n} powercasts`);
+    if (key === 'aura' && value) {
+      if (isClearingWord(value))
+        return done({ auraTarget: null }, () => 'does not wait for an aura');
+      const level = findAuraLevel(value);
+      if (level && level.key !== 'none')
+        return done(
+          { auraTarget: level.key },
+          () => `waits for ${auraPhrase(level.label)} before each channel`
+        );
+      error(ctx, `[Autochannel] "${value}" is not an aura level. Pick one of:`);
+      for (const line of describeAuraLevels()) echo(ctx, `  ${line}`);
+      return true;
+    }
+  } else {
+    // "pearl", "pearl 5" or just "5"
+    const what = /^(\D*?)\s*(\d+)?$/.exec(args);
+    if (what && (what[1] || Number(what[2]) > 0)) {
+      ch.updateConfig({ ...(what[1] && { item: what[1] }), goal: Number(what[2] ?? 0) });
+      return start();
+    }
+  }
+
+  error(ctx, '[Autochannel] That does not work. Like this:');
   showExamples();
   return true;
 };
@@ -1667,6 +1770,7 @@ const BUILTIN_HANDLERS: Handler[] = [
   handleAutostudy,
   handleAutorefresh,
   handleAutopowercast,
+  handleAutochannel,
   handleAnnounce,
   handleConvert,
   handleVar,

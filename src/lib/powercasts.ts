@@ -1,8 +1,8 @@
 /**
  * The powercast journal: each powercast, by its modifier, and whether spell
  * casting improved from it. That is what a success is: the game itself says
- * "You think you would have succeeded." of every one (all 169 of the logs of
- * Sep to Dec 2026), so its verdict tells no modifier from another.
+ * "You think you would have succeeded." of every one, so its verdict
+ * tells no modifier from another.
  *
  *   cast ! lg @131600
  *   You begin to cast the spell.

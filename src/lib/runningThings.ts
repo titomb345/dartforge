@@ -7,6 +7,7 @@
 import type { CommandInputState } from '../contexts/CommandInputContext';
 import type { TimerBadgeKind } from '../hooks/useAppSettings';
 import { CHIP_ACCENT } from './accents';
+import { channelWords } from './autoChannel';
 import { auraPhrase } from './autoPowercast';
 import { formatDelay } from './autoStudy';
 import { automationRuns } from './automationRuns';
@@ -268,6 +269,19 @@ export function runningThings(
       about,
       actWords: 'Stop autopowercast',
       run: s.onStopPowercast,
+    });
+  }
+  if (s.channelState.active) {
+    const [detail, about] = channelWords(s.channelState, s.castCost);
+    started({
+      id: 'channel',
+      command: '/autochannel off',
+      color: CHIP_ACCENT.channel,
+      name: 'Autochannel',
+      detail,
+      about,
+      actWords: 'Stop autochannel',
+      run: s.onStopChannel,
     });
   }
   if (s.announceMode !== 'off')

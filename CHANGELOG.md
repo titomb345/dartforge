@@ -12,7 +12,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ## [Unreleased-major]
 
-DartForge 2.0. Nearly every panel is new, the map knows the way between towns, and the Mobile Companion has the map and chat. The highlights, with pictures, are in the [release notes](https://github.com/titomb345/dartforge/releases/tag/v2.0.0).
+DartForge 2.0. Nearly every panel is new, the map knows the way between towns, and the Mobile Companion has the map and chat. The highlights are in the [release notes](https://github.com/titomb345/dartforge/releases/tag/v2.0.0).
 
 ### Added
 
@@ -81,6 +81,7 @@ DartForge 2.0. Nearly every panel is new, the map knows the way between towns, a
 
 #### Commands
 
+- `/autochannel pearl` stores aura in a focus until you stop it, and `/autochannel pearl 5` until it holds enough for 5 powercasts. It shows about how many powercasts are in there
 - `/autopowercast pause` and `resume`, and `/autopowercast student <name>` to powercast while you teach
 - `/autoinscribe rec 200 in spyder` writes scrolls in a language
 - `/autostudy dpd 0 20` studies 20 times and stops

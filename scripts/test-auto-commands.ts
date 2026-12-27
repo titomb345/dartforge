@@ -15,6 +15,7 @@ const { AutoConc } = await import('../src/lib/autoConc');
 const { AutoStudy } = await import('../src/lib/autoStudy');
 const { AutoRefresh } = await import('../src/lib/autoRefresh');
 const { AutoPowercast } = await import('../src/lib/autoPowercast');
+const { AutoChannel } = await import('../src/lib/autoChannel');
 const { keepAutoLast } = await import('../src/lib/autoLast');
 
 let checks = 0;
@@ -36,6 +37,7 @@ const conc = new AutoConc();
 const study = new AutoStudy();
 const refresh = new AutoRefresh();
 const powercast = new AutoPowercast();
+const channel = new AutoChannel();
 const appSettings = {
   autoConcAction: '',
   updateAutoConcAction: (a: string) => void (appSettings.autoConcAction = a),
@@ -46,7 +48,8 @@ const ctx = {
   ...{ sendCommandViaRef: async () => send, actionBlocker: new ActionBlocker() },
   ...{ actionBlockingEnabled: () => false, appSettings },
   ...{ autoCaster: caster, autoInscriber: inscriber, autoConc: conc, autoStudy: study },
-  ...{ autoRefresh: refresh, autoPowercast: powercast, autoLast: keepAutoLast(() => who) },
+  ...{ autoRefresh: refresh, autoPowercast: powercast, autoChannel: channel },
+  autoLast: keepAutoLast(() => who),
   skillData: () => ({ skills: { 'spell casting': { count: 5 } } }),
   vitals: () => ({ conc: null, aura: null }),
   expandAndExecute: async (action: string) => void ran.push(action),
@@ -304,7 +307,34 @@ same(powercast.getConfig().student, '', 'nobody');
 await type('/autopowercast channels');
 same([failed(), powercast.getConfig().channelCount], [true, 5], 'a setting without its value');
 
-for (const name of ['cast', 'inscribe', 'study', 'conc', 'refresh', 'powercast']) {
+await type('/autochannel on');
+same(failed(), true, 'nothing to fill yet');
+await type('/autochannel pearl 5');
+same(
+  [channel.getState().active, channel.getState().item, channel.getState().goal, sent],
+  [true, 'pearl', 5, ['channel 17 pearl']],
+  'what to fill, and how far'
+);
+await type('/autopowercast on');
+same([failed(), powercast.active], [true, false], 'not both at once');
+await type('/autochannel off');
+await type('/autochannel power 20');
+await type('/autochannel delay 40');
+await type('/autochannel casts off');
+await type('/autochannel aura dim_violet');
+await type('/autochannel stored 2.5');
+const fill = channel.getState();
+same(
+  [fill.power, fill.delaySec, fill.goal, fill.auraTarget, said.includes('2.5 scints')],
+  [20, 40, 0, 'dim-violet', true],
+  'its settings'
+);
+await type('/autochannel power lots');
+same([failed(), channel.getState().active], [true, false], 'a slip starts nothing');
+await type('/autochannel');
+same(said.includes('/autochannel pearl 5'), true, 'examples');
+
+for (const name of ['cast', 'inscribe', 'study', 'conc', 'refresh', 'powercast', 'channel']) {
   await type(`/auto${name}`);
   same([failed(), said.includes('OFF')], [false, true], `/auto${name} alone says how it stands`);
   same(
