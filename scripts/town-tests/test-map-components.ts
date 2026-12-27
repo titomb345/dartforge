@@ -55,6 +55,7 @@ import type {
 } from '../../src/hooks/useMapTracker';
 import { computeTownDisplayLayout, type DisplayCell } from '../../src/lib/townDisplayLayout';
 import { nearestPlace } from '../../src/lib/mapWhere';
+import type { WayOut } from '../../src/lib/townDoorways';
 import type { RoomHit } from '../../src/lib/roomSearch';
 import { TownMapStore, type TownRoom } from '../../src/lib/townMap';
 import { TownLocalizer } from '../../src/lib/townLocalizer';
@@ -181,6 +182,17 @@ const { MapPanel } = await import('../../src/components/MapPanel');
 
 type MapValue = MapTrackerState & MapTrackerActions;
 type Focus = { roomId: number; nonce: number } | null;
+
+/** A room's way out by a word, onto one hex */
+const OUTSIDE: WayOut = {
+  cmd: 'leave',
+  hexes: [{ island: 0, q: 3, r: 1, terrain: 'mountains' }],
+};
+const OUTSIDE_CELL = (() => {
+  const hexes = new HexMapStore();
+  hexes.paint(0, 3, 1, 'mountains', 0);
+  return hexes.get(0, 3, 1)!;
+})();
 
 let checks = 0;
 let failures = 0;
@@ -842,15 +854,102 @@ async function run(strict: boolean) {
   check(trips.join() === `${town.id}:${loft}`, `Go should travel there (${trips})`);
   check(!menu() && !titled('Show another town'), 'and leave the view alone');
 
-  // 6a. The way out to the hexes, by a word: written beside its arrow
+  // 6a. The way out to the hexes, by a word: written beside the hex
   await click(titled('Town map'));
   await goBack();
   const says = (text: string) => lastDraw().ops.some((o) => o[0] === 'fillText' && o[1] === text);
   check(!says('leave'), 'no way out known: none drawn');
   await setPanel({
-    getWaysOut: () => new Map([[roadB, { cmd: 'leave', terrains: ['plains'] }]]),
+    getWaysOut: () => new Map([[roadB, OUTSIDE]]),
   });
   check(says('leave'), 'the way out is drawn');
+
+  // 6a''. The hex beside it: a right-click travels there, a click (also on the
+  // room) shows it on the world map, where it is in the middle
+  const tile = (): DisplayCell | null => {
+    const { ops } = lastDraw();
+    for (let i = 0; i < ops.length - 5; i++) {
+      const path = ops.slice(i, i + 6);
+      if (path[0][0] !== 'moveTo' || path.slice(1).some((o) => o[0] !== 'lineTo')) continue;
+      const points = path.map((o) => ({ x: o[1] as number, y: o[2] as number }));
+      const x = points.reduce((n, p) => n + p.x, 0) / 6;
+      const y = points.reduce((n, p) => n + p.y, 0) / 6;
+      if (points.every((p) => Math.abs(Math.hypot(p.x - x, p.y - y) - 10) < 0.01)) {
+        return { x: x / CELL, y: y / CELL };
+      }
+    }
+    return null;
+  };
+  const hexTrips: unknown[][] = [];
+  const hexTowns = new Map([['3,1', [{ id: OTHER_TOWN, name: 'Other Town', rooms: 9 }]]]);
+  await setPanel({
+    getWaysOut: () => new Map([[roadB, OUTSIDE]]),
+    getRegions: () => [
+      { island: 0, name: '', offset: { q: 0, r: 0 }, middle: { x: 0, y: 0 }, half: { x: 9, y: 9 } },
+    ],
+    getCellAt: (q, r) => (q === 3 && r === 1 ? OUTSIDE_CELL : undefined),
+    getCellsByHand: () => [],
+    getHexTowns: () => hexTowns,
+    walkTo: (...to) => hexTrips.push(to),
+  });
+  const shownHex = async () => {
+    hexTrips.length = 0;
+    await fire('contextmenu', { x: W / 2, y: H / 2 }, { button: 2 });
+    return hexTrips.map((h) => h.join()).join(' ');
+  };
+  const pause = () => act(async () => void (await new Promise((r) => setTimeout(r, 460))));
+  check(!!tile(), 'a hex is drawn beside the room');
+  await fire('contextmenu', screenOf(tile()!), { button: 2 });
+  check(
+    hexTrips.join() === `3,1,0,just outside ${town.name}` && atHome(),
+    `right-click: off to it, the town stays on show (${hexTrips})`
+  );
+  const from = screenOf(tile()!);
+  await fire('mousedown', from);
+  await fire('click', { x: from.x + 20, y: from.y });
+  check(atHome(), 'a drag that ends there is no click');
+  await fire('mousedown', from);
+  await fire('click', from);
+  check(!titled('Show another town') && !!titled('World map'), `a click: the world (${where()})`);
+  check((await shownHex()) === '3,1,0', `with that hex in the middle (${await shownHex()})`);
+  const middle = { x: W / 2, y: H / 2 };
+  await fire('mousedown', middle);
+  await fire('click', middle);
+  check(!atOther(), 'the second click of a double-click does not lead back into a town');
+  await pause();
+  await fire('click', middle);
+  check(atOther(), `a click after that does (${where()})`);
+  await pause();
+  await goBack();
+  await fire('mousedown', screenOf(cellOf(roadB)));
+  await fire('click', screenOf(cellOf(roadB)));
+  check((await shownHex()) === '3,1,0', 'a click on the room itself shows it too');
+  await pause();
+  await click(titled('Town map'));
+  check(atHome(), 'and the tab leads back');
+  // A room where a double-click means something else waits for the second one
+  const elsewhere = {
+    ...{ dir: null, townId: OTHER_TOWN, townName: 'Other Town' },
+    ...{ roomId: otherSquare.id, floor: 0 },
+  };
+  await setPanel({
+    getWaysOut: () => new Map([[roadB, OUTSIDE]]),
+    getPortalsFrom: (_t, r) => (r === roadB ? [elsewhere] : []),
+  });
+  const portal = screenOf(cellOf(roadB));
+  await fire('mousedown', portal);
+  await fire('click', portal, { detail: 1 });
+  check(atHome(), 'a portal room waits');
+  await fire('click', portal, { detail: 2 });
+  await fire('dblclick', portal);
+  await pause();
+  check(atOther(), `a double-click is for the portal (${where()})`);
+  await goBack();
+  await fire('mousedown', portal);
+  await fire('click', portal, { detail: 1 });
+  await pause();
+  check(!titled('Show another town'), 'a single one shows the world after all');
+  await click(titled('Town map'));
 
   // 6a'. A portal room: a double-click shows where it leads, and with several
   // portals asks which; in the editor it does nothing

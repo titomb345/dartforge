@@ -57,7 +57,7 @@ const QUEUE_MAX_AGE = 20_000;
  * server still runs every command in order, so the head stays aligned and
  * only the dropped move's block falls back to correlation. Dropping the
  * OLDEST shifted every later block onto the wrong move (a lag spike:
- * session_2026-09-28T14-32-22-078.log:7175, fourteen moves typed into 4 s
+ * 7175, fourteen moves typed into 4 s
  * of lag lost `w` and the portal command, so the transit kept nothing and
  * six blocks resolved by correlation). 30 holds any typed burst; the 20 s
  * expiry bounds staleness.
@@ -66,8 +66,7 @@ const QUEUE_MAX_LEN = 30;
 /**
  * Named moves sent within this window of each other came from ONE alias
  * expansion (the app awaits each send, a few ms apart; typing takes far
- * longer): Bill's "ep" = enter path + enter pool, "eg" = enter glade /
- * enter graveyard / enter grave — mutually exclusive tries, at most one of
+ * longer), such as enter glade / enter graveyard / enter grave: mutually exclusive tries, at most one of
  * which can be the move that printed the next block.
  */
 const NAMED_BURST_MS = 50;
@@ -227,8 +226,8 @@ const NAMED_MOVE_WORDS = new Set(['enter', 'board', 'exit', 'out', 'back', 'dise
  * Verbs that move the player in the direction that follows. App.tsx applies
  * the movement mode AFTER logging and BEFORE tracking, so in Leading mode
  * every bare direction (and bare named exit) reaches the tracker as
- * "lead n" / "lead out" — the town engine used to drop all of them (18
- * indoor moves in session_2026-09-17T02-43-52-553.log). "leap east" is the
+ * "lead n" / "lead out" — the town engine used to drop all of them.
+ * "leap east" is the
  * Sepulcher chasm crossing, "swim n" the Blue Pearl pool. NOT "row": rowing
  * moves the BOAT across hexes (each stroke prints a wilderness survey and
  * then the boat's own room) — the hex localizer tracks "row <dir>".
@@ -258,9 +257,7 @@ interface BoatTrip {
  * useTimerEngines.ts resend three of them). They pass through trackCommand
  * like every send but are never logged, so counting them as possible
  * "What ?" sources (see onUnknownCommand) would make the live app absorb a
- * dead named move's reply that the replay pops: the 07-16 `port` that
- * corrupted Bill's market plaza came right after an alignment / who / equip
- * sync. Keep in step with LOGIN_COMMANDS — though a sync missing here only
+ * dead named move's reply that the replay pops. Keep in step with LOGIN_COMMANDS — though a sync missing here only
  * costs pops (its reply is waited for in vain), never a wrong one.
  */
 const APP_SYNC_COMMANDS: ReadonlySet<string> = new Set([
@@ -328,7 +325,7 @@ function replyVerb(m: TownMove): string | undefined {
  * indoors ("There is no exit in that direction." is its failure); a named
  * move whose exit or object isn't here does not ("enter portal", "out"),
  * nor does a movement verb the server rejects ("lead e" with nobody to
- * lead: session_2026-09-17T02-43-52-553.log:26292). A forced move is the
+ * lead). A forced move is the
  * server's own doing: never answered.
  */
 function canDrawWhat(m: TownMove): boolean {
@@ -414,9 +411,8 @@ export class TownLocalizer {
    * (the player traveled with another client, or logged out in a town the
    * portal network delivered them to). 8 of the 17 hex-anchor collisions the
    * corpus replay learned were seeded that way — Tobermore's Servants
-   * Quarters learned for the Eris hex 0:7,5 at a login
-   * (session_2026-07-31T06-20-22-318.log:9), the Eris Assembly Hall for the
-   * Cove hex 0:-9,25 (07-04T13-54-29-349.log:12) — so until a survey places
+   * Quarters learned for the Eris hex 0:7,5 at a login,
+   * the Eris Assembly Hall for the Cove hex 0:-9,25 — so until a survey places
    * the player again, town entries neither use nor learn anchors.
    */
   private anchorStale = false;
@@ -547,8 +543,7 @@ export class TownLocalizer {
    * opens sent after an exits line, 112 found the door the line called open
    * closed, 104 of them the door the player had just come through and
    * closed (none the other way round). A walk leaving by that door sent a
-   * bare move into it ("The gate is closed." — walk stopped at step one;
-   * session_2026-07-04T20-38-50-676.log:1317-1344). Commands run in order,
+   * bare move into it ("The gate is closed." — walk stopped at step one). Commands run in order,
    * so a close sent while moves are queued runs in the room the LAST of
    * them lands in: it rides on that move (closeAfter) and the door is
    * recorded shut — both sides — once the move lands (the /door sequence's
@@ -612,21 +607,21 @@ export class TownLocalizer {
    * the command may run in offers the word: the current room, or ANY room
    * the moves still queued lead to over known links. Which one it runs in
    * depends on which queued moves succeed (a walk pipelines its next step
-   * before the previous one is confirmed, Bill types ahead, and a queued
+   * before the previous one is confirmed, the player types ahead, and a queued
    * move may yet fail and leave the player where they are), so every room
    * on that path counts. A room offers the words its latest exits line
    * lists and the ones it has been walked through: some exits come and go
    * with the room's state (Syphe's Gem Shop lists "hole" only after "move
    * mat", and not when you come back up through it —
-   * session_2026-07-25T20-28-24-529.log:2138-2149 /
-   * session_2026-07-05T15-39-35-835.log:3187-3191), and findPath routes a
+   * 2138-2149 /
+   * 3187-3191), and findPath routes a
    * walk through the walked link either way. A movement verb may lead the
    * word ("lead path"), as on "out". Tracking a word that then fails costs
    * nothing — DartMUD answers "What ?" and onUnknownCommand pops it — while
    * an untracked move leaves its room block unexplained: "hole" out of the
    * Gem Shop made Main Entrance a "jumped" floater with no route from the
    * shop down the hole, and the way back up was a relocalization
-   * (session_2026-07-05T15-39-35-835.log:2954-3191). A word no room on the
+   *. A word no room on the
    * path offers is left alone.
    */
   private exitWordMove(command: string, now: number): TownMove | null {
@@ -748,8 +743,7 @@ export class TownLocalizer {
    * of the queue and the block resolves — and links — like a typed move.
    * Unrecognized, every led step was a block nothing explained: the 18 led
    * town moves of the DF corpus only resolved because their rooms were
-   * already linked (session_2026-09-17T02-43-52-553.log:12325 "Esira leads
-   * you up." -> Landing, "corrected" with an empty queue); into an unmapped
+   * already linked ("Jane leads you up.", "corrected" with an empty queue); into an unmapped
    * room it made a floater with no link, and with moves of the player's own
    * queued, the led room was filed under the player's move. The forced
    * move draws no reply of its own (see canDrawWhat). Returns true when
@@ -781,7 +775,7 @@ export class TownLocalizer {
    * is consumed here: a look stays put, a move along a walked link advances
    * blindly to that room. Unconsumed, it claimed the next lit block and every
    * later block lined up one move late (Soriktos at night,
-   * session_2026-08-17T16-59-49-147.log:1654-1808: three relocalizations,
+   * three relocalizations,
    * seven stale moves queued at the citadel gates, and the Parade Ground
    * filed one room behind).
    *
@@ -803,7 +797,7 @@ export class TownLocalizer {
    * blind-advanced along the DEPARTURE room's walked links, and the lit
    * block, still taken for the transit's arrival, was marked a portal room
    * and learned as the portal's destination, overwriting the real one
-   * (dm-2025-12-26.txt:13748, the hub's north portal at night: ten
+   * (the hub's north portal at night: ten
    * pitch-black steps to a lit Gatehouse; the next daylight trip would have
    * missed the remembered Forecourt and entered a fragment among its twins).
    * The way back of a teleport is still its departure (teleportReturn).
@@ -849,8 +843,7 @@ export class TownLocalizer {
    * two-way, so the arrival lands on the room the previous teleport left
    * when it matches (TownMapStore.teleportReturn), and otherwise is a fresh
    * town entry. Moves typed after the teleport command run at the
-   * destination and stay queued (session_2026-08-28T16-24-18-048.log:9175:
-   * "plane shift", then "s" before the transit line — the s walks from the
+   * destination and stay queued ("plane shift", then "s" before the transit line — the s walks from the
    * Eris OOC Entrance to the Post Office): every move sent before the
    * command has been answered by the time this line arrives, and the
    * command itself is the last queued "enter pool", or the last "plane
@@ -2118,7 +2111,7 @@ export class TownLocalizer {
     // shallow end [out,s] with queue [n,n,s] took the middle-of-the-pool
     // block as a re-print, overwrote its own exits, and every later lap
     // minted another "shallow end" one cell further north (12 Pool rooms,
-    // 2 real; session_2026-08-25T01-56-18-669.log).
+    // 2 real).
     if (droppedDead && reprint && this.queue[0]?.kind !== 'look') {
       this.map.touchRoom(current, block, now);
       return { kind: 'stationary', pos: this.map.pos, moved: null };
@@ -2731,7 +2724,7 @@ export class TownLocalizer {
    * to the bridge at its north end, another "Dirt Road". Taken by name, the
    * bridge was filed into the south room, overwrote its exits and prose, and
    * a second copy of the city grew south of it
-   * (session_2026-12-03T00-20-20-161.log:788). Exits alone change with
+   *. Exits alone change with
    * doors and descriptions with dynamic prose, so it takes both (as
    * descAgrees says, a disagreeing description may veto a guess).
    */
@@ -2874,9 +2867,8 @@ export class TownLocalizer {
    * replies the movement-failure patterns never covered ("What ?" — popped
    * by onUnknownCommand when it can be attributed, but not always), and a
    * dead one used to claim the next block as its "first use": 27 of the 38
-   * named links in the corpus replay were false, three of them in Bill's
-   * live save (Forecourt -[enter portal]-> a phantom Market, which then
-   * overwrote the plaza center with the SE corner's exits).
+   * named links in the corpus replay were false (Forecourt -[enter portal]-> a phantom Market,
+   * which then overwrote the plaza center with the SE corner's exits).
    *  - A portal command still queued has failed by construction: a working
    *    portal prints its transit line, and onPortalTransit consumes the
    *    command before the arrival block.

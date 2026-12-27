@@ -10,14 +10,14 @@
  * destination became a floater with no link, and with moves of the player's
  * own queued the led room was filed under the player's move.
  *
- *  A. session_2026-09-17T02-43-52-553.log:12325-12345: Esira leads Mazorn up
+ *  A. Esira leads Tester up
  *     from the Healer's Hall to the Landing, then south to the Library —
  *     both rooms unmapped: linked u and s like typed moves.
  *  B. A move the player queued runs AFTER the led step (the look of
  *     :12347): the led room is not filed under it.
  *  C. Every corpus form: named moves ("Arthur leads you enter clearing."),
  *     exit words ("leads you path."), the period-less "Rikter leads you off
- *     to the west" (dm-2022-12-10.txt:7615).
+ *     to the west".
  *  D. A forced move draws no reply: "What ?" / "Enter what?" answering one
  *     of the player's own commands never fails it.
  *  E. Outdoors the town engine takes nothing.

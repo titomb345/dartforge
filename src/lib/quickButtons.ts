@@ -78,6 +78,44 @@ export function stepSaidBy(t: QuickButtonToggle, line: string): number | null {
   return step < 0 ? null : step;
 }
 
+/**
+ * The step whose commands are just this one ("/announce off"), done without
+ * the button; null when none is, or the toggle is on such a step already.
+ */
+export function stepThatDoes(t: QuickButtonToggle, command: string, value: string): number | null {
+  const steps = toggleSteps(t);
+  const does = (s: QuickButtonStep) =>
+    s.bodyMode === 'commands' &&
+    s.body.trim().replace(/\s+/g, ' ').toLowerCase() === command.toLowerCase();
+  if (does(steps[currentStep(t, value)])) return null;
+  const step = steps.findIndex(does);
+  return step < 0 ? null : step;
+}
+
+/**
+ * The step whose script turns this timer on (or off), once something else did:
+ * the timer's own × or the Timers panel. Null when none does, or the toggle is
+ * on such a step already.
+ */
+export function stepThatSwitches(
+  t: QuickButtonToggle,
+  timer: string,
+  on: boolean,
+  value: string
+): number | null {
+  const calls = (s: QuickButtonStep) =>
+    s.bodyMode === 'script'
+      ? [...s.body.matchAll(/\b(enable|start|disable|stop)Timer\(\s*(['"`])(.*?)\2\s*\)/g)]
+          .filter((m) => m[3].trim().toLowerCase() === timer.trim().toLowerCase())
+          .map((m) => m[1] === 'enable' || m[1] === 'start')
+      : [];
+  const does = (s: QuickButtonStep) => calls(s).pop() === on;
+  const steps = toggleSteps(t);
+  if (does(steps[currentStep(t, value)])) return null;
+  const step = steps.findIndex(does);
+  return step < 0 ? null : step;
+}
+
 /** "Announce: off" as its name and what it is set to; null without the two */
 export function splitLabel(label: string): [name: string, value: string] | null {
   const m = /^\s*(\S[^:]*?)\s*:\s*(\S.*)$/.exec(label);

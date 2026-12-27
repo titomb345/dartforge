@@ -35,10 +35,16 @@ import { HexMapStore } from '../src/lib/hexMap';
 import type { ParsedHexArt } from '../src/lib/hexArtParser';
 import type { Direction } from '../src/lib/hexUtils';
 import { getDirectionOffset } from '../src/lib/hexUtils';
-import { isMarkedLog, loggedCommand, parserText } from './lib/replayCorpus';
+import {
+  DEFAULT_DF_DIR,
+  DEFAULT_MUSH_DIR,
+  isMarkedLog,
+  loggedCommand,
+  parserText,
+} from './lib/replayCorpus';
 
-const MUSH_DIR = 'C:/Users/titom/Dropbox/MUSH/MUSHclient/logs';
-const DF_DIR = 'C:/Users/titom/Dropbox/DM/Dartforge/sessions';
+const MUSH_DIR = DEFAULT_MUSH_DIR;
+const DF_DIR = DEFAULT_DF_DIR;
 
 // ---------------------------------------------------------------------------
 // CLI args

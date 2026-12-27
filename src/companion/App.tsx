@@ -1,6 +1,6 @@
 /** The Mobile Companion's page: the game, and the panels around it */
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowDownIcon,
   MoreVerticalIcon,
@@ -21,21 +21,27 @@ import { GameBox } from './GameBox';
 import { link, useTold, type Told } from './link';
 import { MapView } from './MapView';
 import { Pad } from './Pad';
+import { RunningList } from './Running';
 import { screen } from './screen';
 import { SOUND_WORDS, sounds } from './sounds';
 import { store, stored, storedJson } from './storage';
-import { buzz, focusLine, putOnLine, useRoom } from './typing';
+import { buzz, focusLine, putOnLine, useMouse, useRoom, useWatched } from './typing';
 import { WhoView } from './WhoView';
 
 /** From this width on (px) the panels stand beside the game: a phone unfolded
  *  or on its side, a tablet */
 const WIDE = 700;
+/** From this width on (px) all four panels stand open, on both sides of the
+ *  game, whose lines of 78 letters still fit between them: a laptop */
+const LARGE = 1280;
 /** Two panels need this height */
 const TWO_PANELS = 560;
 
 type Panel = 'map' | 'who' | 'counters' | 'chat';
 /** Top to bottom, where two are open */
 const ORDER: Panel[] = ['map', 'who', 'counters', 'chat'];
+const LEFT: Panel[] = ['map', 'who'];
+const RIGHT: Panel[] = ['chat', 'counters'];
 const VIEWS: Record<Panel, () => React.ReactNode> = {
   map: MapView,
   who: WhoView,
@@ -47,6 +53,8 @@ export function App() {
   const told = useTold();
   const room = useRoom();
   const wide = room.width >= WIDE;
+  const large = room.width >= LARGE && room.full >= TWO_PANELS;
+  const mouse = useMouse();
 
   const [automation, setAutomation] = useState<PhoneKind | null>(null);
   // The last ones opened, newest last. Two can be seen at once where there is
@@ -58,12 +66,20 @@ export function App() {
   // is room for them)
   const opened = chosen ?? (wide ? (['map', 'chat'] as Panel[]) : []);
   const most = wide && room.full >= TWO_PANELS ? 2 : 1;
-  const shown = opened.slice(-most);
+  // (On a laptop another choice: all of them, less those that were put away)
+  const [away, setAway] = useState<Panel[]>(() => storedJson<Panel[]>('df-panels-away', []) ?? []);
+  const shown = large ? ORDER.filter((p) => !away.includes(p)) : opened.slice(-most);
   const toggle = (panel: Panel) => {
     // (From the lists of triggers: back to the panel, not closing it unseen)
     if (automation) {
       setAutomation(null);
       if (shown.includes(panel)) return;
+    }
+    if (large) {
+      const next = shown.includes(panel) ? [...away, panel] : away.filter((p) => p !== panel);
+      setAway(next);
+      store('df-panels-away', JSON.stringify(next));
+      return;
     }
     const next = !shown.includes(panel)
       ? [...opened.filter((p) => p !== panel), panel].slice(-2)
@@ -79,12 +95,14 @@ export function App() {
   const crowded = !wide && shown.length > 0;
   const padKey = crowded ? 'df-pad-panel' : 'df-qbar';
   const [pads, setPads] = useState<Record<string, boolean>>(() => ({
-    // (Not on a computer, unless it is asked for)
-    'df-qbar': (stored('df-qbar') ?? (matchMedia('(pointer: coarse)').matches ? '1' : '0')) !== '0',
+    'df-qbar': stored('df-qbar') !== '0',
     'df-pad-panel': stored('df-pad-panel') === '1',
   }));
-  const padOut = pads[padKey];
+  // (Its button is not there with a mouse)
+  const padOut = pads[padKey] && !mouse;
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [runningOpen, setRunningOpen] = useState(false);
+  const closeRunning = useCallback(() => setRunningOpen(false), []);
   const [fontSize, setFontSize] = useState(() => Number(stored('df-fontsize')) || (wide ? 14 : 13));
   const changeFont = (by: number) => {
     const size = Math.max(9, Math.min(24, fontSize + by));
@@ -100,6 +118,14 @@ export function App() {
   /** One thing takes the whole page where it is narrow: the lists of triggers,
    *  and a panel that is typed in */
   const alone = !wide && (automation !== null || (room.elsewhere && shown.length > 0));
+  const panel = (name: Panel) => {
+    const View = VIEWS[name];
+    return (
+      <div key={name} data-stay data-panel={name} className="ph-box flex-1 min-h-0 overflow-hidden">
+        <View />
+      </div>
+    );
+  };
   const panels = automation ? (
     <div key="automation" data-stay className="ph-box flex-1 min-h-0 overflow-hidden">
       <AutomationView
@@ -109,21 +135,10 @@ export function App() {
       />
     </div>
   ) : (
-    ORDER.filter((p) => shown.includes(p)).map((panel) => {
-      const View = VIEWS[panel];
-      return (
-        <div
-          key={panel}
-          data-stay
-          data-panel={panel}
-          className="ph-box flex-1 min-h-0 overflow-hidden"
-        >
-          <View />
-        </div>
-      );
-    })
+    (large ? RIGHT : ORDER).filter((p) => shown.includes(p)).map(panel)
   );
-  const anyPanel = automation !== null || shown.length > 0;
+  const left = large ? LEFT.filter((p) => shown.includes(p)) : [];
+  const anyPanel = automation !== null || shown.length > left.length;
 
   return (
     <TerminalThemeProvider value={told.theme}>
@@ -148,8 +163,19 @@ export function App() {
         {/* The same parts in the same place of the tree, folded or not: what is
             typed and shown must live through unfolding the phone */}
         <div className={cn('flex-1 min-h-0 flex gap-1', wide ? 'flex-row' : 'flex-col')}>
+          {left.length > 0 && (
+            <div key="left" className={cn('min-h-0 flex flex-col gap-1', COLUMN)}>
+              {left.map(panel)}
+            </div>
+          )}
           {(anyPanel || (wide && pad)) && (
-            <Side key="side" wide={wide} alone={alone} reserved={pad ? 310 : tight ? 135 : 180}>
+            <Side
+              key="side"
+              wide={wide}
+              large={large}
+              alone={alone}
+              reserved={pad ? 310 : tight ? 135 : 180}
+            >
               {anyPanel ? panels : <div key="none" className="flex-1" />}
               {wide && pad}
             </Side>
@@ -161,6 +187,7 @@ export function App() {
             <Screen fontSize={fontSize} />
             <div className="relative shrink-0">
               {historyOpen && <History told={told} onClose={() => setHistoryOpen(false)} />}
+              {runningOpen && <RunningList told={told} onClose={closeRunning} />}
               <GameBox
                 told={told}
                 wide={wide}
@@ -172,6 +199,9 @@ export function App() {
                   store(padKey, padOut ? '0' : '1');
                 }}
                 onHistory={() => setHistoryOpen(!historyOpen)}
+                mouse={mouse}
+                running={runningOpen}
+                onRunning={() => setRunningOpen(!runningOpen)}
               />
             </div>
           </div>
@@ -181,6 +211,9 @@ export function App() {
     </TerminalThemeProvider>
   );
 }
+
+/** One beside the game on a laptop */
+const COLUMN = 'shrink-0 w-[clamp(290px,21vw,420px)]';
 
 /** The game's sixteen colors as CSS variables, for its text (companion.css) */
 function ThemeColors({ theme }: { theme: TerminalTheme }) {
@@ -201,11 +234,14 @@ function ThemeColors({ theme }: { theme: TerminalTheme }) {
  */
 function Side({
   wide,
+  large,
   alone,
   reserved,
   children,
 }: {
   wide: boolean;
+  /** There is one on the other side too */
+  large: boolean;
   /** The game is hidden: all of the page is for this */
   alone: boolean;
   /** What the bars and the pad take of a narrow page (px) */
@@ -221,7 +257,11 @@ function Side({
         ref={box}
         className={cn(
           'min-h-0 flex flex-col gap-1',
-          wide ? 'order-1 w-[38%] min-w-[300px] max-w-[420px]' : 'shrink-0'
+          large
+            ? cn('order-1', COLUMN)
+            : wide
+              ? 'order-1 w-[38%] min-w-[300px] max-w-[420px]'
+              : 'shrink-0'
         )}
         style={
           wide
@@ -298,7 +338,12 @@ function Bar({
   onFont: (by: number) => void;
   onAutomation: (kind: PhoneKind) => void;
 }) {
-  const unread = useUnread(told, shown.includes('chat'));
+  const watched = useWatched();
+  const unread = useUnread(told, shown.includes('chat') && watched);
+  // (For who is in another tab)
+  useEffect(() => {
+    document.title = unread > 0 ? `(${unread}) DartForge` : 'DartForge';
+  }, [unread]);
   const [menu, setMenu] = useState<{ top: number; right: number } | null>(null);
   const state = !told.linked ? 'no computer' : told.inGame ? 'in the game' : 'not in the game';
   const tab = (panel: Panel, name: string, beside?: React.ReactNode) => {

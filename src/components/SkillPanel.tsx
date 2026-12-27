@@ -37,6 +37,7 @@ import {
   panelIconClass,
 } from './MenuButton';
 import { PanelHeader } from './PanelHeader';
+import { PowercastBoard } from './PowercastBoard';
 import { menuPoint, PopoverMenu } from './PopoverMenu';
 import { MudButton, MudInput, ToggleSwitch } from './shared';
 
@@ -48,8 +49,17 @@ const TABS: { view: SkillView; label: string; title: string }[] = [
 /** Behind "More", which has no room to say which: the list has headings then */
 const MORE: SkillView[] = ['lately', 'all', 'movement', 'thief', 'language', 'pets', 'other'];
 
-const viewLabel = (v: SkillView) =>
-  v === 'lately' ? 'Lately' : v === 'all' ? 'All skills' : CATEGORY_LABELS[v];
+/** Beside the groups of skills, the powercast journal */
+type View = SkillView | 'powercasts';
+
+const viewLabel = (v: View) =>
+  v === 'powercasts'
+    ? 'Powercasts'
+    : v === 'lately'
+      ? 'Lately'
+      : v === 'all'
+        ? 'All skills'
+        : CATEGORY_LABELS[v];
 
 const VIEW_KEY = 'skillView';
 const SORT_KEY = 'skillSort';
@@ -99,18 +109,20 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
 
   const groups = useMemo(() => skillGroups(skillData), [skillData]);
   // (A group picked for another character may be empty here)
-  const view: SkillView =
+  const skillView: SkillView =
     [...TABS.map((t) => t.view), ...MORE].find(
       (v) => v === picked && (v === 'lately' || TABS.some((t) => t.view === v) || groups.has(v))
     ) ?? 'all';
-  const inMore = MORE.includes(view);
+  const view: View = picked === 'powercasts' ? picked : skillView;
+  const inMore = view === 'powercasts' || MORE.includes(view);
+  const journal = view === 'powercasts' && search === null;
 
   const sections = useMemo<SkillSection[]>(() => {
     if (search) return [{ id: 'found', label: '', rows: findSkills(skillData, search, sort) }];
-    return skillSections(skillData, view, sort, Date.now(), split);
-  }, [skillData, view, sort, split, search]);
+    return skillSections(skillData, skillView, sort, Date.now(), split);
+  }, [skillData, skillView, sort, split, search]);
 
-  const choose = (next: SkillView) => {
+  const choose = (next: View) => {
     setPicked(next);
     setSearch(null);
     localStorage.setItem(VIEW_KEY, next);
@@ -174,7 +186,7 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
               title={inMore ? `${viewLabel(view)}. Click for the other groups` : 'The other groups'}
               className={tabClass(inMore)}
             >
-              More
+              {view === 'powercasts' ? 'Pcasts' : 'More'}
               <ChevronDownIcon size={9} />
             </button>
           </span>
@@ -196,6 +208,8 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
 
       {!activeCharacter ? (
         <div className="px-3 py-3 text-xs text-text-dim">Log in to see your skills.</div>
+      ) : journal ? (
+        <PowercastBoard />
       ) : (
         <>
           {search !== null ? (
@@ -298,6 +312,16 @@ export const SkillPanel = memo(function SkillPanel({ mode = 'slideout' }: Pinnab
           onClose={() => setMoreAt(null)}
           className={cn(menuClass, 'w-[210px] max-h-[80vh]')}
         >
+          <button
+            onClick={() => {
+              choose('powercasts');
+              setMoreAt(null);
+            }}
+            className={cn(menuItemClass, view === 'powercasts' && 'text-green')}
+            title="Each powercast, and which modifier works best"
+          >
+            Powercasts
+          </button>
           {MORE.filter((v) => v === 'lately' || v === 'all' || groups.has(v)).map((v) => (
             <button
               key={v}

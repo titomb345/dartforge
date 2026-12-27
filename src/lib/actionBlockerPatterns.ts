@@ -266,6 +266,7 @@ export const UNBLOCK_PATTERNS: RegExp[] = [
   /You need a bound device for that/,
   /You need rose for this spell/,
   /You need some ink/,
+  /You cannot understand .+ well enough to inscribe/,
   /You need to be holding a blank scroll/,
   /You neglected to name a target/,
   /You notice that .* has/,

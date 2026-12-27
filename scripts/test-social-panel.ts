@@ -69,13 +69,13 @@ const snapshot = buildWhoSnapshot([
 const start: SocialBook = {
   ...EMPTY_BOOK,
   people: {
-    annie: { name: 'Annie', race: 'human', flag: { tag: 'SR', day: 1 }, seen: 1 },
+    jane: { name: 'Jane', race: 'human', flag: { tag: 'SR', day: 1 }, seen: 1 },
     relic: { name: 'Relic', flag: { tag: 'BH', day: 1 }, seen: 1 },
   },
 };
 let book = start;
 let titles: WhoTitleMapping[] = [
-  { id: 'a', whoTitle: 'a silver insomniac', playerName: 'Annie', confirmed: true },
+  { id: 'a', whoTitle: 'a silver insomniac', playerName: 'Jane', confirmed: true },
 ];
 const said: string[] = [];
 const Page = () => {
@@ -99,7 +99,7 @@ const Page = () => {
       did(() => (titles = titles.map((m) => (m.id === id ? { ...m, ...up } : m)))),
   });
   const chat = stub({
-    nameColors: { picked: {}, who: { annie: 'cyan' }, ready: true },
+    nameColors: { picked: {}, who: { jane: 'cyan' }, ready: true },
     showPerson: (n: string) => said.push(`chat ${n}`),
   });
   const panels = createElement(
@@ -179,7 +179,7 @@ const roster = () => all('[data-member]').map(words);
 same(
   rows(),
   [
-    '[SR]Annie a silver insomniac',
+    '[SR]Jane a silver insomniac',
     'a crafty hatchling?distant',
     '[BH]Baron Merkle the braman',
     'Gorjin the braman',
@@ -205,7 +205,7 @@ await click('Yes, this is Relic');
 same(titles[1]?.confirmed, true, 'and is confirmed');
 await row('a silver insomniac');
 await click('Our chat');
-same(said, ['chat Annie', 'open chat'], 'the chat opened');
+same(said, ['chat Jane', 'open chat'], 'the chat opened');
 
 await row('Gorjin the braman');
 await click('In Healers Guild');
@@ -229,7 +229,7 @@ await member('Vana');
 await click('Forget Vana');
 same(!!book.people.vana, true, 'one click does not forget');
 await click('Silverwood Reach: 1 on now');
-same(roster(), ['Annie'], 'on now behind a title');
+same(roster(), ['Jane'], 'on now behind a title');
 same([stored.socialTab, stored.socialHouse], ['social', 'SR'], 'kept for next time');
 
 console.log(`${checks - failures}/${checks} social panel checks passed`);

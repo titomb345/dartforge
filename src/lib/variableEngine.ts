@@ -91,14 +91,17 @@ export function expandVariables(text: string, variables: Variable[]): string {
 // $skillNext(name), $skillGroup(name) in text-mode bodies.
 // Runs AFTER positional arg substitution so $skillCount($1) works.
 
-const SKILL_FN_PATTERN = /\$skill(Count|Level|Tier|Next|Group)\(([^)]+)\)/gi;
+const SKILL_FN_PATTERN = /\$skill(Count|Level|Tier|Next|Group|Name)\(([^)]+)\)/gi;
 
 export function expandSkillFunctions(
   text: string,
-  getSkillCount: (name: string) => number
+  getSkillCount: (name: string) => number,
+  findSkill: (nickname: string) => string = () => ''
 ): string {
   if (!text.includes('$skill')) return text;
   return text.replace(SKILL_FN_PATTERN, (full, fn, name) => {
+    // (What fits no skill stays as it was typed)
+    if (fn.toLowerCase() === 'name') return findSkill(name.trim()) || name.trim();
     const key = name.trim().toLowerCase();
     const count = getSkillCount(key);
     switch (fn.toLowerCase()) {

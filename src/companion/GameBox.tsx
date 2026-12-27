@@ -15,47 +15,137 @@ import {
 import type { PhoneButton, PhoneVital } from '../lib/companion';
 import { cn } from '../lib/cn';
 import { link, type Told } from './link';
+import { RunningButton } from './Running';
 import { store, storedJson } from './storage';
-import { buzz, forgetPlace, refuse, send, setField, throughHistory } from './typing';
+import {
+  buzz,
+  cursorBehind,
+  forgetPlace,
+  freshCursor,
+  refuse,
+  send,
+  setField,
+  throughHistory,
+} from './typing';
 
+function QuickButton({ button: b, onDone }: { button: PhoneButton; onDone?: () => void }) {
+  return (
+    <button
+      disabled={!b.enabled}
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        if (!link.canSend()) return refuse();
+        buzz();
+        link.pressButton(b.id);
+        onDone?.();
+      }}
+      className={cn(
+        'ph-key px-[11px] gap-1.5 text-[12px] whitespace-nowrap shrink-0 rounded-[7px]',
+        onDone ? 'h-11' : 'h-[34px]',
+        !b.enabled && 'ph-key-off line-through decoration-1'
+      )}
+    >
+      {b.enabled ? (
+        <QuickButtonFace label={b.label} color={b.color} isToggle={b.toggle} />
+      ) : (
+        b.label
+      )}
+    </button>
+  );
+}
+
+/** One line of them, as many as fit whole; the rest are behind "+4" */
 const QuickButtons = memo(function QuickButtons({
   buttons,
   wrap,
+  end,
 }: {
   buttons: PhoneButton[];
+  /** There is room for more than one line */
   wrap: boolean;
+  /** Stands at the far end of them */
+  end: React.ReactNode;
 }) {
-  if (buttons.length === 0) return null;
+  const row = useRef<HTMLDivElement>(null);
+  const [fitting, setFitting] = useState(buttons.length);
+  const [open, setOpen] = useState(false);
+  const fit = () => {
+    const box = row.current;
+    if (!box) return;
+    const keys = Array.from(box.querySelectorAll<HTMLElement>(':scope > button'));
+    const more = keys.pop()!;
+    keys.forEach((el) => (el.style.display = ''));
+    more.style.display = 'none';
+    let n = keys.length;
+    if (!wrap && box.scrollWidth > box.clientWidth) {
+      more.style.display = '';
+      while (n > 0 && box.scrollWidth > box.clientWidth) keys[--n].style.display = 'none';
+    }
+    setFitting(n);
+  };
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+  useLayoutEffect(() => fitRef.current());
+  const any = buttons.length > 0;
+  useEffect(() => {
+    if (!row.current) return;
+    const watch = new ResizeObserver(() => fitRef.current());
+    watch.observe(row.current);
+    return () => watch.disconnect();
+  }, [any]);
+  const rest = buttons.slice(fitting);
+  const none = rest.length === 0;
+  useEffect(() => {
+    if (none) setOpen(false);
+  }, [none]);
+  if (!any) return end && <div className="mx-2">{end}</div>;
   return (
-    <div
-      id="quickbtns"
-      className={cn(
-        'flex gap-1.5 px-2 pt-[7px] pb-1',
-        wrap ? 'flex-wrap' : 'overflow-x-auto scrollbar-none'
-      )}
-    >
-      {buttons.map((b) => (
+    <>
+      <div
+        id="quickbtns"
+        ref={row}
+        className={cn('flex-1 min-w-0 flex gap-1.5 mx-2', wrap ? 'flex-wrap' : 'overflow-hidden')}
+      >
+        {buttons.map((b) => (
+          <QuickButton key={b.id} button={b} />
+        ))}
         <button
-          key={b.id}
-          disabled={!b.enabled}
+          id="quick-more"
+          aria-label={`${rest.length} more buttons`}
+          aria-expanded={open}
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
-            if (!link.canSend()) return refuse();
             buzz();
-            link.pressButton(b.id);
+            setOpen(!open);
           }}
           className={cn(
-            'ph-key h-[34px] px-[11px] gap-1.5 text-[12px] whitespace-nowrap shrink-0 rounded-[7px]',
-            !b.enabled && 'ph-key-off line-through decoration-1'
+            'ph-key h-[34px] px-3 text-[12px] shrink-0 rounded-[7px] text-text-label',
+            open && 'bg-white/10'
           )}
         >
-          {b.enabled ? (
-            <QuickButtonFace label={b.label} color={b.color} isToggle={b.toggle} />
-          ) : (
-            b.label
-          )}
+          +{rest.length}
         </button>
-      ))}
-    </div>
+        {wrap && end && <div className="ml-auto">{end}</div>}
+      </div>
+      {!wrap && end && <div className="shrink-0 mr-2">{end}</div>}
+      {open && !none && (
+        <>
+          <div data-stay className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div
+            id="quick-rest"
+            data-stay
+            className="absolute z-20 inset-x-0 bottom-full mb-1 max-h-[50vh] overflow-y-auto overscroll-contain flex flex-wrap gap-2 p-2.5 rounded-lg bg-[#161616] border border-[#333]"
+          >
+            {rest.map((b) => (
+              // (One that has steps stays in sight: its new one is what one looks for)
+              <QuickButton key={b.id} button={b} onDone={() => !b.toggle && setOpen(false)} />
+            ))}
+          </div>
+        </>
+      )}
+    </>
   );
 });
 
@@ -180,6 +270,9 @@ export function GameBox({
   pad,
   onPad,
   onHistory,
+  running,
+  onRunning,
+  mouse,
 }: {
   told: Told;
   wide: boolean;
@@ -191,10 +284,35 @@ export function GameBox({
   pad: boolean;
   onPad: () => void;
   onHistory: () => void;
+  /** The list of what runs is open */
+  running: boolean;
+  onRunning: () => void;
+  /** With a keyboard: no need for buttons that stand in for its keys */
+  mouse: boolean;
 }) {
+  useLayoutEffect(() => {
+    if (told.password) freshCursor();
+  }, [told.password]);
   return (
     <div className="ph-box shrink-0 min-w-0">
-      {buttons && <QuickButtons buttons={told.buttons} wrap={wrap} />}
+      {buttons && told.buttons.length + told.running.length > 0 && (
+        <div className="flex items-start justify-end pt-[7px] pb-1">
+          <QuickButtons
+            buttons={told.buttons}
+            wrap={wrap}
+            end={
+              told.running.length > 0 && (
+                <RunningButton
+                  running={told.running}
+                  wide={wide}
+                  open={running}
+                  onOpen={onRunning}
+                />
+              )
+            }
+          />
+        </div>
+      )}
       <Vitals vitals={told.vitals} clock={told.clock} wide={wide} />
       <div className="flex items-center h-12 border-t border-border-dim">
         <button
@@ -214,7 +332,11 @@ export function GameBox({
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint="send"
-          onInput={forgetPlace}
+          onInput={(e) => {
+            forgetPlace();
+            // (Deleting may well end in front)
+            if ((e.nativeEvent as InputEvent).inputType?.startsWith('insert')) cursorBehind();
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') send();
             else if (e.key === 'ArrowUp') throughHistory(true);
@@ -224,20 +346,28 @@ export function GameBox({
           }}
           className="flex-1 min-w-0 h-full bg-transparent outline-none text-text-primary placeholder:text-[#666]"
         />
-        <LineButton id="hist-up" label="The command before" onPress={() => throughHistory(true)}>
-          <ChevronUpIcon size={18} />
-        </LineButton>
-        <LineButton
-          id="pad-toggle"
-          label={pad ? 'Hide the walking pad' : 'Show the walking pad'}
-          onPress={onPad}
-          on={pad}
-        >
-          <MoveIcon size={19} />
-        </LineButton>
-        <LineButton id="send-btn" label="Send" onPress={() => void send()} on>
-          <ArrowRightIcon size={20} />
-        </LineButton>
+        {!mouse && (
+          <>
+            <LineButton
+              id="hist-up"
+              label="The command before"
+              onPress={() => throughHistory(true)}
+            >
+              <ChevronUpIcon size={18} />
+            </LineButton>
+            <LineButton
+              id="pad-toggle"
+              label={pad ? 'Hide the walking pad' : 'Show the walking pad'}
+              onPress={onPad}
+              on={pad}
+            >
+              <MoveIcon size={19} />
+            </LineButton>
+            <LineButton id="send-btn" label="Send" onPress={() => void send()} on>
+              <ArrowRightIcon size={20} />
+            </LineButton>
+          </>
+        )}
       </div>
     </div>
   );

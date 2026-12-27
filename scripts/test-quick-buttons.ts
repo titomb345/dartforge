@@ -12,6 +12,8 @@ import {
   quickButtonFace,
   sharedName,
   stepSaidBy,
+  stepThatDoes,
+  stepThatSwitches,
   toggleFromSteps,
   toggleSteps,
   variableFor,
@@ -116,15 +118,15 @@ const state = toggleFromSteps(
     color: '#50fa7b',
     body: `set state to ${s.toLowerCase()}`,
     bodyMode: 'commands' as const,
-    when: `Mazorn the * ${s}`,
+    when: `Tester the * ${s}`,
   }))
 );
 same(
   [
-    '  [RoE] Mazorn the spyder                        Engaged',
-    'Mazorn the spyder distant',
-    '  [RoE] Mazorn the spyder         Vibrant     [HG] Elendir the human     Receptive',
-    '  [HG] Elendir the human          Receptive   [RoE] Mazorn the spyder    Vibrant',
+    '  [RoE] Tester the spyder                        Engaged',
+    'Tester the spyder distant',
+    '  [RoE] Tester the spyder         Vibrant     [HG] Elendir the human     Receptive',
+    '  [HG] Elendir the human          Receptive   [RoE] Tester the spyder    Vibrant',
     '  [HG] Elendir the human                         Receptive',
   ].map((l) => stepSaidBy(state, l)),
   [2, 3, 0, 0, null],
@@ -293,6 +295,37 @@ same(
   ['/block', 'look', '/echo a\n n', ' '].map(goesToGame),
   [false, true, true, false],
   'what goes to the game'
+);
+const announce = toggleFromSteps('a', [
+  { label: 'Announce: off', color: '#fff', body: '/announce off', bodyMode: 'commands' },
+  { label: 'Announce: on', color: '#fff', body: ' /Announce  on\n', bodyMode: 'commands' },
+  { label: 'Announce: quiet', color: '#fff', body: '/announce brief', bodyMode: 'commands' },
+]);
+same(
+  [
+    stepThatDoes(announce, '/announce off', '1'),
+    stepThatDoes(announce, '/announce on', ''),
+    stepThatDoes(announce, '/announce on', '1'),
+    stepThatDoes(announce, '/announce verbose', '1'),
+    stepThatDoes(who, '/announce off', '1'),
+  ],
+  [0, 1, null, null, null],
+  'a toggle follows its command when something else gave it'
+);
+const pearl = toggleFromSteps('p', [
+  { label: 'Pearl: off', color: '#fff', body: "disableTimer('Fill pearl');", bodyMode: 'script' },
+  { label: 'Pearl: on', color: '#fff', body: 'enableTimer( "fill pearl" )', bodyMode: 'script' },
+]);
+same(
+  [
+    stepThatSwitches(pearl, 'Fill pearl', true, '0'),
+    stepThatSwitches(pearl, 'Fill pearl', false, '1'),
+    stepThatSwitches(pearl, 'Fill pearl', true, '1'),
+    stepThatSwitches(pearl, 'Another', true, '0'),
+    stepThatSwitches(announce, 'Fill pearl', true, '0'),
+  ],
+  [1, 0, null, null, null],
+  'and its timer, when that was switched elsewhere'
 );
 const held = (from: string, to: string, ...commands: string[]) => ({
   variable: 'x',

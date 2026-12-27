@@ -30,7 +30,9 @@ import { useImproveCounters, activeElapsed } from './hooks/useImproveCounters';
 import { useGameClock } from './hooks/useGameClock';
 import { useCompanionServer } from './hooks/useCompanionServer';
 import { useCompanionPage } from './hooks/useCompanionPage';
-import { phoneButton, phoneCounter } from './lib/companion';
+import { phoneButton, phoneCounter, phoneMacros, phoneRunning } from './lib/companion';
+import { runningThings, type RunningThing } from './lib/runningThings';
+import { useStopped } from './hooks/useAutomationRuns';
 import { useAliases } from './hooks/useAliases';
 import { useVariables } from './hooks/useVariables';
 import { useConcentration } from './hooks/useConcentration';
@@ -80,12 +82,14 @@ import { TimerProvider } from './contexts/TimerContext';
 import { useNameColors } from './hooks/useNameColors';
 import { useSocial } from './hooks/useSocial';
 import { useBank } from './hooks/useBank';
+import { usePowercasts } from './hooks/usePowercasts';
 import { useStats } from './hooks/useStats';
 import { mayChangeStats } from './lib/stats';
 import { useBabel } from './hooks/useBabel';
 import type { BabelRun } from './lib/babel';
 import { BabelSource } from './contexts/BabelContext';
 import { BankProvider } from './contexts/BankContext';
+import { PowercastProvider } from './contexts/PowercastContext';
 import { SocialProvider } from './contexts/SocialContext';
 import { likelyFlag, readWhoName } from './lib/social';
 import { useSignatureMappings } from './hooks/useSignatureMappings';
@@ -102,15 +106,18 @@ import { captureTerminalScreenshot } from './lib/screenshotCapture';
 import { ActionBlocker } from './lib/actionBlocker';
 import { BackgroundChecks } from './lib/backgroundChecks';
 import { AutoInscriber } from './lib/autoInscriber';
+import { lookUpSkill } from './lib/skillLookup';
 import { AutoCaster } from './lib/autoCaster';
 import { useAutoCasterConfig } from './hooks/useAutoCasterConfig';
 import { panelForKeyEvent } from './lib/panelShortcuts';
 import { isMapEditorKey } from './lib/townMapEdit';
+import { leavePanel } from './lib/closeGuard';
 import { macroTitle } from './lib/macroKeys';
 import type { CounterAutoToggle, CounterPeriodEnd } from './hooks/useImproveCounters';
 import { periodNote } from './lib/counterPeriods';
 import { AutoConc } from './lib/autoConc';
 import { AutoStudy } from './lib/autoStudy';
+import { keepAutoLast } from './lib/autoLast';
 import { AutoRefresh, sanitizeRefreshConfig } from './lib/autoRefresh';
 import { AutoPowercast, sanitizePowercastConfig } from './lib/autoPowercast';
 import { useEngineConfig } from './hooks/useEngineConfig';
@@ -194,6 +201,8 @@ import {
   goesToGame,
   nextStep,
   stepSaidBy,
+  stepThatDoes,
+  stepThatSwitches,
   toggleSteps,
   type HeldToggle,
 } from './lib/quickButtons';
@@ -299,11 +308,17 @@ function AppMain() {
   const [debugMode, setDebugMode] = useState(false);
   const [activePanel, setActivePanel] = useState<Panel | null>(null);
   const [showCompanionQR, setShowCompanionQR] = useState(false);
+  const activePanelRef = useLatestRef(activePanel);
+  // (A panel with something unsaved in it asks first)
   const togglePanel = useCallback(
-    (panel: Panel) => setActivePanel((v) => (v === panel ? null : panel)),
-    []
+    (panel: Panel) => {
+      const to = activePanelRef.current === panel ? null : panel;
+      leavePanel(to, () => setActivePanel(to));
+    },
+    [activePanelRef]
   );
-  const closePanel = useCallback(() => setActivePanel(null), []);
+  /** False: it asks first, and stays for now */
+  const closePanel = useCallback(() => leavePanel(null, () => setActivePanel(null)), []);
   const showPanelRef = useRef<(panel: Panel) => void>(() => {});
   /** From the bar or a key: a pinned one is on the screen already, so it is pointed out */
   const showPanel = useCallback((panel: Panel) => showPanelRef.current(panel), []);
@@ -502,9 +517,9 @@ function AppMain() {
         return next;
       });
       setFoldedPanels((prev) => prev.filter((p) => p !== panel));
-      setActivePanel(null);
+      closePanel();
     },
-    [portrait]
+    [portrait, closePanel]
   );
 
   const unpinPanel = useCallback((panel: PinnablePanel) => {
@@ -712,6 +727,7 @@ function AppMain() {
   const updateWhoSnapshotRef = useLatestRef(setWhoSnapshot);
   const socialFeedLineRef = useRef<(line: string) => void>(() => {});
   const bankFeedLineRef = useRef<(line: string) => void>(() => {});
+  const powercastFeedLineRef = useRef<(line: string) => void>(() => {});
   const statsFeedLineRef = useRef<(line: string) => void>(() => {});
   const followToggleButtonsRef = useRef<(line: string) => void>(() => {});
 
@@ -791,12 +807,14 @@ function AppMain() {
         autoRefreshRef.current.processServerLine(stripped);
 
         // Auto-powercast — count channels, then discharge and powercast
-        autoPowercastRef.current.processServerLine(stripped);
+        // (its own channels that worked stay off the game screen: the chip counts them)
+        const ownChannel = autoPowercastRef.current.processServerLine(stripped);
 
         // Feed to loadout tracker (hands/worn state)
         loadoutFeedLineRef.current(stripped, raw);
         bodyFight.feedLine(stripped);
         statsFeedLineRef.current(stripped);
+        powercastFeedLineRef.current(stripped);
 
         // Feed to allocation parser
         if (REFUSED_ALLOC.test(stripped)) allocStateRef.current.setRefused();
@@ -832,7 +850,9 @@ function AppMain() {
 
         followToggleButtonsRef.current(stripped);
         if (automationRuns.paused) {
-          return replacement ? { gag: false, highlight: null, replacement } : undefined;
+          return replacement || ownChannel
+            ? { gag: ownChannel, highlight: null, replacement }
+            : undefined;
         }
         const { matches, blockGag, skipped } = matchTriggers(
           stripped,
@@ -842,7 +862,7 @@ function AppMain() {
         if (skipped) tellSkippedRef.current();
         for (const { trigger } of matches) automationRuns.went('trigger', trigger.id);
         if (matches.length === 0) {
-          if (blockGag) return { gag: true, highlight: null };
+          if (blockGag || ownChannel) return { gag: true, highlight: null };
           return replacement ? { gag: false, highlight: null, replacement } : undefined;
         }
 
@@ -857,7 +877,7 @@ function AppMain() {
           },
           replacement
         );
-        return blockGag ? { ...effect, gag: true } : effect;
+        return blockGag || ownChannel ? { ...effect, gag: true } : effect;
       },
     });
   }
@@ -1189,6 +1209,13 @@ function AppMain() {
       setVar(toggle.variable, String(step), 'character');
     }
   };
+  /** And the one whose command was given without them */
+  const doneByRef = useLatestRef((command: string) => {
+    for (const { toggle } of quickButtonsCRUD.items) {
+      const step = toggle && stepThatDoes(toggle, command, getVariableByName(toggle.variable));
+      if (toggle && step != null) setVar(toggle.variable, String(step), 'character');
+    }
+  });
   const deleteVariableByNameRef = useLatestRef(deleteVariableByName);
 
   /** Look up a variable value by name (returns '' if not found or disabled). */
@@ -1215,6 +1242,7 @@ function AppMain() {
     convert: () => {},
     getVariables: () => [],
     getSkillCount: () => 0,
+    findSkill: () => '',
     readFile: async () => '',
     writeFile: async () => {},
     playSound: () => {},
@@ -1245,6 +1273,29 @@ function AppMain() {
   const timerState = useTimers(dataStore, activeCharacter);
   const { merged: mergedTimers } = timerState;
   const timerStateRef = useLatestRef(timerState);
+  // Toggle buttons that switch a timer follow when it is switched without them
+  const timersOnRef = useRef(new Map<string, boolean>());
+  const quickButtonsRef = useLatestRef(quickButtonsCRUD.items);
+  const getVariableByNameRef = useLatestRef(getVariableByName);
+  useEffect(() => {
+    const before = timersOnRef.current;
+    timersOnRef.current = new Map(mergedTimers.map((t) => [t.id, t.enabled]));
+    for (const timer of mergedTimers) {
+      const was = before.get(timer.id);
+      if (was === undefined || was === timer.enabled) continue;
+      for (const { toggle } of quickButtonsRef.current) {
+        const step =
+          toggle &&
+          stepThatSwitches(
+            toggle,
+            timer.name,
+            timer.enabled,
+            getVariableByNameRef.current(toggle.variable)
+          );
+        if (toggle && step != null) setVarRef.current(toggle.variable, String(step), 'character');
+      }
+    }
+  }, [mergedTimers, quickButtonsRef, getVariableByNameRef, setVarRef]);
   const triggerStateRef = useLatestRef(triggerState);
   const aliasStateRef = useLatestRef(aliasState);
 
@@ -1262,8 +1313,10 @@ function AppMain() {
   const { setTriggerPrefill, put: putTrigger } = triggerState;
   const handleAddToTrigger = useCallback(
     (line: string) => {
-      setTriggerPrefill({ pattern: line.trim() });
-      setActivePanel('triggers');
+      leavePanel('triggers', () => {
+        setTriggerPrefill({ pattern: line.trim() });
+        setActivePanel('triggers');
+      });
     },
     [setTriggerPrefill]
   );
@@ -1287,7 +1340,7 @@ function AppMain() {
   const handleOpenInNotes = useCallback(
     (text: string) => {
       appendToNotes(text);
-      setActivePanel('notes');
+      leavePanel('notes', () => setActivePanel('notes'));
     },
     [appendToNotes]
   );
@@ -1318,6 +1371,15 @@ function AppMain() {
     feedRoom: bankFeedRoom,
   } = useBank(dataStore, activeCharacter);
   bankFeedLineRef.current = bankFeedLine;
+
+  // Each powercast, and whether spell casting improved
+  const {
+    journal: powercastJournal,
+    noteSent: notePowercast,
+    feedLine: powercastFeedLine,
+  } = usePowercasts(dataStore, activeCharacter);
+  powercastFeedLineRef.current = powercastFeedLine;
+  const powercastJournalRef = useLatestRef(powercastJournal);
 
   const {
     stats,
@@ -1529,15 +1591,22 @@ function AppMain() {
       if (gmcpVitalsWaitRef.current) {
         if (applyGmcpVitals(p.data)) stopGmcpVitalsWait();
       } else if (loggedInRef.current) {
-        // Health keeps following it: the game doesn't print every change
-        const health = parseGmcpVitals(p.data)?.health;
-        if (health) applyGmcpHealth(health);
+        // Health and aura keep following it: the game doesn't print every
+        // change (an aura that comes back is often not told)
+        const v = parseGmcpVitals(p.data);
+        if (v?.health) applyGmcpHealth(v.health);
+        if (v?.aura) {
+          updateAuraRef.current(v.aura);
+          autoPowercastRef.current.vitalsChanged();
+        }
       }
     },
     [
       bodyFight,
       applyGmcpVitals,
       applyGmcpHealth,
+      updateAuraRef,
+      autoPowercastRef,
       loggedInRef,
       stopGmcpVitalsWait,
       mapFeedGmcpRef,
@@ -1723,6 +1792,7 @@ function AppMain() {
     outputFilterRef.current?.noteEquipCommand(command);
     // Session log: the command as sent (the typed line shows only the input)
     logSentRef.current?.(command);
+    notePowercast(command, skillDataRef.current.skills['spell casting']?.count ?? 0);
     const sent = await sendCommand(command);
     if (sent) allocStateRef.current.followCommand(command);
     return sent;
@@ -1796,6 +1866,8 @@ function AppMain() {
       const record = skillDataRef.current.skills[name.toLowerCase()];
       return record?.count ?? 0;
     },
+    findSkill: (nickname) =>
+      lookUpSkill(nickname, Object.keys(skillDataRef.current.skills)).name ?? '',
     readFile: async (path: string) => {
       if (!('__TAURI_INTERNALS__' in window)) {
         throw new Error('readFile is only available in the desktop app');
@@ -1873,6 +1945,7 @@ function AppMain() {
     return {
       getVariables: () => runner().getVariables(),
       getSkillCount: (name) => runner().getSkillCount(name),
+      findSkill: (nickname) => runner().findSkill(nickname),
       getGameTime: () => runner().getGameTime(),
       getCounter: (name) => runner().getCounter(name),
       getMovementMode: () => runner().getMovementMode(),
@@ -1910,6 +1983,18 @@ function AppMain() {
   const passwordModeRef = useLatestRef(passwordMode);
   const skipHistoryRef = useLatestRef(skipHistory);
 
+  // What "/autocast on" and the like start again: with the power it has come to
+  const autoLastRef = useRef(keepAutoLast(() => activeCharacterRef.current));
+  useEffect(() => {
+    const { active, spell, power, args } = casterState;
+    if (active) autoLastRef.current.set('autocast', [spell, power, args].filter(Boolean).join(' '));
+  }, [casterState]);
+  useEffect(() => {
+    const { active, spell, power, language } = inscriberState;
+    const written = language ? ` in ${language}` : '';
+    if (active) autoLastRef.current.set('autoinscribe', `${spell} ${power}${written}`);
+  }, [inscriberState]);
+
   // Built-in command context (filled in below)
   const builtinCtxRef = useRef<BuiltinContext>(null!);
 
@@ -1929,6 +2014,8 @@ function AppMain() {
     autoStudy: autoStudyRef.current,
     autoRefresh: autoRefreshRef.current,
     autoPowercast: autoPowercastRef.current,
+    powercasts: () => powercastJournalRef.current,
+    autoLast: autoLastRef.current,
     cycleMovementMode,
     movementMode: () => movementModeRef.current,
     doorAhead: (dir) => doorAheadRef.current(dir),
@@ -1937,7 +2024,10 @@ function AppMain() {
       announcePetMode: appSettings.announcePetMode,
       autoConcAction: appSettings.autoConcAction,
       doorKeys: appSettings.doorKeys,
-      updateAnnounceMode: appSettings.updateAnnounceMode,
+      updateAnnounceMode: (mode) => {
+        appSettings.updateAnnounceMode(mode);
+        doneByRef.current(`/announce ${mode}`);
+      },
       updateAnnouncePetMode: appSettings.updateAnnouncePetMode,
       updateAutoConcAction: appSettings.updateAutoConcAction,
     },
@@ -2168,6 +2258,7 @@ function AppMain() {
   useEffect(() => {
     const blocker = actionBlockerRef.current;
     blocker.onDropped = (commands) => {
+      allocStateRef.current.commandsDropped(commands);
       const { back, left } = droppedToggles(heldTogglesRef.current, commands);
       heldTogglesRef.current = left;
       /** What was put back here: the variables themselves follow later */
@@ -2186,7 +2277,7 @@ function AppMain() {
     return () => {
       blocker.onDropped = null;
     };
-  }, [actionBlockerRef, mergedVariablesRef, setVarRef]);
+  }, [actionBlockerRef, mergedVariablesRef, setVarRef, allocStateRef]);
   useEffect(() => {
     if (blockerState.queue.length === 0) heldTogglesRef.current = [];
   }, [blockerState]);
@@ -2292,14 +2383,12 @@ function AppMain() {
 
   // Escape closes the open slide-out from anywhere and hands focus back to
   // the command input. A popover menu that is open takes the Escape instead.
-  const activePanelRef = useLatestRef(activePanel);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (!activePanelRef.current) return;
       if (document.querySelector('[data-popover-menu]')) return;
-      closePanel();
-      requestAnimationFrame(() => inputRef.current?.focus());
+      if (closePanel()) requestAnimationFrame(() => inputRef.current?.focus());
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
@@ -2401,6 +2490,9 @@ function AppMain() {
   // Global macro hotkey listener
   const macrosRef = useLatestRef(macrosCRUD.items);
   const fireQuickButtonRef = useLatestRef(fireQuickButton);
+  const runMacroRef = useLatestRef((macro: Macro) =>
+    fireQuickButton(macro.body, macro.bodyMode, undefined, undefined, macroTitle(macro))
+  );
 
   // Companion quick-button fire listener — the companion sends the button id,
   // the desktop runs the same fire logic (commands/script/toggle) as a click.
@@ -2446,17 +2538,11 @@ function AppMain() {
 
       e.preventDefault();
       e.stopPropagation();
-      fireQuickButtonRef.current(
-        macro.body,
-        macro.bodyMode,
-        undefined,
-        undefined,
-        macroTitle(macro)
-      );
+      runMacroRef.current(macro);
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, [macrosRef, fireQuickButtonRef]);
+  }, [macrosRef, runMacroRef]);
 
   const { babelLine, babelPhrases, updateBabelEnabled } = appSettings;
   const babelLines = useMemo(
@@ -2663,6 +2749,12 @@ function AppMain() {
     tauriInvoke?.('broadcast_companion_state', { key: 'input', data });
   }, [passwordMode, skipHistory]);
 
+  // The page on a laptop has a keyboard: the keys of the macros work there too
+  const phoneMacroKeys = useMemo(() => phoneMacros(macrosCRUD.items), [macrosCRUD.items]);
+  useEffect(() => {
+    tauriInvoke?.('broadcast_companion_state', { key: 'macros', data: phoneMacroKeys });
+  }, [phoneMacroKeys]);
+
   // Mirror the user's customizable numpad mappings and terminal color theme to
   // companion clients so the companion's keypad movement and output/who colors
   // match the desktop client (including any custom bindings or theme).
@@ -2758,6 +2850,16 @@ function AppMain() {
     },
     [counterValueRef]
   );
+  const phoneMacroRun = useCallback(
+    (id: string) => {
+      const macro = macrosRef.current.find((m) => m.enabled && m.id === id);
+      if (macro) runMacroRef.current(macro);
+    },
+    [macrosRef, runMacroRef]
+  );
+  /** What runs by itself now, as the chips show it */
+  const runningRef = useRef<RunningThing[]>([]);
+  const runningToldRef = useRef({ text: '', hellos: 0 });
   const phoneHellos = useCompanionPage({
     invoke: tauriInvoke,
     listen: tauriListen,
@@ -2774,10 +2876,18 @@ function AppMain() {
       colorsReady: nameColors.ready,
     },
     map: mapTracker,
+    mapLook: {
+      terrainArt: appSettings.mapShowTerrainArt,
+      fog: appSettings.mapShowFog,
+      roomLabels: appSettings.mapShowLabels,
+    },
     aliases: aliasState,
     triggers: triggerState,
     separator: appSettings.commandSeparator,
     onCounter: phoneCounterAct,
+    // (Stopped meanwhile: nothing, since some of these would start it again)
+    onRunning: (id) => runningRef.current.find((r) => r.id === id)?.run(),
+    onMacro: phoneMacroRun,
   });
 
   // Mirror the Who snapshot to companion clients (online players list).
@@ -3081,6 +3191,7 @@ function AppMain() {
       onStopRefresh: () =>
         autoRefreshRef.current.stop((msg) => writeToTerm(`\x1b[36m${msg}\x1b[0m\r\n`)),
       powercastActive: powercastState.active,
+      powercastPaused: powercastState.paused,
       powercastPhase: powercastState.phase,
       powercastWaitingFor: powercastState.waitingFor,
       powercastAuraLabel: autoPowercastRef.current.auraLevel?.label ?? null,
@@ -3093,7 +3204,9 @@ function AppMain() {
       onStopAnnounce: () => {
         appSettings.updateAnnounceMode('off');
         appSettings.updateAnnouncePetMode('off');
+        writeToTerm('\x1b[36m[Announce: off]\x1b[0m\r\n');
       },
+      onDoneBy: (command: string) => doneByRef.current(command),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- appSettings' update callbacks are stable (useCallback); only the settings values listed change
     [
@@ -3159,6 +3272,25 @@ function AppMain() {
       writeToTerm,
     ]
   );
+
+  // Mirror what runs by itself to companion clients, as the chips show it
+  const automationStopped = useStopped();
+  const { showTimerBadges, hiddenTimerBadges } = appSettings;
+  useEffect(() => {
+    runningRef.current = runningThings(
+      commandInputValue,
+      (kind) => showTimerBadges && !hiddenTimerBadges.includes(kind),
+      automationStopped
+    );
+    const text = JSON.stringify(runningRef.current);
+    // (Most of what is in there changes nothing of this)
+    if (text === runningToldRef.current.text && phoneHellos === runningToldRef.current.hellos)
+      return;
+    runningToldRef.current = { text, hellos: phoneHellos };
+    const now = Date.now();
+    const data = runningRef.current.map((r) => phoneRunning(r, now));
+    tauriInvoke?.('broadcast_companion_state', { key: 'running', data });
+  }, [commandInputValue, showTimerBadges, hiddenTimerBadges, automationStopped, phoneHellos]);
 
   // Character switch: swap the active slot and repoint every per-character
   // store (counters, timers, skills, notes, map, …) at the new character. The
@@ -3251,306 +3383,315 @@ function AppMain() {
                                     <WhoTitleProvider value={whoTitleState}>
                                       <SocialProvider value={socialValue}>
                                         <BankProvider value={banks}>
-                                          <BabelSource run={babelRun} nextAt={babelNextAt}>
-                                            <PanelProvider
-                                              layout={panelLayout}
-                                              activePanel={activePanel}
-                                              togglePanel={showPanel}
-                                              closePanel={closePanel}
-                                              pinPanel={pinPanel}
-                                              portrait={portrait}
-                                            >
-                                              <SpotlightProvider>
-                                                <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-hidden">
-                                                  <Toolbar
-                                                    connected={connected}
-                                                    character={loggedIn ? activeCharacter : null}
-                                                    statusMessage={statusMessage}
-                                                    companionClients={companionClients}
-                                                    onReconnect={handleReconnect}
-                                                    onDisconnect={handleDisconnect}
-                                                    onScreenshot={handleScreenshot}
-                                                  />
-                                                  <div
-                                                    className={cn(
-                                                      'flex-1 overflow-hidden flex gap-1 relative',
-                                                      portrait ? 'flex-col' : 'flex-row'
-                                                    )}
-                                                  >
-                                                    {/* Left pinned region: beside the game screen, or a full-width row
+                                          <PowercastProvider value={powercastJournal}>
+                                            <BabelSource run={babelRun} nextAt={babelNextAt}>
+                                              <PanelProvider
+                                                layout={panelLayout}
+                                                activePanel={activePanel}
+                                                togglePanel={showPanel}
+                                                closePanel={closePanel}
+                                                pinPanel={pinPanel}
+                                                portrait={portrait}
+                                              >
+                                                <SpotlightProvider>
+                                                  <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-hidden">
+                                                    <Toolbar
+                                                      connected={connected}
+                                                      character={loggedIn ? activeCharacter : null}
+                                                      statusMessage={statusMessage}
+                                                      companionClients={companionClients}
+                                                      onReconnect={handleReconnect}
+                                                      onDisconnect={handleDisconnect}
+                                                      onScreenshot={handleScreenshot}
+                                                    />
+                                                    <div
+                                                      className={cn(
+                                                        'flex-1 overflow-hidden flex gap-1 relative',
+                                                        portrait ? 'flex-col' : 'flex-row'
+                                                      )}
+                                                    >
+                                                      {/* Left pinned region: beside the game screen, or a full-width row
                                                 above it (and above the right dock). Full, collapsed strip, or hidden */}
-                                                    {effectiveLeftSize > 0 ? (
-                                                      <>
-                                                        <PinnedRegion
-                                                          side="left"
-                                                          panels={panelLayout.left}
-                                                          size={effectiveLeftSize}
-                                                          otherSidePanels={panelLayout.right}
-                                                          onUnpin={unpinPanel}
-                                                          onSwapSide={swapPanelSide}
-                                                          onSwapWith={swapPanelsWith}
-                                                          onMovePanel={movePanel}
-                                                          folded={foldedPanels}
-                                                          onToggleFold={toggleFold}
-                                                          heightRatios={panelHeights.left}
-                                                          onHeightRatiosChange={
-                                                            onLeftHeightRatiosChange
-                                                          }
-                                                        />
-                                                        {panelLayout.left.length > 0 && (
-                                                          <ResizeHandle
-                                                            side="left"
-                                                            axis={portrait ? 'y' : 'x'}
-                                                            onMouseDown={leftResize.handleMouseDown}
-                                                            isDragging={leftResize.isDragging}
-                                                            constrained={
-                                                              effectiveLeftSize < pinnedSizes.left
-                                                            }
-                                                            onCollapse={collapseLeft}
-                                                          />
-                                                        )}
-                                                      </>
-                                                    ) : leftIsCollapsed &&
-                                                      panelLayout.left.length > 0 ? (
-                                                      <CollapsedPanelStrip
-                                                        side="left"
-                                                        panels={panelLayout.left}
-                                                        panelSize={pinnedSizes.left}
-                                                        otherSidePanels={panelLayout.right}
-                                                        onUnpin={unpinPanel}
-                                                        onSwapSide={swapPanelSide}
-                                                        onSwapWith={swapPanelsWith}
-                                                        onMovePanel={movePanel}
-                                                        onExpand={
-                                                          collapsedSides.left &&
-                                                          !budget.leftCollapsed
-                                                            ? expandLeft
-                                                            : undefined
-                                                        }
-                                                      />
-                                                    ) : null}
-
-                                                    {/* The game screen and the right dock beside it. Always rendered,
-                                                so turning portrait mode on or off never remounts the game
-                                                screen. */}
-                                                    <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-row gap-1">
-                                                      {/* Center: Terminal + bottom controls */}
-                                                      <div
-                                                        className="flex-1 overflow-hidden flex flex-col"
-                                                        style={{ minWidth: MIN_TERMINAL_WIDTH }}
-                                                      >
-                                                        <div className="flex-1 overflow-hidden rounded-lg flex flex-col">
-                                                          <Terminal
-                                                            terminalRef={terminalRef}
-                                                            inputRef={inputRef}
-                                                            theme={xtermTheme}
-                                                            display={display}
-                                                            onUpdateDisplay={updateDisplay}
-                                                            onAddToTrigger={handleAddToTrigger}
-                                                            onGagLine={handleGagLine}
-                                                            onOpenInNotes={handleOpenInNotes}
-                                                            onScreenshot={handleScreenshot}
-                                                          />
-                                                        </div>
-                                                        {/* Quick buttons, vitals and command input, in one box */}
-                                                        <div
-                                                          onMouseDown={keepCommandFocus}
-                                                          className="relative mt-1 rounded-lg bg-bg-primary overflow-hidden shrink-0"
-                                                        >
-                                                          <QuickButtonBar
-                                                            buttons={quickButtonsCRUD.items}
-                                                            onFire={fireQuickButton}
-                                                            onAdd={quickButtonsCRUD.add}
-                                                            onUpdate={quickButtonsCRUD.update}
-                                                            onDelete={quickButtonsCRUD.remove}
-                                                            onReorder={quickButtonsCRUD.reorder}
-                                                            getVariable={getVariableByName}
-                                                            onSetVariable={setCharacterVariable}
-                                                          >
-                                                            <RunningChips />
-                                                          </QuickButtonBar>
-                                                          <div
-                                                            ref={statusBarRef}
-                                                            data-help-id="status-bar"
-                                                            className="status-bar flex items-center gap-0.5 px-1 py-[3px] min-h-[26px]"
-                                                          >
-                                                            {loggedIn && (
-                                                              <SortableStatusBar
-                                                                items={readoutConfigs}
-                                                                order={statusBarOrder}
-                                                                onReorder={reorderStatusBar}
-                                                                theme={theme}
-                                                                autoCompact={autoCompact}
-                                                                compactReadouts={compactReadouts}
-                                                                filterFlags={filterFlags}
-                                                                toggleFilter={toggleFilter}
-                                                                toggleCompactReadout={
-                                                                  toggleCompactReadout
-                                                                }
-                                                              />
-                                                            )}
-                                                            {loginWait && (
-                                                              <LoginWaitNotice
-                                                                wait={loginWait}
-                                                                statusMessage={statusMessage}
-                                                              />
-                                                            )}
-                                                            <div className="ml-auto">
-                                                              <GameClock
-                                                                compact={
-                                                                  autoCompact ||
-                                                                  !!compactReadouts.clock
-                                                                }
-                                                                onToggleCompact={toggleCompactClock}
-                                                              />
-                                                            </div>
-                                                          </div>
-                                                          <CommandInput
-                                                            ref={inputRef}
-                                                            onSend={handleSend}
-                                                            onReconnect={reconnect}
-                                                            promptChar={display.promptChar}
-                                                            promptColor={display.promptColor}
-                                                          />
-                                                        </div>
-                                                      </div>
-
-                                                      {/* Right pinned region: beside the game screen (under the top row in
-                                                portrait mode). Full, collapsed strip, or hidden */}
-                                                      {effectiveRightSize > 0 ? (
+                                                      {effectiveLeftSize > 0 ? (
                                                         <>
-                                                          {panelLayout.right.length > 0 && (
-                                                            <ResizeHandle
-                                                              side="right"
-                                                              axis="x"
-                                                              onMouseDown={
-                                                                rightResize.handleMouseDown
-                                                              }
-                                                              isDragging={rightResize.isDragging}
-                                                              constrained={
-                                                                effectiveRightSize <
-                                                                pinnedSizes.right
-                                                              }
-                                                              onCollapse={collapseRight}
-                                                            />
-                                                          )}
                                                           <PinnedRegion
-                                                            side="right"
-                                                            panels={panelLayout.right}
-                                                            size={effectiveRightSize}
-                                                            otherSidePanels={panelLayout.left}
+                                                            side="left"
+                                                            panels={panelLayout.left}
+                                                            size={effectiveLeftSize}
+                                                            otherSidePanels={panelLayout.right}
                                                             onUnpin={unpinPanel}
                                                             onSwapSide={swapPanelSide}
                                                             onSwapWith={swapPanelsWith}
                                                             onMovePanel={movePanel}
                                                             folded={foldedPanels}
                                                             onToggleFold={toggleFold}
-                                                            heightRatios={panelHeights.right}
+                                                            heightRatios={panelHeights.left}
                                                             onHeightRatiosChange={
-                                                              onRightHeightRatiosChange
+                                                              onLeftHeightRatiosChange
                                                             }
                                                           />
+                                                          {panelLayout.left.length > 0 && (
+                                                            <ResizeHandle
+                                                              side="left"
+                                                              axis={portrait ? 'y' : 'x'}
+                                                              onMouseDown={
+                                                                leftResize.handleMouseDown
+                                                              }
+                                                              isDragging={leftResize.isDragging}
+                                                              constrained={
+                                                                effectiveLeftSize < pinnedSizes.left
+                                                              }
+                                                              onCollapse={collapseLeft}
+                                                            />
+                                                          )}
                                                         </>
-                                                      ) : rightIsCollapsed &&
-                                                        panelLayout.right.length > 0 ? (
+                                                      ) : leftIsCollapsed &&
+                                                        panelLayout.left.length > 0 ? (
                                                         <CollapsedPanelStrip
-                                                          side="right"
-                                                          panels={panelLayout.right}
-                                                          panelSize={pinnedSizes.right}
-                                                          otherSidePanels={panelLayout.left}
+                                                          side="left"
+                                                          panels={panelLayout.left}
+                                                          panelSize={pinnedSizes.left}
+                                                          otherSidePanels={panelLayout.right}
                                                           onUnpin={unpinPanel}
                                                           onSwapSide={swapPanelSide}
                                                           onSwapWith={swapPanelsWith}
                                                           onMovePanel={movePanel}
                                                           onExpand={
-                                                            collapsedSides.right &&
-                                                            !budget.rightCollapsed
-                                                              ? expandRight
+                                                            collapsedSides.left &&
+                                                            !budget.leftCollapsed
+                                                              ? expandLeft
                                                               : undefined
                                                           }
                                                         />
                                                       ) : null}
-                                                    </div>
 
-                                                    {/* Slide-out overlays */}
-                                                    <SlideOut panel={SETTINGS_PANELS}>
-                                                      <SettingsPanel
-                                                        companionServer={companionServer}
-                                                        look={look}
-                                                      />
-                                                    </SlideOut>
-                                                    <SlideOut panel="skills" pinnable="skills">
-                                                      <SkillPanel mode="slideout" />
-                                                    </SlideOut>
-                                                    <SlideOut panel="chat" pinnable="chat">
-                                                      <ChatPanel mode="slideout" />
-                                                    </SlideOut>
-                                                    <SlideOut panel="counter" pinnable="counter">
-                                                      <CounterPanel mode="slideout" />
-                                                    </SlideOut>
-                                                    <SlideOut
-                                                      panel="notes"
-                                                      pinnable="notes"
-                                                      alwaysLive
-                                                    >
-                                                      <NotesPanel mode="slideout" />
-                                                    </SlideOut>
-                                                    <SlideOut panel={AUTOMATION_PANELS}>
-                                                      <AutomationPanel
-                                                        reads={triggerReads}
-                                                        globalScript={globalScript}
-                                                        playSound={playSoundByName}
-                                                      />
-                                                    </SlideOut>
-                                                    <SlideOut panel={TOOLS_PANELS}>
-                                                      <ToolsPanel
-                                                        reads={triggerReads}
-                                                        globalScript={globalScript}
-                                                        playSound={playSoundByName}
-                                                        macros={macrosCRUD.items}
-                                                        onMacros={macrosCRUD.persist}
-                                                        buttons={quickButtonsCRUD.items}
-                                                        onSaveScript={saveGlobalScript}
-                                                      />
-                                                    </SlideOut>
-                                                    <SlideOut panel="map" pinnable="map">
-                                                      <MapPanel mode="slideout" />
-                                                    </SlideOut>
-                                                    <SlideOut panel="alloc" pinnable="alloc">
-                                                      <AllocPanel mode="slideout" />
-                                                    </SlideOut>
-                                                    <SlideOut panel="currency" pinnable="currency">
-                                                      <CurrencyPanel mode="slideout" />
-                                                    </SlideOut>
-                                                    <SlideOut panel="babel" pinnable="babel">
-                                                      <BabelPanel mode="slideout" />
-                                                    </SlideOut>
-                                                    <SlideOut panel="who" pinnable="who">
-                                                      <WhoPanel mode="slideout" />
-                                                    </SlideOut>
-                                                    <SlideOut panel="body" pinnable="body">
-                                                      <BodyPanel mode="slideout" />
-                                                    </SlideOut>
-                                                    {activePanel === 'logs' && (
-                                                      <SessionLogs
-                                                        onClose={closePanel}
-                                                        writing={currentLog()}
-                                                      />
-                                                    )}
-                                                    <SlideOut panel="help">
-                                                      <HelpPanel />
-                                                    </SlideOut>
+                                                      {/* The game screen and the right dock beside it. Always rendered,
+                                                so turning portrait mode on or off never remounts the game
+                                                screen. */}
+                                                      <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-row gap-1">
+                                                        {/* Center: Terminal + bottom controls */}
+                                                        <div
+                                                          className="flex-1 overflow-hidden flex flex-col"
+                                                          style={{ minWidth: MIN_TERMINAL_WIDTH }}
+                                                        >
+                                                          <div className="flex-1 overflow-hidden rounded-lg flex flex-col">
+                                                            <Terminal
+                                                              terminalRef={terminalRef}
+                                                              inputRef={inputRef}
+                                                              theme={xtermTheme}
+                                                              display={display}
+                                                              onUpdateDisplay={updateDisplay}
+                                                              onAddToTrigger={handleAddToTrigger}
+                                                              onGagLine={handleGagLine}
+                                                              onOpenInNotes={handleOpenInNotes}
+                                                              onScreenshot={handleScreenshot}
+                                                            />
+                                                          </div>
+                                                          {/* Quick buttons, vitals and command input, in one box */}
+                                                          <div
+                                                            onMouseDown={keepCommandFocus}
+                                                            className="relative mt-1 rounded-lg bg-bg-primary overflow-hidden shrink-0"
+                                                          >
+                                                            <QuickButtonBar
+                                                              buttons={quickButtonsCRUD.items}
+                                                              onFire={fireQuickButton}
+                                                              onAdd={quickButtonsCRUD.add}
+                                                              onUpdate={quickButtonsCRUD.update}
+                                                              onDelete={quickButtonsCRUD.remove}
+                                                              onReorder={quickButtonsCRUD.reorder}
+                                                              getVariable={getVariableByName}
+                                                              onSetVariable={setCharacterVariable}
+                                                            >
+                                                              <RunningChips />
+                                                            </QuickButtonBar>
+                                                            <div
+                                                              ref={statusBarRef}
+                                                              data-help-id="status-bar"
+                                                              className="status-bar flex items-center gap-0.5 px-1 py-[3px] min-h-[26px]"
+                                                            >
+                                                              {loggedIn && (
+                                                                <SortableStatusBar
+                                                                  items={readoutConfigs}
+                                                                  order={statusBarOrder}
+                                                                  onReorder={reorderStatusBar}
+                                                                  theme={theme}
+                                                                  autoCompact={autoCompact}
+                                                                  compactReadouts={compactReadouts}
+                                                                  filterFlags={filterFlags}
+                                                                  toggleFilter={toggleFilter}
+                                                                  toggleCompactReadout={
+                                                                    toggleCompactReadout
+                                                                  }
+                                                                />
+                                                              )}
+                                                              {loginWait && (
+                                                                <LoginWaitNotice
+                                                                  wait={loginWait}
+                                                                  statusMessage={statusMessage}
+                                                                />
+                                                              )}
+                                                              <div className="ml-auto">
+                                                                <GameClock
+                                                                  compact={
+                                                                    autoCompact ||
+                                                                    !!compactReadouts.clock
+                                                                  }
+                                                                  onToggleCompact={
+                                                                    toggleCompactClock
+                                                                  }
+                                                                />
+                                                              </div>
+                                                            </div>
+                                                            <CommandInput
+                                                              ref={inputRef}
+                                                              onSend={handleSend}
+                                                              onReconnect={reconnect}
+                                                              promptChar={display.promptChar}
+                                                              promptColor={display.promptColor}
+                                                            />
+                                                          </div>
+                                                        </div>
+
+                                                        {/* Right pinned region: beside the game screen (under the top row in
+                                                portrait mode). Full, collapsed strip, or hidden */}
+                                                        {effectiveRightSize > 0 ? (
+                                                          <>
+                                                            {panelLayout.right.length > 0 && (
+                                                              <ResizeHandle
+                                                                side="right"
+                                                                axis="x"
+                                                                onMouseDown={
+                                                                  rightResize.handleMouseDown
+                                                                }
+                                                                isDragging={rightResize.isDragging}
+                                                                constrained={
+                                                                  effectiveRightSize <
+                                                                  pinnedSizes.right
+                                                                }
+                                                                onCollapse={collapseRight}
+                                                              />
+                                                            )}
+                                                            <PinnedRegion
+                                                              side="right"
+                                                              panels={panelLayout.right}
+                                                              size={effectiveRightSize}
+                                                              otherSidePanels={panelLayout.left}
+                                                              onUnpin={unpinPanel}
+                                                              onSwapSide={swapPanelSide}
+                                                              onSwapWith={swapPanelsWith}
+                                                              onMovePanel={movePanel}
+                                                              folded={foldedPanels}
+                                                              onToggleFold={toggleFold}
+                                                              heightRatios={panelHeights.right}
+                                                              onHeightRatiosChange={
+                                                                onRightHeightRatiosChange
+                                                              }
+                                                            />
+                                                          </>
+                                                        ) : rightIsCollapsed &&
+                                                          panelLayout.right.length > 0 ? (
+                                                          <CollapsedPanelStrip
+                                                            side="right"
+                                                            panels={panelLayout.right}
+                                                            panelSize={pinnedSizes.right}
+                                                            otherSidePanels={panelLayout.left}
+                                                            onUnpin={unpinPanel}
+                                                            onSwapSide={swapPanelSide}
+                                                            onSwapWith={swapPanelsWith}
+                                                            onMovePanel={movePanel}
+                                                            onExpand={
+                                                              collapsedSides.right &&
+                                                              !budget.rightCollapsed
+                                                                ? expandRight
+                                                                : undefined
+                                                            }
+                                                          />
+                                                        ) : null}
+                                                      </div>
+
+                                                      {/* Slide-out overlays */}
+                                                      <SlideOut panel={SETTINGS_PANELS}>
+                                                        <SettingsPanel
+                                                          companionServer={companionServer}
+                                                          look={look}
+                                                        />
+                                                      </SlideOut>
+                                                      <SlideOut panel="skills" pinnable="skills">
+                                                        <SkillPanel mode="slideout" />
+                                                      </SlideOut>
+                                                      <SlideOut panel="chat" pinnable="chat">
+                                                        <ChatPanel mode="slideout" />
+                                                      </SlideOut>
+                                                      <SlideOut panel="counter" pinnable="counter">
+                                                        <CounterPanel mode="slideout" />
+                                                      </SlideOut>
+                                                      <SlideOut
+                                                        panel="notes"
+                                                        pinnable="notes"
+                                                        alwaysLive
+                                                      >
+                                                        <NotesPanel mode="slideout" />
+                                                      </SlideOut>
+                                                      <SlideOut panel={AUTOMATION_PANELS}>
+                                                        <AutomationPanel
+                                                          reads={triggerReads}
+                                                          globalScript={globalScript}
+                                                          playSound={playSoundByName}
+                                                        />
+                                                      </SlideOut>
+                                                      <SlideOut panel={TOOLS_PANELS}>
+                                                        <ToolsPanel
+                                                          reads={triggerReads}
+                                                          globalScript={globalScript}
+                                                          playSound={playSoundByName}
+                                                          macros={macrosCRUD.items}
+                                                          onMacros={macrosCRUD.persist}
+                                                          buttons={quickButtonsCRUD.items}
+                                                          onSaveScript={saveGlobalScript}
+                                                        />
+                                                      </SlideOut>
+                                                      <SlideOut panel="map" pinnable="map">
+                                                        <MapPanel mode="slideout" />
+                                                      </SlideOut>
+                                                      <SlideOut panel="alloc" pinnable="alloc">
+                                                        <AllocPanel mode="slideout" />
+                                                      </SlideOut>
+                                                      <SlideOut
+                                                        panel="currency"
+                                                        pinnable="currency"
+                                                      >
+                                                        <CurrencyPanel mode="slideout" />
+                                                      </SlideOut>
+                                                      <SlideOut panel="babel" pinnable="babel">
+                                                        <BabelPanel mode="slideout" />
+                                                      </SlideOut>
+                                                      <SlideOut panel="who" pinnable="who">
+                                                        <WhoPanel mode="slideout" />
+                                                      </SlideOut>
+                                                      <SlideOut panel="body" pinnable="body">
+                                                        <BodyPanel mode="slideout" />
+                                                      </SlideOut>
+                                                      {activePanel === 'logs' && (
+                                                        <SessionLogs
+                                                          onClose={closePanel}
+                                                          writing={currentLog()}
+                                                        />
+                                                      )}
+                                                      <SlideOut panel="help">
+                                                        <HelpPanel />
+                                                      </SlideOut>
+                                                    </div>
                                                   </div>
-                                                </div>
-                                                <SpotlightOverlay />
-                                                {showCompanionQR && (
-                                                  <CompanionQRDialog
-                                                    onClose={() => setShowCompanionQR(false)}
-                                                  />
-                                                )}
-                                              </SpotlightProvider>
-                                            </PanelProvider>
-                                          </BabelSource>
+                                                  <SpotlightOverlay />
+                                                  {showCompanionQR && (
+                                                    <CompanionQRDialog
+                                                      onClose={() => setShowCompanionQR(false)}
+                                                    />
+                                                  )}
+                                                </SpotlightProvider>
+                                              </PanelProvider>
+                                            </BabelSource>
+                                          </PowercastProvider>
                                         </BankProvider>
                                       </SocialProvider>
                                     </WhoTitleProvider>

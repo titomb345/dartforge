@@ -32,7 +32,7 @@ import {
   type HexMarkerType,
 } from '../lib/mapMarkers';
 import { placeLabels, type PlaceLabel, type PlacedLabel } from '../lib/mapLabels';
-import { MAP_BG, PLAYER_COLOR, strokeRoute, tracePath } from '../lib/mapDraw';
+import { MAP_BG, PLAYER_COLOR, strokeRoute, tracePath, TERRAIN_FILL } from '../lib/mapDraw';
 import { NAMED_FROM_ROOMS } from '../lib/mapWhere';
 import { sketchTerrain } from '../lib/terrainArt';
 import { WORLD_MIN_ZOOM, keepInView, mapViews, wheelZoom } from '../lib/mapViews';
@@ -53,26 +53,10 @@ const HEX_SIZE = 32;
 const BG_COLOR = MAP_BG;
 const GRID_COLOR = 'rgba(80, 70, 55, 0.12)';
 
-/** Terrain fill colors */
-const TERRAIN_FILL: Record<HexTerrainType, string> = {
-  plains: '#4c5c26',
-  mountains: '#51545e',
-  water: '#27497a',
-  river: '#2f6690',
-  ocean: '#14264f',
-  farmland: '#7a621c',
-  woods: '#17451f',
-  hills: '#6a4029',
-  swamp: '#234a45',
-  desert: '#938560',
-  wasteland: '#3a2230',
-  unknown: '#1f1e1d',
-};
-
 /** The drawings in the hexes (terrainArt.ts) */
 const TERRAIN_INK: Record<HexTerrainType, string> = {
   plains: '#8a9c4c',
-  mountains: '#a9adb8',
+  mountains: '#d4716a',
   water: '#5686c4',
   river: '#6cb0e0',
   ocean: '#3a5aa8',
@@ -120,14 +104,19 @@ const ZOOM_STEP = 1.2;
 /** A press that moves less than this (px) is a click, not a drag */
 const CLICK_SLOP = 4;
 
+export interface LookAt {
+  island: number;
+  hex?: HexCoord;
+}
+
 interface MapCanvasProps {
   width: number;
   height: number;
   /** Draw the terrain on its hexes: trees, peaks, waves */
   showArt: boolean;
   showFog: boolean;
-  /** A piece of the map to look at (a new object: go there) */
-  lookAt?: { island: number } | null;
+  /** A piece of the map to look at, or a hex on it (a new object: go there) */
+  lookAt?: LookAt | null;
   onWalkTo?: (q: number, r: number, island?: number) => void;
   /** A hex with a town map was clicked (absent: town maps are off) */
   onOpenTown?: (townId: number) => void;
@@ -377,14 +366,20 @@ export function MapCanvas({
     requestRedraw();
   }, [playerPos, centerVersion, viewKey, requestRedraw, lookingAhead]);
 
-  // Off to a piece of the map picked by name (its box may move: once only)
+  // Off to a piece of the map picked by name, or the hex outside a town (its
+  // box may move: once only)
   const lookedAtRef = useRef<typeof lookAt>(null);
+  useEffect(() => () => void (lookedAtRef.current = null), []);
   useEffect(() => {
     if (lookedAtRef.current === lookAt) return;
     lookedAtRef.current = lookAt;
     const region = regions.find((r) => r.island === lookAt?.island);
     if (!region) return;
-    panRef.current = { x: -region.middle.x * HEX_SIZE, y: -region.middle.y * HEX_SIZE };
+    const { offset, middle } = region;
+    const { x, y } = lookAt?.hex
+      ? hexToPixel(lookAt.hex.q + offset.q, lookAt.hex.r + offset.r, 1)
+      : middle;
+    panRef.current = { x: -x * HEX_SIZE, y: -y * HEX_SIZE };
     requestRedraw();
   }, [lookAt, regions, requestRedraw]);
 

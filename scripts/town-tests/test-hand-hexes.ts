@@ -101,14 +101,14 @@ const other = () => {
   hex.setByHand(0, hex.gapAt(0, 0, 0)!, 'swamp');
   return { hex, town: new TownMapStore() };
 };
-joinMaps(base, other(), 'trilok');
+joinMaps(base, other(), 'helper');
 const once = hand(base.hex);
 same(
   [once.length, base.hex.terrainByHand(0, 0, 0), base.hex.terrainByHand(0, 1, 0)],
   [7, 'water', 'swamp'],
   "another character's come along, one's own stay"
 );
-joinMaps(base, other(), 'trilok');
+joinMaps(base, other(), 'helper');
 same([hand(base.hex), base.hex.islandCount], [once, 1], 'joining again adds nothing');
 base.hex.clear();
 same(hand(base.hex), [], 'cleared with the map');

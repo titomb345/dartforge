@@ -1,6 +1,5 @@
 /**
- * Regression test: exits that are no opposites (the theater of Segliz,
- * session_2026-12-26T00-42-09-046.log:10713-10790). East and west of the
+ * Regression test: exits that are no opposites (the theater of Segliz). East and west of the
  * foyer both lead up to one balcony, whose northwest and northeast lead down
  * again. The mapper took the way back for the opposite direction, so every
  * visit to the balcony made another foyer, balcony and street.

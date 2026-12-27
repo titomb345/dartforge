@@ -6,7 +6,7 @@
  * indoors once the town localizer is tracking (it has read a room since the
  * last login or re-enable; it may still be LOST), the world otherwise. A tab
  * that shows something else, a town picked from the list (click its name on
- * the map) or a click on a town's hex leave that; the target button in the
+ * the map), a click on a town's hex or on a way out of a town leave that; the target button in the
  * corner says so then ("Back to you") and goes back to following.
  * Right-clicking a room or a hex goes there from anywhere: out of the town
  * you are in, over the hexes and into the other town (journey.ts).
@@ -32,7 +32,7 @@ import {
   SearchIcon,
   XIcon,
 } from './icons';
-import { MapCanvas } from './MapCanvas';
+import { MapCanvas, type LookAt } from './MapCanvas';
 import { MAP_SEARCH_WIDTH, MapSearch } from './MapSearch';
 import { TownMapCanvas } from './TownMapCanvas';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
@@ -41,9 +41,11 @@ import { ToggleSwitch } from './shared';
 import { useMapContext } from '../contexts/MapContext';
 import { useKeepPanelLive } from '../contexts/PanelLiveContext';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
+import { WAY_OUT_COLOR } from '../lib/mapDraw';
 import { MARKER_COLOR } from '../lib/mapMarkers';
 import type { RoomHit } from '../lib/roomSearch';
 import { cn } from '../lib/cn';
+import type { HexPos } from '../lib/hexMap';
 import { focusCommandInput } from '../lib/commandFocus';
 import { nearestPlace, TERRAIN_NAMES } from '../lib/mapWhere';
 import { roomTitle } from '../lib/townMap';
@@ -54,6 +56,8 @@ import { PopoverMenu } from './PopoverMenu';
 type ViewMode = 'auto' | 'hex' | 'town';
 
 const ACCENT = '#e8a849';
+/** A click that switched the map may be the first of two (ms) */
+const SECOND_CLICK_MS = 450;
 
 export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const isPinned = mode === 'pinned';
@@ -109,8 +113,10 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   const [menuPos, setMenuPos] = useState({ top: 0, right: 0 });
   /** Town being browsed; null = follow the player's town */
   const [browseTownId, setBrowseTownId] = useState<number | null>(null);
-  /** The piece of the world map picked from the list (MapCanvas goes there once) */
-  const [lookAt, setLookAt] = useState<{ island: number } | null>(null);
+  /** The piece of the world map picked from the list, or the hex outside a
+   *  town (MapCanvas goes there once) */
+  const [lookAt, setLookAt] = useState<LookAt | null>(null);
+  const switchedAtRef = useRef(-Infinity);
   /** The list of towns (or pieces of the world), under the name it opens from */
   const [pickerPos, setPickerPos] = useState<{ x: number; y: number } | null>(null);
   /** Floor being browsed, of which town; null = follow the player's floor */
@@ -194,9 +200,20 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
 
   /** A piece of the world picked from the list that the player is not on */
   const lookedAt =
-    (!townView && lookAt && lookAt.island !== currentPos?.island
+    (!townView && lookAt && !lookAt.hex && lookAt.island !== currentPos?.island
       ? regions.find((r) => r.island === lookAt.island)
       : null) ?? null;
+  /** The hex outside a town that was clicked, unless the player is on it */
+  const lookedHex =
+    !townView &&
+    lookAt?.hex &&
+    !(
+      lookAt.island === currentPos?.island &&
+      lookAt.hex.q === currentPos.q &&
+      lookAt.hex.r === currentPos.r
+    )
+      ? { island: lookAt.island, ...lookAt.hex }
+      : null;
   // (The map goes along with the player's next step)
   useEffect(() => setLookAt(null), [currentPos]);
 
@@ -265,12 +282,30 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   /** Show a town's map (its hex was clicked, or its name in the list) */
   const openTown = (id: number) => {
     setBrowseTownId(id === town?.id ? null : id);
+    setLookAt(null);
     setViewMode('town');
   };
+
+  /** From one map to the other by a click on it. The second click of a
+   *  double-click falls on the new map, and must not lead back */
+  const switchMap = (go: () => void) => {
+    const at = performance.now();
+    if (at - switchedAtRef.current < SECOND_CLICK_MS) return;
+    switchedAtRef.current = at;
+    go();
+  };
+  /** Show the hex a room leads out to */
+  const showHex = ({ island, q, r }: HexPos) =>
+    switchMap(() => {
+      setBrowseTownId(null);
+      setLookAt({ island, hex: { q, r } });
+      setViewMode('hex');
+    });
 
   /** A tab: the player's own place in that view (a second click centers it) */
   const chooseView = (m: 'hex' | 'town') => {
     if (shown === m) centerView();
+    setLookAt(null);
     setBrowseTownId(null);
     setFloorOverride(null);
     setViewMode(m);
@@ -287,6 +322,7 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
   /** What is on show is not where the player is */
   const away =
     lookedAt !== null ||
+    lookedHex !== null ||
     shown !== followed ||
     browsing ||
     (townView && town !== null && floor !== playerFloor);
@@ -326,14 +362,14 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
     return () => query.removeEventListener('change', update);
   }, [pixelRatio]);
 
-  const currentCell = currentPos
-    ? getCellAt(currentPos.q, currentPos.r, currentPos.island)
-    : undefined;
+  const shownHex = lookedHex ?? currentPos;
+  const shownCell = shownHex ? getCellAt(shownHex.q, shownHex.r, shownHex.island) : undefined;
+  const shownIsland = shownHex?.island;
 
   const hexTowns = useMemo(() => {
     void version; // the map changed
-    return townView || !currentPos ? null : getHexTowns(currentPos.island);
-  }, [version, townView, currentPos, getHexTowns]);
+    return townView || shownIsland === undefined ? null : getHexTowns(shownIsland);
+  }, [version, townView, shownIsland, getHexTowns]);
 
   /** Where the map shows: in large, and more about it below */
   let place: string | null = null;
@@ -348,12 +384,12 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
     const own = regions.find((r) => r.island === currentPos?.island)?.name;
     about =
       indoors && townActive && town ? `you are in ${town.name}` : own ? `you are on ${own}` : null;
-  } else if (currentPos && currentCell) {
-    const terrain = TERRAIN_NAMES[currentCell.terrain];
-    const here = hexTowns?.get(`${currentPos.q},${currentPos.r}`)?.[0];
+  } else if (shownHex && shownCell) {
+    const terrain = TERRAIN_NAMES[shownCell.terrain];
+    const here = hexTowns?.get(`${shownHex.q},${shownHex.r}`)?.[0];
     place = here?.name ?? terrain;
-    about = here ? terrain : hexTowns && nearestPlace(currentPos, hexTowns);
-    if (indoors) {
+    about = here ? terrain : hexTowns && nearestPlace(shownHex, hexTowns);
+    if (indoors && !lookedHex) {
       if (townActive && town)
         about = town.name === place ? 'you are inside' : `you are in ${town.name}`;
       else about = 'you are indoors';
@@ -387,7 +423,7 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
       };
     }
     if (traveling) return { name: traveling.label, show: null };
-    if (!walking) return null;
+    if (!walking || lookedHex) return null;
     const { q, r } = walking.target;
     const name = hexTowns?.get(`${q},${r}`)?.[0].name;
     return name ? { name, show: null } : null;
@@ -587,6 +623,10 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
               focus={focusRoom?.townId === displayedTownId ? focusRoom : null}
               onStairJump={handleStairJump}
               onPortal={(end) => showRoom(end.townId, end.roomId, end.floor)}
+              onShowHex={showHex}
+              onWalkToHex={({ island, q, r }) =>
+                walkTo(q, r, island, displayed && `just outside ${displayed.name}`)
+              }
               editing={editing}
               onEditDone={() => setEditing(false)}
             />
@@ -598,8 +638,9 @@ export const MapPanel = memo(function MapPanel({ mode = 'slideout' }: PinnablePa
             showArt={mapShowTerrainArt}
             showFog={mapShowFog}
             lookAt={lookAt}
+            marked={lookedHex}
             onWalkTo={walkTo}
-            onOpenTown={townMapperEnabled ? openTown : undefined}
+            onOpenTown={townMapperEnabled ? (id) => switchMap(() => openTown(id)) : undefined}
           />
         ))}
       {/* Where this is, over a shade so the map can run on under it */}
@@ -854,6 +895,7 @@ function MapKey({ town }: { town: boolean }) {
         ['▲', '#c8b9a0', 'stairs'],
         ['╶', 'rgba(150, 135, 110, 0.5)', 'unexplored'],
         ['∩', 'rgba(160, 120, 200, 0.9)', 'portal'],
+        ['⬡', WAY_OUT_COLOR, 'way outside'],
       ]
     : [
         ['⬡', '#e8c97a', 'has a town map'],
@@ -880,6 +922,8 @@ function MapKey({ town }: { town: boolean }) {
         Shift+click: icon{town && ' and name'}
         {town && (
           <>
+            <br />
+            Click a way outside: the world map
             <br />
             Double-click stairs: that floor
             <br />

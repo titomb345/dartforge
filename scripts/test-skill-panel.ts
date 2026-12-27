@@ -36,6 +36,9 @@ window.Element.prototype.getBoundingClientRect = () =>
 const { act, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { lookUpSkill } = await import('../src/lib/skillLookup');
+const { dispatchBuiltinCommand } = await import('../src/lib/builtinCommands');
+const { expandInput } = await import('../src/lib/aliasEngine');
+const { expandSkillFunctions } = await import('../src/lib/variableEngine');
 const { findSkills, skillGroups, skillSections, typedCount } =
   await import('../src/lib/skillBoard');
 const { SkillPanel } = await import('../src/components/SkillPanel');
@@ -65,6 +68,41 @@ same(means('magic'), null, 'a group is left to the game');
 same(means('fighter'), null, 'and so is a word no skill has');
 const two = lookUpSkill('two', owned);
 same(two, { name: null, several: ['two-handed hafted', 'two-handed sword'] }, 'several fit');
+
+// --- /skill, and an alias "ss" that shows a skill among its neighbours --------
+const dpd = "delior's_pocket_dimension";
+const ss = {
+  ...{ id: 'ss', pattern: 'ss', matchMode: 'prefix', body: '/skill $* <>', bodyMode: 'text' },
+  ...{ enabled: true, group: '', createdAt: '', updatedAt: '' },
+} as Parameters<typeof expandInput>[1][number];
+const goesOut = async (typed: string) => {
+  const sent: string[] = [];
+  const ctx = {
+    writeToTerm: () => {},
+    skillData: () => ({ skills: Object.fromEntries(owned.map((s) => [s, { count: 1 }])) }),
+    sendCommand: async (cmd: string) => void sent.push(cmd),
+  } as unknown as Parameters<typeof dispatchBuiltinCommand>[1];
+  for (const c of expandInput(typed, [ss], { separator: ';;' }).commands)
+    if (c.type === 'send') await dispatchBuiltinCommand(c.text, ctx);
+  return sent.join('|');
+};
+for (const [typed, sent] of [
+  ['ss dpd', `show skills ${dpd} <>`],
+  ['ss mt', 'show skills magic theory <>'],
+  ['ss magic theory', 'show skills magic theory <>'],
+  ['ss orcish', 'show skills language#orcish <>'],
+  ['ss craft', 'show skills craft >'],
+  ['ss *heal*', 'show skills *heal* >'],
+  ['/skill dpd', `show skills ${dpd}`],
+  ['/skill fighter <', 'show skills fighter <'],
+] as const)
+  same(await goesOut(typed), sent, typed);
+const fullName = (n: string) => lookUpSkill(n, owned).name ?? '';
+same(
+  expandSkillFunctions('study $skillName(dpd) $skillName(no such thing)', () => 0, fullName),
+  `study ${dpd} no such thing`,
+  '$skillName'
+);
 
 // --- what the views list -----------------------------------------------------
 const NOW = new Date(2026, 11, 25, 12).getTime();
@@ -151,7 +189,7 @@ const any = <T>(known: object) =>
   new Proxy(known, { get: (o, k) => (k in o ? o[k as never] : () => undefined) }) as T;
 const root = createRoot(window.document.getElementById('root')!);
 const tracker = any<Parameters<typeof SkillTrackerProvider>[0]['value']>({
-  activeCharacter: 'mazorn',
+  activeCharacter: 'tester',
   skillData: data,
   updateSkillCount: (...args: unknown[]) => calls.push(args),
 });

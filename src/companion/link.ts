@@ -12,7 +12,9 @@ import type {
   PhoneButton,
   PhoneChatRules,
   PhoneCounter,
+  PhoneMacro,
   PhoneMapState,
+  PhoneRunning,
   PhoneVital,
   PhoneWho,
 } from '../lib/companion';
@@ -47,10 +49,14 @@ export interface Told {
   /** When those were told, for the clocks that run on */
   countersAt: number;
   buttons: PhoneButton[];
+  running: PhoneRunning[];
+  /** When those were told, for the clocks that run on */
+  runningAt: number;
   chat: ChatLine[] | null;
   chatRules: PhoneChatRules | null;
   theme: TerminalTheme;
   numpad: Record<string, string>;
+  macros: PhoneMacro[];
   maps: MapCopy | null;
   /** Goes up with everything new on the maps */
   mapVersion: number;
@@ -73,10 +79,13 @@ const NOTHING: Told = {
   counters: [],
   countersAt: 0,
   buttons: [],
+  running: [],
+  runningAt: 0,
   chat: null,
   chatRules: null,
   theme: DEFAULT_THEME,
   numpad: {},
+  macros: [],
   maps: null,
   mapVersion: 0,
   place: null,
@@ -261,6 +270,9 @@ class Link {
     else if (key === 'counters')
       this.set({ counters: (data as PhoneCounter[]) ?? [], countersAt: Date.now() });
     else if (key === 'quickbuttons') this.set({ buttons: (data as PhoneButton[]) ?? [] });
+    else if (key === 'running')
+      this.set({ running: (data as PhoneRunning[]) ?? [], runningAt: Date.now() });
+    else if (key === 'macros') this.set({ macros: (data as PhoneMacro[]) ?? [] });
     else if (key === 'input') {
       const { passwordMode, atPrompt } = (data ?? {}) as Record<string, unknown>;
       this.set({ password: !!passwordMode, atPrompt: !!atPrompt });

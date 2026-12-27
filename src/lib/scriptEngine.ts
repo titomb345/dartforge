@@ -7,6 +7,7 @@ import type { CommandRunner } from './commandUtils';
 import { executeCommands, sayTime, wait } from './commandUtils';
 import { getTierForCount, getImprovesToNextTier } from './skillTiers';
 import { getSkillCategory } from './skillCategories';
+import { scriptFetch } from './scriptFetch';
 
 /**
  * AsyncFunction constructor — allows `await` inside dynamically created functions.
@@ -91,6 +92,9 @@ function buildApi(runner: CommandRunner) {
 
   const getSkillCount = (name: string): number => runner.getSkillCount(String(name));
 
+  /** "dpd" -> "delior's_pocket_dimension"; '' when no one skill fits */
+  const getSkillFromNickname = (nickname: string): string => runner.findSkill(String(nickname));
+
   const getSkillLevel = (name: string): string => {
     return getTierForCount(runner.getSkillCount(String(name))).name;
   };
@@ -160,6 +164,7 @@ function buildApi(runner: CommandRunner) {
     spam,
     lastUserInputTime,
     getSkillCount,
+    getSkillFromNickname,
     getSkillLevel,
     getSkillTier,
     getSkillNext,
@@ -235,7 +240,7 @@ export async function runScript(
   runner: CommandRunner,
   globalScript: string
 ): Promise<void> {
-  const params = { ...buildApi(runner), ...words };
+  const params = { ...buildApi(runner), fetch: scriptFetch, ...words };
   try {
     await getOrCompile(Object.keys(params), body, globalScript)(...Object.values(params));
   } catch (err) {

@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const logDir = path.join('C:', 'Users', 'titom', 'Dropbox', 'MUSH', 'MUSHclient', 'logs');
+const logDir = path.join(require('os').homedir(), 'Dropbox', 'MUSH', 'MUSHclient', 'logs');
 const files = fs
   .readdirSync(logDir)
   .filter((f) => f.endsWith('.txt'))

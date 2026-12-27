@@ -2,9 +2,8 @@
  * The player's stats, from the table `show stats` prints (GMCP has none).
  * The game only has words for them, and nowhere says which word is above
  * which, or which of the stats a spell has changed. So the player says once
- * what is usual (`usual`), and the order of the words is what Bill's logs show
- * (401 tables until Dec 25 2026: with each step a strength spell adds, the
- * other stats go down a step).
+ * what is usual (`usual`), and the order of the words is worked out from many of these
+ * tables: with each step a strength spell adds, the other stats go down a step.
  */
 
 export interface Stat {

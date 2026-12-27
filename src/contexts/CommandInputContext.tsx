@@ -91,6 +91,7 @@ export interface CommandInputState {
   onStopRefresh: () => void;
   // Auto-powercast
   powercastActive: boolean;
+  powercastPaused: boolean;
   powercastPhase: AutoPowercastPhase;
   powercastWaitingFor: AutoPowercastNext | null;
   powercastAuraLabel: string | null;
@@ -101,6 +102,9 @@ export interface CommandInputState {
   // Announce
   announceMode: AnnounceMode;
   onStopAnnounce: () => void;
+
+  /** A chip did what this command does: toggle buttons with it go to that step */
+  onDoneBy: (command: string) => void;
   // Custom timers
   activeTimers: ActiveTimerBadge[];
   /** When each running timer goes off next, by its id */

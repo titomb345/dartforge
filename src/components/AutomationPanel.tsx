@@ -29,6 +29,7 @@ import {
   type ItemStore,
 } from '../lib/automationItems';
 import { clashes, groupsOf, itemTitle, matchesSearch, type ItemGroup } from '../lib/automationList';
+import { useCloseGuard } from '../lib/closeGuard';
 import { cn } from '../lib/cn';
 import { charDisplayName } from '../lib/panelUtils';
 import {
@@ -172,6 +173,28 @@ function Panel() {
     setOffer(null);
     setChosen(new Set());
   };
+  // Closed with something unsaved it would look saved, and does nothing
+  const unsaved = [kind, ...KINDS].find((k) => {
+    const now = drafts[k];
+    return now !== undefined && isChanged(now);
+  });
+  useCloseGuard(isOpen && unsaved !== undefined, (to, close) => {
+    if (!unsaved || KINDS.some((k) => KIND_WORDS[k].panel === to)) return true;
+    if (ask) {
+      setAsk(null); // closed once more: it stays as it is, for the next time
+      return true;
+    }
+    go(unsaved);
+    setPage(null);
+    setAsk({
+      kind: unsaved,
+      then: () => {
+        show(unsaved, undefined);
+        close();
+      },
+    });
+    return false;
+  });
   const scopeOf = (k: AutoKind, id: string): ItemScope =>
     id in storesRef.current[k].character ? 'character' : 'global';
   const find = (k: AutoKind, id: string) => storesRef.current[k].merged.find((i) => i.id === id);

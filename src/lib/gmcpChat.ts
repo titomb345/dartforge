@@ -2,11 +2,11 @@
  * The game's GMCP Comm.Channel.Text message read into a chat message.
  *
  *   { "channel": "say", "subtype": "say", "talker": "",
- *     "text": "Annie says in magic, 'Hello'" }             the whole line
- *   { "channel": "ooc", "talker": "Annie", "text": "hi" }  the words alone
+ *     "text": "Jane says in magic, 'Hello'" }             the whole line
+ *   { "channel": "ooc", "talker": "Jane", "text": "hi" }  the words alone
  *   { "channel": "tell", "talker": "Gaborn", "text": "hi" }
  *   { "channel": "magic", "subtype": "zephyr" or "tell", "talker": "",
- *     "text": "hi -Annie" }
+ *     "text": "hi -Jane" }
  *   { "channel": "system", "subtype": "announcement", "talker": "",
  *     "text": "Gaborn : hi" }
  *

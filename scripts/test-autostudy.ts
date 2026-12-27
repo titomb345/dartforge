@@ -8,6 +8,7 @@
  */
 import { AutoStudy, NEXT_STUDY_DELAY, STUDY_START_TIMEOUT } from '../src/lib/autoStudy';
 import { ActionBlocker } from '../src/lib/actionBlocker';
+import { dispatchBuiltinCommand } from '../src/lib/builtinCommands';
 
 // Run the loop's timers by hand so the test is instant, and know which
 // delay each one was set for.
@@ -33,7 +34,7 @@ function check(what: string, cond: boolean) {
   if (!cond) failed = 1;
 }
 
-const START = "You study Mazorn's explanation of lirrin's_glow in the book.";
+const START = "You study Tester's explanation of lirrin's_glow in the book.";
 const MIDDLE = ['You reread a difficult passage.', 'The pages smudge a little bit.'];
 const FINISH = 'You finish studying the book.';
 
@@ -61,7 +62,7 @@ function line(text: string) {
   study.processServerLine(text);
 }
 
-function start(delaySeconds = 0) {
+function start(delaySeconds = 0, times = 0) {
   study.reset();
   blocker.reset();
   pending.clear();
@@ -73,7 +74,8 @@ function start(delaySeconds = 0) {
     delaySeconds,
     send,
     (msg) => void echoed.push(msg),
-    () => (blocker.blocked ? (blocker.blockLabel ?? 'another action') : null)
+    () => (blocker.blocked ? (blocker.blockLabel ?? 'another action') : null),
+    times
   );
 }
 
@@ -176,7 +178,7 @@ check(
   'says what it waits for',
   echoed.some((m) => /waiting, casting in progress/.test(m))
 );
-line('Annie begins to incant a spell.');
+line('Jane begins to incant a spell.');
 check('still waiting on an unrelated line', sent.length === 2);
 line('You finish the incantation.');
 check('the study goes once the cast ends', sent[2] === 'study lg' && blocker.blockType === 'study');
@@ -224,6 +226,43 @@ study.setDelay(0, (m) => void echoed.push(m));
 oneStudy();
 fire(NEXT_STUDY_DELAY);
 check('delay 0: back to the short pause', sent.length === 4);
+
+// --- A number of studies ----------------------------------------------------
+start(0, 3);
+check('times: says how many at start', /lirrin's_glow, 3 studies\]/.test(echoed[0] ?? ''));
+for (let i = 0; i < 2; i++) {
+  oneStudy();
+  fire(NEXT_STUDY_DELAY);
+}
+check('times: goes on until the last', study.active && sent.length === 3);
+oneStudy();
+check('times: off after the last', !study.active && pending.size === 0);
+check('times: says so', /stopped after 3 studies, as many/.test(echoed.at(-1) ?? ''));
+
+// What is typed: spell, wait, times
+const typed = async (text: string) => {
+  let got: unknown = 'usage';
+  const ctx = {
+    writeToTerm: () => {},
+    sendCommandViaRef: async () => async () => {},
+    autoLast: { get: () => null, set: () => {} },
+    autoStudy: { start: (...a: unknown[]) => (got = [a[0], a[2], a[6]]) },
+  } as unknown as Parameters<typeof dispatchBuiltinCommand>[1];
+  await dispatchBuiltinCommand(`/autostudy ${text}`, ctx);
+  return JSON.stringify(got);
+};
+for (const [text, want] of [
+  ['dpd', '["dpd",0,0]'],
+  ['dpd 5', '["dpd",5,0]'],
+  ['dpd 0 20', '["dpd",0,20]'],
+  ['dpd 1.5s 20', '["dpd",1.5,20]'],
+  ['lg in book 2 10', '["lg in book",2,10]'],
+  ['dpd 0 0', '"usage"'],
+  ['dpd 0 2.5', '"usage"'],
+]) {
+  const got = await typed(text);
+  check(`"/autostudy ${text}" (${got})`, got === want);
+}
 
 // --- Unconscious -----------------------------------------------------------
 start();

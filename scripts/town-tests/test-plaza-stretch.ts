@@ -8,7 +8,7 @@
  * its south row: the SW corner's "w" leads into Wuffa's Specialty Barding,
  * while Eris Road's "s" (Eris Road is west of the plaza's west side) leads
  * into Borbor and Mujigha's Good Armor Fix — the replay's first plaza
- * stretch (session_2026-07-04T19-22-03-979.log:25025) splits the plaza
+ * stretch splits the plaza
  * between its middle and south rows under either stretch rule: the cut
  * runs through the plaza, and the south row hangs off Wuffa's.
  *

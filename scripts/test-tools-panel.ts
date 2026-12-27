@@ -45,6 +45,7 @@ const { VariableProvider } = await import('../src/contexts/VariableContext');
 const { AppSettingsProvider } = await import('../src/contexts/AppSettingsContext');
 const { SkillTrackerProvider } = await import('../src/contexts/SkillTrackerContext');
 const { PanelProvider } = await import('../src/contexts/PanelLayoutContext');
+const { leavePanel } = await import('../src/lib/closeGuard');
 const { useVariables } = await import('../src/hooks/useVariables');
 const { APP_KEYS, judgeKeys } = await import('../src/lib/macroKeys');
 const { functionsOf, sourcesOf, whoCalls, whoUsesVariable } = await import('../src/lib/whoUses');
@@ -173,7 +174,7 @@ const variable = (id: string, name: string, value: string) => ({
 });
 const files: Record<string, unknown> = {
   global: { v2: variable('v2', 'foe', 'rat'), v3: variable('v3', 'old', '1') },
-  bill: { v1: variable('v1', 'foe', 'goblin') },
+  jane: { v1: variable('v1', 'foe', 'goblin') },
 };
 const store = {
   ready: true,
@@ -190,11 +191,13 @@ let panel: string | null = 'macros';
 const sent: string[] = [];
 const wrap = (p: unknown, value: unknown, child: React.ReactNode) =>
   h(p as React.FC<{ value: unknown }>, { value }, child);
+let openPanel: (tab: string | null) => void = () => {};
 const Page = () => {
   const [tab, setTab] = useState<string | null>('macros');
+  openPanel = setTab;
   const [, again] = useState(0);
   panel = tab;
-  vars = useVariables(store as never, 'bill');
+  vars = useVariables(store as never, 'jane');
   const lists = stub({ merged: [], character: {}, global: {} });
   const settings = stub({
     panelFontSize: 11,
@@ -228,7 +231,7 @@ const Page = () => {
     settings,
     wrap(
       SkillTrackerProvider,
-      { activeCharacter: 'bill' },
+      { activeCharacter: 'jane' },
       wrap(
         VariableProvider,
         vars,
@@ -246,8 +249,9 @@ const Page = () => {
                 {
                   layout: { left: [], right: [] },
                   activePanel: tab,
-                  togglePanel: (p: string) => setTab((t) => (t === p ? null : p)),
-                  closePanel: () => setTab(null),
+                  togglePanel: (p: string) =>
+                    leavePanel(p as never, () => setTab((t) => (t === p ? null : p))),
+                  closePanel: () => leavePanel(null, () => setTab(null)),
                 },
                 tools
               )
@@ -411,6 +415,47 @@ await key('Escape', field('Search')!);
 
 same(panel, 'variables', 'Escape ended the search, not the panel');
 // (The shared script's editor needs a real browser)
+
+// ── Closing with a macro that is not saved ───────────────────────
+await click(button('Macros'));
+await click(button('Close'));
+same(panel, null, 'nothing unsaved: it just closes');
+const reopen = (p: string) => act(async () => openPanel(p));
+await reopen('macros');
+await click(button('New macro'));
+await key('F7', catcher(), { code: 'F7' });
+await type('Do this', 'look');
+await act(async () => void leavePanel('variables', () => openPanel('variables')));
+same(panel, 'variables', 'another tab does not ask');
+await click(button('Close'));
+same(
+  [panel, page().includes('Save the changes?')],
+  ['macros', true],
+  'closing asks, where the macro is'
+);
+await click(button('Keep editing'));
+same([panel, value('Do this')], ['macros', 'look'], 'kept');
+await click(button('Close'));
+await click(button('Close'));
+same(panel, null, 'closed once more it closes');
+await reopen('macros');
+same(
+  [value('Do this'), page().includes('Save the changes?')],
+  ['look', false],
+  'and is as it was the next time'
+);
+await click(button('Close'));
+const before = macros.length;
+await click(button('Save'));
+same([panel, macros.length - before], [null, 1], 'saved, and closed');
+same(macros[macros.length - 1].body, 'look', 'the one that was made');
+await reopen('macros');
+await click(button('New macro'));
+await type('Do this', 'dance');
+await act(async () => void leavePanel('timers', () => openPanel('timers')));
+same([panel, page().includes('Not saved.')], ['macros', true], 'another panel asks as well');
+await click(button('Throw away'));
+same([panel, macros.length - before], ['timers', 1], 'thrown away, and there');
 
 await act(async () => root.unmount());
 if (failures > 0) {

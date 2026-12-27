@@ -59,12 +59,12 @@ const { DataStoreContext } = await import('../src/contexts/DataStoreContext');
 const { NotesProvider, useNotesContext } = await import('../src/contexts/NotesContext');
 
 const texts = new Map([
-  ['notes-mazorn.txt', 'general'],
-  ['notes-mazorn-kliesta.txt', 'sodas'],
+  ['notes-tester.txt', 'general'],
+  ['notes-tester-kliesta.txt', 'sodas'],
 ]);
 const metas = new Map<string, unknown>([
-  ['notes-mazorn-meta.json/tabs', ['General', 'Kliesta']],
-  ['notes-mazorn-meta.json/activeTab', 'Kliesta'],
+  ['notes-tester-meta.json/tabs', ['General', 'Kliesta']],
+  ['notes-tester-meta.json/activeTab', 'Kliesta'],
 ]);
 const slow = () => new Promise((r) => setTimeout(r, 3));
 const store = {
@@ -102,7 +102,7 @@ const run = async (work: () => unknown) => {
 const names = () => notes.state!.notes.map((n) => (n.shared ? '*' : '') + n.name);
 const named = (name: string) => notes.state!.notes.find((n) => n.name === name)!;
 
-await open('mazorn');
+await open('tester');
 same([names(), notes.state!.text], [['General', 'Kliesta'], 'sodas'], 'opens where it was left');
 
 await run(() => {
@@ -110,7 +110,7 @@ await run(() => {
   notes.select(named('General'));
 });
 same(
-  [notes.state!.text, texts.get('notes-mazorn-kliesta.txt'), texts.get('notes-mazorn.txt')],
+  [notes.state!.text, texts.get('notes-tester-kliesta.txt'), texts.get('notes-tester.txt')],
   ['general', 'sodas and climbing', 'general'],
   'typed and switched at once: each text in its own file'
 );
@@ -134,7 +134,7 @@ same(
 await act(async () => notes.write('general, more'));
 await act(async () => root.unmount());
 root = createRoot(window.document.getElementById('root')!);
-await open('mazorn');
+await open('tester');
 same(notes.state!.text, 'general, more', 'the last words are there');
 
 await run(() => append('from the game'));
@@ -145,22 +145,22 @@ await run(() => {
   return notes.change(named('General'), { name: 'To do' });
 });
 same(
-  [names(), texts.get('notes-mazorn-to-do.txt'), texts.has('notes-mazorn.txt')],
+  [names(), texts.get('notes-tester-to-do.txt'), texts.has('notes-tester.txt')],
   [['To do', 'Kliesta'], 'renamed', false],
   'renamed with what was just typed'
 );
 await run(() => notes.change(named('Kliesta'), { name: 'To do!' }));
 same(names(), ['To do', 'To do! 2'], 'a name that would share a file gets a number');
-same(texts.get('notes-mazorn-to-do-2.txt'), 'sodas and climbing', 'and keeps its text');
+same(texts.get('notes-tester-to-do-2.txt'), 'sodas and climbing', 'and keeps its text');
 
 await run(() => notes.change(named('To do'), { shared: true }));
 same(names(), ['To do! 2', '*To do'], 'a shared note comes after your own');
 same(
-  [texts.get('notes-_shared-to-do.txt'), texts.has('notes-mazorn-to-do.txt')],
+  [texts.get('notes-_shared-to-do.txt'), texts.has('notes-tester-to-do.txt')],
   ['renamed', false],
   'in the shared files'
 );
-await open('trilok');
+await open('helper');
 same(names(), ['General', '*To do'], 'another character sees it');
 await run(() => notes.select(named('To do')));
 same(notes.state!.text, 'renamed', 'with its text');
@@ -169,7 +169,7 @@ same(names(), ['General', 'Note 1', '*To do'], 'a new one is your own');
 await run(() => notes.remove(named('Note 1')));
 await run(() => notes.remove(named('To do')));
 same(names(), ['General'], 'deleted');
-await open('mazorn');
+await open('tester');
 same(names(), ['To do! 2'], 'for every character');
 await run(() => notes.remove(named('To do! 2')));
 same(names(), ['General'], 'there is always one note');
@@ -183,15 +183,15 @@ store.writeText = async () => {};
 await run(() => notes.change(named('General'), { name: 'Plans' }).catch(() => (refused = true)));
 store.writeText = writeText;
 same(
-  [refused, names(), texts.get('notes-mazorn.txt'), notes.state!.text],
+  [refused, names(), texts.get('notes-tester.txt'), notes.state!.text],
   [true, ['General'], 'precious', 'precious'],
   'a new file that could not be written: the old one and its name stay'
 );
 
-texts.set('notes-mazorn-note-1.txt', 'from another window');
+texts.set('notes-tester-note-1.txt', 'from another window');
 await run(() => notes.create());
 same(
-  [names(), texts.get('notes-mazorn-note-1.txt')],
+  [names(), texts.get('notes-tester-note-1.txt')],
   [['General', 'Note 1 2'], 'from another window'],
   'a new note leaves a file no list names alone'
 );

@@ -63,10 +63,10 @@ export const DOOR_DIRECTIONS = Object.keys(DOOR_OPPOSITE);
  * curtain, hatch, grate, closet). "door" only finds things called a door:
  * "unlock d door" / "open d door" at an oak trapdoor drew "Unlock what?" /
  * "What ?" and the move bounced off it, as at the Bailey's cedar gate
- * (session_2026-07-06T00-03-28-376.log:2913-2924 and :3247-3256; "open
+ * ("open
  * gate", "open u trapdoor" and "unlock w gate with key" work). A plural
  * noun names a door pair by its singular — "unlock w door with key"
- * answers "You unlock the pair of oak doors." (session_2026-06-19), while
+ * answers "You unlock the pair of oak doors.", while
  * the plural form was never sent. Some gates answer to "door" as well (the
  * Garrison's wrought iron ones, 954 times), others don't (cedar, steel,
  * timber, wooden: "What ?"); "gate" worked at every gate it was tried on.

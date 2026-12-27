@@ -4,7 +4,7 @@ import type { HelpRow } from '../components/SyntaxHelpTable';
 import type { BodyKind } from './automationPreview';
 
 const NAMES: HelpRow[] = [
-  { token: '$me  $Me', desc: 'Your character: bill, Bill' },
+  { token: '$me  $Me', desc: 'Your character: jane, Jane' },
   {
     token: '$anything',
     desc: 'A variable of yours, set with /var or in the Variables panel',
@@ -75,5 +75,5 @@ export function scriptWords(kind: BodyKind): HelpRow[] {
     timer: [],
     macro: [],
   };
-  return [...own[kind], { token: '$me  $Me', desc: 'Your character: bill, Bill' }];
+  return [...own[kind], { token: '$me  $Me', desc: 'Your character: jane, Jane' }];
 }

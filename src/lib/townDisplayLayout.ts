@@ -489,9 +489,8 @@ export function createTownDisplayLayoutCache(): TownDisplayLayoutCache {
  * truthful long street). 'displaced': anything else — non-Euclidean
  * geometry, or a stretch/nudge left the endpoints off the exit's line.
  * Diagonals get the same test as cardinals: they are placement hints only
- * (townMap.ts), so stretches drift their endpoints too — in Bill's live
- * save 15 of 32 drawn diagonals no longer joined diagonal neighbours, and
- * 2 cut straight through another room's box.
+ * (townMap.ts), so stretches drift their endpoints too: many drawn diagonals no longer
+ * join diagonal neighbours, and some cut straight through another room's box.
  */
 export function linkShape(
   from: DisplayCell,
@@ -575,11 +574,8 @@ export function doorTick(path: readonly Point[], halfLength: number): [Point, Po
  * closed curtain leading backroom and west"), and rooms saved then keep
  * those phantom doors until their next sighting — recognizable because
  * every door the grammar reads gets its noun (doorNouns), and theirs have
- * none. Bill's live save (all saved before the grammar): the far side would
- * add 5 ticks, 3 of them phantoms (Garrison Plaza w, the church Nave's w,
- * Tricia's Traveling Trinkets' w) and 2 real doors on links to duplicate
- * rooms. On the frozen-corpus replay's maps it adds none: DartMUD names a
- * door on both of its sides. The drawing side's own doors count as before
+ * none. The far side would add more phantoms than real doors there, and
+ * nothing on maps made since: DartMUD names a door on both of its sides. The drawing side's own doors count as before
  * (a phantom there heals when the room is next seen).
  */
 export function linkHasDoor(
@@ -607,9 +603,9 @@ export function linkHasDoor(
  * between their centres: wA/2 + wB/2 + gap ≤ pitch. Each side may take half
  * (pitch - gap); a neighbour whose own label needs less lends it the rest.
  * Rooms with no east/west neighbour get `maxWidth`. (The old fixed
- * 14-character cut — up to ~67px of 8px Courier on a 46px pitch — left 63
- * of the 99 east-west neighbour pairs in Bill's live save overlapping or
- * under 6px apart; with these budgets, none.)
+ * 14-character cut — up to ~67px of 8px Courier on a 46px pitch — left
+ * most east-west neighbours overlapping or under 6px apart; with these
+ * budgets, none.)
  */
 export function labelBudgets(
   rooms: readonly Pick<TownRoom, 'id' | 'z'>[],
@@ -652,9 +648,8 @@ export function fitLabel(name: string, maxWidth: number, measure: (s: string) =>
 /**
  * Where double-clicking a stair room takes the view: the floor its
  * staircase leads to and, when the stair has been walked, the room it
- * arrives in (the floor's centroid, the old target, sat a median 1.4 and up
- * to 8.5 display cells from that room across the 32 walked stairs in Bill's
- * live save — z=1 holds both the keep and the inn). Up wins when a room has
+ * arrives in (the floor's centroid, the old target, can be many cells from
+ * that room: one floor may hold both a keep and an inn). Up wins when a room has
  * both. An unwalked staircase still switches to the floor above/below when
  * that floor is mapped (roomId null).
  */

@@ -14,9 +14,16 @@
  *      spends it), so the powercast has something behind it.
  *   4. Take the focus out of its container (discharging is the one step that
  *      needs it in hand) and `discharge <item>`. Only once the MUD says power
- *      came out: `set mind to isolated`, put the focus back, then
- *      `/powercast <modifier>`.
- *   5. Back to step 1.
+ *      came out: `set mind to isolated` at once, so that none of it is lost,
+ *      and put the focus back.
+ *   5. Wait for concentration once more: the discharge costs some, told one or
+ *      two seconds after it. Then `/powercast <modifier>`.
+ *   6. Back to step 1.
+ *
+ * With a student set, it stops teaching once the round's last channel is
+ * stored and teaches the student again when the cast has come back. Teaching
+ * costs concentration (a dip about every 18 seconds in the logs), which would
+ * hold up the discharge and the cast.
  *
  * Every wait starts with a short settling pause before the readings are
  * trusted. The MUD reports what an action cost a moment after the action
@@ -37,6 +44,11 @@
  * waits for recovery and starts a fresh round of channels. Three failures in
  * a row stops it, since something is wrong that waiting won't fix.
  *
+ * Paused: nothing is sent and what is stored stays counted. Going on waits for
+ * concentration and the set aura first, like a new round, but keeps the count.
+ * With the power already out of the focus the cast goes first, since that
+ * power is what a pause would lose.
+ *
  * Instantiate once via useRef (same pattern as AutoCaster). Not a React hook.
  */
 
@@ -56,10 +68,11 @@ export interface Vitals {
 export type AutoPowercastPhase = 'idle' | 'waiting' | 'channelling' | 'casting';
 
 /**
- * What the loop does once the wait is over: start a round of channels, cast
- * what's stored, or carry on with a round that ran out of aura.
+ * What the loop does once the wait is over: start a round of channels,
+ * discharge what's stored, cast with what came out, carry on with a round
+ * that ran out of aura, or go on with one that was paused.
  */
-export type AutoPowercastNext = 'channel' | 'cast' | 'resume';
+export type AutoPowercastNext = 'channel' | 'discharge' | 'cast' | 'resume' | 'continue';
 
 /** Per-character config — survives stop/start and app restarts. */
 export interface AutoPowercastConfig {
@@ -77,6 +90,8 @@ export interface AutoPowercastConfig {
   channelCount: number;
   /** Aura level key to wait for before channelling. Null = don't check aura. */
   auraTarget: string | null;
+  /** Who is taught between powercasts. Empty = nobody, teaching is left alone. */
+  student: string;
 }
 
 export interface AutoPowercastState extends AutoPowercastConfig {
@@ -86,6 +101,7 @@ export interface AutoPowercastState extends AutoPowercastConfig {
   channelsDone: number;
   /** During the waiting phase, what comes next once recovery is done. */
   waitingFor: AutoPowercastNext | null;
+  paused: boolean;
 }
 
 export const DEFAULT_POWERCAST_CONFIG: AutoPowercastConfig = {
@@ -96,6 +112,7 @@ export const DEFAULT_POWERCAST_CONFIG: AutoPowercastConfig = {
   channelPower: 1,
   channelCount: 10,
   auraTarget: null,
+  student: '',
 };
 
 /** Turn whatever was saved (or nothing) into a valid config. */
@@ -117,11 +134,14 @@ export function sanitizePowercastConfig(
     channelCount: num(raw?.channelCount, d.channelCount, 1),
     auraTarget:
       typeof raw?.auraTarget === 'string' ? (findAuraLevel(raw.auraTarget)?.key ?? null) : null,
+    student: typeof raw?.student === 'string' ? raw.student.trim() : d.student,
   };
 }
 
 /** The item name echoed back isn't always what was typed, so match the stem only. */
 const CHANNEL_OK = /You channel (?:some )?power to /;
+/** Some of the power went to waste, which is worth seeing. */
+const CHANNEL_WASTED = /dissipates/;
 /** The game says "You appear to have no aura."; the shorter form is accepted too. */
 const CHANNEL_NO_AURA = /You (?:appear to )?have no aura\./;
 /** The channel went off but nothing was stored. The next try usually works. */
@@ -187,6 +207,7 @@ const CAST_TIMEOUT = 120_000;
 
 export class AutoPowercast {
   private _active = false;
+  private _paused = false;
   private _phase: AutoPowercastPhase = 'idle';
   private _cycleCount = 0;
   private _channelsDone = 0;
@@ -198,6 +219,8 @@ export class AutoPowercast {
   private _settling = false;
   /** Set once "out of aura" has been echoed, so a long wait only says it once. */
   private _auraOutNoted = false;
+  /** Teaching was stopped for the powercast and not taken up again yet. */
+  private _teachingPaused = false;
   /** During the waiting phase, what to do once recovery finishes. */
   private _waitingFor: AutoPowercastNext | null = null;
   /** How many rounds in a row have come back failed. */
@@ -235,6 +258,7 @@ export class AutoPowercast {
       cycleCount: this._cycleCount,
       channelsDone: this._channelsDone,
       waitingFor: this._waitingFor,
+      paused: this._paused,
       ...this._config,
     };
   }
@@ -282,7 +306,7 @@ export class AutoPowercast {
     const c = this._config;
     const held = c.container ? `, out of ${c.container} to discharge` : '';
     echo(
-      `[Autopowercast: ${c.channelCount} x channel ${c.channelPower} ${c.item}, ${c.delaySec}s apart, then /powercast ${formatModifier(c.modifier)}${held} — starting]`
+      `[Autopowercast: ${c.channelCount} x channel ${c.channelPower} ${c.item}, ${c.delaySec}s apart, then /powercast ${formatModifier(c.modifier)}${held}, starting]`
     );
     this._beginWait('channel', true);
   }
@@ -291,19 +315,90 @@ export class AutoPowercast {
   stop(echo?: (msg: string) => void): void {
     const fn = echo ?? this._echoFn;
     const cycles = this._cycleCount;
-    const wasCasting = this._phase === 'casting' && !this._awaitingDischarge;
+    const left: string[] = [];
+    if ((this._phase === 'casting' && !this._awaitingDischarge) || this._waitingFor === 'cast')
+      left.push('your mind is still isolated');
+    if (this._teachingPaused && this._config.student)
+      left.push(`you are not teaching ${this._config.student}`);
     this._cleanup();
     this._onChange();
     fn?.(
-      `[Autopowercast: stopped after ${cycles} powercast${cycles !== 1 ? 's' : ''}${wasCasting ? ' (your mind is still isolated)' : ''}]`
+      `[Autopowercast: stopped after ${cycles} powercast${cycles !== 1 ? 's' : ''}${left.length ? ` (${left.join(', ')})` : ''}]`
     );
   }
 
-  /** Process a server output line. Called from onLine in OutputFilter. */
-  processServerLine(stripped: string): void {
+  /** Hold everything, keeping what is stored. */
+  pause(echo: (msg: string) => void): void {
+    if (!this._active) {
+      echo('[Autopowercast: not running]');
+      return;
+    }
+    if (this._paused) {
+      echo('[Autopowercast: paused already, "/autopowercast resume" goes on]');
+      return;
+    }
+    this._paused = true;
+    if (this._phase === 'casting' || this._waitingFor === 'cast') {
+      echo('[Autopowercast: the power is out of the focus, so it casts first and pauses then]');
+    } else {
+      this._clearTimer();
+      this._settling = false;
+      // Nobody knows how long this takes, so the student is taught meanwhile
+      this._teachAgain();
+      echo(`[Autopowercast: paused with ${this._stored()}, "/autopowercast resume" goes on]`);
+    }
+    this._onChange();
+  }
+
+  /** Go on after a pause, once concentration and aura are back. */
+  resume(echo: (msg: string) => void): void {
+    if (!this._active || !this._paused) {
+      echo(`[Autopowercast: ${this._active ? 'not paused' : 'not running'}]`);
+      return;
+    }
+    this._paused = false;
+    echo(`[Autopowercast: going on with ${this._stored()}]`);
+    if (this._phase === 'channelling') {
+      // A channel that is still on its way carries the round on by itself
+      if (!this._awaitingChannel) this._beginWait('continue', false);
+    } else if (this._phase === 'waiting' && this._waitingFor !== 'cast') {
+      if (this._waitingFor === 'discharge') this._pauseTeaching();
+      this._beginWait(this._waitingFor === 'resume' ? 'continue' : this._waitingFor!, false);
+    }
+    this._onChange();
+  }
+
+  private _stored(): string {
+    // Between rounds the count is still the last round's, and that one is spent
+    const n = this._waitingFor === 'channel' ? 0 : this._channelsDone;
+    return `${n} of ${this._config.channelCount} channels stored`;
+  }
+
+  /** Paused, and not on the way to a cast that has to go first. */
+  private get _held(): boolean {
+    return this._paused && this._waitingFor !== 'cast';
+  }
+
+  /**
+   * Process a server output line. Called from onLine in OutputFilter. True when
+   * the line only says that a channel of the loop worked: one every few seconds
+   * for minutes, so it is kept off the game screen.
+   */
+  processServerLine(stripped: string): boolean {
+    const ownChannel =
+      this._active &&
+      this._awaitingChannel &&
+      CHANNEL_OK.test(stripped) &&
+      !CHANNEL_WASTED.test(stripped);
+    this._readLine(stripped);
+    return ownChannel;
+  }
+
+  private _readLine(stripped: string): void {
     if (!this._active) return;
 
     if (stripped.includes(UNCONSCIOUS)) {
+      this._teachingPaused = false; // no use teaching from the floor
       this._abort('you fell unconscious');
       return;
     }
@@ -313,6 +408,7 @@ export class AutoPowercast {
       // the recovery the moment the MUD announces it. Not while settling,
       // though: the readings may still be from before the last action.
       if (!this._settling) this._recovered();
+      else if (this._waitingFor === 'cast' && !this._concentrationFull()) this._settled();
       return;
     }
 
@@ -323,7 +419,7 @@ export class AutoPowercast {
 
     if (this._phase === 'casting') {
       if (this._awaitingDischarge) {
-        if (DISCHARGE_OK.test(stripped)) this._castCharge();
+        if (DISCHARGE_OK.test(stripped)) this._holdCharge();
         else if (DISCHARGE_EMPTY.test(stripped)) this._dischargeEmpty();
         return;
       }
@@ -336,11 +432,17 @@ export class AutoPowercast {
         this._cycleCount++;
         this._failures = 0;
         this._beginWait('channel', true);
+        this._teachAgain();
         return;
       }
       const failure = CAST_FAILURES.find((f) => f.pattern.test(stripped));
       if (failure) this._roundFailed(failure.reason, true);
     }
+  }
+
+  /** The aura changed without a line from the game (it came by GMCP). */
+  vitalsChanged(): void {
+    if (this._active && this._phase === 'waiting' && !this._settling) this._recovered();
   }
 
   /** Reset on disconnect. */
@@ -376,31 +478,49 @@ export class AutoPowercast {
 
     // The cost of whatever just finished is reported a moment later, so give
     // it time to land. A line may never come, so a timer ends the pause.
-    this._timer = setTimeout(() => {
-      this._timer = null;
-      if (!this._active || this._phase !== 'waiting') return;
-      this._settling = false;
-      if (this._recovered()) return;
-      this._announceWait(next);
-      if (next === 'resume') {
-        // In case the aura comes back without the MUD saying so.
-        this._timer = setTimeout(() => {
-          this._timer = null;
-          if (this._active && this._phase === 'waiting' && this._waitingFor === 'resume') {
-            this._waitingFor = null;
-            this._continueChannelling();
-          }
-        }, AURA_RETRY_MS);
-      }
-    }, SETTLE_MS);
+    this._timer = setTimeout(() => this._settled(), SETTLE_MS);
+  }
+
+  private _concentrationFull(): boolean {
+    return this._vitalsFn?.().conc?.key === 'bebt';
+  }
+
+  /**
+   * The readings can be trusted from here on. After a discharge that is as soon
+   * as concentration drops (one or two seconds after every discharge in the
+   * logs); the pause only runs out when the discharge cost none.
+   */
+  private _settled(): void {
+    this._clearTimer();
+    const next = this._waitingFor;
+    if (!this._active || this._phase !== 'waiting' || !next) return;
+    this._settling = false;
+    if (this._held) return;
+    if (this._recovered()) return;
+    this._announceWait(next);
+    if (next === 'resume') {
+      // In case the aura comes back without the MUD saying so.
+      this._timer = setTimeout(() => {
+        this._timer = null;
+        if (this._active && this._phase === 'waiting' && this._waitingFor === 'resume') {
+          this._waitingFor = null;
+          this._continueChannelling();
+        }
+      }, AURA_RETRY_MS);
+    }
   }
 
   private _announceWait(next: AutoPowercastNext): void {
     // Running out of aura is echoed as it happens, not here.
     if (next === 'resume') return;
-    const level = next === 'channel' ? this.auraLevel : null;
+    const level = next === 'channel' || next === 'continue' ? this.auraLevel : null;
     const what = level ? `full concentration and ${auraPhrase(level.label)}` : 'full concentration';
-    const then = next === 'channel' ? 'channelling' : 'the powercast';
+    const then = {
+      channel: 'channelling',
+      continue: 'channelling',
+      discharge: 'discharging',
+      cast: 'the powercast',
+    }[next];
     this._echoFn?.(`[Autopowercast: waiting for ${what} before ${then}]`);
   }
 
@@ -410,7 +530,7 @@ export class AutoPowercast {
    */
   private _recovered(): boolean {
     const next = this._waitingFor;
-    if (!next) return false;
+    if (!next || this._held) return false;
     const { conc, aura } = this._vitalsFn?.() ?? { conc: null, aura: null };
     if (next === 'resume') {
       // Partway through a round: carry on as soon as there is any aura to give.
@@ -419,12 +539,13 @@ export class AutoPowercast {
       if (conc?.key !== 'bebt') return false;
       // The aura only gates a round of channels. Channelling is what draws on
       // it, and by discharge time it's been spent on the focus by design.
-      if (next === 'channel' && !this._auraMeetsTarget(aura)) return false;
+      if ((next === 'channel' || next === 'continue') && !this._auraMeetsTarget(aura)) return false;
     }
 
     this._clearTimer();
     this._waitingFor = null;
-    if (next === 'cast') this._discharge();
+    if (next === 'discharge') this._discharge();
+    else if (next === 'cast') this._cast();
     else if (next === 'channel') this._beginChannelling();
     else this._continueChannelling();
     return true;
@@ -474,7 +595,8 @@ export class AutoPowercast {
       this._onChange();
       if (this._channelsDone >= this._config.channelCount) {
         // Charged up. Let concentration come back before spending it.
-        this._beginWait('cast', false);
+        if (!this._paused) this._pauseTeaching();
+        this._beginWait('discharge', false);
       } else {
         this._scheduleChannel(this._config.delaySec * 1000);
       }
@@ -510,6 +632,7 @@ export class AutoPowercast {
 
   private _scheduleChannel(ms: number): void {
     this._clearTimer();
+    if (this._paused) return;
     this._timer = setTimeout(() => {
       this._timer = null;
       if (this._active && this._phase === 'channelling') this._sendChannel();
@@ -540,12 +663,21 @@ export class AutoPowercast {
     });
   }
 
-  /** The discharge worked: isolate, put the focus away and cast. */
-  private _castCharge(): void {
+  /**
+   * The discharge worked: isolate to hold on to the power, put the focus away
+   * and wait out what the discharge cost.
+   */
+  private _holdCharge(): void {
     this._awaitingDischarge = false;
     this._clearReplyTimer();
     this._sendFn?.('set mind to isolated');
     this._putFocusBack();
+    this._beginWait('cast', false);
+  }
+
+  private _cast(): void {
+    this._phase = 'casting';
+    this._onChange();
     this._executeFn?.(`/powercast ${this._config.modifier}`);
     this._startReplyTimer(CAST_TIMEOUT, () => this._roundFailed('it never came back', true));
   }
@@ -579,13 +711,32 @@ export class AutoPowercast {
       `[Autopowercast: powercast failed, ${reason}. Recovering and channelling again]`
     );
     this._beginWait('channel', true);
+    this._teachAgain();
+  }
+
+  // ---------------------------------------------------------------------------
+  // The student
+  // ---------------------------------------------------------------------------
+
+  private _pauseTeaching(): void {
+    if (!this._config.student) return;
+    this._teachingPaused = true;
+    this._sendFn?.('stop teaching');
+  }
+
+  private _teachAgain(): void {
+    if (!this._teachingPaused) return;
+    this._teachingPaused = false;
+    if (this._config.student) this._sendFn?.(`teach ${this._config.student}`);
   }
 
   private _abort(reason: string): void {
     const fn = this._echoFn;
+    // Nobody may be watching, so the student is not left without a teacher.
+    this._teachAgain();
     this._cleanup();
     this._onChange();
-    fn?.(`[Autopowercast: stopped — ${reason}]`);
+    fn?.(`[Autopowercast: stopped, ${reason}]`);
   }
 
   // ---------------------------------------------------------------------------
@@ -622,6 +773,7 @@ export class AutoPowercast {
   private _cleanup(): void {
     this._clearTimers();
     this._active = false;
+    this._paused = false;
     this._phase = 'idle';
     this._cycleCount = 0;
     this._channelsDone = 0;
@@ -629,6 +781,7 @@ export class AutoPowercast {
     this._awaitingDischarge = false;
     this._settling = false;
     this._auraOutNoted = false;
+    this._teachingPaused = false;
     this._waitingFor = null;
     this._failures = 0;
     this._lostChannels = 0;

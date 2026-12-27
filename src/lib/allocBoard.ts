@@ -22,11 +22,15 @@ export interface BarPart {
 
 const at = (values: SlotValues | undefined, slot: string) => values?.[slot] ?? 0;
 
-/** The slots a row's bar shows: those with points. One just emptied is gone from it at once */
+/**
+ * The slots a row's bar shows: those with points, so one just emptied is gone
+ * from it at once. With `zeros` all of them, in the same order.
+ */
 export function barParts(
   slots: readonly string[],
   now: SlotValues | undefined,
-  was: SlotValues | undefined
+  was: SlotValues | undefined,
+  zeros = false
 ): BarPart[] {
   return slots
     .map((slot) => {
@@ -34,7 +38,7 @@ export function barParts(
       const old = was ? at(was, slot) : value;
       return { slot, value, was: old === value ? null : old };
     })
-    .filter((p) => p.value > 0);
+    .filter((p) => zeros || p.value > 0);
 }
 
 export function pointsLeft(

@@ -8,10 +8,11 @@
  */
 
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { parseHexArt, extractHexArtLines, generateFingerprint } from '../src/lib/hexArtParser';
 
-const LOG_DIR = path.join('C:', 'Users', 'titom', 'Dropbox', 'MUSH', 'MUSHclient', 'logs');
+const LOG_DIR = path.join(os.homedir(), 'Dropbox', 'MUSH', 'MUSHclient', 'logs');
 
 // Parse CLI args
 const args = process.argv.slice(2);

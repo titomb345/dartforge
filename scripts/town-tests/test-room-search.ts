@@ -239,26 +239,26 @@ const addRoom = (towns: TownMapStore, town: Town, name: string, x: number, z = 0
 
   // Names of one's own, and favorites
   const mine = alder.rooms[2];
-  towns.setRoomLabel(alder.town.id, mine.id, "  Mazorn's   room ");
-  check(mine.label === "Mazorn's room" && mine.name === 'High Street', `C: named (${mine.label})`);
-  expect('mazorns room', ["Mazorn's room @Alder"]);
+  towns.setRoomLabel(alder.town.id, mine.id, "  Tester's   room ");
+  check(mine.label === "Tester's room" && mine.name === 'High Street', `C: named (${mine.label})`);
+  expect('testers room', ["Tester's room @Alder"]);
   expect('high street', [
-    "Mazorn's room @Alder",
+    "Tester's room @Alder",
     'High Street @Alder',
     'High Street @Cairn',
     'High Street @Dell',
   ]);
-  const own = searchRooms('mazorn', towns, home).hits[0];
+  const own = searchRooms('tester', towns, home).hits[0];
   check(
     own.gameName === 'High Street' && own.roomIds.join() === `${mine.id}`,
     `C: that room alone (${JSON.stringify(own)})`
   );
   cairn.rooms[2].icon = 'star';
-  expect('', ["Mazorn's room @Alder", 'High Street @Cairn']);
+  expect('', ["Tester's room @Alder", 'High Street @Cairn']);
   expect('favorite', ['High Street @Cairn']);
   const saved = TownMapStore.deserialize(JSON.parse(JSON.stringify(towns.serialize())));
   check(
-    saved.get(alder.town.id)!.rooms.get(mine.id)!.label === "Mazorn's room",
+    saved.get(alder.town.id)!.rooms.get(mine.id)!.label === "Tester's room",
     'C: the name is saved'
   );
   towns.setRoomLabel(alder.town.id, mine.id, ' ');

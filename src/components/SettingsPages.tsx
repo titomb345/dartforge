@@ -93,7 +93,7 @@ export function CharactersPage() {
               <Heading
                 side={
                   s.autoLoginActiveSlot === slot && (
-                    <span className={cn('text-[12px]', TONE.good)}>this one plays</span>
+                    <span className={cn('text-[12px]', TONE.good)}>selected</span>
                   )
                 }
               >

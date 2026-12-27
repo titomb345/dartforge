@@ -23,6 +23,7 @@ const SAYS_NOTHING = new Set([
   'expand',
   'getVariables',
   'getSkillCount',
+  'findSkill',
   'getGameTime',
   'getCounter',
   'getMovementMode',

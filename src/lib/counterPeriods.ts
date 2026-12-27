@@ -1,7 +1,7 @@
-import type { ClearedCounts, ImproveCounter } from '../types/counter';
+import type { ClearedCounts, ImproveCounter, PeriodEnd, PeriodSkills } from '../types/counter';
 
-/** Past periods kept per counter: a day's worth of half hours */
-export const MAX_RECENT_PERIODS = 500;
+/** Past periods kept per counter: of 10 minutes, more than a month has */
+export const MAX_RECENT_PERIODS = 5000;
 
 /**
  * Close the period of a counter once a full one has passed in its active time.
@@ -11,7 +11,8 @@ export const MAX_RECENT_PERIODS = 500;
 export function rollPeriod(
   c: ImproveCounter,
   activeMs: number,
-  periodMinutes: number
+  periodMinutes: number,
+  now = Date.now()
 ): ImproveCounter {
   if (c.periodStartActiveMs == null) return c;
   const periodMs = periodMinutes * 60_000;
@@ -19,18 +20,41 @@ export function rollPeriod(
   if (ended < 1) return c;
   const past = pastPeriods(c, periodMinutes);
   const quiet = Array<number>(Math.min(ended - 1, MAX_RECENT_PERIODS)).fill(0);
+  const skills = [
+    ...pastSkills(c, periodMinutes),
+    c.periodSkills ?? null,
+    ...quiet.map(() => ({})),
+  ];
+  // (The last of them ended when the running one began)
+  const open = activeMs - c.periodStartActiveMs - ended * periodMs;
+  const last = Math.round((now - open) / 60_000);
+  const ends = [
+    ...pastEnds(c, periodMinutes),
+    ...[0, ...quiet].map((_, i) => last - (quiet.length - i) * periodMinutes),
+  ];
   return {
     ...c,
     periodStartActiveMs: c.periodStartActiveMs + ended * periodMs,
     impsInCurrentPeriod: 0,
     periodSkills: {},
     recentPeriods: [...past, c.impsInCurrentPeriod, ...quiet].slice(-MAX_RECENT_PERIODS),
+    recentPeriodSkills: skills.slice(-MAX_RECENT_PERIODS),
+    recentPeriodEnds: ends.slice(-MAX_RECENT_PERIODS),
     recentPeriodMinutes: periodMinutes,
-    otherPeriods: putAside(c, periodMinutes),
+    ...putAside(c, periodMinutes),
   };
 }
 
-type Periods = Pick<ImproveCounter, 'recentPeriods' | 'recentPeriodMinutes' | 'otherPeriods'>;
+type Periods = Pick<
+  ImproveCounter,
+  | 'recentPeriods'
+  | 'recentPeriodSkills'
+  | 'recentPeriodMinutes'
+  | 'recentPeriodEnds'
+  | 'otherPeriods'
+  | 'otherPeriodSkills'
+  | 'otherPeriodEnds'
+>;
 
 /** The past periods that can stand beside today's: those of another length can't */
 export function pastPeriods(c: Periods, periodMinutes: number): number[] {
@@ -39,12 +63,49 @@ export function pastPeriods(c: Periods, periodMinutes: number): number[] {
   return past ?? [];
 }
 
+/** What each skill gained in those, one for one */
+export function pastSkills(c: Periods, periodMinutes: number): PeriodSkills[] {
+  return oneForOne(
+    pastPeriods(c, periodMinutes).length,
+    c.recentPeriodMinutes === periodMinutes
+      ? c.recentPeriodSkills
+      : c.otherPeriodSkills?.[periodMinutes]
+  );
+}
+
+/** When those ended, one for one */
+export function pastEnds(c: Periods, periodMinutes: number): PeriodEnd[] {
+  return oneForOne(
+    pastPeriods(c, periodMinutes).length,
+    c.recentPeriodMinutes === periodMinutes
+      ? c.recentPeriodEnds
+      : c.otherPeriodEnds?.[periodMinutes]
+  );
+}
+
+/** The last of what was kept belongs to the last period; null for those before */
+function oneForOne<T>(count: number, kept: readonly T[] = []): (T | null)[] {
+  const unknown = Array<null>(Math.max(0, count - kept.length)).fill(null);
+  return [...unknown, ...kept.slice(Math.max(0, kept.length - count))];
+}
+
 /** The periods of every length but this one */
-function putAside(c: Periods, periodMinutes: number): Periods['otherPeriods'] {
+function putAside(
+  c: Periods,
+  periodMinutes: number
+): Pick<Periods, 'otherPeriods' | 'otherPeriodSkills' | 'otherPeriodEnds'> {
   const { [periodMinutes]: _now, ...others } = c.otherPeriods ?? {};
-  if (c.recentPeriodMinutes && c.recentPeriodMinutes !== periodMinutes && c.recentPeriods?.length)
-    others[c.recentPeriodMinutes] = c.recentPeriods;
-  return Object.keys(others).length > 0 ? others : undefined;
+  const { [periodMinutes]: _skills, ...skills } = c.otherPeriodSkills ?? {};
+  const { [periodMinutes]: _ends, ...ends } = c.otherPeriodEnds ?? {};
+  const was = c.recentPeriodMinutes;
+  if (was && was !== periodMinutes && c.recentPeriods?.length) {
+    others[was] = c.recentPeriods;
+    skills[was] = pastSkills(c, was);
+    ends[was] = pastEnds(c, was);
+  }
+  if (Object.keys(others).length === 0)
+    return { otherPeriods: undefined, otherPeriodSkills: undefined, otherPeriodEnds: undefined };
+  return { otherPeriods: others, otherPeriodSkills: skills, otherPeriodEnds: ends };
 }
 
 /**
@@ -118,6 +179,7 @@ function forget(cleared: ClearedCounts | undefined, keep: number): ClearedCounts
 export function clearCounts(c: ImproveCounter, activeMs: number): ImproveCounter {
   const { skills, totalImps, startedAt, recentPeriods, recentPeriodMinutes, otherPeriods } = c;
   const { status, autoPaused, periodStartActiveMs, impsInCurrentPeriod, periodSkills } = c;
+  const { recentPeriodSkills, otherPeriodSkills, recentPeriodEnds, otherPeriodEnds } = c;
   return {
     ...c,
     status: 'stopped',
@@ -131,7 +193,11 @@ export function clearCounts(c: ImproveCounter, activeMs: number): ImproveCounter
     impsInCurrentPeriod: 0,
     periodSkills: {},
     recentPeriods: [],
+    recentPeriodSkills: [],
+    recentPeriodEnds: [],
     otherPeriods: undefined,
+    otherPeriodSkills: undefined,
+    otherPeriodEnds: undefined,
     cleared:
       totalImps > 0
         ? {
@@ -140,8 +206,12 @@ export function clearCounts(c: ImproveCounter, activeMs: number): ImproveCounter
             startedAt,
             accumulatedMs: activeMs,
             recentPeriods,
+            recentPeriodSkills,
             recentPeriodMinutes,
             otherPeriods,
+            otherPeriodSkills,
+            recentPeriodEnds,
+            otherPeriodEnds,
             status,
             autoPaused,
             periodStartActiveMs,
@@ -178,6 +248,9 @@ export function undoClear(c: ImproveCounter, at = Date.now(), loggedIn = true): 
   for (const [skill, n] of Object.entries(c.skills)) skills[skill] = (skills[skill] ?? 0) + n;
   const minutes = c.recentPeriodMinutes ?? old.recentPeriodMinutes;
   const before = minutes ? pastPeriods(old, minutes) : [];
+  const together = minutes ? [...pastSkills(old, minutes), ...pastSkills(c, minutes)] : [];
+  const ends = minutes ? [...pastEnds(old, minutes), ...pastEnds(c, minutes)] : [];
+  const others = minutes ? putAside(old, minutes) : null;
   return {
     ...now,
     cleared: old.cleared,
@@ -188,8 +261,12 @@ export function undoClear(c: ImproveCounter, at = Date.now(), loggedIn = true): 
     periodStartActiveMs:
       c.periodStartActiveMs === null ? null : old.accumulatedMs + c.periodStartActiveMs,
     recentPeriods: [...before, ...(c.recentPeriods ?? [])].slice(-MAX_RECENT_PERIODS),
+    recentPeriodSkills: together.slice(-MAX_RECENT_PERIODS),
+    recentPeriodEnds: ends.slice(-MAX_RECENT_PERIODS),
     recentPeriodMinutes: minutes,
-    otherPeriods: minutes ? { ...putAside(old, minutes), ...c.otherPeriods } : undefined,
+    otherPeriods: others ? { ...others.otherPeriods, ...c.otherPeriods } : undefined,
+    otherPeriodSkills: others ? { ...others.otherPeriodSkills, ...c.otherPeriodSkills } : undefined,
+    otherPeriodEnds: others ? { ...others.otherPeriodEnds, ...c.otherPeriodEnds } : undefined,
   };
 }
 

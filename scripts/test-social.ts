@@ -149,7 +149,7 @@ const who = (day: string, ...lines: string[]) => ({
   ...buildWhoSnapshot(lines.map((l) => `${l}      Vibrant`)),
   timestamp: at(day),
 });
-const titles: Record<string, string> = { 'a silver insomniac': 'Annie', 'a black soul': 'Neo' };
+const titles: Record<string, string> = { 'a silver insomniac': 'Jane', 'a black soul': 'Neo' };
 const learn = (book: SocialBook, day: string, ...lines: string[]) =>
   learnFromWho(book, who(day, ...lines), (t) => titles[t] ?? null);
 
@@ -162,7 +162,7 @@ same(
 let book = learn(
   EMPTY_BOOK,
   '2026-11-01',
-  '[SR] Annie the human',
+  '[SR] Jane the human',
   '[DK] Destiny the gnome',
   '[BH] Relic the rowan',
   '[DK] Duke Wuorlu the braman'
@@ -184,11 +184,7 @@ book = learn(
   '[DG] Mistress Destiny the gnome',
   'Lady Zorp the braman'
 );
-same(
-  [castleOf(book, 'Annie')?.tag, likelyFlag(book, 'annie')],
-  ['SR', 'SR'],
-  'Annie keeps her flag'
-);
+same([castleOf(book, 'Jane')?.tag, likelyFlag(book, 'jane')], ['SR', 'SR'], 'Jane keeps her flag');
 same(
   [guildOf(book, 'Neo')?.tag, likelyFlag(book, 'Neo')],
   ['MG', null],
@@ -199,11 +195,7 @@ same(
   'MG',
   'seen with it once: his'
 );
-same(
-  book.people.annie.seen,
-  new Date(at('2026-12-24')).setHours(0, 0, 0, 0),
-  'seen behind a title'
-);
+same(book.people.jane.seen, new Date(at('2026-12-24')).setHours(0, 0, 0, 0), 'seen behind a title');
 same(Object.keys(book.people).includes('a crafty hatchling'), false, 'an unknown title is nobody');
 same(likelyFlag(book, 'Gorjin'), null, 'none for one nothing is known of');
 same(castleOf(book, 'Destiny'), { tag: 'DG', from: 'who' }, 'the newest flag counts');
@@ -214,7 +206,7 @@ same(
   sr.groups.map((g) => [g.label, g.members.map((m) => [m.name, m.post])]),
   [
     [null, [['Zorp', 'Lady']]],
-    ['Others', [['Annie', null]]],
+    ['Others', [['Jane', null]]],
   ],
   'a newer title than on the plaque'
 );
@@ -250,13 +242,9 @@ const titled = (b: SocialBook, tag: 'BH' | 'DK') =>
   houseView(b, tag).groups.flatMap((g) => g.members.map((m) => `${m.post ?? '-'} ${m.name}`));
 let mine = changePerson(book, 'Vana', { castle: 'BH', title: 'Castellan' });
 same(titled(mine, 'BH').slice(-2), ['Castellan Vana', '- Relic'], 'added by hand');
-mine = changePerson(mine, 'Annie', { castle: null });
-same([castleOf(mine, 'Annie'), likelyFlag(mine, 'Annie')], [null, null], 'taken out by hand');
-same(
-  castleOf(changePerson(mine, 'Annie', { castle: undefined }), 'Annie')?.tag,
-  'SR',
-  'and undone'
-);
+mine = changePerson(mine, 'Jane', { castle: null });
+same([castleOf(mine, 'Jane'), likelyFlag(mine, 'Jane')], [null, null], 'taken out by hand');
+same(castleOf(changePerson(mine, 'Jane', { castle: undefined }), 'Jane')?.tag, 'SR', 'and undone');
 mine = changePerson(mine, 'Neo', { guild: null });
 same(
   houseView(mine, 'MG').groups.some((g) => g.members.some((m) => m.name === 'Neo')),
@@ -271,10 +259,10 @@ const oneCastle = read(PLAQUE.split('\n').slice(0, 6).join('\n'))!;
 same(applyList(book, oneCastle) === book, true, 'nor a plaque with only its first castle');
 
 // Titles that went, and flags of both kinds
-const later2 = learn(book, '2026-12-25', '[BH] Kraxx the spyder', '[HG] Annie the human');
+const later2 = learn(book, '2026-12-25', '[BH] Kraxx the spyder', '[HG] Jane the human');
 same(titled(later2, 'BH')[2], 'Master Rukthar', 'Kraxx is on without his "Sir": it is gone');
 same(
-  [castleOf(later2, 'Annie')?.tag, guildOf(later2, 'Annie')?.tag, likelyFlag(later2, 'Annie')],
+  [castleOf(later2, 'Jane')?.tag, guildOf(later2, 'Jane')?.tag, likelyFlag(later2, 'Jane')],
   ['SR', 'HG', 'HG'],
   "a guild's flag flown later leaves her in the castle"
 );

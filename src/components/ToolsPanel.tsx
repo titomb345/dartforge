@@ -17,6 +17,7 @@ import { useLatestRef } from '../hooks/useLatestRef';
 import { flatBody } from '../lib/automationList';
 import { newId } from '../lib/automationItems';
 import { cn } from '../lib/cn';
+import { useCloseGuard } from '../lib/closeGuard';
 import { APP_KEYS, macroTitle } from '../lib/macroKeys';
 import { charDisplayName } from '../lib/panelUtils';
 import { scriptMistake } from '../lib/scriptEngine';
@@ -198,6 +199,20 @@ function Panel({ macros, onMacros, buttons, globalScript, onSaveScript }: ToolsP
     setAsk(null);
     setDraft(next);
   };
+  // Closed with an unsaved macro it would look saved, and its keys do nothing
+  useCloseGuard(isOpen && draft !== null && isMacroChanged(draft), (to, close) => {
+    if (TOOLS_PANELS.some((t) => t === to)) return true;
+    if (ask) {
+      setAsk(null); // closed once more: it stays as it is, for the next time
+      return true;
+    }
+    go('macros');
+    setAsk(() => () => {
+      show(null);
+      close();
+    });
+    return false;
+  });
   const editMacro = (id: string) => {
     const macro = macros.find((m) => m.id === id);
     if (macro) show(macroDraftOf(macro));

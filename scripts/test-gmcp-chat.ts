@@ -25,7 +25,7 @@ const say = (text: string, subtype = 'say') => ({ channel: 'say', subtype, talke
 function chat(...steps: Step[]): ChatMessage[] {
   const out: ChatMessage[] = [];
   const filter = new OutputFilter({ onChat: (m) => out.push(m) });
-  filter.activeCharacter = 'mazorn';
+  filter.activeCharacter = 'tester';
   filter.signatureResolver = (body) =>
     body.endsWith(' -Neo') ? { playerName: 'Neo', message: body.slice(0, -5) } : null;
   for (const s of steps) {
@@ -42,24 +42,24 @@ function reaches(what: string, steps: Step[], want: string) {
   check(what, got === want, got);
 }
 
-const HELLO = "Annie says in magic, 'Hello'";
-reaches('text, then GMCP: once', [HELLO, say(HELLO)], 'say Annie: Hello');
-reaches('GMCP, then text: once', [say(HELLO), HELLO], 'say Annie: Hello');
-reaches('text alone (GMCP off)', [HELLO], 'say Annie: Hello');
-reaches('GMCP alone', [say(HELLO)], 'say Annie: Hello');
+const HELLO = "Jane says in magic, 'Hello'";
+reaches('text, then GMCP: once', [HELLO, say(HELLO)], 'say Jane: Hello');
+reaches('GMCP, then text: once', [say(HELLO), HELLO], 'say Jane: Hello');
+reaches('text alone (GMCP off)', [HELLO], 'say Jane: Hello');
+reaches('GMCP alone', [say(HELLO)], 'say Jane: Hello');
 reaches(
   'said twice: twice',
   [HELLO, HELLO, say(HELLO), say(HELLO)],
-  'say Annie: Hello; say Annie: Hello'
+  'say Jane: Hello; say Jane: Hello'
 );
 reaches(
   'wrapped over two lines',
   [
-    "Annie says in magic, 'a safe room. It's a",
+    "Jane says in magic, 'a safe room. It's a",
     "higher ceiling'",
-    say("Annie says in magic, 'a safe room. It's a\nhigher ceiling'"),
+    say("Jane says in magic, 'a safe room. It's a\nhigher ceiling'"),
   ],
-  "say Annie: a safe room. It's a higher ceiling"
+  "say Jane: a safe room. It's a higher ceiling"
 );
 
 const tell = (talker: string, text: string) => ({ channel: 'tell', talker, text });
@@ -69,7 +69,7 @@ reaches(
   'tell Gaborn: not that one.'
 );
 {
-  const own = chat("You tell Gaborn 'oh?'", tell('Mazorn', 'oh?'));
+  const own = chat("You tell Gaborn 'oh?'", tell('Tester', 'oh?'));
   check(
     'own tell once, with whom it went to',
     own.length === 1 && own[0].isOwn === true && own[0].to === 'Gaborn',
@@ -78,8 +78,8 @@ reaches(
 }
 reaches(
   'a question by tell',
-  ["Gaborn asks you 'oh?'", tell('Gaborn', 'oh?'), "You ask Gaborn 'eh?'", tell('Mazorn', 'eh?')],
-  'tell Gaborn: oh?; tell mazorn: eh?'
+  ["Gaborn asks you 'oh?'", tell('Gaborn', 'oh?'), "You ask Gaborn 'eh?'", tell('Tester', 'eh?')],
+  'tell Gaborn: oh?; tell tester: eh?'
 );
 reaches("a shopkeeper's list is no tell", ["Felora tells you, 'Here's what I've got:'"], '');
 const magic = (subtype: string, text: string) => ({ channel: 'magic', subtype, talker: '', text });
@@ -91,8 +91,8 @@ reaches(
 reaches('zephyr', [magic('zephyr', 'hi -Neo'), "A voice seems to say: 'hi -Neo'"], 'sz Neo: hi');
 
 const ooc = (talker: string, text: string) => ({ channel: 'ooc', talker, text });
-reaches('OOC', ["Annie says (OOC),'hi'", ooc('Annie', 'hi')], 'ooc Annie: hi');
-reaches('own OOC once', ["You say (OOC), 'hi'", ooc('Mazorn', 'hi')], 'ooc mazorn: hi');
+reaches('OOC', ["Jane says (OOC),'hi'", ooc('Jane', 'hi')], 'ooc Jane: hi');
+reaches('own OOC once', ["You say (OOC), 'hi'", ooc('Tester', 'hi')], 'ooc tester: hi');
 reaches(
   'improvements announced on OOC: kept out',
   ["Relic says (OOC),'hafted+'", ooc('Relic', 'hafted+')],
@@ -100,8 +100,8 @@ reaches(
 );
 reaches(
   "one's own words don't hide another's",
-  ["You say (OOC), 'hi'", ooc('Annie', 'hi')],
-  'ooc mazorn: hi; ooc Annie: hi'
+  ["You say (OOC), 'hi'", ooc('Jane', 'hi')],
+  'ooc tester: hi; ooc Jane: hi'
 );
 reaches(
   'announcement',
@@ -126,20 +126,20 @@ reaches(
   ''
 );
 {
-  const [m] = chat(say("Annie asks you in magic, 'Ready, are you?'"));
+  const [m] = chat(say("Jane asks you in magic, 'Ready, are you?'"));
   check(
     'directed, with its language',
     m?.directed === true && m.language === 'magic' && m.message === 'Ready, are you?',
     m
   );
-  const [other] = chat(say("The black knight says to Annie in common, 'Go'"));
+  const [other] = chat(say("The black knight says to Jane in common, 'Go'"));
   check(
     'to someone else',
     other?.sender === 'The black knight' && !other.directed && other.language === 'common',
     other
   );
   const [yell] = chat(say("Demon lord yells in common, 'Run'", 'yell'));
-  const [shout] = chat(say("Annie shouts in common, 'he yells'", 'shout'));
+  const [shout] = chat(say("Jane shouts in common, 'he yells'", 'shout'));
   check('yells and shouts told apart', isYell(yell) && !isYell(shout));
 }
 {
@@ -153,13 +153,13 @@ reaches(
   check('too late to be the same', !t.isTwin('gmcp', 'parry', TWIN_WINDOW_MS + 1));
 }
 {
-  const data = (o: object) => JSON.stringify({ who: 'Mazorn', is_pet: 0, skill: 'parry', ...o });
-  const read = parseImprove(data({ rank: 'Mythic' }), 'Mazorn');
+  const data = (o: object) => JSON.stringify({ who: 'Tester', is_pet: 0, skill: 'parry', ...o });
+  const read = parseImprove(data({ rank: 'Mythic' }), 'Tester');
   check('improvement with its rank', read?.skill === 'parry' && read.rank === 'Mythic', read);
   check('without a rank', parseImprove(data({}), null)?.rank === null);
   check(
     "a pet's or another's: not ours",
-    !parseImprove(data({ is_pet: 1 }), 'Mazorn') && !parseImprove(data({}), 'Trilok')
+    !parseImprove(data({ is_pet: 1 }), 'Tester') && !parseImprove(data({}), 'Helper')
   );
 }
 {

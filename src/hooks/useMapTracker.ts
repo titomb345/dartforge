@@ -11,7 +11,7 @@
  *
  * Wiring rules this hook must keep in step with the corpus replay engine
  * (scripts/lib/townReplay.ts) — a difference here is a difference between
- * what Bill runs and what every measurement measured:
+ * what the app does and what every measurement measured:
  *  - each output line goes to dispatchTownLine (the server lines the town
  *    engine reads directly), then the hex RoomParser, then the TownParser;
  *  - every sent command goes to both localizers (each gates itself);
@@ -149,8 +149,9 @@ export interface MapTrackerActions {
   /** Path from the player to a cell on the current island */
   findPathTo: (q: number, r: number) => Direction[] | null;
   /** Walk the player to a hex, one confirmed step at a time (from inside a
-   *  town: out of it first; to another island: through portals) */
-  walkTo: (q: number, r: number, island?: number) => void;
+   *  town: out of it first; to another island: through portals). `name`:
+   *  what to call the hex on the way */
+  walkTo: (q: number, r: number, island?: number, name?: string) => void;
   /** The places with a town map on an island ("q,r" -> them) */
   getHexTowns: (island?: number) => ReadonlyMap<string, HexTown[]>;
   cancelWalk: () => void;
@@ -918,11 +919,12 @@ export function useMapTracker(
   }, []);
 
   const walkTo = useCallback(
-    (q: number, r: number, island?: number) => {
+    (q: number, r: number, island?: number, name?: string) => {
       const map = mapRef.current;
       const { active } = townLocalizerRef.current;
       const hex = { island: island ?? homeIsland(), q, r };
-      const label = getHexTowns(hex.island).get(`${q},${r}`)?.[0].name ?? 'the hex you clicked';
+      const label =
+        name ?? getHexTowns(hex.island).get(`${q},${r}`)?.[0].name ?? 'the hex you clicked';
       const away = map.pos !== null && island !== undefined && island !== map.pos.island;
       if ((localizerRef.current.indoors && active && townEnabledRef.current) || away) {
         // Inside a town the map knows: out of it first (this character may

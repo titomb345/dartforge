@@ -32,7 +32,7 @@ const OLD = 'session_2026-12-25T12-00-00-000.log';
 const long = Array.from({ length: 5000 }, (_, n) => `[2026-12-25 8:46:00 AM] Line ${n} of it.`);
 const LOGS: Record<string, string[]> = {
   [NEW]: [
-    '[2026-12-25 8:45:31 AM] Entering the game as Mazorn...',
+    '[2026-12-25 8:45:31 AM] Entering the game as Tester...',
     '[2026-12-25 8:45:32 AM] >> look sword',
     '[2026-12-25 8:45:32 AM] >> [sent] look sword',
     '[2026-12-25 8:45:40 AM] * You think your parry skill has improved. *',
@@ -58,13 +58,13 @@ let slow: Promise<void> | null = null;
           filename: NEW,
           start: '2026-12-25 8:45:31 AM',
           end: '2026-12-25 9:10:00 AM',
-          character: 'Mazorn',
+          character: 'Tester',
         },
         {
           filename: OLD,
           start: '2026-12-25 5:00:00 AM',
           end: '2026-12-25 6:10:00 AM',
-          character: 'Trilok',
+          character: 'Helper',
         },
       ];
     if (command === 'read_session_log') return { lines: LOGS[args.filename] };
@@ -148,7 +148,7 @@ same(
 );
 same(
   all('[role=option]').map((o) => o.textContent),
-  ['8:45 AM24 minMazorn', '5:00 AM1 h 10Trilok'],
+  ['8:45 AM24 minTester', '5:00 AM1 h 10Helper'],
   'the list'
 );
 same(text().includes('24 min, 1 command, 1 improve'), true, 'what was in it');

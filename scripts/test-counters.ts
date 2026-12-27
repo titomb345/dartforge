@@ -15,6 +15,7 @@ import {
   fitTabs,
   lastOrder,
   pastPeriods,
+  pastSkills,
   periodNote,
   rateText,
   readCount,
@@ -100,6 +101,23 @@ check(
   [5]
 );
 
+check('each period keeps its skills', pastSkills(one, 10), [{ parry: 5 }]);
+check('a quiet one none', pastSkills(rollPeriod(c, 35 * MIN, 10), 10), [{ parry: 5 }, {}, {}]);
+check(
+  'as many as periods',
+  [long.recentPeriodSkills!.length, long.recentPeriodSkills![0], long.recentPeriodSkills!.at(-1)],
+  [MAX_RECENT_PERIODS, null, { parry: 5 }]
+);
+check('put aside with them, and back', pastSkills(five, 10), [{ parry: 5 }]);
+check(
+  'after periods whose skills were not kept',
+  pastSkills(
+    rollPeriod(counter({ recentPeriods: [2, 0], recentPeriodMinutes: 10 }), 10 * MIN, 10),
+    10
+  ),
+  [null, null, { parry: 5 }]
+);
+
 console.log('2. Notes');
 check('an ended period is told with its count', endedPeriod(c, one), 5);
 check('an improve is not the end of one', endedPeriod(c, { ...c, impsInCurrentPeriod: 6 }), null);
@@ -170,7 +188,31 @@ check(
   [back.totalImps, back.skills, back.accumulatedMs, back.recentPeriods, back.startedAt],
   [5, { parry: 5 }, 14 * MIN, [5], 'then']
 );
+check('with the skills of its periods', pastSkills(back, 10), [{ parry: 5 }]);
 check('once', undoClear(back) === back, true);
+{
+  const since = rollPeriod(
+    {
+      ...gone,
+      status: 'running',
+      periodStartActiveMs: 0,
+      impsInCurrentPeriod: 1,
+      totalImps: 1,
+      periodSkills: { dodge: 1 },
+    },
+    10 * MIN,
+    10
+  );
+  const both = undoClear(since);
+  check(
+    'those since stand after them',
+    [pastPeriods(both, 10), pastSkills(both, 10)],
+    [
+      [5, 1],
+      [{ parry: 5 }, { dodge: 1 }],
+    ]
+  );
+}
 check(
   'it runs on in the same period',
   [undoClear(gone, 777).status, undoClear(gone, 777).lastResumedAt, back.impsInCurrentPeriod],

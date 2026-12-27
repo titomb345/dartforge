@@ -145,10 +145,10 @@ same(
   ['nn', false, true],
   'its switch is as it stands in the list by now'
 );
-const his = draftOf(doors[0], 'character', false, 'mazorn');
-same(whyNot('alias', his, 'mazorn'), null, 'his own, with him playing');
-same(whyNot('alias', his, 'garen')?.slice(0, 20), 'It belongs to Mazorn', 'not into another list');
-same(whyNot('alias', draftOf(newAlias(), 'global'), 'bill') !== null, true, 'empty: not yet');
+const his = draftOf(doors[0], 'character', false, 'tester');
+same(whyNot('alias', his, 'tester'), null, 'his own, with him playing');
+same(whyNot('alias', his, 'garen')?.slice(0, 20), 'It belongs to Tester', 'not into another list');
+same(whyNot('alias', draftOf(newAlias(), 'global'), 'jane') !== null, true, 'empty: not yet');
 same(whyNot('alias', draftOf(doors[0], 'character'), null) !== null, true, 'nobody logged in');
 same(
   whyNot('trigger', draftOf(trigger('a', {}), 'global'), null),
@@ -208,7 +208,7 @@ const chain = alias('both', 'hi bob\nwave', { matchMode: 'exact' });
 const expand = (input: string, aliases: Alias[], separator = ';;') =>
   expandInput(input, aliases, {
     enableSpeedwalk: true,
-    activeCharacter: 'bill',
+    activeCharacter: 'jane',
     separator,
   }).commands.map((c) => (c.type === 'send' ? c.text : c.type));
 same(expand('both', [script, chain]), ['script', 'wave'], 'a script in a chain is run, not sent');
@@ -241,6 +241,7 @@ same(
 const reads: Reads = {
   getVariables: () => [],
   getSkillCount: () => 7,
+  findSkill: (n) => (n === 'dpd' ? "delior's_pocket_dimension" : ''),
   getGameTime: () => ({}) as never,
   getCounter: () => null,
   getMovementMode: () => 'normal',
@@ -251,7 +252,7 @@ const tools = {
   aliases: [script, chain],
   separator: ';;',
   enableSpeedwalk: true,
-  activeCharacter: 'bill',
+  activeCharacter: 'jane',
   globalScript: 'function twice(x) { return x + x; }',
   reads,
 };

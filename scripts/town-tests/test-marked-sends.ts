@@ -13,7 +13,7 @@
  *
  *  A. One scripted session — a login, a survey and town blocks cut at odd
  *     TCP reads, a walk (sends nobody typed), `door n` through the /door
- *     built-in, Bill's `port` alias failing with "What ?", a move in Leading
+ *     built-in, a `port` alias failing with "What ?", a move in Leading
  *     mode whose block the pager breaks in two, a send held by the action
  *     blocker and released later — runs
  *     through the LIVE pipeline (OutputFilter → onMapLine → the shared line
@@ -156,7 +156,7 @@ const script: Step[] = [
     out: [
       lines(
         'Running under version 3.2.10-dev.608.',
-        'You are Mazorn the spyder.  You are a middle aged spyder.'
+        'You are Tester the spyder.  You are a middle aged spyder.'
       ) + '> ',
     ],
   },
@@ -183,7 +183,7 @@ const script: Step[] = [
   // a walk: steps nobody typed
   { at: s(7), sent: ['n'] },
   { at: s(8), out: [BAILEY + '> '] },
-  // `door n` (Bill's alias) runs the /door built-in
+  // `door n` (an alias) runs the /door built-in
   { at: s(10), typed: 'door n', sent: DOOR },
   {
     at: s(11),
@@ -377,7 +377,7 @@ check(
 );
 
 // --- C: an older log --------------------------------------------------------------------------
-// The Day Room split by the old logger (session_2026-07-04T13-54-29-349.log:158)
+// The Day Room split by the old logger
 const DAY_ROOM = [
   'Day Room',
   'This is a comfortable sitting room on the second floor of the keep where the',

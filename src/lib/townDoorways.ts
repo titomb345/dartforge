@@ -161,7 +161,7 @@ const ENTER_MAX_AGE = 15_000;
 
 /**
  * The ways in typed since the player was last inside, to tell which one
- * worked. Bill's aliases try several at once ("enter glade", "enter
+ * worked. An alias may try several at once ("enter glade", "enter
  * graveyard", "enter grave"): the game answers in order, "What ?" for each
  * that names nothing here, so the first one not answered so is the one.
  */
@@ -359,8 +359,9 @@ export function townDoorways(town: Town, towns: TownMapStore, hexes: HexMapStore
 export interface WayOut {
   /** The command that goes out, null when not known */
   cmd: string | null;
-  /** The terrain of each hex it comes out on */
-  terrains: HexTerrainType[];
+  /** The hexes it comes out on (some places move about): the one last walked
+   *  on first, then the most walked */
+  hexes: (HexPos & { terrain: HexTerrainType })[];
 }
 
 /** The rooms of a town that lead out to the hexes */
@@ -371,12 +372,23 @@ export function waysOut(
 ): ReadonlyMap<number, WayOut> {
   const out = new Map<number, WayOut>();
   for (const { roomId, out: cmd, hex } of townDoorways(town, towns, hexes)) {
-    const way = out.get(roomId) ?? { cmd: null, terrains: [] };
+    const way = out.get(roomId) ?? { cmd: null, hexes: [] };
     way.cmd ??= cmd;
-    const terrain = hexes.get(hex.island, hex.q, hex.r)?.terrain;
-    if (terrain && terrain !== 'unknown' && !way.terrains.includes(terrain))
-      way.terrains.push(terrain);
+    const terrain = hexes.get(hex.island, hex.q, hex.r)?.terrain ?? 'unknown';
+    way.hexes.push({ ...hex, terrain });
     out.set(roomId, way);
+  }
+  for (const [roomId, way] of out) {
+    const rank = (hex: HexPos): number => {
+      if (hexes.pos && hexDistance(hex, hexes.pos) === 0) return Infinity;
+      const walked = town.ways?.find((w) => {
+        const at = w.roomId === roomId ? parseKey(w.hex) : null;
+        return at !== null && hexDistance(at, hex) === 0;
+      });
+      return walked ? votes(walked) : 0;
+    };
+    if (way.hexes.length > 1)
+      way.hexes.sort((a, b) => (rank(a) === rank(b) ? 0 : rank(b) - rank(a)));
   }
   return out;
 }

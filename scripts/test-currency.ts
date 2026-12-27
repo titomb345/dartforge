@@ -99,22 +99,22 @@ const heard = (text: string) => {
 // (Lines from the session logs)
 const ERIS = `Gordon says in common, 'You have thirty-three thousand eight hundred eighty-nine
 gold suns, two groats, four silver pence, one silver farthing, four bits, and
-two minims deposited here, Mazorn.'`;
+two minims deposited here, Tester.'`;
 const SORIKTOS = `Malik says in common, 'You have seven thousand eight hundred sixty-four gold
 rials, one dinar, six dirhams, three qirats, and five fulus deposited here,
-Mazorn.'`;
-const NOTHING = "Gordon says in common, 'You have nothing deposited here, Mazorn.'";
+Tester.'`;
+const NOTHING = "Gordon says in common, 'You have nothing deposited here, Tester.'";
 same(heard(ERIS), ['Gordon', ['ferdarchian', 50_834_947]], 'the bank in Eris');
 same(heard(`> ${SORIKTOS}`), ['Malik', ['tirachian', 39_321_635]], 'the bank in Soriktos');
 same(
-  heard("Malik says in common, 'You have five silver qirats deposited here, Mazorn.'"),
+  heard("Malik says in common, 'You have five silver qirats deposited here, Tester.'"),
   ['Malik', ['tirachian', 50]],
   'one kind of coin'
 );
 same(
   [
-    "Gordon says in common, 'You have twelve gold suns and two groats deposited here, Mazorn.'",
-    "Gordon says in common, 'You have one hundred and two suns and one groat deposited here, Mazorn.'",
+    "Gordon says in common, 'You have twelve gold suns and two groats deposited here, Tester.'",
+    "Gordon says in common, 'You have one hundred and two suns and one groat deposited here, Tester.'",
   ].map(heard),
   [
     ['Gordon', ['ferdarchian', 12 * 1500 + 2 * 500]],
@@ -123,14 +123,14 @@ same(
   'two kinds of coin come without a comma'
 );
 same(heard(NOTHING), ['Gordon', null], 'nothing');
-same(hear(SORIKTOS)!.to, 'Mazorn', 'whose it is');
+same(hear(SORIKTOS)!.to, 'Tester', 'whose it is');
 same(heard("Bob says in common, 'You have two bits deposited here.'"), null, 'no teller speaks so');
 same(
   [
     "Malik says in common, 'You don't have enough deposited here to cover that and\nthe transaction charge.'",
     "Bob says in common, 'You have three rials deposited here and there.'",
-    "Gordon says in common, 'You have two suns, many groats deposited here, Mazorn.'",
-    "Gordon says in common, 'You have two suns, one\nThe door opens.\ngroat deposited here, Mazorn.'",
+    "Gordon says in common, 'You have two suns, many groats deposited here, Tester.'",
+    "Gordon says in common, 'You have two suns, one\nThe door opens.\ngroat deposited here, Tester.'",
   ].map(heard),
   [null, null, null, null],
   'other words, and words it cannot read whole'
@@ -241,7 +241,7 @@ const tab = (name: string) =>
       .dispatchEvent(new window.Event('click', { bubbles: true }))
   );
 
-await play('Mazorn');
+await play('Tester');
 same(text().includes('1 sun= 3 groats= 15 pence'), true, 'nothing typed: what coins are worth');
 await tab('Bank');
 same(text().includes('Ask a teller'), true, 'no bank yet');
@@ -264,10 +264,10 @@ same(
   [true, true],
   'the balance stays'
 );
-same([...files.keys()], ['bank-mazorn.json/banks'], 'kept under the character');
-await play('Trilok');
+same([...files.keys()], ['bank-tester.json/banks'], 'kept under the character');
+await play('Helper');
 same(text().includes('Ask a teller'), true, 'another character has their own');
-await play('Mazorn');
+await play('Tester');
 same(text().includes('7,864 rials'), true, 'and back');
 
 if (failures) {

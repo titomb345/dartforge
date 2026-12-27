@@ -86,40 +86,60 @@ function RowBar({
   leftName,
   now,
   was,
+  zeros,
+  hint,
 }: {
   slots: SlotMeta[];
   total: number;
   leftName: string;
   now: SlotValues | undefined;
   was: SlotValues | undefined;
+  /** Slots at zero too: a letter, which widens under the mouse */
+  zeros: boolean;
+  /** Goes after each part's name in its tooltip */
+  hint: string;
 }) {
   const keys = slots.map((s) => s.key);
   const left = pointsLeft(keys, now, total);
   return (
     <div className="flex gap-[2px] h-[2.2em] min-w-0">
-      {barParts(keys, now, was).map((part) => {
+      {barParts(keys, now, was, zeros).map((part) => {
         const slot = slots.find((s) => s.key === part.slot)!;
         const changed = part.was !== null;
+        const zero = part.value === 0;
         return (
           <div
             key={part.slot}
             data-slot={part.slot}
-            className="alloc-part flex flex-col items-center justify-center overflow-hidden rounded-[3px] leading-none whitespace-nowrap"
-            style={{
-              flex: `${part.value} 1 0`,
-              minWidth: '1.9em',
-              background: slot.fill,
-            }}
-            title={`${slot.name} ${changed ? `${part.was} → ` : ''}${part.value}`}
+            className={cn(
+              'alloc-part flex flex-col items-center justify-center overflow-hidden rounded-[3px] leading-none whitespace-nowrap',
+              zero && 'alloc-zero'
+            )}
+            style={
+              zero
+                ? { background: `color-mix(in srgb, ${slot.fill} 45%, transparent)` }
+                : { flex: `${part.value} 1 0`, minWidth: '1.9em', background: slot.fill }
+            }
+            title={`${slot.name} ${changed ? `${part.was} → ` : ''}${part.value}${hint}`}
           >
-            <span className="font-bold text-text-label" style={{ fontSize: '0.66em' }}>
+            <span
+              className={cn(
+                'font-bold',
+                !zero ? 'text-text-label' : changed ? 'text-amber' : 'text-text-muted'
+              )}
+              style={{ fontSize: '0.66em' }}
+            >
               <span className="alloc-long">{slot.name.toUpperCase()}</span>
               <span className="alloc-short">{slot.short}</span>
             </span>
             <span
-              className={cn('font-bold tabular-nums', changed ? 'text-amber' : 'text-text-primary')}
+              className={cn(
+                'font-bold tabular-nums',
+                changed ? 'text-amber' : 'text-text-primary',
+                zero && 'alloc-nil'
+              )}
             >
-              {changed && (
+              {changed && !zero && (
                 <span className="alloc-was font-normal text-text-label">{part.was} → </span>
               )}
               {part.value}
@@ -236,6 +256,7 @@ function Stepper({
   );
   return (
     <div
+      data-stepper={slot.key}
       className="flex items-center min-w-0 h-[2.4em] rounded bg-bg-canvas/60 overflow-hidden"
       style={{
         borderLeft: `3px solid ${value > 0 ? slot.strip : `color-mix(in srgb, ${slot.strip} 35%, transparent)`}`,
@@ -298,6 +319,67 @@ function Stepper({
       {step(1)}
     </div>
   );
+}
+
+/** Within this long, another turn of the wheel belongs to the same scroll */
+const SCROLL_MS = 300;
+
+/**
+ * The mouse wheel steps the number under the mouse, Shift by 5. It stays with
+ * that number until the mouse moves, since the bar shifts under it as numbers
+ * change. A scroll that began beside the numbers goes on over them.
+ */
+function useWheelSteps(
+  box: React.RefObject<HTMLElement | null>,
+  on: boolean,
+  step: (row: string, slot: string, by: number) => void
+) {
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !on) return;
+    let hold: { row: string; slot: string; rest: number } | null = null;
+    let scrolledAt = -Infinity;
+    const letGo = () => void (hold = null);
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return; // zoom
+      if (!hold) {
+        const at = e.target as HTMLElement;
+        const part = at.closest<HTMLElement>('[data-slot], [data-stepper]');
+        const row = at.closest<HTMLElement>('[data-limb]')?.dataset.limb;
+        const slot = part?.dataset.slot ?? part?.dataset.stepper;
+        const now = Date.now();
+        if (!row || !slot || at.tagName === 'INPUT' || now - scrolledAt < SCROLL_MS) {
+          scrolledAt = now;
+          return;
+        }
+        hold = { row, slot, rest: 0 };
+      }
+      e.preventDefault(); // not a scroll too
+      // (Shift turns the wheel sideways)
+      const delta = e.deltaY || e.deltaX;
+      const turned = e.deltaMode === 0 ? delta / 100 : delta / 3;
+      hold.rest += turned;
+      // A touchpad sends many small ones; a notch is one event, of less than 100
+      // when Windows scales the screen
+      const notches =
+        Math.abs(turned) >= 0.5
+          ? Math.sign(turned) * Math.max(1, Math.floor(Math.abs(turned) + 0.25))
+          : Math.trunc(hold.rest);
+      if (notches === 0) return;
+      hold.rest = 0;
+      stepRef.current(hold.row, hold.slot, -notches * (e.shiftKey ? 5 : 1));
+    };
+    // (React's own wheel events can't keep the list from scrolling)
+    el.addEventListener('wheel', onWheel, { passive: false });
+    for (const type of ['mousemove', 'mousedown', 'mouseleave']) el.addEventListener(type, letGo);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      for (const type of ['mousemove', 'mousedown', 'mouseleave'])
+        el.removeEventListener(type, letGo);
+    };
+  }, [box, on]);
 }
 
 /** How long a limb's numbers take to slide open or shut */
@@ -522,6 +604,8 @@ interface BoardProps {
   setups: readonly Setup[];
   /** The setup looked at; null: what is set now */
   viewed: Setup | null;
+  /** The bars show the slots at zero too */
+  zeros: boolean;
   emptyText: string;
   onView: (id: string | null) => void;
   /** Change a slot on these rows, of the setup looked at or of the live ones */
@@ -580,6 +664,11 @@ function Board(p: BoardProps) {
     for (const row of which)
       for (const key of keys) onEdit([row], key, { to: old(row)?.[key] ?? 0 });
   };
+  // Not on a profile: that one is saved as it is changed, and a turn of the
+  // wheel is too easily made without meaning it
+  useWheelSteps(box, !viewed && rows.length > 0, (row, slot, by) =>
+    onEdit(targets(row), slot, { by })
+  );
   const send = (row?: string, saveTo?: string) => {
     setEveryRow(false);
     p.onSend(row, saveTo);
@@ -760,6 +849,8 @@ function Board(p: BoardProps) {
                     leftName={p.leftName}
                     now={shown(row)}
                     was={viewed ? undefined : live[row]}
+                    zeros={p.zeros && !viewed}
+                    hint={viewed ? '' : '\nMouse wheel: up or down by 1 (Shift: 5)'}
                   />
                 </button>
                 <Accordion open={open === row}>
@@ -971,6 +1062,7 @@ function CombatBoard({ pinned }: { pinned: boolean }) {
       draftFrom={a.draftFrom}
       setups={setups}
       viewed={viewed}
+      zeros={a.showZeros}
       emptyText="No limbs seen yet. They show up once you log in."
       onView={(id) => {
         if (id) a.setCurrentProfileIndex(setups.findIndex((s) => s.id === id));
@@ -1030,6 +1122,7 @@ function MagicBoard({ pinned }: { pinned: boolean }) {
       draftFrom={a.magicDraftFrom}
       setups={setups}
       viewed={viewed}
+      zeros={a.showZeros}
       emptyText=""
       onView={(id) => {
         if (id) a.setCurrentMagicProfileIndex(setups.findIndex((s) => s.id === id));
@@ -1072,7 +1165,7 @@ const TABS: { tab: AllocTab; name: string }[] = [
 
 export const AllocPanel = memo(function AllocPanel({ mode = 'slideout' }: PinnablePanelProps) {
   const isPinned = mode === 'pinned';
-  const { allocTab, setAllocTab, activeCharacter } = useAllocContext();
+  const { allocTab, setAllocTab, showZeros, setShowZeros, activeCharacter } = useAllocContext();
   const { panelFontSize, allocFontSize } = useAppSettingsContext();
 
   // The title is the switch: the pin controls leave no room for one beside it,
@@ -1097,6 +1190,26 @@ export const AllocPanel = memo(function AllocPanel({ mode = 'slideout' }: Pinnab
     </span>
   );
 
+  const zerosButton = (
+    <button
+      onClick={() => setShowZeros(!showZeros)}
+      aria-pressed={showZeros}
+      title={
+        showZeros
+          ? 'Live shows the slots at 0 too. Click to hide them'
+          : 'Show the slots at 0 too, to turn the mouse wheel over them'
+      }
+      className={cn(
+        'h-[18px] px-1.5 rounded border text-[10px] font-semibold leading-none cursor-pointer transition-colors',
+        showZeros
+          ? 'border-text-primary text-text-primary'
+          : 'border-border text-text-dim hover:text-text-label'
+      )}
+    >
+      Show 0s
+    </button>
+  );
+
   return (
     <div
       className={
@@ -1106,7 +1219,13 @@ export const AllocPanel = memo(function AllocPanel({ mode = 'slideout' }: Pinnab
       }
       style={{ fontSize: (allocFontSize ?? panelFontSize) + 'px' }}
     >
-      <PanelHeader icon={<AllocIcon size={12} />} title={title} panel="alloc" mode={mode} />
+      <PanelHeader
+        icon={<AllocIcon size={12} />}
+        title={title}
+        badge={zerosButton}
+        panel="alloc"
+        mode={mode}
+      />
       {allocTab === 'combat' ? (
         <CombatBoard pinned={isPinned} key={`combat-${activeCharacter}`} />
       ) : (

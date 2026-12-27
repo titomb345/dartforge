@@ -169,8 +169,8 @@ const engine: TownReplay = new TownReplay(
 );
 
 if (loadFile) {
-  // A live map file says nothing about its owner: its name does
-  // (map-mazorn.json); without one the first login would adopt the stores
+  // a live map file says nothing about its owner: its name does
+  // (map-tester.json); without one the first login would adopt the stores
   engine.load(JSON.parse(fs.readFileSync(loadFile, 'utf8')), mapFileOwner(loadFile));
   if (engine.char === null) {
     console.log(

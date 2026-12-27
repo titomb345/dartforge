@@ -8,12 +8,14 @@
 import type { Alias } from '../types/alias';
 import type { ChatFilters, ChatMessage } from '../types/chat';
 import type { CounterStatus, ImproveCounter } from '../types/counter';
-import type { QuickButton } from '../types';
+import type { Macro, QuickButton } from '../types';
+import { hotkeyToString } from '../types/macro';
 import type { Trigger } from '../types/trigger';
 import type { MapTrackerState } from '../hooks/useMapTracker';
 import type { Belief } from './alignmentPatterns';
 import type { StatusReadoutKey } from '../components/SortableStatusBar';
 import type { RoomSearchResult } from './roomSearch';
+import type { RunningThing } from './runningThings';
 import { draftOf, toSave, whyNot } from './automationDraft';
 import { newAlias, newTrigger, type ItemScope } from './automationItems';
 import { pastPeriods } from './counterPeriods';
@@ -48,6 +50,10 @@ export type Ask =
   | { do: 'resumeWalk' }
   | { do: 'forgetWalk' }
   | { do: 'search'; n: number; text: string }
+  /** A key of the page's keyboard that a macro has */
+  | { do: 'macro'; id: string }
+  /** Stop something that runs by itself (or change it: see its `act`) */
+  | { do: 'running'; id: string }
   | { do: 'counter'; id: string; act: 'toggle' | 'clear' | 'undo' }
   | { do: 'switch'; kind: PhoneKind; id: string; on: boolean }
   | {
@@ -107,8 +113,14 @@ export interface PhoneCounter {
 /** Bars there is room for on a page */
 const PHONE_PERIODS = 40;
 
+/** What the player set the computer's maps to show */
+export interface PhoneMapLook {
+  terrainArt: boolean;
+  fog: boolean;
+  roomLabels: boolean;
+}
 /** The part of the map's state the page draws from */
-export type PhoneMapState = Omit<MapTrackerState, 'version'>;
+export type PhoneMapState = Omit<MapTrackerState, 'version'> & { look: PhoneMapLook };
 
 export interface PhoneItem {
   kind: PhoneKind;
@@ -165,6 +177,18 @@ export interface PhoneButton {
   on: boolean;
 }
 
+/** A macro, for a page with a real keyboard: its key as hotkeyToString has it */
+export interface PhoneMacro {
+  id: string;
+  key: string;
+}
+
+/** Something that runs by itself, as a chip on the computer tells it */
+export type PhoneRunning = Omit<RunningThing, 'at' | 'busy' | 'run'> & {
+  /** Until it goes off, when this was told: a phone's clock may be off */
+  leftMs: number | null;
+};
+
 export interface PhoneWho {
   players: PhonePlayer[];
   totalEstimated: number | null;
@@ -202,6 +226,14 @@ export function phoneButton(btn: QuickButton, getVariable: (name: string) => str
     on: !!step,
   };
 }
+
+export const phoneMacros = (macros: readonly Macro[]): PhoneMacro[] =>
+  macros.filter((m) => m.enabled).map((m) => ({ id: m.id, key: hotkeyToString(m.hotkey) }));
+
+export const phoneRunning = (
+  { at, busy: _busy, run: _run, ...thing }: RunningThing,
+  now: number
+): PhoneRunning => ({ ...thing, leftMs: at === null ? null : at - now });
 
 export function phoneCounter(
   c: ImproveCounter,

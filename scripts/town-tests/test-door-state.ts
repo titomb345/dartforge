@@ -58,7 +58,7 @@ check(
 );
 // Two-exit lists join with a bare "and": a door WEST plus a plain exit EAST
 // (the Eris keep's Assembly Hall: east is the Messhall, whose west is plain —
-// session_2026-07-07T02-57-52-521.log:158-169). "leading DIR and DIR" never
+// 158-169). "leading DIR and DIR" never
 // occurs inside a 3+ exit list.
 check('There are two exits: a closed pair of oak doors leading west and east.', {
   doorDirs: ['w'],
@@ -86,12 +86,12 @@ check('There are two exits: a closed trapdoor leading up and down.', {
 });
 // Two doors in a two-exit list keep their OWN states (DartMUD repeats the
 // whole phrase when both exits are doors). Felora's Fibers: the shop door
-// SW stands open (session_2026-07-13T03-35-32-238.log:10621)...
+// SW stands open...
 check('There are two exits: a closed door leading east and an open door leading southwest.', {
   doorDirs: ['e', 'sw'],
   openDoorDirs: ['sw'],
 });
-// ...the Byre: the east gate is closed (session_2026-07-06T00-03-28-376.log:2932)
+// ...the Byre: the east gate is closed
 check(
   'There are two exits: an open cedar gate leading north and a closed iron gate leading east.',
   { doorDirs: ['e', 'n'], openDoorDirs: ['n'], doorNouns: { e: 'gate', n: 'gate' } }
@@ -105,7 +105,7 @@ check(
   { doorDirs: ['nw', 'u'], openDoorDirs: ['nw'], doorNouns: { nw: 'curtain', u: 'hatch' } }
 );
 // A door onto a NAMED exit is a named exit, not a direction
-// (session_2026-06-19T17-53-55-411.log:5476)
+//
 check('There are two exits: a closed curtain leading backroom and west.', {
   doorDirs: [],
   openDoorDirs: [],
@@ -120,7 +120,7 @@ check('There are two exits: west and an open wooden door leading doorway.', {
   named: ['doorway'],
 });
 // Every non-direction item is a named exit (Syphe's hole:
-// session_2026-07-05T15-39-35-835.log:2952; MUSH: path 4,598, hole 994,
+// 2952; MUSH: path 4,598, hole 994,
 // in 643, ocean 347, pool 243, ...), sorted
 check('There are three exits: back, south, and hole.', {
   doorDirs: [],

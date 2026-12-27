@@ -541,6 +541,15 @@ export function MoreVerticalIcon({ size = 12 }: IconProps) {
   );
 }
 
+/** Going up or down: a small filled triangle */
+export function TrendIcon({ size = 8, up }: IconProps & { up: boolean }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" fill="currentColor">
+      <path d={up ? 'M4 1 7.5 7h-7Z' : 'M4 7 .5 1h7Z'} />
+    </svg>
+  );
+}
+
 export function ChevronDownIcon({ size = 10 }: IconProps) {
   return (
     <svg

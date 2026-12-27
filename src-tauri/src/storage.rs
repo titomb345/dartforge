@@ -1093,7 +1093,7 @@ fn describe_log(path: &Path, who: &Regex) -> std::io::Result<SessionLogFacts> {
     })
 }
 
-/// "Entering the game as Mazorn...", or the score's "You are Mazorn the spyder."
+/// "Entering the game as Tester...", or the score's "You are Tester the spyder."
 fn who_played() -> Result<Regex, regex::Error> {
     Regex::new(r"\] (?:> )?(?:Entering the game as ([A-Z][\w'-]+)|You are ([A-Z][\w'-]+) the )")
 }
@@ -1426,9 +1426,9 @@ mod tests {
 
     #[test]
     fn an_old_backup_replaces_the_shared_map() {
-        let old = ["settings.json", "map-mazorn.json", "map-trilok.json"];
+        let old = ["settings.json", "map-tester.json", "map-helper.json"];
         assert!(holds_only_own_maps(old.into_iter()));
-        let new = ["map-_shared.json", "map-mazorn.json"];
+        let new = ["map-_shared.json", "map-tester.json"];
         assert!(!holds_only_own_maps(new.into_iter()));
         assert!(!holds_only_own_maps(["settings.json"].into_iter()));
         assert!(!holds_only_own_maps(std::iter::empty()));
@@ -1480,8 +1480,8 @@ mod tests {
         let one = map_lock_path(Path::new("C:/Data/DartForge"));
         assert_eq!(one, map_lock_path(Path::new("c:\\data\\dartforge\\")));
         assert_ne!(one, map_lock_path(Path::new("C:/Data/Other")));
-        assert!(is_side_map("map-_shared-trilok.json"));
-        assert!(!is_side_map("map-_shared.json") && !is_side_map("map-trilok.json"));
+        assert!(is_side_map("map-_shared-helper.json"));
+        assert!(!is_side_map("map-_shared.json") && !is_side_map("map-helper.json"));
     }
 
     #[tokio::test]
@@ -1522,7 +1522,7 @@ mod tests {
         fs::write(
             dir.join(new),
             "[2026-12-25 8:45:31 AM] Welcome to DartMUD.\n\
-             [2026-12-25 8:45:31 AM] Entering the game as Mazorn...\n\
+             [2026-12-25 8:45:31 AM] Entering the game as Tester...\n\
              [2026-12-25 8:45:32 AM] >> [sent] look sword\n\
              [2026-12-25 8:45:32 AM] << [gmcp] Room.Info {\"name\":\"Sword\"}\n\
              [2026-12-25 9:04:55 AM] >> look Sword\n",
@@ -1530,7 +1530,7 @@ mod tests {
         .unwrap();
         fs::write(
             dir.join(old),
-            "[2026-12-10 9:01:44 AM] > You are Trilok the human.  You carry a sword.\n",
+            "[2026-12-10 9:01:44 AM] > You are Helper the human.  You carry a sword.\n",
         )
         .unwrap();
         fs::write(dir.join("notes.log"), "sword").unwrap();
@@ -1539,9 +1539,9 @@ mod tests {
         let facts = describe_log(&dir.join(new), &who).unwrap();
         assert_eq!(facts.start.as_deref(), Some("2026-12-25 8:45:31 AM"));
         assert_eq!(facts.end.as_deref(), Some("2026-12-25 9:04:55 AM"));
-        assert_eq!(facts.character.as_deref(), Some("Mazorn"));
+        assert_eq!(facts.character.as_deref(), Some("Tester"));
         let facts = describe_log(&dir.join(old), &who).unwrap();
-        assert_eq!(facts.character.as_deref(), Some("Trilok"));
+        assert_eq!(facts.character.as_deref(), Some("Helper"));
 
         let found = search_logs(&dir, "sword", false, LineKind::All, 10).unwrap();
         let at: Vec<_> = found
@@ -1585,36 +1585,36 @@ mod tests {
         let put = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
         let get = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
         put("a.json", "old a");
-        put("map-mazorn.json", "old map");
+        put("map-tester.json", "old map");
         let zip = dir
             .join("backups")
             .join(back_up("auto", &dir, &DiskLocks::default()).unwrap());
 
         put("a.json", "new a");
         put("map-_shared.json", "shared");
-        put("map-_shared-trilok.json", "side");
+        put("map-_shared-helper.json", "side");
         put("z.json", "not in it");
         // One of its files can't be written: a folder has its name
-        fs::remove_file(dir.join("map-mazorn.json")).unwrap();
-        fs::create_dir(dir.join("map-mazorn.json")).unwrap();
+        fs::remove_file(dir.join("map-tester.json")).unwrap();
+        fs::create_dir(dir.join("map-tester.json")).unwrap();
         assert!(put_back(&zip, &dir).is_err());
         assert_eq!(get("a.json"), "new a");
         assert_eq!(get("map-_shared.json"), "shared");
 
         // A temp file that can't be made stops it after the first file
-        fs::remove_dir(dir.join("map-mazorn.json")).unwrap();
-        fs::create_dir(dir.join("map-mazorn.json.tmp")).unwrap();
+        fs::remove_dir(dir.join("map-tester.json")).unwrap();
+        fs::create_dir(dir.join("map-tester.json.tmp")).unwrap();
         assert!(put_back(&zip, &dir).is_err());
         assert_eq!(get("a.json"), "new a");
-        assert_eq!(get("map-_shared-trilok.json"), "side");
+        assert_eq!(get("map-_shared-helper.json"), "side");
 
-        fs::remove_dir(dir.join("map-mazorn.json.tmp")).unwrap();
+        fs::remove_dir(dir.join("map-tester.json.tmp")).unwrap();
         put_back(&zip, &dir).unwrap();
         assert_eq!(get("a.json"), "old a");
-        assert_eq!(get("map-mazorn.json"), "old map");
+        assert_eq!(get("map-tester.json"), "old map");
         assert_eq!(get("z.json"), "not in it");
         assert!(!dir.join("map-_shared.json").exists());
-        assert!(!dir.join("map-_shared-trilok.json").exists());
+        assert!(!dir.join("map-_shared-helper.json").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1673,7 +1673,7 @@ mod tests {
     #[test]
     fn big_files_are_compact_and_the_rest_indented() {
         let json = br#"{"b":1,"a":["x"]}"#;
-        for name in ["map-mazorn.json", "chat-history.json", "chat-recent.json"] {
+        for name in ["map-tester.json", "chat-history.json", "chat-recent.json"] {
             assert_eq!(&*data_file_bytes(name, json).unwrap(), json, "{name}");
         }
         for name in ["settings.json", "map-notes.txt", "aliases.json"] {
@@ -1683,7 +1683,7 @@ mod tests {
                 "{name}"
             );
         }
-        for name in ["map-mazorn.json", "settings.json"] {
+        for name in ["map-tester.json", "settings.json"] {
             assert!(data_file_bytes(name, br#"{"b":1"#).is_err(), "{name}");
             assert!(data_file_bytes(name, b"").is_err(), "{name}");
         }

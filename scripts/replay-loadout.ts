@@ -14,11 +14,12 @@
  *   npx tsx scripts/replay-loadout.ts --all     (all Dropbox session logs)
  */
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { LoadoutTracker, isHandLimb } from '../src/lib/loadout';
 import { isMarkedLog, loggedCommand, parserText } from './lib/replayCorpus';
 
-const SESSIONS_DIR = 'C:/Users/titom/Dropbox/DM/Dartforge/sessions';
+const SESSIONS_DIR = path.join(os.homedir(), 'Dropbox/DM/Dartforge/sessions');
 
 const args = process.argv.slice(2);
 const files = args.includes('--all')

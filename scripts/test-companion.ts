@@ -1,15 +1,17 @@
 /**
  * What the app and the Mobile Companion tell each other: the copy of the map
  * stays equal to the map, and the phone's editor of triggers and aliases can
- * change no more than it shows.
+ * change no more than it shows. And the list of what runs by itself.
  *
  *   npx tsx scripts/test-companion.ts
  */
 import { isDeepStrictEqual as same } from 'node:util';
 import { newAlias, newTrigger } from '../src/lib/automationItems';
-import { itemFromPhone, phoneItem } from '../src/lib/companion';
+import type { CommandInputState } from '../src/contexts/CommandInputContext';
+import { itemFromPhone, phoneItem, phoneRunning } from '../src/lib/companion';
 import { HexMapStore } from '../src/lib/hexMap';
 import { MapCopy, MapTeller, type MapNews } from '../src/lib/mapNews';
+import { runningThings } from '../src/lib/runningThings';
 import { TownMapStore } from '../src/lib/townMap';
 import type { TownDir, TownRoomBlock } from '../src/lib/townParser';
 import type { Alias, Trigger } from '../src/types';
@@ -72,6 +74,38 @@ const wire = (news: MapNews | null) => JSON.parse(JSON.stringify(news)) as MapNe
   check('what is done to a copy does not stay in it', equal());
 }
 
+// ── What runs by itself ─────────────────────────────────────────────
+{
+  const did: string[] = [];
+  const state = {
+    ...{ whoAutoRefreshEnabled: true, whoRefreshMinutes: 5, whoNextAt: 61_000 },
+    onToggleWhoAutoRefresh: () => did.push('who'),
+    activeTimers: [{ id: 't1', name: 'heal', nextAt: 9000 }],
+    onToggleTimer: (id: string) => did.push(id),
+    ...{ movementMode: 'leading', onToggleMovementMode: () => did.push('mode') },
+    ...{ powercastActive: true, powercastPhase: 'channelling', powercastPaused: false },
+    ...{ powercastChannelsDone: 3, powercastChannelCount: 13, powercastCycleCount: 5 },
+    onStopPowercast: () => did.push('powercast'),
+    onDoneBy: (command: string) => did.push(command),
+    announceMode: 'off',
+  } as unknown as CommandInputState;
+  const all = runningThings(state, () => true, false);
+  const ids = all.map((r) => r.id).join();
+  check('all that runs is listed', ids === 'who,timer:t1,movement,powercast', ids);
+  all.forEach((r) => r.run());
+  check('each stops its own', did.join() === 'who,t1,mode,powercast,/autopowercast off', did);
+  const last = all[all.length - 1];
+  check('with its progress', last.detail === '3/13' && last.count === 5, last);
+  const some = runningThings(state, (kind) => kind !== 'custom', true).map((r) => r.id);
+  check(
+    'a kind that is hidden is left out',
+    some.join() === 'stopped,who,movement,powercast',
+    some
+  );
+  const told = JSON.parse(JSON.stringify(phoneRunning(all[0], 1000))) as Record<string, unknown>;
+  check('the phone hears the time left', told.leftMs === 60_000 && !('at' in told), told);
+}
+
 // ── Triggers and aliases ────────────────────────────────────────────
 {
   const trigger: Trigger = {
@@ -88,7 +122,7 @@ const wire = (news: MapNews | null) => JSON.parse(JSON.stringify(news)) as MapNe
     (Object.keys({ ...trigger, ...other }) as (keyof Trigger)[]).filter(
       (k) => k !== 'updatedAt' && (other[k] || null) !== (trigger[k] || null)
     );
-  const kept = itemFromPhone('trigger', trigger, 'global', { body: 'eat fish' }, 'mazorn');
+  const kept = itemFromPhone('trigger', trigger, 'global', { body: 'eat fish' }, 'tester');
   check('one field changes', kept.item?.body === 'eat fish', kept);
   const back = { ...(kept.item as Trigger), body: 'eat bread' };
   check('and nothing else does', unlike(back).length === 0, unlike(back));
@@ -104,7 +138,7 @@ const wire = (news: MapNews | null) => JSON.parse(JSON.stringify(news)) as MapNe
     script,
     'global',
     { name: 'Go', body: 'await send("quit")', bodyMode: 'script' } as never,
-    'mazorn'
+    'tester'
   );
   check('nor changed', tried.item?.body === script.body && tried.item.name === 'Go', tried);
   const plain = itemFromPhone(
@@ -112,12 +146,12 @@ const wire = (news: MapNews | null) => JSON.parse(JSON.stringify(news)) as MapNe
     null,
     'global',
     { pattern: 'x', body: 'look', bodyMode: 'script', id: 'a1' } as never,
-    'mazorn'
+    'tester'
   );
   check('nor a new one made', plain.item?.bodyMode !== 'script' && plain.item?.id !== 'a1', plain);
 
   const why = (fields: object) =>
-    itemFromPhone('trigger', null, 'global', fields as never, 'mazorn').why;
+    itemFromPhone('trigger', null, 'global', fields as never, 'tester').why;
   check('without words it is refused', !!why({ pattern: '', body: 'look' }));
   check('a broken regex is refused', !!why({ pattern: '(', matchMode: 'regex', body: 'look' }));
   check('a good one is not', why({ pattern: 'hungry', body: 'eat' }) === null);
@@ -126,7 +160,7 @@ const wire = (news: MapNews | null) => JSON.parse(JSON.stringify(news)) as MapNe
     trigger,
     'global',
     { pattern: 5, matchMode: 'prefix', gag: 'yes', body: null } as never,
-    'mazorn'
+    'tester'
   );
   check(
     'what makes no sense is left out',

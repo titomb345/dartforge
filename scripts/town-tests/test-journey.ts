@@ -417,7 +417,23 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   w.hexes.clearPlaces(0, 9, 0);
   check(cleared.marker === 'none', 'B: "No icon" stays');
   const outs = () => JSON.stringify([...waysOut(w.alder, w.towns, w.hexes)]);
-  check(outs() === `[[${w.gate.id},{"cmd":"e","terrains":["plains"]}]]`, `B: ways out (${outs()})`);
+  check(
+    outs() === `[[${w.gate.id},{"cmd":"e","hexes":[{"island":0,"q":0,"r":0,"terrain":"plains"}]}]]`,
+    `B: ways out (${outs()})`
+  );
+  // A place that moves about: the hex last walked on first, else the most walked
+  const { ways } = w.alder;
+  w.alder.ways = [
+    { hex: '0:1,0', roomId: w.gate.id, out: { cmd: 'e', n: 2 } },
+    { hex: '0:2,0', roomId: w.gate.id, out: { cmd: 'e', n: 5 } },
+  ];
+  const first = () => waysOut(w.alder, w.towns, w.hexes).get(w.gate.id)!.hexes[0].q;
+  check(first() === 2, `B: the most walked hex first (${first()})`);
+  const pos = w.hexes.pos;
+  w.hexes.pos = { island: 0, q: 1, r: 0 };
+  check(first() === 1, `B: the one last walked on before it (${first()})`);
+  w.hexes.pos = pos;
+  w.alder.ways = ways;
   const map = townsByHex(w.towns, w.hexes, 0);
   check(
     [...map].map(([k, t]) => `${k}=${t.map((x) => x.name)}`).join(' ') === '0,0=Alder 4,0=Barrow',
@@ -754,10 +770,10 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   check(!seen(fire), 'G: lit by someone else');
   check(!seen('You touch the northwest portal but nothng happens.', fire), 'G: a dead one');
   check(!seen('You touch the portal.', fire), 'G: another portal');
-  a.towns.portalUsers.add('mazorn');
+  a.towns.portalUsers.add('tester');
   const saved = TownMapStore.deserialize(JSON.parse(JSON.stringify(a.towns.serialize())));
   check(
-    saved.portalUsers.has('mazorn') && saved.portalLinks().length === 4,
+    saved.portalUsers.has('tester') && saved.portalLinks().length === 4,
     'G: saved with the map'
   );
 }

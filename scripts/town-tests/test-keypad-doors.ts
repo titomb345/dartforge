@@ -140,7 +140,7 @@ go('e');
 loc.onMoveFailed(true);
 same(loc.doorAhead('e')?.open, false, 'D: the bump shut it on the map');
 
-// --- F: opened by hand (Bill types "oe", then "e")
+// --- F: opened by hand (an alias, then "e")
 same(loc.doorAhead('w')?.open, false, 'F: the cedar gate is closed');
 go('open w gate');
 same(loc.doorAhead('w')?.open, true, 'F: opened by hand: a plain step');

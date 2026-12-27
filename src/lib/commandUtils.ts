@@ -180,6 +180,8 @@ export interface CommandRunner {
   convert: (args: string) => void;
   getVariables: () => Variable[];
   getSkillCount: (skillName: string) => number;
+  /** "dpd" -> "delior's_pocket_dimension" (skillLookup.ts); '' when no one skill fits */
+  findSkill: (nickname: string) => string;
   readFile: (path: string) => Promise<string>;
   writeFile: (path: string, content: string) => Promise<void>;
   playSound: (id: number | string) => void;
@@ -228,7 +230,7 @@ export async function executeCommands(
   const overrides = localVars ?? [];
   const ev = (text: string) => {
     const withVars = expandVariables(text, [...overrides, ...runner.getVariables()]);
-    return expandSkillFunctions(withVars, runner.getSkillCount);
+    return expandSkillFunctions(withVars, runner.getSkillCount, runner.findSkill);
   };
 
   const startedOn = runner.connection?.();

@@ -60,24 +60,31 @@ const saved = (over: Partial<ImproveCounter>): ImproveCounter => ({
   impsInCurrentPeriod: 0,
   periodSkills: {},
   recentPeriods: [3, 2],
+  recentPeriodSkills: [{ parry: 1, dodge: 1 }],
   recentPeriodMinutes: 10,
   ...over,
 });
 const files: Record<string, Record<string, unknown>> = {
   'counters.json': {
-    'counters:mazorn': [
+    'counters:tester': [
       saved({ id: 'old', name: 'February', status: 'stopped', archived: true, order: 0 }),
       saved({ id: 'a', name: 'December', order: 2 }),
-      saved({ id: 'b', name: 'Session', order: 1 }),
+      saved({
+        id: 'b',
+        name: 'Session',
+        order: 1,
+        recentPeriods: [3, 3, 3, 3, 6, 6, 6],
+        recentPeriodSkills: [1, 1, 1, 1, 4, 4, 4].map((parry) => ({ parry, dodge: 2 })),
+      }),
     ],
-    'activeCounterId:mazorn': 'old',
+    'activeCounterId:tester': 'old',
   },
 };
 let whileLoading: (() => void) | null = null;
 const store = {
   ready: true,
   get: async (f: string, k: string) => {
-    if (k === 'counters:mazorn') whileLoading?.();
+    if (k === 'counters:tester') whileLoading?.();
     return structuredClone(files[f]?.[k] ?? null);
   },
   set: async (f: string, k: string, v: unknown) => void ((files[f] ??= {})[k] = structuredClone(v)),
@@ -92,9 +99,9 @@ const notes: number[] = [];
 const wrap = (p: unknown, value: unknown, child: React.ReactNode) =>
   createElement(p as React.FC<{ value: unknown }>, { value }, child);
 const settings = stub({ panelFontSize: 11, counterHotThreshold: 0, counterColdThreshold: 0 });
-const skills = stub({ activeCharacter: 'mazorn', skillData: { skills: { hiding: {} } } });
+const skills = stub({ activeCharacter: 'tester', skillData: { skills: { hiding: {} } } });
 function App() {
-  hook = useImproveCounters('mazorn', true, undefined, (_c, imps) => void notes.push(imps));
+  hook = useImproveCounters('tester', true, undefined, (_c, imps) => void notes.push(imps));
   return wrap(
     AppSettingsProvider,
     settings,
@@ -174,6 +181,84 @@ await click('6');
 await type('+2');
 await press('Enter');
 same(get('a').skills.parry, 8, 'two more');
+
+// The bars show the skill under the mouse, or the one clicked
+const parts = () =>
+  all('[data-period-bar]').map((b) =>
+    Number(b.querySelector('[data-skill-part]')?.getAttribute('data-skill-part') ?? 0)
+  );
+const bar = (i: number) => all('[data-period-bar]')[i].getAttribute('title');
+const row = (skill: string) => all(`[data-skill-row="${skill}"]`)[0];
+same(parts(), [0, 0, 0], 'no skill: the bars as they are');
+same(
+  [bar(0), bar(1), bar(2)],
+  [
+    '3 in 10 minutes, 2 periods ago\nWhich skills was not kept yet',
+    '2 in 10 minutes, 1 period ago\ndodge 1\nparry 1',
+    '3 this period\nparry 2\ndodge 1',
+  ],
+  'a bar says which skills it holds'
+);
+await fire(row('parry'), 'mouseover');
+same(parts(), [0, 1, 2], 'its part of each bar');
+same(bar(2), 'parry: 2 of 3 this period', 'and in words');
+await fire(row('parry'), 'mouseout');
+same(parts(), [0, 0, 0], 'the mouse is gone');
+await click('dodge');
+same(parts(), [0, 1, 1], 'clicked: they stay with it');
+await fire(row('parry'), 'mouseover');
+same(parts(), [0, 1, 2], 'one under the mouse goes first');
+await fire(row('parry'), 'mouseout');
+same(parts(), [0, 1, 1], 'then it is back');
+await click('dodge');
+same(parts(), [0, 0, 0], 'clicked again: let go');
+
+// A skill that goes up has an arrow
+same(all('[data-trend]').length, 0, 'none without a clear change');
+await act(async () => {
+  for (let i = 0; i < 9; i++) improve('dodge');
+});
+same(all('[data-trend]').length, 0, 'nor in the first hour');
+await act(async () => hook.setSkillCount('a', 'dodge', 2));
+await act(async () => hook.setActiveCounterId('b'));
+same(
+  all('[data-trend]').map((e) => [
+    e.closest('[data-skill-row]')!.getAttribute('data-skill-row'),
+    e.getAttribute('data-trend'),
+    e.getAttribute('title'),
+  ]),
+  [
+    [
+      'parry',
+      'up',
+      'parry is speeding up: 12 imps in the last 30 minutes of training it.\nThat is 24 an hour, and it was 6.0 before',
+    ],
+  ],
+  'one that goes up, and by how much'
+);
+await act(async () => hook.setActiveCounterId('a'));
+
+// The large window
+const inWindow = (selector: string) =>
+  [...window.document.querySelectorAll(`[role="dialog"] ${selector}`)] as HTMLElement[];
+const large = async (name: string) => {
+  const el = inWindow('button').find((b) => b.textContent === name || b.title === name);
+  if (!el) throw new Error(`no button "${name}" in the window`);
+  await act(async () => void el.dispatchEvent(new window.Event('click', { bubbles: true })));
+};
+await click('All bars and more charts in a large window');
+same(inWindow('[data-large-bar]').length > 0, true, 'opens with bars');
+same(
+  inWindow('[data-large-bar]').reduce((n, b) => n + Number(b.getAttribute('data-large-bar')), 0),
+  now().recentPeriods!.reduce((a, b) => a + b, 0) + now().impsInCurrentPeriod,
+  'that hold every improve of the periods'
+);
+same(inWindow('[data-lane]').some((l) => l.getAttribute('data-lane') === 'parry'), true, 'and a row for each skill'); // prettier-ignore
+await large('Show growth');
+same([inWindow('[data-large-bar]').length, inWindow('[data-growth]').length > 0], [0, true], 'as lines'); // prettier-ignore
+await large('Show bars');
+await large('Close (Esc)');
+same(inWindow('*').length, 0, 'and closes');
 
 // Imps for a skill
 await click('+ Add imps to a skill');

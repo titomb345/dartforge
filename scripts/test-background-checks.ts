@@ -39,7 +39,7 @@ function check(what: string, cond: boolean) {
 const REPLIES: Record<string, string> = {
   who:
     '       Name                                     State\r\n' +
-    '  [SR] Annie the human                          Vibrant\r\n' +
+    '  [SR] Jane the human                          Vibrant\r\n' +
     '  We extrapolate that there are 16 players on.  Only 9 returned their census forms.\r\n' +
     '    Estimated active characters: 70 this month, 30 today.\r\n' +
     '  Ferdarchi was last renewed 6 days 23 hours 37 minutes 14 seconds ago.\r\n',

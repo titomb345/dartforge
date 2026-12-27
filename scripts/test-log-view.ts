@@ -48,7 +48,7 @@ const lines = readLog([
   `${t}<< [gmcp] Char.Vitals {"hp":10}`,
   `${t}> You are hungry.`,
   `${t}* You think your parry skill has improved. *`,
-  `${t}* You think that Hanyo's parry skill has improved. *`,
+  `${t}* You think that John's parry skill has improved. *`,
   `${t}A mental touch tells you: 'you around? -Neo'.`,
   `${t}A voice seems to say: 'hi all -Neo'`,
   `${t}Gaborn tells you 'hello'`,
@@ -135,10 +135,10 @@ const known = logEntries(files, [
     filename: files[0].filename,
     start: '2026-12-25 9:00:00 AM',
     end: '2026-12-25 9:30:00 AM',
-    character: 'Bill',
+    character: 'Jane',
   },
 ]);
-same([known[0].character, known[0].end.getMinutes()], ['Bill', 30], 'and by what is in them');
+same([known[0].character, known[0].end.getMinutes()], ['Jane', 30], 'and by what is in them');
 same(
   groupLogs(known, now).reduce((n, g) => n + g.logs.length, 0),
   2,

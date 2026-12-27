@@ -49,6 +49,7 @@ function recorder(name: string, log: string[]): CommandRunner {
     convert: noop,
     getVariables: () => [],
     getSkillCount: () => 0,
+    findSkill: () => '',
     readFile: async () => '',
     writeFile: async () => {},
     playSound: noop,

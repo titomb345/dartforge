@@ -60,6 +60,7 @@ same(dropped, [['b'], ['a', 'c']], 'told of what will not go out, not of what do
     expand: (t: string) => [{ type: 'send', text: t }],
     getVariables: () => [],
     getSkillCount: () => 0,
+    findSkill: () => '',
     echo: () => {},
   } as unknown as CommandRunner;
   const command = (text: string) => ({ type: 'send', text }) as const;
@@ -138,6 +139,7 @@ const base = {
   refreshTargets: [],
   announceMode: 'off',
   onStopStudy: () => did.push('stop study'),
+  onDoneBy: (c: string) => did.push(`done by ${c}`),
   onToggleTimer: (id: string) => did.push(`stop ${id}`),
 };
 const settings = {
@@ -268,7 +270,11 @@ await show({
 same(!!button('+2'), true, 'two timers in sight, the others in a menu');
 await click(button('Stop timer "a"'));
 await click(all('[data-help-id="running-chips"] .chip-stop').slice(-1)[0]);
-same(took(), ['stop a', 'stop study'], 'each × stops its own');
+same(
+  took(),
+  ['stop a', 'stop study', 'done by /autostudy off'],
+  'each × stops its own, and buttons hear of it'
+);
 
 // ── The history ─────────────────────────────────────────────
 await show();
@@ -360,7 +366,6 @@ const shown = filter.filter(
   ].join('\r\n')
 );
 same(
-  // eslint-disable-next-line no-control-regex
   shown
     .replace(/\x1b\[[\d;]*m/g, '')
     .split(/\r?\n/)

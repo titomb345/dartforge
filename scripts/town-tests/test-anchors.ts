@@ -18,7 +18,7 @@
  *     possibly from another session: until a survey places the player,
  *     town entries neither use nor learn anchors (8 of the 17 collisions
  *     the replay learned were seeded at logins).
- *  D. session_2026-07-01T15-45-27-282.log:28309: "reconnecting to old
+ *  D. "reconnecting to old
  *     object" lands in the Causeway while the hex position is still the one
  *     whose anchor leads to the Bone Pit — the stale hex must not take the
  *     Bone Pit's key over.

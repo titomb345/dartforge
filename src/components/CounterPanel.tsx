@@ -4,11 +4,12 @@ import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import { useSkillTrackerContext } from '../contexts/SkillTrackerContext';
 import { useSecondTick } from '../hooks/useSecondTick';
 import { cn } from '../lib/cn';
-import { pastPeriods, rateText, readCount } from '../lib/counterPeriods';
+import { pastPeriods, pastSkills, rateText, readCount } from '../lib/counterPeriods';
 import { lookUpSkill } from '../lib/skillLookup';
+import { skillTrends, trendTitle, type SkillTrend } from '../lib/skillTrends';
 import { panelRootClass, shortTime } from '../lib/panelUtils';
 import type { PinnablePanelProps } from '../types';
-import type { ImproveCounter } from '../types/counter';
+import type { ImproveCounter, PeriodSkills } from '../types/counter';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import {
   ChevronDownIcon,
@@ -16,12 +17,15 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   CounterIcon,
+  ExpandIcon,
   GearIcon,
   PauseIcon,
   PlayIcon,
   RotateCcwIcon,
+  TrendIcon,
   UnarchiveIcon,
 } from './icons';
+import { CounterCharts } from './CounterCharts';
 import { MenuButton, MenuDeleteItem, menuItemClass, menuLineClass } from './MenuButton';
 import { PanelHeader } from './PanelHeader';
 import { MudNumberInput, ToggleSwitch } from './shared';
@@ -29,10 +33,10 @@ import { RenameInput, TitleTabs } from './TitleTabs';
 
 /** Bars in the strip, the current period's included */
 const STRIP_BARS = 24;
-/** The mouse wheel over the bars moves them by this many */
+/** The mouse wheel over the bars moves them by this many, with Shift by a whole strip */
 const WHEEL_BARS = 3;
-const STRIP_HEIGHT = 20;
-const BAR_HEIGHT = 16;
+const STRIP_HEIGHT = 27;
+const BAR_HEIGHT = 24;
 /** A full bar holds at least so many: one improve must not look like a record */
 const FULL_BAR = 4;
 /** The same for the ground behind a skill's name */
@@ -362,6 +366,18 @@ function Readout({
   const start = counter.status === 'paused' ? ctx.resumeCounter : ctx.startCounter;
   const past = pastPeriods(counter, minutes);
   const hasBars = past.length > 0;
+  /** The bars show this skill: the one under the mouse, else the one clicked */
+  const [pointed, setPointed] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [large, setLarge] = useState(false);
+  // (By the minute: it asks for some work)
+  const openMinutes = period.active ? Math.floor(period.elapsedMs / 60_000) : 0;
+  const current = !!menu;
+  const trends = useMemo(
+    () => (current ? skillTrends(counter, minutes, openMinutes) : NO_TRENDS),
+    [current, counter, minutes, openMinutes]
+  );
+  const shown = [pointed, picked].find((s) => s !== null && s in counter.skills) ?? null;
 
   return (
     <>
@@ -418,8 +434,19 @@ function Readout({
             {shortTime(elapsed)}
           </span>
         )}
+        {hasBars && (
+          <button
+            onClick={() => setLarge(true)}
+            title="All bars and more charts in a large window"
+            aria-label="Charts in a large window"
+            className="shrink-0 flex items-center justify-center w-5 h-[22px] rounded text-text-dim hover:text-text-primary cursor-pointer"
+          >
+            <ExpandIcon size={11} />
+          </button>
+        )}
         {menu}
       </div>
+      {large && <CounterCharts counterId={counter.id} onClose={() => setLarge(false)} />}
 
       {menu || hasBars ? (
         <div className="flex items-end gap-2 px-2.5 pt-0.5 pb-[5px] border-b border-border-subtle shrink-0 text-[10px] leading-[1.2] font-mono tabular-nums whitespace-nowrap">
@@ -429,7 +456,10 @@ function Readout({
           <PeriodStrip
             key={`${counter.id} ${minutes}`}
             past={past}
+            pastBySkill={pastSkills(counter, minutes)}
             now={period.active ? period.imps : null}
+            nowBySkill={counter.periodSkills ?? null}
+            skill={shown}
             minutes={minutes}
             keptMinutes={
               past.length === 0 && counter.recentPeriods?.length
@@ -466,6 +496,10 @@ function Readout({
           sort={sort}
           onSort={onSort}
           editable={!!menu}
+          trends={trends}
+          picked={picked}
+          onPoint={setPointed}
+          onPick={hasBars || period.active ? setPicked : undefined}
         />
         {menu && counter.cleared && elapsed < UNDO_SHOWN_MS && (
           <button
@@ -517,16 +551,25 @@ function Stat({
   );
 }
 
-/** One bar per period, the current one last and bright */
+/**
+ * One bar per period, the current one last and bright. With a skill, its part
+ * of each bar is bright and the rest steps back.
+ */
 function PeriodStrip({
   past,
+  pastBySkill,
   now,
+  nowBySkill,
+  skill,
   minutes,
   keptMinutes,
   children,
 }: {
   past: number[];
+  pastBySkill: PeriodSkills[];
   now: number | null;
+  nowBySkill: PeriodSkills;
+  skill: string | null;
   minutes: number;
   /** There are only bars of another length: this one */
   keptMinutes?: number;
@@ -541,7 +584,9 @@ function PeriodStrip({
   const look = (by: number) =>
     setBack((b) => Math.max(0, Math.min(furthest, Math.min(b, furthest) + by)));
   const end = all.length - back;
-  const bars = all.slice(Math.max(0, end - STRIP_BARS), end);
+  const from = Math.max(0, end - STRIP_BARS);
+  const bars = all.slice(from, end);
+  const bySkill = (now === null ? pastBySkill : [...pastBySkill, nowBySkill]).slice(from, end);
   const top = Math.max(FULL_BAR, ...bars);
   const agoOf = (i: number) => bars.length - 1 - i + back + (now === null ? 1 : 0);
   const step = (by: number, label: string, icon: React.ReactNode) => (
@@ -567,7 +612,10 @@ function PeriodStrip({
         back > 0 && 'px-4'
       )}
       style={{ height: STRIP_HEIGHT }}
-      onWheel={(e) => look((e.deltaY || e.deltaX) < 0 ? WHEEL_BARS : -WHEEL_BARS)}
+      onWheel={(e) => {
+        const by = e.shiftKey ? STRIP_BARS : WHEEL_BARS;
+        look((e.deltaY || e.deltaX) < 0 ? by : -by);
+      }}
     >
       {back < furthest && step(STRIP_BARS / 2, 'Earlier periods', <ChevronLeftIcon size={10} />)}
       {back > 0 && step(-STRIP_BARS / 2, 'Later periods', <ChevronRightIcon size={10} />)}
@@ -581,24 +629,44 @@ function PeriodStrip({
       )}
       {bars.map((imps, i) => {
         const ago = agoOf(i);
+        const skills = bySkill[i];
+        const part = skill === null ? 0 : Math.min(imps, skills?.[skill] ?? 0);
+        const height = (n: number) => (n > 0 ? Math.max(2, (n / top) * BAR_HEIGHT) : 1);
         return (
           <span
             key={ago}
             data-period-bar
-            title={
-              ago === 0
-                ? `This period: ${imps}`
-                : `${imps} in ${minutes} minutes, ${ago} ${ago === 1 ? 'period' : 'periods'} ago`
-            }
+            title={barTitle(imps, skills, skill, minutes, ago)}
             className="flex-1 max-w-[9px] h-full flex items-end"
           >
             <span
               className={cn(
-                'w-full rounded-t-[2px]',
-                ago === 0 ? 'bg-amber' : imps > 0 ? 'bg-amber/55' : 'bg-[#313131]'
+                'relative w-full rounded-t-[2px]',
+                imps === 0
+                  ? ago === 0 && skill === null
+                    ? 'bg-amber'
+                    : 'bg-[#313131]'
+                  : skill === null
+                    ? ago === 0
+                      ? 'bg-amber'
+                      : 'bg-amber/55'
+                    : skills
+                      ? 'bg-amber/20'
+                      : 'bg-[#313131]' // whose they were was not kept
               )}
-              style={{ height: imps > 0 ? Math.max(2, (imps / top) * BAR_HEIGHT) : 1 }}
-            />
+              style={{ height: height(imps) }}
+            >
+              {part > 0 && (
+                <span
+                  data-skill-part={part}
+                  className={cn(
+                    'absolute inset-x-0 bottom-0 bg-amber',
+                    part === imps && 'rounded-t-[2px]'
+                  )}
+                  style={{ height: height(part) }}
+                />
+              )}
+            </span>
           </span>
         );
       })}
@@ -620,6 +688,27 @@ function PeriodStrip({
       )}
     </>
   );
+}
+
+/** "8 in 10 minutes, 3 periods ago", and which skills those were */
+function barTitle(
+  imps: number,
+  skills: PeriodSkills,
+  skill: string | null,
+  minutes: number,
+  ago: number
+): string {
+  const when =
+    ago === 0
+      ? 'this period'
+      : `in ${minutes} minutes, ${ago} ${ago === 1 ? 'period' : 'periods'} ago`;
+  if (skill !== null && skills) return `${skill}: ${skills[skill] ?? 0} of ${imps} ${when}`;
+  const each = Object.entries(skills ?? {})
+    .filter(([, n]) => n > 0)
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .map(([name, n]) => `\n${name} ${n}`);
+  const unknown = !skills && imps > 0 ? '\nWhich skills was not kept yet' : '';
+  return `${imps} ${when}${each.join('')}${unknown}`;
 }
 
 const listButton =
@@ -707,6 +796,8 @@ function AddSkill({ counter }: { counter: ImproveCounter }) {
   );
 }
 
+const NO_TRENDS: ReadonlyMap<string, SkillTrend> = new Map();
+
 const NUMBER_CELL = 'shrink-0 text-right font-mono tabular-nums relative';
 const COLUMN = { now: 'w-[34px]', count: 'w-[48px]', rate: 'w-[46px]' };
 
@@ -718,6 +809,10 @@ function SkillList({
   sort,
   onSort,
   editable,
+  trends,
+  picked,
+  onPoint,
+  onPick,
 }: {
   counter: ImproveCounter;
   elapsed: number;
@@ -728,6 +823,13 @@ function SkillList({
   onSort: (key: SortKey) => void;
   /** Counts can be typed over */
   editable: boolean;
+  /** Skills that improve clearly faster or slower than before */
+  trends: ReadonlyMap<string, SkillTrend>;
+  /** The skill the bars stay with */
+  picked: string | null;
+  onPoint: (skill: string | null) => void;
+  /** Left out: there are no bars */
+  onPick?: (skill: string | null) => void;
 }) {
   const { periodLengthMinutes, setSkillCount } = useImproveCounterContext();
   /** The skill whose count is typed over */
@@ -790,10 +892,13 @@ function SkillList({
       {skills.map(({ name, count, now }) => {
         const perPeriod = periods > 0 ? count / periods : 0;
         const perHour = hours > 0 ? count / hours : 0;
+        const trend = trends.get(name);
         return (
           <div
             key={name}
-            data-skill-row
+            data-skill-row={name}
+            onMouseEnter={() => onPoint(name)}
+            onMouseLeave={() => onPoint(null)}
             className={cn(
               'relative flex items-center mx-1.5 px-1 h-[round(1.82em,1px)] rounded-[2px] hover:bg-bg-secondary/50 text-[11px]',
               !enough
@@ -809,12 +914,30 @@ function SkillList({
               className="absolute inset-y-px left-0 rounded-[2px] bg-amber/[0.08] pointer-events-none"
               style={{ width: `${(count / top) * 100}%` }}
             />
-            <span
-              className="relative flex-1 min-w-0 truncate mr-1.5 text-text-primary"
-              title={name}
-            >
-              {name}
-            </span>
+            {onPick ? (
+              <button
+                onClick={() => onPick(picked === name ? null : name)}
+                aria-pressed={picked === name}
+                title={
+                  picked === name
+                    ? `${name}\nThe bars stay with it. Click to let go`
+                    : `${name}\nThe bars show its part of each period. Click to keep them on it`
+                }
+                className={cn(
+                  'relative flex-1 min-w-0 truncate mr-1.5 text-left cursor-pointer',
+                  picked === name ? 'font-semibold text-amber' : 'text-text-primary'
+                )}
+              >
+                {name}
+              </button>
+            ) : (
+              <span
+                className="relative flex-1 min-w-0 truncate mr-1.5 text-text-primary"
+                title={name}
+              >
+                {name}
+              </span>
+            )}
             {/* (With nothing to say here, a long name may use the room) */}
             {showNow && now > 0 && (
               <span className={cn(NUMBER_CELL, COLUMN.now, 'text-amber')}>+{now}</span>
@@ -847,6 +970,19 @@ function SkillList({
             ) : (
               <span className={cn(NUMBER_CELL, COLUMN.count, 'text-text-primary')}>
                 {count.toLocaleString()}
+              </span>
+            )}
+            {trend && (
+              <span
+                data-trend={trend.up ? 'up' : 'down'}
+                title={trendTitle(name, trend)}
+                // (Between the two numbers, without moving either)
+                className={cn(
+                  'relative shrink-0 w-4 -mr-4 flex justify-center',
+                  trend.up ? 'text-green' : 'text-[#6b9bd1]'
+                )}
+              >
+                <TrendIcon size={7} up={trend.up} />
               </span>
             )}
             <span className={cn('skill-rate', NUMBER_CELL, COLUMN.rate, 'text-text-label')}>

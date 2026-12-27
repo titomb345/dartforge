@@ -19,7 +19,7 @@
  * 2026-10-02, after the bounded-stretch stage): live-faithful replay
  * expected 87.2%, entered 1,435 (every login is an entry now), new-room
  * 483, corrected 206, relocalized 35, jumped 4, link misses 3, merges 2,
- * lost blocks 0, 501 rooms (mazorn 434, trilok 66, garen 1); cardinal links
+ * lost blocks 0, 501 rooms (tester 434, helper 66, garen 1); cardinal links
  * 823 exact (90.0%) / 83 long / 8 off-axis, 0 shared cells, 0 grid errors;
  * ground truth (stage-1 oracle) dup 4, glued towns 2, misplaced rooms 8,
  * links 1003 ok / 1 contradicted, wrong-room 7. The --switch-late race

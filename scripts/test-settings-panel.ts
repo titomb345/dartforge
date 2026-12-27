@@ -85,8 +85,8 @@ const all5 = { say: true, shout: true, ooc: true, tell: true, sz: true };
 let now: Record<string, unknown> = {
   autoLoginEnabled: true,
   autoLoginCharacters: [
-    { name: 'Bill', password: 'x' },
-    { name: 'Tril', password: 'y' },
+    { name: 'Jane', password: 'x' },
+    { name: 'John', password: 'y' },
   ],
   autoLoginActiveSlot: 0,
   lastLoginTimestamp: null,
@@ -145,7 +145,7 @@ const said = saySettings({
 same(
   [said.characters, said.login, said.itself, said.look, said.text],
   [
-    'signs in by itself: Bill, Tril',
+    'signs in by itself: Jane, John',
     'sends 2 lines',
     'who 3 min, hp 10 min',
     'Consolas 14, panels 11, your colors',

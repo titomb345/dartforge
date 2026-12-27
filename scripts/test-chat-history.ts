@@ -84,7 +84,7 @@ async function start(files: Files, who = 'Tester', max = 1000) {
 let clock = Date.now() - 1e8;
 const hear = (text: string, sender = 'Sora') =>
   act(async () => {
-    const m = matchChatLine(`${sender} says in common, '${text}'`, 'mazorn') as ChatMessage;
+    const m = matchChatLine(`${sender} says in common, '${text}'`, 'tester') as ChatMessage;
     chat.handleChatMessage({ ...m, timestamp: new Date((clock += 1000)) });
   });
 const texts = () => chat.messages.map((m) => m.message);
@@ -103,8 +103,8 @@ const old = (n: number) => ({
 });
 const before: Files = {
   'chat-history.json': {
-    'messages:mazorn': [old(1), old(2), old(3)],
-    'outgoing:mazorn': [{ id: 1, command: 'say hi', timestamp: at(1) }],
+    'messages:tester': [old(1), old(2), old(3)],
+    'outgoing:tester': [{ id: 1, command: 'say hi', timestamp: at(1) }],
   },
 };
 await start(before);
@@ -166,10 +166,10 @@ same(texts(), [], 'cleared stays cleared');
 // An older version wrote the history meanwhile, and used the numbers again
 await start({
   'chat-history.json': {
-    'messages:mazorn': [old(1), { ...old(2), message: 'by the older version' }],
+    'messages:tester': [old(1), { ...old(2), message: 'by the older version' }],
   },
   'chat-recent.json': {
-    'messages:mazorn': [{ ...old(2), message: 'by this one', timestamp: at(1.5) }],
+    'messages:tester': [{ ...old(2), message: 'by this one', timestamp: at(1.5) }],
   },
 });
 same(texts(), ['old1', 'by this one', 'by the older version'], 'both kept, in order');
@@ -180,14 +180,14 @@ await start({});
 for (let i = 0; i < 650; i++) await hear(`m${i}`);
 await settle();
 same(writes['chat-history.json'], 2, '650 messages write the large file twice');
-await show('Trilok');
+await show('Helper');
 same(texts(), [], 'another character has their own');
-await hear('for trilok');
-await show('Mazorn');
+await hear('for helper');
+await show('Tester');
 same([texts().length, texts()[0], texts().at(-1)], [650, 'm0', 'm649'], 'and nothing got mixed');
-await start(disk, 'Trilok');
-same(texts(), ['for trilok'], 'theirs is saved');
-await start(disk, 'Mazorn', 100);
+await start(disk, 'Helper');
+same(texts(), ['for helper'], 'theirs is saved');
+await start(disk, 'Tester', 100);
 same([texts().length, texts().at(-1)], [100, 'm649'], 'a lower limit keeps the newest');
 
 // A message that comes in while the history is read
@@ -195,10 +195,10 @@ let told = false;
 duringLoad = () => {
   if (told || !chat) return;
   told = true;
-  const m = matchChatLine("Sora says in common, 'meanwhile'", 'mazorn')!;
+  const m = matchChatLine("Sora says in common, 'meanwhile'", 'tester')!;
   chat.handleChatMessage(m);
 };
-await start({ 'chat-history.json': { 'messages:mazorn': [old(1), old(2)] } });
+await start({ 'chat-history.json': { 'messages:tester': [old(1), old(2)] } });
 duringLoad = null;
 await settle();
 same([told, texts(), unique()], [true, ['old1', 'old2', 'meanwhile'], true], 'is kept, last');
@@ -209,8 +209,8 @@ same(texts(), ['old1', 'old2', 'meanwhile'], 'and saved');
 // into it stays in the small one
 const lately = (n: number, message: string) => ({ ...old(n), message, raw: message });
 const both: Files = {
-  'chat-history.json': { 'messages:mazorn': [lately(1, 'old1'), lately(2, 'old2')] },
-  'chat-recent.json': { 'messages:mazorn': [lately(3, 'a'), lately(4, 'b')] },
+  'chat-history.json': { 'messages:tester': [lately(1, 'old1'), lately(2, 'old2')] },
+  'chat-recent.json': { 'messages:tester': [lately(3, 'a'), lately(4, 'b')] },
 };
 onDisk = both;
 held.add('chat-history.json');
@@ -224,7 +224,7 @@ await settle();
 held.clear();
 await hear('e');
 await settle();
-same((disk['chat-recent.json']['messages:mazorn'] as unknown[]).length, 0, 'let go: folded in');
+same((disk['chat-recent.json']['messages:tester'] as unknown[]).length, 0, 'let go: folded in');
 await start(disk);
 same(texts(), ['old1', 'old2', 'a', 'b', 'c', 'd', 'e'], 'and nothing lost or doubled');
 await start(stopped);

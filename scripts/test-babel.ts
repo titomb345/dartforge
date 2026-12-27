@@ -33,23 +33,23 @@ same(
 
 // --- a run (lines as the game says them, Dec 6 2026) ---------------------------
 const run = new BabelRun();
-const line = (text: string, at: number) => run.hear(matchChatLine(text, 'Mazorn')!, at);
+const line = (text: string, at: number) => run.hear(matchChatLine(text, 'Tester')!, at);
 const OWN = "You say in adachian, 'Life is like a box of chocolates.'";
-const HANYO = "Hanyo says in adachian, 'Made them uncomfortable.'";
+const JOHN = "John says in adachian, 'Made them uncomfortable.'";
 line(OWN, 0);
 same(run.get().language, null, 'not running: nothing is kept');
 run.start('adachian', 0);
-line(HANYO, 500);
+line(JOHN, 500);
 same(run.get().answer, null, 'talk before the first line is no answer');
 line(OWN, 1000);
-line(HANYO, 1000);
-line("Hanyo says in adachian, 'Still, I like to think.'", 1100);
-same(run.get().answer, { who: 'Hanyo', at: 1000 }, 'Hanyo answers, once for several lines');
+line(JOHN, 1000);
+line("John says in adachian, 'Still, I like to think.'", 1100);
+same(run.get().answer, { who: 'John', at: 1000 }, 'John answers, once for several lines');
 same(run.get().unanswered, null, 'and no line is left without one');
 line(OWN, 31000);
 line("Kliesta says in common, 'hi'", 31000);
 same(run.get().unanswered, { since: 31000, lines: 1 }, 'another language is no answer');
-line(HANYO, 45000);
+line(JOHN, 45000);
 same(run.get().answer?.at, 1000, 'nor is what comes much later');
 run.improved('language#adachian', 45000);
 run.improved('climbing', 46000);
@@ -85,7 +85,7 @@ const { DEFAULT_BABEL_PHRASES } = await import('../src/lib/babelPhrases');
 const echoes: string[] = [];
 let live!: BabelRun;
 let settings!: Record<string, unknown>;
-function Host({ skills, who = 'Mazorn' }: { skills: typeof SKILLS; who?: string }) {
+function Host({ skills, who = 'Tester' }: { skills: typeof SKILLS; who?: string }) {
   const [enabled, setEnabled] = useState(false);
   const [language, setLanguage] = useState('');
   const [one, setOne] = useState('');
@@ -148,10 +148,10 @@ same(
   'the run on top'
 );
 const hear = (t: string, at?: number) =>
-  act(async () => live.hear(matchChatLine(t, 'Mazorn')!, at));
+  act(async () => live.hear(matchChatLine(t, 'Tester')!, at));
 await hear(OWN);
-await hear(HANYO);
-same(text().includes('Hanyo answers0s ago'), true, 'who answers');
+await hear(JOHN);
+same(text().includes('John answers0s ago'), true, 'who answers');
 for (let i = 0; i < UNANSWERED_LINES; i++) await hear(OWN, Date.now() - 180_000 + i * 30_000);
 same(text().includes('Nobody has answered for 3m'), true, 'or that nobody does');
 await show({ ...SKILLS, 'language#adachian': skill(100) });
@@ -194,7 +194,7 @@ same(settings.one, 'Tell me of your life.', 'edited: still the one said');
 await click(button(named('Any of them')));
 same(settings.one, '', 'any of them');
 
-await show(SKILLS, 'Trilok');
+await show(SKILLS, 'Helper');
 same(settings.enabled, false, 'it does not go on as another character');
 await show(SKILLS);
 

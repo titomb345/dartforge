@@ -48,7 +48,7 @@ const show = (props: object = {}, activePanel: string | null = null) =>
         } as never,
         h(Toolbar, {
           connected: true,
-          character: 'mazorn',
+          character: 'tester',
           statusMessage: 'Connected to dartmud.com:2526, encrypted',
           onReconnect: () => did.push('reconnect'),
           onDisconnect: () => did.push('disconnect'),
@@ -71,7 +71,7 @@ const bar = () => buttons(false).map((b) => b.textContent);
 same(
   bar(),
   [
-    ...['Mazorn', 'Social', 'Chat', 'Counters', 'Skills', 'Notes', 'Map', 'Allocs', 'Body'],
+    ...['Tester', 'Social', 'Chat', 'Counters', 'Skills', 'Notes', 'Map', 'Allocs', 'Body'],
     ...['Currency', 'Babel', 'Automation', 'DartForge'],
   ],
   'what is on the bar'
@@ -83,7 +83,7 @@ same(
   ['Map'],
   'a pinned panel is marked'
 );
-await click(named('Mazorn'));
+await click(named('Tester'));
 same(did, [], 'one click on the name does not disconnect');
 same(
   window.document.querySelector('[data-popover-menu]')?.textContent,
@@ -140,7 +140,7 @@ same(
   [...window.document.querySelectorAll('[aria-haspopup="menu"]')]
     .filter((b) => b.className.includes('text-text-heading cursor-pointer'))
     .map((b) => b.textContent)
-    .filter((t) => t !== 'Mazorn'),
+    .filter((t) => t !== 'Tester'),
   ['Automation'],
   'the menu a panel came out of is lit while it is open'
 );

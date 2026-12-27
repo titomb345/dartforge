@@ -5,7 +5,7 @@ import { convertDartmudDate } from './dartDate';
  *
  * Examples (stripped text):
  *   "  29 [Sap  1, 605] One more to strike a blow against the demons. (Lixen)"
- *   " *155 [Sap 13, 646] Test (Mazorn)"     (a note not read yet)
+ *   " *155 [Sap 13, 646] Test (Tester)"     (a note not read yet)
  *   ">   1 [Crn  8, 643] Lixen"             (behind a prompt)
  *   "[Bry  7, 589] Jnari challenged Dragon" (the arena's board: no numbers)
  *

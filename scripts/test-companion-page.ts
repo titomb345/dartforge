@@ -13,10 +13,11 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { PhoneButton, PhoneChatMessage, PhoneItem } from '../src/lib/companion';
+import type { PhoneButton, PhoneChatMessage, PhoneItem, PhoneRunning } from '../src/lib/companion';
 import { HexMapStore } from '../src/lib/hexMap';
 import { MapTeller } from '../src/lib/mapNews';
 import { TownMapStore } from '../src/lib/townMap';
+import { parseTownExits } from '../src/lib/townParser';
 import { buildPage, standIn } from './companion-stand-in';
 
 const root = join(import.meta.dirname, '..');
@@ -47,6 +48,11 @@ const HOOK = `<script>
   var say = console.error;
   console.error = function() { errors.push([].join.call(arguments, ' ')); say.apply(console, arguments); };
   window.gains = [];
+  // Fingers, until the test takes a mouse
+  window.finger = new EventTarget();
+  finger.matches = false;
+  var realMedia = window.matchMedia.bind(window);
+  window.matchMedia = function(q) { return q === '(pointer: fine)' ? finger : realMedia(q); };
   addEventListener('error', function(e) { errors.push(e.message); });
   addEventListener('unhandledrejection', function(e) { errors.push(String(e.reason)); });
   var start = AudioBufferSourceNode.prototype.start;
@@ -308,17 +314,113 @@ try {
   await tapWords('Rest', '#quickbtns');
   await until('a quick button', () => asked({ type: 'quickbutton', id: 'q1' }).length === 1);
 
+  // What runs by itself, and stopping it
+  const thing = (id: string, name: string, more: Partial<PhoneRunning> = {}): PhoneRunning => ({
+    ...{ id, name, about: `${name}: all about it`, color: '#f472b6', scheduled: false },
+    ...{ detail: '', count: 0, leftMs: null, act: 'Stop', actWords: `Stop ${name}` },
+    ...more,
+  });
+  const running = async (...data: PhoneRunning[]) => {
+    send({ type: 'state', key: 'running', data });
+    await settle();
+  };
+  const isThere = (selector: string) =>
+    run<boolean>(`!!document.querySelector(${JSON.stringify(selector)})`);
+  check('nothing runs: no button', !(await isThere('#running-btn')));
+  const who = thing('who', 'who', { scheduled: true, detail: '5m', leftMs: 65_000 });
+  await running(who);
+  check('only a clock: how many', (await text('#running-btn')) === '1', await text('#running-btn'));
+  const powercast = thing('powercast', 'Autopowercast', { detail: '3/13', count: 5 });
+  await running(who, powercast);
+  check(
+    'one thing: where it is',
+    (await text('#running-btn')) === '3/13',
+    await text('#running-btn')
+  );
+  await running(who, powercast, thing('inscriber', 'Autoinscribe', { count: 2 }));
+  check('two: how many', (await text('#running-btn')) === '2', await text('#running-btn'));
+  const many = Array.from({ length: 12 }, (_, i) => ({ ...quickButton, id: `m${i}` }));
+  send({ type: 'state', key: 'quickbuttons', data: many });
+  for (const width of [320, 360, 411]) {
+    await size(width, 740);
+    await settle();
+    check(
+      `it stays in reach beside many quick buttons at ${width}`,
+      await run<boolean>(
+        `(function(r) { return document.documentElement.scrollWidth <= innerWidth && r.right <= innerWidth && r.width >= 34 && r.height >= 34; })(document.getElementById('running-btn').getBoundingClientRect())`
+      )
+    );
+  }
+  // What does not fit is behind one button
+  const seen = () =>
+    run<number>(
+      `Array.from(document.querySelectorAll('#quickbtns > button:not(#quick-more)')).filter(function(b) { return b.offsetWidth > 0; }).length`
+    );
+  check(
+    'quick buttons that fit are whole, the rest are counted',
+    (await seen()) > 0 &&
+      (await text('#quick-more')) === `+${12 - (await seen())}` &&
+      (await run<boolean>(
+        `(function(r) { return r.scrollWidth <= r.clientWidth; })(document.getElementById('quickbtns'))`
+      ))
+  );
+  await tap('#quick-more');
+  await until('the rest', () => isThere('#quick-rest'));
+  await tap('#quick-rest button:last-child');
+  await until('the last of them', () => asked({ type: 'quickbutton', id: 'm11' }).length === 1);
+  await until('the rest to close', async () => !(await isThere('#quick-rest')));
+  await size(1536, 730);
+  await settle();
+  await until('all of them on a laptop', async () => (await seen()) === 12);
+  await size(411, 740);
+  await settle();
+  await tap('#cmd-input');
+  await type('half a');
+  await tap('#running-btn');
+  await until('the list', () => isThere('#running'));
+  check(
+    'what was started comes first',
+    JSON.stringify(
+      await run(
+        `Array.from(document.querySelectorAll('[data-running]')).map(function(e) { return e.dataset.running; })`
+      )
+    ) === '["powercast","inscriber","who"]'
+  );
+  check('a clock counts down', /1:0\d/.test((await text('[data-running=who]')) ?? ''));
+  check(
+    'every button can be hit',
+    await run<boolean>(
+      `Array.from(document.querySelectorAll('#running button')).every(function(b) { var r = b.getBoundingClientRect(); return r.height >= 40 && r.width >= 60 && r.right <= innerWidth && r.top >= 0; })`
+    )
+  );
+  const stopsAsked = () => asked({ do: 'running', id: 'powercast' }).length;
+  await tapWords('Stop Autopowercast', '#running');
+  await until('the ask to stop it', stopsAsked);
+  await tap('[data-running=powercast] button');
+  await settle();
+  check('a second tap in a hurry asks nothing', stopsAsked() === 1);
+  await running(who);
+  check('it is gone from the list', !(await isThere('[data-running=powercast]')));
+  await running();
+  check('nothing left: the list closes', !(await isThere('#running')));
+  check(
+    'and the line is as it was',
+    (await line()) === 'half a' && (await run('document.activeElement.id')) === 'cmd-input'
+  );
+  await run(`document.getElementById('cmd-input').value = ''`);
+  send({ type: 'state', key: 'quickbuttons', data: [quickButton] });
+
   // Unfolding the phone in the middle of a word
   await type('say hel');
   await size(851, 790);
   await settle();
   check('unfolding keeps what is typed', (await line()) === 'say hel', await line());
   check('and the game', (await text('#output'))!.includes('settled 1'));
-  check(
-    'the map and the chat come beside it',
-    !!(await run(
+  // (The page hears of its new size a moment later)
+  await until('the map and the chat to come beside it', () =>
+    run<boolean>(
       '!!document.querySelector("[data-panel=map]") && !!document.querySelector("[data-panel=chat]")'
-    ))
+    )
   );
   await until('the ask for the map', () => asked({ do: 'show', what: 'map', on: true }).length);
   await size(411, 840);
@@ -338,10 +440,10 @@ try {
   input(true);
   await until('a password field', async () => (await kind()) === 'password');
   await run(`document.getElementById('cmd-input').focus()`);
-  // (Before the changed field is drawn, Chrome leaves the cursor in front of
-  // what is typed: a few thousandths of a second, too short for a person)
+  // (Chrome left the cursor stuck in front here, most often after a moment:
+  // `freshCursor` and `cursorBehind` in typing.ts)
   await run(
-    `new Promise(function(done) { requestAnimationFrame(function() { requestAnimationFrame(function() { done(1); }); }); })`
+    `new Promise(function(done) { requestAnimationFrame(function() { setTimeout(function() { done(1); }, 100); }); })`
   );
   await type('hunt');
   await pad('Numpad8', '8');
@@ -374,7 +476,7 @@ try {
   });
   const rules = {
     filters: { say: true, shout: true, ooc: true, tell: true, sz: true },
-    ...{ hideOwn: false, muted: ['Nimit'], hiddenLanguages: [], me: 'mazorn', hour12: true },
+    ...{ hideOwn: false, muted: ['Nimit'], hiddenLanguages: [], me: 'tester', hour12: true },
   };
   send({ type: 'news', key: 'chat', data: { whole: true, messages: [], rules } });
   send({
@@ -397,12 +499,33 @@ try {
     ...{ currentPos: { island: 0, q: 0, r: 0 }, cellCount: 289, visitedCount: 1, islandCount: 1 },
     ...{ lost: false, indoors: false, walking: null, town: null, townCount: 0, townLost: false },
     ...{ townActive: false, townWalking: null, traveling: null },
+    look: { terrainArt: true, fog: false, roomLabels: true },
   };
   await tapWords('Map', '#bar');
   send({ type: 'news', key: 'map', data: teller.tell(hexes, new TownMapStore(), true) });
   send({ type: 'news', key: 'place', data: place });
   await until('the map', () => run('!!document.querySelector("[data-panel=map] canvas")'));
   await settle();
+  // It is drawn as the computer's map is set to be
+  const drawing = () =>
+    run<string>('document.querySelector("[data-panel=map] canvas").toDataURL()');
+  const looks = [await drawing()];
+  for (const look of [
+    { ...place.look, terrainArt: false },
+    { ...place.look, terrainArt: false, fog: true },
+  ]) {
+    send({ type: 'news', key: 'place', data: { ...place, look } });
+    const last = looks[looks.length - 1];
+    looks.push(
+      await until(`the map to change with ${JSON.stringify(look)}`, async () => {
+        const now = await drawing();
+        return now !== last && now;
+      })
+    );
+  }
+  check('terrain pictures and fog follow the settings', new Set(looks).size === 3);
+  send({ type: 'news', key: 'place', data: place });
+  await until('and back', async () => (await drawing()) === looks[0]);
   const spot = await run<{ x: number; y: number }>(
     `(function(r) { return { x: r.x + r.width / 2 - 90, y: r.y + r.height / 2 }; })(document.querySelector('[data-panel=map] canvas').getBoundingClientRect())`
   );
@@ -424,11 +547,203 @@ try {
   await tapWords('Go on to Gilmore', '[data-panel=map]');
   await until('the walk goes on', () => asked({ do: 'resumeWalk' }).length);
   send({ type: 'news', key: 'place', data: place });
+
+  // In a town: the hex beside its gate is tapped, looked at, and gone to
+  const towns = new TownMapStore();
+  const alder = towns.createTown('Alder');
+  const gateText = { name: 'East Gate', descFirst: 'A gate.', desc: 'A gate.' };
+  const gate = towns.addRoom(
+    alder,
+    { ...gateText, exits: parseTownExits('There are exits: east.') },
+    0,
+    0,
+    0,
+    0
+  );
+  alder.anchors['0:2,1'] = gate.id;
+  alder.ways = [{ hex: '0:2,1', roomId: gate.id, out: { cmd: 'e', n: 3 } }];
+  const inTown = {
+    ...{
+      id: alder.id,
+      name: 'Alder',
+      roomId: gate.id,
+      roomName: 'East Gate',
+      floor: 0,
+      roomCount: 1,
+    },
+  };
+  send({ type: 'news', key: 'map', data: teller.tell(hexes, towns, true) });
+  send({
+    ...{ type: 'news', key: 'place' },
+    data: { ...place, indoors: true, town: inTown, townCount: 1, townActive: true },
+  });
+  await until('the town', async () => (await text('[data-panel=map]'))!.includes('East Gate'));
+  await settle();
+  const tapAt = async (dx: number) => {
+    // (Anew each time: the map is shorter once something is picked)
+    const gateSpot = await run<{ x: number; y: number }>(
+      `(function(r) { return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })(document.querySelector('[data-panel=map] canvas').getBoundingClientRect())`
+    );
+    const at = { x: gateSpot.x + dx, y: gateSpot.y };
+    await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await settle();
+  };
+  await tapAt(0);
+  await until('the way outside is offered at the room', async () =>
+    (await text('[data-panel=map]'))!.includes('World map')
+  );
+  await tapAt(27);
+  await until('the hex beside it', async () =>
+    (await text('[data-panel=map]'))!.includes('Outside Alder')
+  );
+  await tapWords('World map', '[data-panel=map]');
+  await settle();
+  check('the world map shows it', !(await text('[data-panel=map]'))!.includes('Outside Alder'));
+  const walksBefore = asked({ do: 'walkToHex' }).length;
+  await tapWords('Go there', '[data-panel=map]');
+  const walks = await until('the walk outside', () => {
+    const asks = asked({ do: 'walkToHex' });
+    return asks.length > walksBefore ? asks : null;
+  });
+  const outside = walks[walks.length - 1];
+  check('goes to the hex outside', outside.q === 2 && outside.r === 1, outside);
+  send({ type: 'news', key: 'map', data: teller.tell(hexes, new TownMapStore(), true) });
+  send({ type: 'news', key: 'place', data: place });
+  await settle();
+
   hexes.paint(0, 9, 0, 'hills', 2);
   teller.tell(hexes, new TownMapStore(), false);
   hexes.paint(0, 10, 0, 'hills', 2);
   send({ type: 'news', key: 'map', data: teller.tell(hexes, new TownMapStore(), false) });
   await until('missed news of the map is asked for', () => asked({ do: 'wholeMap' }).length);
+
+  // The search lists the favorites first, each with a button to go there
+  await tapWords('Search the towns', '[data-panel=map]');
+  const search = await until('the ask for the favorites', () =>
+    asked({ do: 'search', text: '' }).at(-1)
+  );
+  const hit = {
+    ...{
+      kind: 'room',
+      townId: 4,
+      townName: 'Alder',
+      name: 'My bedchamber',
+      gameName: 'Bedchamber',
+    },
+    ...{ icon: 'star', roomIds: [7], floor: 0, boxes: [] },
+    distance: { portals: 0, hexes: 12, rooms: 3 },
+  };
+  const here = {
+    ...hit,
+    name: 'My shop',
+    roomIds: [8],
+    distance: { portals: 0, hexes: 0, rooms: 0 },
+  };
+  const favorites = { hits: [hit, here], more: 0, located: true };
+  send({ type: 'news', key: 'search', data: { n: search.n, result: favorites } });
+  await shows('a favorite', '[data-panel=map]', 'My bedchamber');
+  check(
+    'no way to go where one is already',
+    (await run<number>(
+      `Array.from(document.querySelectorAll('[data-panel=map] button')).filter(function(b) { return b.textContent === 'Go'; }).length`
+    )) === 1
+  );
+  await tapWords('Go', '[data-panel=map]');
+  await until('the trip to it', () => asked({ do: 'walkToRoom', townId: 4, roomId: 7 }).length);
+  await until('the map again', async () => !(await text('[data-panel=map]'))!.includes('My shop'));
+
+  // On a laptop: all four panels around the game, and a keyboard
+  const panels = () =>
+    run<string>(
+      `Array.from(document.querySelectorAll('[data-panel]')).filter(function(p) { return p.offsetWidth > 0; }).map(function(p) { return p.dataset.panel; }).sort().join(' ')`
+    );
+  const mouse = (on: boolean) =>
+    run(`finger.matches = ${on}; finger.dispatchEvent(new Event('change'))`);
+  await run(`document.getElementById('cmd-input').value = 'say hel'`);
+  await mouse(true);
+  await size(1536, 730);
+  await until('all four panels', async () => (await panels()) === 'chat counters map who');
+  await settle();
+  check('a larger window keeps what is typed', (await line()) === 'say hel', await line());
+  check(
+    'the game lies between them, wide enough for its lines',
+    await run<boolean>(`(function() {
+      var at = function(s) { return document.querySelector(s).getBoundingClientRect(); };
+      var game = at('#output');
+      return game.width >= 680 && at('[data-panel=map]').right <= game.left && at('[data-panel=chat]').left >= game.right && document.documentElement.scrollWidth <= innerWidth;
+    })()`)
+  );
+  check(
+    'no buttons that stand in for keys',
+    !(await isThere('#send-btn')) && !(await isThere('#pad-toggle')) && !(await isThere('#pad'))
+  );
+  await tapWords('Counters', '#bar');
+  await until('one put away', async () => (await panels()) === 'chat map who');
+  await tapWords('Counters', '#bar');
+  await until('and back', async () => (await panels()) === 'chat counters map who');
+  // (The narrowest page that has both sides)
+  await size(1280, 720);
+  await settle();
+  await until('all four at 1280', async () => (await panels()) === 'chat counters map who');
+  check(
+    'the lines fit there too',
+    (await run<number>(`document.getElementById('output').clientWidth`)) >= 676,
+    await run(`document.getElementById('output').clientWidth`)
+  );
+  await size(1536, 730);
+  await settle();
+
+  const press = async (name: string, keyCode: number, letter?: string) => {
+    const what = { key: name, code: letter ? `Key${name.toUpperCase()}` : name };
+    const at = { ...what, windowsVirtualKeyCode: keyCode };
+    await call('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      ...at,
+      ...(letter && { text: letter }),
+    });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', ...at });
+  };
+  send({ type: 'state', key: 'macros', data: [{ id: 'mac1', key: 'f2' }] });
+  await settle();
+  await press('F2', 113);
+  await until("a macro's key", () => asked({ do: 'macro', id: 'mac1' }).length === 1);
+  await press('F3', 114);
+  input(true);
+  await until('a password field', async () => (await kind()) === 'password');
+  await press('F2', 113);
+  await settle();
+  check('no other key, and none at a password', asked({ do: 'macro' }).length === 1);
+  input(false);
+  await until('a plain field', async () => (await kind()) === 'text');
+  await run(`document.getElementById('cmd-input').value = ''; document.activeElement.blur()`);
+  await press('x', 88, 'x');
+  check('letters typed nowhere go on the line', (await line()) === 'x', await line());
+  await run(`document.getElementById('cmd-input').value = ''`);
+  await tapWords('Search the chat', '[data-panel=chat]');
+  await until('the search', () => run("document.activeElement.matches('[data-panel=chat] input')"));
+  await press('x', 88, 'x');
+  check('those typed in a search do not', (await line()) === '');
+  await run('document.activeElement.blur()');
+
+  // A tell while the player is in another tab
+  const title = () => run<string>('document.title');
+  check('the name of the page', (await title()) === 'DartForge', await title());
+  await run(`document.hasFocus = function() { return false; }; dispatchEvent(new Event('blur'))`);
+  send({
+    ...{ type: 'news', key: 'chat' },
+    data: {
+      whole: false,
+      messages: [{ ...said(3, 'Zorp', 'are you there'), at: Date.now() + 60_000 }],
+      rules,
+    },
+  });
+  await until('the tab to tell of it', async () => (await title()) === '(1) DartForge');
+  await run(`document.hasFocus = function() { return true; }; dispatchEvent(new Event('focus'))`);
+  await until('and to forget it', async () => (await title()) === 'DartForge');
+  await mouse(false);
+  await size(411, 840);
+  await settle();
 
   // Triggers
   const trigger: PhoneItem = {
@@ -439,7 +754,7 @@ try {
   await tapWords('More');
   await tapWords('Triggers', '[data-popover-menu]');
   await until('the ask for the lists', () => asked({ do: 'show', what: 'automation' }).length);
-  const list = { items: [trigger], separator: ';', character: 'mazorn' };
+  const list = { items: [trigger], separator: ';', character: 'tester' };
   send({ type: 'news', key: 'automation', data: list });
   await until('the switch', () => run('!!document.querySelector("[role=switch]")'));
   await tap('[role=switch]');

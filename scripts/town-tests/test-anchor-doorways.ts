@@ -1,6 +1,5 @@
 /**
- * Regression test: one hex, several doorways into the same town (Kokyo,
- * session_2026-12-01T03-39-18-278.log / session_2026-12-03T00-20-20-161.log).
+ * Regression test: one hex, several doorways into the same town (Kokyo).
  *
  * Walking out of Kokyo's south end (a "Dirt Road" with a farmhouse to the
  * west) lands on the city's hex, and the exit taught the hex's anchor that

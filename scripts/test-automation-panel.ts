@@ -46,6 +46,7 @@ const { AppSettingsProvider } = await import('../src/contexts/AppSettingsContext
 const { CommandInputProvider } = await import('../src/contexts/CommandInputContext');
 const { SkillTrackerProvider } = await import('../src/contexts/SkillTrackerContext');
 const { PanelProvider } = await import('../src/contexts/PanelLayoutContext');
+const { leavePanel } = await import('../src/lib/closeGuard');
 const { useAliases } = await import('../src/hooks/useAliases');
 const { useTriggers } = await import('../src/hooks/useTriggers');
 const { useTimers } = await import('../src/hooks/useTimers');
@@ -87,7 +88,7 @@ const files: Record<string, Record<string, unknown>> = {
       a1: item('a1', { pattern: 'sf', matchMode: 'exact', body: 'stop fighting', group: 'Combat' }),
       a2: item('a2', { pattern: 'gt', matchMode: 'prefix', body: 'get $* from corpse' }),
     },
-    bill: {
+    jane: {
       a3: item('a3', { pattern: 'rt', matchMode: 'exact', body: 'retire', group: 'Combat' }),
     },
   },
@@ -136,8 +137,12 @@ const stub = (base: Record<string, unknown>) =>
 const reads = stub({ getVariables: () => [], send: (t: string) => sent.push(t) });
 const wrap = (p: unknown, value: unknown, child: React.ReactNode) =>
   h(p as React.FC<{ value: unknown }>, { value }, child);
+let openPanel: (tab: string | null) => void = () => {};
+let tabNow: string | null = null;
 const Page = () => {
   const [tab, setTab] = useState<string | null>('aliases');
+  openPanel = setTab;
+  tabNow = tab;
   const [, again] = useState(0);
   const app = new Proxy(settings, {
     get: (o, k: string) =>
@@ -148,9 +153,9 @@ const Page = () => {
             again((n) => n + 1);
           },
   });
-  const aliases = useAliases(store, 'bill');
-  const triggers = useTriggers(store, 'bill');
-  const timers = useTimers(store, 'bill');
+  const aliases = useAliases(store, 'jane');
+  const triggers = useTriggers(store, 'jane');
+  const timers = useTimers(store, 'jane');
   prefill = (pattern) => {
     triggers.setTriggerPrefill({ pattern });
     setTab('triggers');
@@ -165,7 +170,7 @@ const Page = () => {
     app,
     wrap(
       SkillTrackerProvider,
-      { activeCharacter: 'bill' },
+      { activeCharacter: 'jane' },
       wrap(
         CommandInputProvider,
         stub({ recentLinesRef: { current: ['Rat attacks you!'] }, timerNextFires: {} }),
@@ -183,8 +188,9 @@ const Page = () => {
                 {
                   layout: { left: [], right: [] },
                   activePanel: tab,
-                  togglePanel: (p: string) => setTab((t) => (t === p ? null : p)),
-                  closePanel: () => setTab(null),
+                  togglePanel: (p: string) =>
+                    leavePanel(p as never, () => setTab((t) => (t === p ? null : p))),
+                  closePanel: () => leavePanel(null, () => setTab(null)),
                 },
                 panel
               )
@@ -261,7 +267,7 @@ const aliases = (who = 'global') => files['aliases.json'][who] as Record<string,
 
 // ── The list ─────────────────────────────────────────────────────
 same(rows(), ['a3', 'a1', 'a2'], 'aliases by group, everyone’s and the character’s');
-same(text(row('a3')).includes('Bill'), true, 'whose it is');
+same(text(row('a3')).includes('Jane'), true, 'whose it is');
 await click(button('Search all three'));
 await type('Search', 'fight');
 same(rows(), ['a1'], 'found by what it does');
@@ -275,7 +281,7 @@ same(await key('Escape', list()), false, 'the next one is for the app: it closes
 await key('ArrowDown', list());
 await key('ArrowDown', list());
 await key(' ', list());
-same([aliases('bill').a3.enabled, aliases().a1.enabled], [false, true], 'Space switches a row');
+same([aliases('jane').a3.enabled, aliases().a1.enabled], [false, true], 'Space switches a row');
 await key(' ', list());
 await key('Enter', list());
 same(value('When I type'), 'rt', 'Enter opens it');
@@ -297,7 +303,7 @@ await key('Escape', field('Do this')!);
 same(page().includes('Save the changes?'), false, 'Escape: keep editing');
 await click(button('Cancel'));
 await click(button('Save'));
-same(aliases('bill').a3.body, 'retire tonfa', 'saved');
+same(aliases('jane').a3.body, 'retire tonfa', 'saved');
 same(rows().length, 3, 'and back at the list');
 
 // ── "Try it" ─────────────────────────────────────────────────────
@@ -347,7 +353,7 @@ await type('Name', 'Pipe');
 await type('Do this', 'smoke pipe');
 await click(button('minutes'));
 await key('Enter', field('Name')!);
-const made = Object.values(files['timers.json'].bill as Record<string, { name: string }>);
+const made = Object.values(files['timers.json'].jane as Record<string, { name: string }>);
 same(
   made.map((t) => [t.name, (t as unknown as { intervalSeconds: number }).intervalSeconds]),
   [['Pipe', 1800]],
@@ -362,6 +368,18 @@ await key('Escape', button('Start them again'));
 same(page().includes('All triggers and timers are stopped'), true, 'which the panel keeps saying');
 await click(button('Start them again'));
 same(automationRuns.paused, false, 'and started');
+
+// ── Closing with something that is not saved ─────────────────────
+await click(button('New timer'));
+await type('Name', 'Pipe again');
+await type('Do this', 'smoke pipe');
+await act(async () => openPanel('aliases'));
+await click(button('Close'));
+same(page().includes('Save the changes?'), true, 'closing asks, on the tab where it is');
+same(value('Do this'), 'smoke pipe', 'and shows it');
+await click(button('Throw away'));
+same(tabNow, null, 'thrown away, and closed');
+same(page().includes('smoke pipe again'), false, 'and gone');
 
 await act(async () => root.unmount());
 if (failures) process.exit(1);

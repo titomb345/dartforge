@@ -127,7 +127,7 @@ const MAX_LANDMARKS_PER_CELL = 4;
  */
 const CONC_HIT = 1000;
 
-// Concentration terrain (per Bill): mountains, hills, swamp, wasteland,
+// Concentration terrain: mountains, hills, swamp, wasteland,
 // desert — all identical. Plains, farmland, woods are free and equal.
 const TERRAIN_COST: Record<HexTerrainType, number> = {
   plains: 1,

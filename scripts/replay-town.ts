@@ -24,7 +24,7 @@
  *    replaying without aliases;
  *  - PER-CHARACTER stores, swapped at each login like map-<char>.json
  *    (--single-store: the old one-store-for-everyone replay, which glued
- *    Trilok's Soriktos into Mazorn's Eris);
+ *    Helper's Soriktos into Tester's Eris);
  *  - TCP fragments rejoined (--no-rejoin to replay the raw log lines);
  *  - session files whose whole time span lies inside an earlier file's are
  *    a second, concurrent app instance and are skipped (--keep-nested);
@@ -67,7 +67,7 @@
  *   --shared: one map for every character, each with their own position, as
  *   the app keeps it since v1.33 (without it: a map each, the older baseline)
  *   Corpus dirs fall back to DF_SESSIONS / MUSH_LOGS / DF_ALIASES, then
- *   Bill's live Dropbox (which drifts — measurements pin a frozen copy).
+ *   the live files (which drift — measurements pin a frozen copy).
  *   --out writes one store per character (towns-<char>.json, like the live
  *   map-<char>.json townData; --single-store: towns.json); --json has a
  *   section per character. --snapshot-out writes the live character's map

@@ -1,22 +1,22 @@
 /**
  * Regression test: dead named moves (Oct 2026 deep dive, identity lens).
  * DartMUD answers an impossible "enter X" / "out" with "What ?" or "Enter
- * what?" — never a movement-failure line — and Bill's multi-try aliases
+ * what?" — never a movement-failure line — and multi-try aliases
  * send several named moves at once ("port" = activate portal + enter
  * portal; "eg" = enter glade / enter graveyard / enter grave). The dead
  * named move at the queue head used to be consumed by the NEXT block: 27 of
  * the 38 named links in the corpus replay were false ("enter portal" links
  * between market rooms, rooms linked to themselves, the Ferry Landing
  * filed as an "enter portal" satellite of Wharf Street instead of east of
- * it), and three of them sat in Bill's live save.
+ * it).
  *
- *  1. `port` on Wharf Street (session_2026-07-04T13-54-29-349.log:296):
+ *  1. `port` on Wharf Street:
  *     "What ?" twice, then `e` to the Ferry Landing — linked EAST, no named
  *     link, nothing left queued. Also without any reply (a portal command
  *     still queued when a block arrives failed by construction), and when
  *     the next step is a named exit (`port` then `out`).
  *  2. A dead named move followed by a look's re-print: no self-link, no room.
- *  3. `eg` in the graveyard field (session_2026-07-18T01-32-16-462.log:16785):
+ *  3. `eg` in the graveyard field:
  *     "What ?" x2, then the grave works — the link carries "enter grave".
  *  4. The same burst when the first "What ?" went to an ordinary command
  *     sent just before it: the replies can no longer be attributed, so the

@@ -26,7 +26,7 @@ function same(got: unknown, want: unknown, msg: string) {
   console.error(`FAIL: ${msg}\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`);
 }
 
-// As in Bill's logs (Dec 25 2026), without and with a strength spell
+// The game's own table, without and with a strength spell
 const table = (own: Record<string, string> = {}) => {
   const words: Record<string, string> = {
     Strength: 'Average.',

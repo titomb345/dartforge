@@ -1,5 +1,11 @@
 export type CounterStatus = 'stopped' | 'running' | 'paused';
 
+/** What each skill gained in a period; null: only the total was kept (before 2.0) */
+export type PeriodSkills = Record<string, number> | null;
+
+/** When a period ended, in minutes since 1970; null: not kept (before 2.0) */
+export type PeriodEnd = number | null;
+
 /** What clearing a counter takes away */
 export type ClearedCounts = Pick<
   ImproveCounter,
@@ -20,6 +26,10 @@ export type ClearedCounts = Pick<
       | 'periodStartActiveMs'
       | 'impsInCurrentPeriod'
       | 'periodSkills'
+      | 'recentPeriodSkills'
+      | 'otherPeriodSkills'
+      | 'recentPeriodEnds'
+      | 'otherPeriodEnds'
       // What a clearing before this one took
       | 'cleared'
     >
@@ -52,10 +62,16 @@ export interface ImproveCounter {
   periodSkills?: Record<string, number>;
   /** Imps of the periods before it, oldest first */
   recentPeriods?: number[];
+  /** The same by skill, the last one belonging to the last of those */
+  recentPeriodSkills?: PeriodSkills[];
+  /** When they ended, in the same order */
+  recentPeriodEnds?: PeriodEnd[];
   /** How long those were */
   recentPeriodMinutes?: number;
   /** Those of other lengths, by their minutes: for when the length is set back */
   otherPeriods?: Record<string, number[]>;
+  otherPeriodSkills?: Record<string, PeriodSkills[]>;
+  otherPeriodEnds?: Record<string, PeriodEnd[]>;
   /** What it held when it was last cleared (undoClear) */
   cleared?: ClearedCounts;
   /** Write a note in the game window at the end of each period */

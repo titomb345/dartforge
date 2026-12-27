@@ -81,7 +81,7 @@ export class AutoConc {
     this._phase = 'waiting-bebt';
     this._onChange();
 
-    echo(`[Autoconc: ${action} — starting]`);
+    echo(`[Autoconc: ${action}, starting]`);
     send('conc');
   }
 
@@ -106,7 +106,7 @@ export class AutoConc {
       const fn = this._echoFn;
       this._cleanup();
       this._onChange();
-      fn?.('[Autoconc: stopped — you fell unconscious]');
+      fn?.('[Autoconc: stopped, you fell unconscious]');
       return;
     }
 

@@ -84,6 +84,22 @@ same(
   ],
   'a bar shows what is set and what changed, not a slot just emptied'
 );
+same(
+  barParts(slots, limb({ speed: 10 }), limb({ bonus: 7 }), true).map((p) => [
+    p.slot,
+    p.value,
+    p.was,
+  ]),
+  [
+    ['bonus', 0, 7],
+    ['daring', 0, null],
+    ['speed', 10, 0],
+    ['aiming', 0, null],
+    ['parry', 0, null],
+    ['control', 0, null],
+  ],
+  'with the zeros: every slot, in the same order'
+);
 same(pointsLeft(slots, kill[L], 300), 0, 'a full limb has nothing left');
 same(pointsLeft(slots, undefined, 300), 300, 'an unknown limb is empty');
 same(countChanges(slots, [L, R], sodas, { [L]: kill[L] }), 3, 'changes count by slot');
@@ -174,7 +190,7 @@ async function open(strict: boolean, extra: Record<string, unknown> = {}) {
   const sent: string[] = [];
   const game = { how: 'sent' as 'sent' | 'queued' | 'failed', wait: 0 };
   const ref = {
-    current: async (cmd: string) => {
+    current: async (cmd: string): Promise<'sent' | 'queued' | 'failed'> => {
       if (game.wait) await new Promise((r) => setTimeout(r, game.wait));
       if (game.how !== 'failed') sent.push(cmd);
       return game.how;
@@ -222,6 +238,8 @@ async function open(strict: boolean, extra: Record<string, unknown> = {}) {
     sent,
     said,
     link: game,
+    /** How a command is answered */
+    answer: ref,
     saved,
     state: () => state,
     has: (text: string) => all('button').some((b) => b.textContent === text),
@@ -274,8 +292,19 @@ async function open(strict: boolean, extra: Record<string, unknown> = {}) {
     },
     bar: (name: string) =>
       all(`[data-row="${name}"] [data-slot]`)
-        .map((p) => p.getAttribute('title'))
+        .map((p) => p.getAttribute('title')!.split('\n')[0])
         .join(', '),
+    /** The mouse, moved there or not, turns its wheel. Tells whether the list would scroll */
+    wheel: async (sel: string, deltaY: number, { shift = false, move = true } = {}) => {
+      const el = all(sel)[0];
+      if (!el) throw new Error(`nothing under the wheel: ${sel}`);
+      if (move) el.dispatchEvent(new window.Event('mousemove', { bubbles: true }) as never);
+      const e = new window.Event('wheel', { bubbles: true, cancelable: true });
+      for (const [k, v] of Object.entries({ deltaY, deltaX: 0, deltaMode: 0, shiftKey: shift }))
+        Object.defineProperty(e, k, { value: v });
+      await act(async () => void el.dispatchEvent(e as never));
+      return !e.defaultPrevented;
+    },
     /** The profiles with a check mark in the list */
     ticked: async () => {
       await fire(all('[data-picker]')[0], 'picker');
@@ -305,6 +334,212 @@ const CMD = {
   killL: 'set combat allocation = left hand,b,150,s,150,n,300',
   killR: 'set combat allocation = right hand,p,220,c,80,n,300',
 };
+
+// --- whose numbers they are, and what putting back takes back ----------------
+
+{
+  const clock = Date.now;
+  let ahead = 0;
+  Date.now = () => clock() + ahead;
+  const act1 = (what: () => unknown) => act(async () => void (await what()));
+  const start = async (extra = {}) => {
+    const p = await open(true, extra);
+    const game = { busy: false, waiting: [] as string[] };
+    p.answer.current = async (cmd: string) => {
+      if (game.busy) {
+        game.waiting.push(cmd);
+        return 'queued';
+      }
+      p.state().followCommand(cmd);
+      return 'sent';
+    };
+    const s = p.state;
+    return {
+      ...p,
+      game,
+      /** Numbers the game reports */
+      reports: p.game,
+      release: async () => {
+        game.busy = false;
+        for (const cmd of game.waiting.splice(0)) await act1(() => s().followCommand(cmd));
+      },
+      /** Both limbs' speed, set (and saved) */
+      set: async (by: number, saveTo?: string) => {
+        await act1(() => s().editDraft([L, R], 'speed', { by }));
+        await act1(() => s().sendDraft(undefined, saveTo));
+      },
+      load: (id: string) => act1(() => s().loadProfileToLive(id)),
+      use: (id: string) => act1(() => s().applyAll(id)),
+      alloc: (l: string, a: LimbAllocation) => act1(() => s().setLimbAllocation(l, a)),
+      back: () => act1(() => s().putBack()),
+      refuse: () => act1(() => s().setRefused()),
+      later: () => void (ahead += 60_000),
+      /** Speed of both limbs in the game, in Kill, in SODAs; the profile in use */
+      now: () => {
+        const { liveAllocations: live, profiles } = s().data;
+        const speeds = [live, ...profiles.map((x) => x.limbs)];
+        return [
+          ...speeds.map((r) => `${r[L].speed} ${r[R].speed}`),
+          profiles.find((x) => x.isActive)?.name,
+        ];
+      },
+    };
+  };
+
+  let p = await start();
+  await p.set(-1, 's');
+  same(p.now(), ['127 127', '150 0', '127 127', 'SODAs'], 'set and saved');
+  await p.back();
+  same(p.now(), ['128 128', '150 0', '128 128', 'SODAs'], 'put back in the profile too');
+  await p.back();
+  same(p.now(), ['127 127', '150 0', '127 127', 'SODAs'], 'and once more, right away');
+  await act1(() => p.state().updateLimbSlot('s', R, 'speed', 77));
+  await p.back();
+  same(
+    p.now().slice(0, 3),
+    ['128 128', '150 0', '127 77'],
+    'a profile changed since is left alone'
+  );
+  await p.close();
+
+  // Set, then set and saved, in quick succession: two changes
+  p = await start();
+  await p.set(-1);
+  await p.set(-1, 's');
+  await p.back();
+  same(p.now(), ['127 127', '150 0', '128 128', 'SODAs'], 'only the second is taken back');
+  await p.close();
+
+  // A profile edited in Live and only set is the one in use
+  p = await start();
+  await p.load('k');
+  await p.set(-1);
+  same(p.now(), ['149 0', '150 0', '128 128', 'Kill'], 'Kill, changed');
+  await p.close();
+
+  // A copy of the profile in use has the numbers of the game: no change yet
+  p = await start();
+  await act1(() => p.state().duplicateProfile('s'));
+  await p.load(p.state().currentProfile!.id);
+  same(p.now().pop(), 'SODAs (copy)', 'what is changed next is changed from the copy');
+  await p.close();
+
+  // Tuned, another profile, and back
+  p = await start();
+  await p.set(-1);
+  await p.use('k');
+  await p.back();
+  same(p.now(), ['127 127', '150 0', '128 128', 'SODAs'], 'SODAs is in use again');
+  await p.close();
+
+  // Set first, saved afterwards: one change
+  p = await start();
+  await p.set(-1);
+  await act1(() => p.state().updateProfileFromLive('s'));
+  await p.reports([['tail', limb({})]]);
+  await p.back();
+  same(p.now(), ['128 128', '150 0', '128 128', 'SODAs'], 'out of the profile too');
+  same(p.state().data.profiles[1].limbs.tail, limb({}), 'where a limb seen since stays');
+  await p.close();
+
+  // A profile set while busy
+  p = await start();
+  p.game.busy = true;
+  await p.use('k');
+  await act1(() => new Promise((r) => setTimeout(r, 450)));
+  same(p.state().draftFrom, 'k', 'what waits is of Kill');
+  await p.release();
+  same(p.now(), ['150 0', '150 0', '128 128', 'Kill'], 'in use once it is out');
+  await p.back();
+  same(p.now(), ['128 128', '150 0', '128 128', 'SODAs'], 'and put back');
+  await p.close();
+
+  // "You are TOO MAD!"
+  p = await start();
+  await p.set(-1, 's');
+  await p.back();
+  await p.refuse();
+  await p.refuse();
+  same(p.now(), ['127 127', '150 0', '127 127', 'SODAs'], 'nothing was put back');
+  same(p.state().canPutBack, true, 'so it still can be');
+  await p.use('k');
+  await p.refuse();
+  await p.refuse();
+  same(p.now(), ['127 127', '150 0', '127 127', 'SODAs'], 'another profile refused: not in use');
+  await p.close();
+
+  // /alloc: several in one line are one change; while busy
+  p = await start();
+  await p.alloc(L, limb({ speed: 50 }));
+  await p.alloc(R, limb({ speed: 60 }));
+  await p.back();
+  same(p.now(), ['128 128', '150 0', '128 128', 'SODAs'], '/alloc undo, the profile as well');
+  await p.alloc(R, limb({ speed: 60 }));
+  p.later();
+  p.game.busy = true;
+  await p.alloc(R, limb({ speed: 20 }));
+  let why = '';
+  await act1(() =>
+    p
+      .state()
+      .putBack()
+      .catch((e: Error) => void (why = e.message))
+  );
+  same(why, 'the last change is still waiting to go out', 'nothing is put back while a set waits');
+  await p.release();
+  await p.back();
+  same(p.now(), ['128 60', '150 0', '128 60', 'SODAs'], 'only the last one is taken back');
+  p.game.busy = true;
+  await p.set(-1);
+  await act1(() => p.state().commandsDropped(p.game.waiting.splice(0)));
+  await act1(() => p.state().undoDraft());
+  p.game.busy = false;
+  await p.back();
+  same(p.now()[0], '128 20', 'a set that was dropped does not hold it up');
+  await p.close();
+
+  // Set from elsewhere while a change waits
+  const alias = 'set combat allocation = right hand,s,50,c,99,n,300';
+  p = await start();
+  await act1(() => p.state().editDraft([R], 'parry', { by: 1 }));
+  await act1(() => p.state().followCommand(alias));
+  same(p.state().draft[R], limb({ speed: 50, parry: 1, control: 99 }), 'it is not undone');
+  await p.close();
+  p = await start();
+  await p.load('k');
+  await act1(() => p.state().followCommand(alias));
+  same(p.state().draft[R], kill[R], 'but a loaded profile stays whole');
+  await p.close();
+
+  // Magic
+  p = await start({
+    magicProfiles: [
+      { id: 'f', name: 'Fire', isActive: false, alloc: { air: 0, fire: 100, water: 0, earth: 0 } },
+      { id: 'e', name: 'Even', isActive: true, alloc: { air: 25, fire: 25, water: 25, earth: 25 } },
+    ],
+  });
+  const magic = () => {
+    const { liveAllocation: live, profiles } = p.state().magicData;
+    return [
+      live.fire,
+      ...profiles.map((x) => x.alloc.fire),
+      profiles.find((x) => x.isActive)?.name,
+    ];
+  };
+  const step = async (saveTo?: string) => {
+    await act1(() => p.state().editMagicDraft('fire', { by: -5 }));
+    await act1(() => p.state().sendMagicDraft(saveTo));
+  };
+  await act1(() => p.state().loadMagicProfileToLive('f'));
+  await step();
+  same(magic(), [95, 100, 25, 'Fire'], 'magic: Fire, changed');
+  await step('f');
+  same(magic(), [90, 90, 25, 'Fire'], 'saved there');
+  await act1(() => p.state().putMagicBack());
+  same(magic(), [95, 100, 25, 'Fire'], 'and back');
+  await p.close();
+  Date.now = clock;
+}
 
 for (const strict of [false, true]) {
   // A change waits, shows old and new, and is undone
@@ -344,6 +579,80 @@ for (const strict of [false, true]) {
   same([p.bar(R), p.has('Set all')], ['Bonus 139, Speed 128', false], 'sent: no longer a change');
   same(await p.ticked(), [], 'SODAs no longer matches');
   same(p.state().data.profiles[1].limbs[R].bonus, 137, 'the setup keeps its numbers');
+  await p.close();
+
+  // The mouse wheel on a number, without opening its limb
+  p = await open(strict);
+  const on = (limb: string, slot: string) => `[data-limb="${limb}"] [data-slot="${slot}"]`;
+  same(await p.wheel(on(L, 'speed'), -100), false, 'a turn on a number does not scroll');
+  same([p.bar(L), p.has('Set all')], ['Speed 128 → 129, Aim 132', true], 'the wheel: up by 1');
+  await p.wheel(on(L, 'speed'), 300);
+  await p.wheel(on(R, 'speed'), -100, { shift: true });
+  same([p.bar(L), p.bar(R)], ['Speed 128 → 126, Aim 132', 'Bonus 137, Speed 128 → 133'], 'down, 5');
+  await p.wheel(on(R, 'speed'), 100, { shift: true });
+  await p.wheel(on(L, 'speed'), -57);
+  same(p.bar(L), 'Speed 128 → 127, Aim 132', 'a smaller notch');
+  await p.wheel(on(L, 'speed'), -30);
+  same(p.bar(L), 'Speed 128 → 127, Aim 132', 'a touch does nothing yet');
+  await p.wheel(on(L, 'speed'), -30, { move: false });
+  await p.wheel(on(L, 'speed'), -41, { move: false });
+  same(p.has('Set all'), false, 'back at the old number: no change');
+  await p.wheel(on(L, 'speed'), 13_000);
+  same(p.bar(L), 'Aim 132', 'down to nothing');
+  await p.wheel(on(L, 'aiming'), -100, { move: false });
+  same(p.bar(L), 'Speed 128 → 1, Aim 132', 'it stays with its number until the mouse moves');
+  await p.click('Undo all');
+  same(await p.wheel(`[data-limb="${L}"]`, 100), true, 'beside the numbers it scrolls');
+  same(await p.wheel(on(L, 'speed'), 100), true, 'and goes on scrolling over them');
+  same(p.bar(L), 'Speed 128, Aim 132', 'which changes nothing');
+  await slid();
+  await slid();
+  await p.row(R);
+  await p.wheel('[data-stepper="parry"]', -100);
+  same(p.state().draft[R].parry, 1, 'on a number of the open limb, also one at 0');
+  await p.click('Undo');
+  await p.click('All limbs');
+  await p.wheel(on(L, 'speed'), -100);
+  same([p.state().draft[L].speed, p.state().draft[R].speed], [129, 129], 'All limbs: on each');
+  await p.click('Set all');
+  same(p.sent.length, 2, 'and set');
+  await p.setup('k');
+  same(await p.wheel(on(L, 'speed'), -100), true, 'on a saved profile it scrolls');
+  same(p.state().data.profiles[0].limbs, kill, 'and changes nothing');
+  await p.close();
+
+  // Show 0s: the slots at zero too
+  p = await open(strict);
+  await p.click('Show 0s');
+  same(
+    p.bar(L),
+    'Bonus 0, Daring 0, Speed 128, Aim 132, Parry 0, Control 0',
+    'the slots at zero show'
+  );
+  same(await p.wheel(on(L, 'parry'), 100), false, 'down from 0 does not scroll');
+  same(p.has('Set all'), false, 'nor change anything');
+  await p.wheel(on(L, 'parry'), -100, { shift: true });
+  await p.wheel(on(L, 'speed'), 13_000);
+  same(
+    p.bar(L),
+    'Bonus 0, Daring 0, Speed 128 → 0, Aim 132, Parry 0 → 5, Control 0',
+    'one gets points, one loses them and stays'
+  );
+  await p.click('Set all');
+  same(p.sent, ['set combat allocation = left hand,a,132,p,5,n,300'], 'set like any other');
+  same(p.saved.panelZeros, true, 'remembered');
+  await p.setup('k');
+  same(p.bar(L), 'Bonus 150, Speed 150', 'not on a saved profile, where the wheel is off');
+  await p.click('Live');
+  await p.click('Show 0s');
+  same(p.bar(L), 'Aim 132, Parry 5', 'off again');
+  await p.close();
+  p = await open(strict, { panelZeros: true });
+  same(
+    p.bar(R),
+    'Bonus 137, Daring 0, Speed 128, Aim 0, Parry 0, Control 0',
+    'on at the next start'
+  );
   await p.close();
 
   // Send + save
@@ -408,8 +717,8 @@ for (const strict of [false, true]) {
   await p.click('Set limb');
   same(p.sent, ['set combat allocation = left hand,s,127,a,132,n,300'], 'just one');
   same(p.bar(R), 'Bonus 137, Speed 128 → 127', 'the other one still waits');
-  await p.game([[R, limb({ bonus: 100, speed: 127 })]]);
-  same(p.bar(R), 'Bonus 100 → 137, Speed 127', 'the game moved: the change is against it');
+  await p.game([[R, limb({ bonus: 100, speed: 125 })]]);
+  same(p.bar(R), 'Bonus 100, Speed 125 → 127', 'the game moved: only what was changed here waits');
   await p.game([[R, limb({ bonus: 137, speed: 127 })]]);
   same(p.has('Set all'), false, 'the game holds it already: nothing left to send');
   await p.close();
@@ -656,6 +965,9 @@ for (const strict of [false, true]) {
     { air: 20, fire: 25, water: 25, earth: 25 },
     'magic set'
   );
+  await p.wheel('[data-slot="water"]', -100);
+  same(p.state().magicDraft?.water, 26, 'the wheel in magic');
+  await p.click('Undo');
   await p.setup('f');
   await p.click('Set');
   same([p.sent.length, await p.ticked()], [2, ['Fire']], 'magic setup used');

@@ -1,21 +1,21 @@
 /**
  * Regression test: boats are no town rooms. A rowboat rows off to other
  * docks and beaches, so a boat room filed into the town it was moored in
- * glues every shore it puts in at onto that town. Bill's live save had
+ * glues every shore it puts in at onto that town. It once held
  * "Westmore Dock -[enter rowboat]-> In a Rowboat" and "North Pier -[enter
  * galley]-> Oar Deck"; and every look inside the rowboat flipped the map
  * indoors, every survey back out.
  *
- *  A. The Westmore rowboat (session_2026-11-05T23-54-55-152.log:7726-7860):
+ *  A. The Westmore rowboat:
  *     board, look, row out and back, look, climb out onto the dock. No boat
  *     room, no boarding link, the hex map stays outdoors aboard and counts
  *     the rows; ashore on the same Westmore Dock.
- *  B. The Tobermore galley (session_2026-11-02T22-15-40-061.log:4184-4209):
+ *  B. The Tobermore galley:
  *     "exit" lands on North Pier with no line of its own; the pier keeps its
  *     link to the Town dock.
  *  C. An exit word that fails: the next block is the boat again, still
  *     aboard.
- *  D. Climbing out at sea (MUSH dm-2022-02-06.txt:113120): the survey right
+ *  D. Climbing out at sea : the survey right
  *     after "You climb out of the rowboat." is ashore (in the water).
  *  E. A login aboard (no boarding line): the boat room is still no room.
  *  F. A save made before boats were recognized loads without its boat rooms

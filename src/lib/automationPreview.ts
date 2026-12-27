@@ -28,6 +28,7 @@ export type Reads = Pick<
   CommandRunner,
   | 'getVariables'
   | 'getSkillCount'
+  | 'findSkill'
   | 'getGameTime'
   | 'getCounter'
   | 'getMovementMode'

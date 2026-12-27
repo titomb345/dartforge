@@ -3,6 +3,7 @@ mod companion;
 mod connection;
 mod events;
 mod storage;
+mod web;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -275,6 +276,7 @@ pub fn run() {
             storage::get_sound_base64,
             storage::remove_custom_sound,
             storage::list_custom_sounds,
+            web::web_request,
             read_system_file,
             write_system_file,
             store_credential,

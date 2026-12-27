@@ -78,19 +78,19 @@ function open() {
 const onDisk = () => JSON.parse(disk.text!);
 
 {
-  disk = { text: '{"mazorn":{"m":1},"trilok":{"t":1},"global":{"g":1}}', version: 1 };
+  disk = { text: '{"tester":{"m":1},"helper":{"t":1},"global":{"g":1}}', version: 1 };
   const [one, two] = [open(), open()];
-  for (const w of [one, two]) for (const k of ['mazorn', 'trilok', 'global']) await w.get(k);
-  await one.set('mazorn', { m: 1, m2: 2 });
+  for (const w of [one, two]) for (const k of ['tester', 'helper', 'global']) await w.get(k);
+  await one.set('tester', { m: 1, m2: 2 });
   await one.save();
-  await two.set('trilok', { t: 1, t2: 2 });
+  await two.set('helper', { t: 1, t2: 2 });
   await two.set('global', { g: 1, two: 2 });
   await two.save();
   await one.set('global', { g: 1, one: 1 });
   await one.save();
   same(
     onDisk(),
-    { mazorn: { m: 1, m2: 2 }, trilok: { t: 1, t2: 2 }, global: { g: 1, one: 1, two: 2 } },
+    { tester: { m: 1, m2: 2 }, helper: { t: 1, t2: 2 }, global: { g: 1, one: 1, two: 2 } },
     'everything of both'
   );
   // The hook still has no idea of `two`: that is no reason to delete it
@@ -100,29 +100,29 @@ const onDisk = () => JSON.parse(disk.text!);
   await two.set('global', { two: 2 });
   await two.save();
   same(onDisk().global, { one: 5, two: 2 }, 'what one deletes is deleted');
-  same(await one.get('trilok'), { t: 1, t2: 2 }, 'switching to the other character finds all');
-  await one.set('trilok', undefined);
+  same(await one.get('helper'), { t: 1, t2: 2 }, 'switching to the other character finds all');
+  await one.set('helper', undefined);
   await one.save();
-  same('trilok' in onDisk(), false, 'a key taken out');
+  same('helper' in onDisk(), false, 'a key taken out');
   same([one.unsaved(), two.unsaved()], [0, 0], 'nothing left to save');
 }
 {
-  disk = { text: '{"mazorn":{"m":1}}', version: 1 };
+  disk = { text: '{"tester":{"m":1}}', version: 1 };
   const [one, two] = [open(), open()];
-  await one.get('mazorn');
-  await two.get('mazorn');
-  await two.set('trilok', { t: 1 });
+  await one.get('tester');
+  await two.get('tester');
+  await two.set('helper', { t: 1 });
   await two.save();
-  await one.set('mazorn', { m: 2 });
+  await one.set('tester', { m: 2 });
   // Changed again while the write was out
-  await one.save(() => one.set('mazorn', { m: 3 }));
-  same([onDisk().mazorn.m, one.unsaved()], [2, 1], 'the newer change still waits');
+  await one.save(() => one.set('tester', { m: 3 }));
+  same([onDisk().tester.m, one.unsaved()], [2, 1], 'the newer change still waits');
   await one.save();
-  same(onDisk(), { mazorn: { m: 3 }, trilok: { t: 1 } }, 'and is saved');
+  same(onDisk(), { tester: { m: 3 }, helper: { t: 1 } }, 'and is saved');
   disk = { text: null, version: 9 };
-  await one.set('mazorn', { m: 4 });
+  await one.set('tester', { m: 4 });
   await one.save();
-  same(onDisk(), { mazorn: { m: 4 }, trilok: { t: 1 } }, 'a file that is gone comes back whole');
+  same(onDisk(), { tester: { m: 4 }, helper: { t: 1 } }, 'a file that is gone comes back whole');
 }
 
 // --- at random --------------------------------------------------------------

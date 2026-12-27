@@ -11,7 +11,7 @@ const { useVariables } = await import('../src/hooks/useVariables');
 const store = { ready: true, get: async () => null, set: async () => {}, save: async () => {} };
 let v!: ReturnType<typeof useVariables>;
 const App = () => {
-  v = useVariables(store as never, 'mazorn');
+  v = useVariables(store as never, 'tester');
   return null;
 };
 const root = createRoot(window.document.getElementById('r') as unknown as HTMLElement);

@@ -21,6 +21,20 @@ export const plain = (s: string) =>
     .trim();
 const joined = (s: string) => plain(s).replace(/ /g, '');
 
+/** What the game lists as a group, besides one skill: "show skills crafts" */
+const GAME_GROUP = /^(fighter|mage|magic|thief|craft(s|ing)?|survival|move(ment)?)$/i;
+
+/**
+ * "mt <>" -> "mt" and "<>": what a skill's name may be followed by in "show
+ * skills" (the skills just above and below it, or sorted up or down). `many`:
+ * a group or a pattern ("l*"), which is no nickname, and has no neighbours.
+ */
+export function splitSkillArg(arg: string): { text: string; order: string; many: boolean } {
+  const [, text, order = ''] = /^(.*?)\s*(<>|<|>)?$/.exec(arg.trim())!;
+  const many = GAME_GROUP.test(text) || text.includes('*');
+  return { text, order: many && order === '<>' ? '>' : order, many };
+}
+
 export interface SkillLookup {
   name: string | null;
   /** Several begin like that: these */

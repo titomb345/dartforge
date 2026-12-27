@@ -316,12 +316,12 @@ function mountEffects(w: SessionLogWriter, enabled: boolean, connected: boolean)
   // too) and the next lines start a file of their own
   const h = harness();
   mountEffects(h.writer, true, true);
-  h.writer.output('Saving Mazorn.\r\nhalf a li');
+  h.writer.output('Saving Tester.\r\nhalf a li');
   h.writer.startNewFile();
   check(
     h.appends.length === 1 &&
       h.appends[0].file === 'session_1.log' &&
-      h.lines().join('|') === 'Saving Mazorn.|half a li' &&
+      h.lines().join('|') === 'Saving Tester.|half a li' &&
       h.timers.pending === 0,
     `C: switching server writes what waits to the old file at once (${JSON.stringify(h.appends)})`
   );

@@ -157,7 +157,7 @@ check(
 // --- the trace ---
 const t = new OracleTrace(index);
 t.observe(
-  'mazorn',
+  'tester',
   block('Market', ['e', 's', 'w'], MARKET_N),
   res('new-room', 7),
   undefined,
@@ -165,7 +165,7 @@ t.observe(
   1
 );
 t.observe(
-  'mazorn',
+  'tester',
   block('Market', ['e', 's', 'w'], MARKET_N),
   res('expected', 7),
   undefined,
@@ -178,7 +178,7 @@ check(
 );
 
 t.observe(
-  'mazorn',
+  'tester',
   block('Market', ['e', 'n', 'w'], MARKET_S),
   res('expected', 7),
   undefined,
@@ -195,8 +195,8 @@ check(
   `wrongList entry must name the block class, the room class and the line: ${JSON.stringify(t.wrongList)}`
 );
 
-t.observe('mazorn', block('Gatehouse', ['n', 's'], GATE), res('new-room', 9), undefined, 'f', 4);
-t.observe('mazorn', block('Gatehouse', ['n'], GATE), res('stationary', 9), undefined, 'f', 5);
+t.observe('tester', block('Gatehouse', ['n', 's'], GATE), res('new-room', 9), undefined, 'f', 4);
+t.observe('tester', block('Gatehouse', ['n'], GATE), res('stationary', 9), undefined, 'f', 5);
 check(
   t.totals().wrong === 1,
   'same name + same canonical text with other exits (door/portcullis state) must NOT be wrong'
@@ -205,7 +205,7 @@ check(
 // new-room and jumped re-stamp the room's class (a fresh room is whatever
 // it was created from — never a wrong assignment)
 t.observe(
-  'mazorn',
+  'tester',
   block('Market', ['e', 'n', 'w'], MARKET_S),
   res('jumped', 7),
   undefined,
@@ -213,7 +213,7 @@ t.observe(
   6
 );
 t.observe(
-  'mazorn',
+  'tester',
   block('Market', ['e', 'n', 'w'], MARKET_S),
   res('expected', 7),
   undefined,
@@ -221,14 +221,14 @@ t.observe(
   7
 );
 check(t.totals().wrong === 1, 'jumped must re-stamp the room class');
-t.observe('mazorn', block('Gatehouse', ['n', 's'], GATE), res('new-room', 7), undefined, 'f', 8);
-t.observe('mazorn', block('Gatehouse', ['n', 's'], GATE), res('expected', 7), undefined, 'f', 9);
+t.observe('tester', block('Gatehouse', ['n', 's'], GATE), res('new-room', 7), undefined, 'f', 8);
+t.observe('tester', block('Gatehouse', ['n', 's'], GATE), res('expected', 7), undefined, 'f', 9);
 check(t.totals().wrong === 1, 'new-room must re-stamp the room class');
 
-// Room ids are per town and per character's store: trilok's town 1 room 7
-// is a different room from mazorn's
+// Room ids are per town and per character's store: helper's town 1 room 7
+// is a different room from tester's
 t.observe(
-  'trilok',
+  'helper',
   block('Market', ['e', 's', 'w'], MARKET_N),
   res('expected', 7),
   undefined,
@@ -237,7 +237,7 @@ t.observe(
 );
 check(t.totals().wrong === 1, "another character's room with the same ids is another room");
 t.observe(
-  'mazorn',
+  'tester',
   block('Market', ['e', 's', 'w'], MARKET_N),
   res('expected', 7, 2),
   undefined,
@@ -247,7 +247,7 @@ t.observe(
 check(t.totals().wrong === 1, 'another town with the same room id is another room');
 
 t.observe(
-  'mazorn',
+  'tester',
   block('Nowhere', ['n'], 'Nothing to see.'),
   res('expected', 7),
   undefined,

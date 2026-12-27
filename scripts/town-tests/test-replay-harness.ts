@@ -24,8 +24,8 @@
  *    the character's own name was logged at the Name: prompt.
  * 3. Concurrent app instances: a session file inside an earlier file's time
  *    span (boundary seconds included) is skipped.
- * 4. Per-character stores, like live map-<char>.json: Trilok's login must
- *    not land in Mazorn's map (the shared store glued Soriktos into Eris); a
+ * 4. Per-character stores, like live map-<char>.json: Helper's login must
+ *    not land in Tester's map (the shared store glued Soriktos into Eris); a
  *    returning character gets HIS stores back (town and hex); a same-
  *    character re-login changes nothing; each session file is an app
  *    restart (stores round-trip serialize → deserialize; --no-restart keeps
@@ -110,13 +110,12 @@ const pairs: [string, string, string | null][] = [
   ['landing on the shore of the Sea of Eris.  It is bright.  The air is quite', 'chilly.', null],
   ['Market', 'This is a spacious market square in the center of the town.', null],
   // the OOC Entry Hall's notice and its indented lighting line, a blank line
-  // apart on the wire (session_2026-07-16T18-04-45-303.log:461-462)
+  // apart on the wire
   ['Sadly, there are no new notes for you to read.', '  It is bright.', null],
   ['Ok', 'upper left hand: a large black steel great chain', null],
   ['lower left hand: a dragon bone tonfa', 'lower right hand: a dragon bone tonfa', null],
   // a complete equipment line + the split head of the next one: only the
-  // A-side "field: value" guard rejects it ("...a mythril daggerupper rig",
-  // session_2026-09-02T03-12-46-056.log:33)
+  // A-side "field: value" guard rejects it ("...a mythril daggerupper rig")
   ['> upper left hand: a mythril dagger', 'upper rig', null],
   [
     'the east end of the room is a spiral stone staircase which goes up and down to',
@@ -143,7 +142,7 @@ for (const [a, b, want] of pairs) {
 
 // ---------------------------------------------------------------------------
 // 1b. Rejoin in context: a Day Room block split mid-word
-//     (session_2026-08-21T18-39-02-094.log:1546-1547)
+//
 // ---------------------------------------------------------------------------
 const T = 1_000_000;
 const L = (text: string, t = T): RejoinLine => ({ text, t });
@@ -234,7 +233,7 @@ check(
 
 // a split high up in a long description: the exits line sits 6 lines below
 // the tail, still inside the room-prose window
-// (session_2026-07-04T13-54-29-349.log:176-177)
+//
 const assembly = rejoinFragments([
   L('> Assembly Hall'),
   L('This is a large, open chamber with a lofty ceiling where the rangers may'),
@@ -263,39 +262,39 @@ const logins = loginInfos([
   S('Password: '),
   S('Running under version 3.2.10-dev.608.'),
   S('Bedchamber'),
-  S('> You are Mazorn the spyder.  You are a middle aged spyder.'),
+  S('> You are Tester the spyder.  You are a middle aged spyder.'),
   S('>> quit'),
-  S('Saving Mazorn.'),
+  S('Saving Tester.'),
   S('Name: '),
-  S('>> trilok'),
+  S('>> helper'),
   S('Password: '),
   S('You are already playing, reconnecting to old object.'),
-  S('You are Trilok the mohnkee.'),
+  S('You are Helper the mohnkee.'),
   S('  You are an adolescent mohnkee.'),
-  S('Saving Trilok.'),
+  S('Saving Helper.'),
   S('Running under version 3.2.10-dev.608.'),
-  S('You are Mazorn the spyder (grappling with Carrion demon).'),
+  S('You are Tester the spyder (grappling with Carrion demon).'),
   S('Running under version 3.2.10-dev.608.'),
   S('a bat.', T + 60_000),
   S('You are Danor the rabbit.  You are a rabbit.', T + 60_000),
-  S('Saving Trilok.', T + 90_000),
+  S('Saving Helper.', T + 90_000),
   // a stray one-word input at the Name: prompt is not the typed NAME
   S('Name: ', T + 95_000),
   S('>> y', T + 95_000),
   S('Password: ', T + 96_000),
   S('Running under version 3.2.10-dev.608.', T + 97_000),
-  S('You are Mazorn the spyder.', T + 97_000),
+  S('You are Tester the spyder.', T + 97_000),
   // the burst ends after 150 lines even within the same second
   S('Running under version 3.2.10-dev.608.', T + 100_000),
   ...Array.from({ length: 160 }, () => S('You wear a leather boot.', T + 100_000)),
   S('You are Danor the rabbit.', T + 100_000),
-  S('Saving Trilok.', T + 120_000),
+  S('Saving Helper.', T + 120_000),
   S('Running under version 3.2.10-dev.608.', T + 130_000),
 ]);
 const who = logins.map((l) => `${l.char ?? '-'}/${l.via ?? '-'}${l.typed ? '/typed' : ''}`);
 check(
   who.join(' ') ===
-    'mazorn/score trilok/score/typed mazorn/score trilok/saving mazorn/score trilok/saving -/-',
+    'tester/score helper/score/typed tester/score helper/saving tester/score helper/saving -/-',
   `login characters: ${who.join(' ')}`
 );
 
@@ -307,7 +306,7 @@ const skip = nestedFiles([
   [200, 300], // inside the first file's span → second instance
   [600, 900],
   [800, 1200], // overlaps but extends past → kept
-  [650, 900], // ends the same second as its host (session_2026-07-04T17-47-01-240.log)
+  [650, 900], // ends the same second as its host
   [100, 150], // starts the same second as its host
 ]);
 check([...skip].sort().join() === '1,4,5', `nested files skipped: ${[...skip].sort().join()}`);
@@ -342,56 +341,56 @@ const room = (sec: number, name: string) => [
 ];
 const at = (sec: number, text: string) => `${stamp(sec)} ${text}`;
 
-// Mazorn (auto-login) walks two rooms and quits; Trilok's name is TYPED;
-// Mazorn auto-logs in again where he quit, then reconnects (same character)
+// Tester (auto-login) walks two rooms and quits; Helper's name is TYPED;
+// Tester auto-logs in again where he quit, then reconnects (same character)
 const log1 = [
   at(0, 'Name: '),
   at(0, 'Password: '),
   at(1, 'Running under version 3.2.10-dev.608.'),
   ...room(1, 'Bedchamber'),
-  at(1, '> You are Mazorn the spyder.  You are a middle aged spyder.'),
+  at(1, '> You are Tester the spyder.  You are a middle aged spyder.'),
   at(3, '>> w'),
   ...room(4, 'Keep Corridor'),
   at(5, '>> quit'),
-  at(5, 'Saving Mazorn.'),
+  at(5, 'Saving Tester.'),
   at(9, 'Name: '),
-  at(10, '>> trilok'),
+  at(10, '>> helper'),
   at(11, 'Password: '),
   at(12, 'Running under version 3.2.10-dev.608.'),
   ...room(12, 'Stall'),
-  at(12, '> You are Trilok the mohnkee.'),
+  at(12, '> You are Helper the mohnkee.'),
   at(15, '>> n'),
   ...room(16, 'Royal Stables'),
   at(18, '>> quit'),
-  at(18, 'Saving Trilok.'),
+  at(18, 'Saving Helper.'),
   at(20, 'Name: '),
   at(20, 'Password: '),
   at(21, 'Running under version 3.2.10-dev.608.'),
   ...room(21, 'Keep Corridor'),
-  at(21, '> You are Mazorn the spyder.'),
+  at(21, '> You are Tester the spyder.'),
   at(24, 'Name: '),
   at(24, 'Password: '),
   at(25, 'You are already playing, reconnecting to old object.'),
-  at(25, '> You are Mazorn the spyder.'),
+  at(25, '> You are Tester the spyder.'),
   at(26, '>> l'),
   ...room(26, 'Keep Corridor'),
 ];
 const LOGIN3_LINE = log1.indexOf(at(21, 'Running under version 3.2.10-dev.608.')) + 1;
-// The next app run: Mazorn again
+// The next app run: Tester again
 const log2 = [
   at(40, 'Name: '),
   at(40, 'Password: '),
   at(41, 'Running under version 3.2.10-dev.608.'),
   ...room(41, 'Keep Corridor'),
-  at(41, '> You are Mazorn the spyder.'),
+  at(41, '> You are Tester the spyder.'),
 ];
-// A run that logs in as Trilok (auto-login)
+// A run that logs in as Helper (auto-login)
 const log3 = [
   at(50, 'Name: '),
   at(50, 'Password: '),
   at(51, 'Running under version 3.2.10-dev.608.'),
   ...room(51, 'Royal Stables'),
-  at(51, '> You are Trilok the mohnkee.'),
+  at(51, '> You are Helper the mohnkee.'),
 ];
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-harness-'));
 const writeLog = (name: string, lines: string[]) => {
@@ -450,28 +449,28 @@ const charOf = (run: Run, raw: string) => run.expanded.find(([x]) => x === raw)?
 const pc = replay({}, file1);
 const pcRooms = roomsOf(pc.r);
 check(
-  pc.r.stats.switches === 2 && pc.r.char === 'mazorn',
-  `per-char: mazorn → trilok → mazorn = 2 switches, mazorn live (${pc.r.stats.switches}, ${pc.r.char})`
+  pc.r.stats.switches === 2 && pc.r.char === 'tester',
+  `per-char: tester → helper → tester = 2 switches, tester live (${pc.r.stats.switches}, ${pc.r.char})`
 );
 check(
-  pcRooms.trilok === 'Royal Stables,Stall',
-  `per-char: trilok's login room in trilok's map (${pcRooms.trilok})`
+  pcRooms.helper === 'Royal Stables,Stall',
+  `per-char: helper's login room in helper's map (${pcRooms.helper})`
 );
 // A → B → A: the returning character's stores come back (Bedchamber was
-// only visited BEFORE Trilok's session), and his login room is the known one
+// only visited BEFORE Helper's session), and his login room is the known one
 check(
-  pcRooms.mazorn === 'Bedchamber,Keep Corridor',
-  `per-char: mazorn's own map restored when he returns (${pcRooms.mazorn})`
+  pcRooms.tester === 'Bedchamber,Keep Corridor',
+  `per-char: tester's own map restored when he returns (${pcRooms.tester})`
 );
 check(
   pc.switches.map((s) => `${s.to}:${s.fresh ? 'new' : 'restored'}`).join() ===
-    'trilok:new,mazorn:restored',
+    'helper:new,tester:restored',
   `switch events: ${pc.switches.map((s) => `${s.to}:${s.fresh}`).join()}`
 );
 const stores = pc.r.stores();
 check(
-  stores.get('mazorn')!.hex !== stores.get('trilok')!.hex &&
-    stores.get('mazorn')!.town !== stores.get('trilok')!.town,
+  stores.get('tester')!.hex !== stores.get('helper')!.hex &&
+    stores.get('tester')!.town !== stores.get('helper')!.town,
   'per-char: each character has his own hex AND town store'
 );
 // a same-character re-login changes nothing: no switch, same localizer
@@ -482,7 +481,7 @@ check(
 );
 // input expands with the active character's aliases
 check(
-  charOf(pc, 'w') === 'mazorn' && charOf(pc, 'n') === 'trilok' && charOf(pc, 'l') === 'mazorn',
+  charOf(pc, 'w') === 'tester' && charOf(pc, 'n') === 'helper' && charOf(pc, 'l') === 'tester',
   `per-char: input expanded for the live character (${JSON.stringify(pc.expanded)})`
 );
 
@@ -495,7 +494,7 @@ check(
   `single store: everything in one map (${JSON.stringify(singleRooms)})`
 );
 check(
-  charOf(single, 'n') === 'trilok',
+  charOf(single, 'n') === 'helper',
   'single store: input still expands for the logged-in character'
 );
 // counters of the live (never-identified) store count for 'unknown' too
@@ -514,24 +513,24 @@ check(
   `late switch only for the typed login (late ${race.r.stats.lateSwitches}, switches ${race.r.stats.switches})`
 );
 check(
-  raceRooms.mazorn === 'Bedchamber,Keep Corridor,Stall',
-  `late switch: the typed login's first room lands in the previous character's map (${raceRooms.mazorn})`
+  raceRooms.tester === 'Bedchamber,Keep Corridor,Stall',
+  `late switch: the typed login's first room lands in the previous character's map (${raceRooms.tester})`
 );
 check(
-  raceRooms.trilok === 'Royal Stables',
-  `late switch: trilok's map starts after the login burst; mazorn's auto-login room stays out (${raceRooms.trilok})`
+  raceRooms.helper === 'Royal Stables',
+  `late switch: helper's map starts after the login burst; tester's auto-login room stays out (${raceRooms.helper})`
 );
-const back = race.switches.find((s) => s.to === 'mazorn');
+const back = race.switches.find((s) => s.to === 'tester');
 check(
   back !== undefined && !back.late && back.line === LOGIN3_LINE,
   `an auto-login switches AT its login line under --switch-late (${back?.late} at :${back?.line}, login :${LOGIN3_LINE})`
 );
-check(charOf(race, 'n') === 'trilok', "late switch: input after the burst is trilok's");
+check(charOf(race, 'n') === 'helper', "late switch: input after the burst is helper's");
 
 // --- where else a late switch lands ---
 // A login burst can show a wilderness SURVEY first (the character quit in
 // the wilds): it ends the late window like a room block. The real survey of
-// session_2026-06-19T06-54-30-220.log:169-195.
+// 169-195.
 const SURVEY = [
   'You gaze at your surroundings.',
   '              -----               L) a strange tower on the coast.',
@@ -561,47 +560,47 @@ const SURVEY = [
   'a sparrow.',
   'a sparrow.',
 ];
-// Mazorn plays, quits; "trilok" is typed at the Name: prompt; trilok's login
+// Tester plays, quits; "helper" is typed at the Name: prompt; helper's login
 // line is logged at second 12 (late-switch deadline: second 42)
-const typedTrilok = [
+const typedHelper = [
   at(0, 'Running under version 3.2.10-dev.608.'),
   ...room(0, 'Bedchamber'),
-  at(0, '> You are Mazorn the spyder.'),
+  at(0, '> You are Tester the spyder.'),
   at(5, '>> quit'),
-  at(5, 'Saving Mazorn.'),
+  at(5, 'Saving Tester.'),
   at(9, 'Name: '),
-  at(10, '>> trilok'),
+  at(10, '>> helper'),
   at(11, 'Password: '),
   at(12, 'Running under version 3.2.10-dev.608.'),
 ];
 const surveyLog = [
-  ...typedTrilok,
+  ...typedHelper,
   ...SURVEY.map((l) => at(12, l)),
-  at(12, '> You are Trilok the mohnkee.'),
+  at(12, '> You are Helper the mohnkee.'),
   at(15, '>> s'),
   ...room(16, 'Stall'),
 ];
 // no room or survey within 30 s of the login
 const deadlineLog = [
-  ...typedTrilok,
-  at(12, '> You are Trilok the mohnkee.'),
+  ...typedHelper,
+  at(12, '> You are Helper the mohnkee.'),
   at(50, 'You are hungry.'),
   ...room(70, 'Stall'),
 ];
-// the link drops and trilok reconnects before any room shows
+// the link drops and helper reconnects before any room shows
 const relogLog = [
-  ...typedTrilok,
-  at(12, '> You are Trilok the mohnkee.'),
+  ...typedHelper,
+  at(12, '> You are Helper the mohnkee.'),
   at(14, 'You are already playing, reconnecting to old object.'),
-  at(14, '> You are Trilok the mohnkee.'),
+  at(14, '> You are Helper the mohnkee.'),
   ...room(15, 'Stall'),
 ];
-// the app exits before any room shows; the next run auto-logs trilok in
-const eofLog = [...typedTrilok, at(12, '> You are Trilok the mohnkee.')];
+// the app exits before any room shows; the next run auto-logs helper in
+const eofLog = [...typedHelper, at(12, '> You are Helper the mohnkee.')];
 const eofNextLog = [
   at(40, 'Running under version 3.2.10-dev.608.'),
   ...room(40, 'Stall'),
-  at(40, '> You are Trilok the mohnkee.'),
+  at(40, '> You are Helper the mohnkee.'),
 ];
 interface LateRun {
   r: TownReplay;
@@ -626,37 +625,37 @@ const lineOf = (log: string[], text: string) => log.indexOf(text) + 1;
 
 const sv = lateRun(writeLog('session_2026-08-17T03-00-00-000.log', surveyLog));
 check(
-  sv.surveys.length === 1 && sv.switches.join() === `trilok late@${sv.surveys[0]}`,
+  sv.surveys.length === 1 && sv.switches.join() === `helper late@${sv.surveys[0]}`,
   `late switch lands AT the login burst's survey (switches ${sv.switches}, survey at :${sv.surveys})`
 );
 check(
-  roomsOf(sv.r).trilok === 'Stall' && roomsOf(sv.r).mazorn === 'Bedchamber',
-  `the room after the burst's survey is trilok's (${JSON.stringify(roomsOf(sv.r))})`
+  roomsOf(sv.r).helper === 'Stall' && roomsOf(sv.r).tester === 'Bedchamber',
+  `the room after the burst's survey is helper's (${JSON.stringify(roomsOf(sv.r))})`
 );
 
 const dl = lateRun(writeLog('session_2026-08-17T04-00-00-000.log', deadlineLog));
 const hungry = lineOf(deadlineLog, at(50, 'You are hungry.'));
 check(
-  dl.switches.join() === `trilok late@${hungry}` && roomsOf(dl.r).trilok === 'Stall',
-  `no room for 30 s: the late switch lands at the first line past the deadline (${dl.switches}, want :${hungry}; trilok ${roomsOf(dl.r).trilok})`
+  dl.switches.join() === `helper late@${hungry}` && roomsOf(dl.r).helper === 'Stall',
+  `no room for 30 s: the late switch lands at the first line past the deadline (${dl.switches}, want :${hungry}; helper ${roomsOf(dl.r).helper})`
 );
 
 const rl = lateRun(writeLog('session_2026-08-17T05-00-00-000.log', relogLog));
 const reconnect = lineOf(relogLog, at(14, 'You are already playing, reconnecting to old object.'));
 check(
-  rl.switches.join() === `trilok late@${reconnect}` && rl.r.stats.lateSwitches === 1,
+  rl.switches.join() === `helper late@${reconnect}` && rl.r.stats.lateSwitches === 1,
   `a pending late switch lands at the next login, the reconnect itself switches nothing (${rl.switches}, want late@:${reconnect})`
 );
 
 const ef = lateRun(writeLog('session_2026-08-17T06-00-00-000.log', eofLog));
 check(
-  ef.r.char === 'trilok' && ef.switches.length === 1 && ef.switches[0].startsWith('trilok late@'),
+  ef.r.char === 'helper' && ef.switches.length === 1 && ef.switches[0].startsWith('helper late@'),
   `a pending late switch lands at the end of the file (${ef.switches}; live ${ef.r.char})`
 );
 ef.r.replayLog(writeLog('session_2026-08-17T07-00-00-000.log', eofNextLog));
 check(
-  ef.r.stats.switches === 1 && roomsOf(ef.r).trilok === 'Stall',
-  `...so the next run resumes trilok's stores (switches ${ef.r.stats.switches}, trilok ${roomsOf(ef.r).trilok})`
+  ef.r.stats.switches === 1 && roomsOf(ef.r).helper === 'Stall',
+  `...so the next run resumes helper's stores (switches ${ef.r.stats.switches}, helper ${roomsOf(ef.r).helper})`
 );
 
 // --- each session file is an app restart ---
@@ -735,11 +734,11 @@ const grewBy = (c?: string) => {
 const times = (n: number) => [n, 2 * n, 3 * n, 4 * n].join();
 const bankChars = [...bumped.stores().keys()].sort();
 check(
-  bankChars.join() === 'mazorn,trilok' &&
-    [...owed.keys()].sort().join() === 'mazorn,trilok' &&
+  bankChars.join() === 'helper,tester' &&
+    [...owed.keys()].sort().join() === 'helper,tester' &&
     bumped.stats.switches === 3 &&
     bumped.stats.blocks === 8 &&
-    bumped.char === 'trilok',
+    bumped.char === 'helper',
   `counter run: 3 switches and 8 blocks over 3 files (${bankChars}; ${bumped.stats.switches}, ${bumped.stats.blocks}, live ${bumped.char})`
 );
 for (const c of bankChars) {
@@ -761,8 +760,8 @@ check(
 // --- a snapshot carries every character's stores ---
 const snap = two.r.snapshot();
 check(
-  snap.character === 'mazorn' && Object.keys(snap.characters ?? {}).join() === 'trilok',
-  `snapshot: mazorn live + trilok stored (${snap.character}; ${Object.keys(snap.characters ?? {})})`
+  snap.character === 'tester' && Object.keys(snap.characters ?? {}).join() === 'helper',
+  `snapshot: tester live + helper stored (${snap.character}; ${Object.keys(snap.characters ?? {})})`
 );
 const resumed = new TownReplay(
   { expand: (raw) => [raw] },
@@ -775,34 +774,34 @@ check(
 );
 resumed.replayLog(file3);
 check(
-  roomsOf(resumed).trilok === 'Royal Stables,Stall',
-  `resumed replay: trilok continues on his own map (${roomsOf(resumed).trilok})`
+  roomsOf(resumed).helper === 'Royal Stables,Stall',
+  `resumed replay: helper continues on his own map (${roomsOf(resumed).helper})`
 );
 
 // --- a live map-<char>.json names its owner only in its file name ---
 check(
-  mapFileOwner('C:/Users/x/Dropbox/DM/Dartforge/map-Mazorn.json') === 'mazorn' &&
-    mapFileOwner('map-trilok.json') === 'trilok' &&
-    mapFileOwner('scratch/live-map-mazorn.json') === 'mazorn' &&
+  mapFileOwner('C:/Users/x/Dropbox/DM/Dartforge/map-Tester.json') === 'tester' &&
+    mapFileOwner('map-helper.json') === 'helper' &&
+    mapFileOwner('scratch/live-map-tester.json') === 'tester' &&
     mapFileOwner('snap-1659.json') === null &&
-    mapFileOwner('pc-towns-mazorn.json') === null &&
-    mapFileOwner('bitmap-mazorn.json') === null,
+    mapFileOwner('pc-towns-tester.json') === null &&
+    mapFileOwner('bitmap-tester.json') === null,
   'map file owner from the live file name (map-<char>.json, a prefixed copy) only'
 );
-const mz = pc.r.stores().get('mazorn')!;
+const mz = pc.r.stores().get('tester')!;
 const liveMapFile = { mapData: mz.hex.serialize(), townData: mz.town.serialize() };
 const liveSwitches: string[] = [];
 const fromLive = new TownReplay(
   { expand: (raw) => [raw] },
   { onSwitch: (ev) => liveSwitches.push(`${ev.from}->${ev.to}${ev.fresh ? ' (new)' : ''}`) }
 );
-fromLive.load(JSON.parse(JSON.stringify(liveMapFile)), mapFileOwner('map-mazorn.json'));
+fromLive.load(JSON.parse(JSON.stringify(liveMapFile)), mapFileOwner('map-tester.json'));
 fromLive.replayLog(file3);
 check(
-  liveSwitches.join() === 'mazorn->trilok (new)' &&
-    roomsOf(fromLive).mazorn === 'Bedchamber,Keep Corridor' &&
-    roomsOf(fromLive).trilok === 'Royal Stables',
-  `a loaded map-mazorn.json stays mazorn's when trilok logs in (${liveSwitches}; ${JSON.stringify(roomsOf(fromLive))})`
+  liveSwitches.join() === 'tester->helper (new)' &&
+    roomsOf(fromLive).tester === 'Bedchamber,Keep Corridor' &&
+    roomsOf(fromLive).helper === 'Royal Stables',
+  `a loaded map-tester.json stays tester's when helper logs in (${liveSwitches}; ${JSON.stringify(roomsOf(fromLive))})`
 );
 
 // the rejoined lines are what the replay feeds
@@ -815,7 +814,7 @@ check(liveLines([S('a'), S('b')], false).joins.length === 0, '--no-rejoin keeps 
 
 // --- end to end: the replay rejoins, and counts what the parser drops ---
 // The Day Room block above and a portal transit line, both split by the
-// logger (session_2026-07-19T15-19-44-545.log:6277, with its Forecourt)
+// logger (with its Forecourt)
 const FORECOURT = [
   'Forecourt',
   'This is a cobblestone paved courtyard in front of the Luminarian church.  The',
@@ -829,7 +828,7 @@ const FORECOURT = [
 ];
 const splitLog = [
   at(0, 'Running under version 3.2.10-dev.608.'),
-  at(0, '> You are Mazorn the spyder.  You are a middle aged spyder.'),
+  at(0, '> You are Tester the spyder.  You are a middle aged spyder.'),
   ...dayRoom.map((l) => at(1, l.text)),
   at(3, '>> enter north portal'),
   at(4, '> You step into the no'),
@@ -892,12 +891,12 @@ const alias = (pattern: string, body: string): Alias => ({
 });
 const expand = makeCharExpander({
   global: [alias('rt', 'retire tonfa'), alias('ep', 'enter portal')],
-  byChar: { mazorn: [alias('rt', 'dis tonfa')] },
+  byChar: { tester: [alias('rt', 'dis tonfa')] },
 });
 check(
-  expand('rt', 'mazorn').join() === 'dis tonfa' &&
-    expand('ep', 'mazorn').join() === 'enter portal' &&
-    expand('rt', 'trilok').join() === 'retire tonfa' &&
+  expand('rt', 'tester').join() === 'dis tonfa' &&
+    expand('ep', 'tester').join() === 'enter portal' &&
+    expand('rt', 'helper').join() === 'retire tonfa' &&
     expand('rt', null).join() === 'retire tonfa',
   'character aliases win over global ones; others fall back to global'
 );
@@ -924,12 +923,12 @@ fs.writeFileSync(
   aliasesFile,
   JSON.stringify({
     global: { a: alias('rt', 'retire tonfa'), b: { ...alias('x', 'y'), bodyMode: 'script' } },
-    Mazorn: { c: alias('rt', 'dis tonfa'), d: { body: 'no pattern' } },
+    Tester: { c: alias('rt', 'dis tonfa'), d: { body: 'no pattern' } },
   })
 );
 const sets = loadAliasSets(aliasesFile);
 check(
-  sets.global.length === 1 && sets.byChar.mazorn?.length === 1,
+  sets.global.length === 1 && sets.byChar.tester?.length === 1,
   `alias sets: script and malformed records dropped, character keys lower-cased (${JSON.stringify(sets)})`
 );
 

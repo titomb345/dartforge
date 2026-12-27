@@ -46,7 +46,7 @@ const store = {
   get: async (file: string, key: string) =>
     file === 'settings.json'
       ? key === 'activeCharacter'
-        ? 'mazorn'
+        ? 'tester'
         : null
       : key === 'skills'
         ? structuredClone(saved)
@@ -126,14 +126,14 @@ same(tracker.skillData.skills.dodge.lastImproveAt, improvedAt, 'and it did not i
 
 // While another character's file is read
 await act(async () => {
-  const loading = tracker.setActiveCharacter('trilok');
+  const loading = tracker.setActiveCharacter('helper');
   await Promise.resolve();
   await Promise.resolve();
   await Promise.resolve();
   improve('sword');
   await loading;
 });
-same([tracker.activeCharacter, count('sword')], ['trilok', 211], 'counted for the one who plays');
+same([tracker.activeCharacter, count('sword')], ['helper', 211], 'counted for the one who plays');
 told.length = sent.length = 0;
 
 const many = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map((s) => [s, rec(s, 1)]));

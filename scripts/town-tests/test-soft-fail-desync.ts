@@ -1,7 +1,6 @@
 /**
  * Regression test: queue desync from UNRECOGNIZED soft move failures, and
- * identical-twin rows stealing each other's satellite rooms (Soriktos,
- * July 2026 — found live by Bill; reproduced from session logs).
+ * identical-twin rows stealing each other's satellite rooms (Soriktos).
  *
  * Scenario A (Blue Pearl Garden Courtyard): `w` from the Salon fails with
  * room-specific flavor text ("A very large eunuch ... You decide it's not

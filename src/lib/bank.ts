@@ -1,7 +1,7 @@
 /**
  * What the tellers say of the player's money: "Gordon says in common, 'You
  * have thirty-three thousand gold suns, two groats, and two copper minims
- * deposited here, Mazorn.'", over several lines of text.
+ * deposited here, Tester.'", over several lines of text.
  *
  * A bank is known by its room and not by its teller: Snyde was the teller in
  * Eris in July 2026, Gordon is since October. For a day after the reboot of

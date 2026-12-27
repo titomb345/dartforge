@@ -65,7 +65,7 @@ const at = Date.now() - 3_600_000;
 let minute = 0;
 /** A line of the game as a message, a minute after the one before */
 function line(text: string, sender?: string): ChatMessage {
-  const m = matchChatLine(text, 'mazorn');
+  const m = matchChatLine(text, 'tester');
   if (!m) throw new Error(`not chat: ${text}`);
   return { ...m, ...(sender && { sender }), timestamp: new Date(at + ++minute * 60_000) };
 }
@@ -108,7 +108,7 @@ same(
 const own = line("You ask Sora in common, 'What, again?'");
 same(
   [own.isOwn, own.sender, own.to, own.language, own.message],
-  [true, 'mazorn', 'Sora', 'common', 'What, again?'],
+  [true, 'tester', 'Sora', 'common', 'What, again?'],
   'what you say to one person is chat too'
 );
 same(typeTag(line("Hidetora yells in common, 'Dai!'")), 'YELL', 'a yell says so');
@@ -118,7 +118,7 @@ same(typeTag(line("Hidetora yells in common, 'Dai!'")), 'YELL', 'a yell says so'
 const says = line("Destiny says in magic, 'Hiya'");
 const ooc = line("Nyerte says (OOC), 'wrapping presents'");
 const tell = line("Gaborn tells you 'bingo'");
-const named = line("Kyfiri says in common, 'ask Mazorn about it'");
+const named = line("Kyfiri says in common, 'ask Tester about it'");
 const mine = line("You say to Destiny in common, 'hello there'");
 const shout = line("Cap'n shouts in common, 'All aboard'");
 const npc = line("Carrion says in common, 'grr'");
@@ -136,7 +136,7 @@ const rules: ChatViewRules = {
   hideOwn: true,
   muted: ["cap'n", 'Carrion'],
   hiddenLanguages: ['adachian'],
-  me: 'mazorn',
+  me: 'tester',
 };
 const shows = (r: Partial<ChatViewRules>) => visibleChat(messages, { ...rules, ...r });
 same(shows({}), [says, ooc, tell, named], 'all: tells of Creators too, no muted, hidden or own');
@@ -179,7 +179,7 @@ same(
 );
 
 // Improve announcements stay out, talk with a plus in it does not
-const plus = (text: string) => !!matchChatLine(`Kliesta says (OOC), '${text}'`, 'mazorn');
+const plus = (text: string) => !!matchChatLine(`Kliesta says (OOC), '${text}'`, 'tester');
 same(
   ['+', 'parry+', 'spell casting +', '+hafted', 'magic theory ++', 'multi + (212)'].map(plus),
   [false, false, false, false, false, false],
@@ -228,7 +228,7 @@ same(
   );
 }
 same(
-  concernsMe(line("Sora says in common, 'Mazornite is a stone'"), 'mazorn'),
+  concernsMe(line("Sora says in common, 'Testerite is a stone'"), 'tester'),
   false,
   'whole names'
 );
@@ -266,7 +266,7 @@ same(
 
 // --- the panel --------------------------------------------------------------
 
-let me = 'mazorn';
+let me = 'tester';
 const calls: unknown[][] = [];
 let chat = {
   messages,
@@ -540,7 +540,7 @@ same(rows().length, 450, 'more comes as you scroll');
 // Another character's history, numbered on its own
 top = 2000;
 await fire(list(), 'scroll', 'list');
-me = 'trilok';
+me = 'helper';
 chat = { ...chat, messages: add(60).map((m) => ({ ...m, id: m.id + 100000 })) };
 await render();
 same(

@@ -401,6 +401,28 @@ input[type='number'] {
   }
 }
 
+/* A slot at zero, with "Show 0s" on: a letter, as wide as a small number
+   under the mouse, so that it stays where it is when it gets its first point */
+.alloc-zero {
+  flex: 0 0 auto;
+  width: 1.05em;
+  transition: width 120ms ease-out;
+}
+.alloc-zero .alloc-nil {
+  display: none;
+}
+.alloc-zero:hover {
+  width: 1.9em;
+}
+.alloc-zero:hover .alloc-nil {
+  display: inline;
+}
+@media (prefers-reduced-motion: reduce) {
+  .alloc-zero {
+    transition: none;
+  }
+}
+
 /* Body panel: a hit lights up its part, with the game's word for it beside */
 @keyframes body-hit {
   0% {

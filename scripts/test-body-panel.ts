@@ -61,7 +61,7 @@ same(
     hit('The tunnel snakes up and down, watch your head!'),
     hit('Gazing into the orb causes a sharp pain in your head making you cry out!'),
     hit('My gesture and a mythril longsword appears in your upper left hand!'),
-    hit('Annie lays her hands on your body and it feels a lot better.  Mazorn is now in'),
+    hit('Jane lays her hands on your body and it feels a lot better.  Tester is now in'),
     hit("Neo says in common, 'It hit your head!'"),
     hit('The rain soaked your body.'),
     hit('You missed your head!'),
@@ -225,7 +225,7 @@ same(
 );
 same(colorOf("a crooked wizard's hat"), null, 'no color where the words say none');
 
-// As the game draws them: two items from Bill's "view me" (Dec 24 2026), the rest made up
+// As the game draws them: two items from a "view me", the rest made up
 const tracker = new LoadoutTracker();
 const E = '\x1b[';
 const feed = (raw: string) => tracker.onLine(raw.replace(/\x1b\[[\d;]*m/g, ''), 5000, raw);

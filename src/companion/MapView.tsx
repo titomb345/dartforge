@@ -1,7 +1,7 @@
 /** The maps of the computer (mapNews.ts), to look at and to walk by */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MapCanvas } from '../components/MapCanvas';
+import { MapCanvas, type LookAt } from '../components/MapCanvas';
 import { TownMapCanvas } from '../components/TownMapCanvas';
 import { ChevronDownIcon, ChevronUpIcon, FocusIcon, SearchIcon, XIcon } from '../components/icons';
 import { MapProvider, type MapContextValue } from '../contexts/MapContext';
@@ -26,6 +26,8 @@ interface Picked {
   /** The town on that hex */
   townId?: number;
   hex?: HexPos;
+  /** The hex a room leads out to */
+  outside?: HexPos;
 }
 /** Null: wherever the player is */
 type View = null | 'world' | { townId: number; floor: number | null };
@@ -63,7 +65,7 @@ export function MapView() {
 function Maps({ version }: { version: number }) {
   const { place } = useTold();
   const { town, currentPos, indoors, townActive, walking, townWalking, traveling } = place!;
-  const { stoppedWalk, lost, townLost } = place!;
+  const { stoppedWalk, lost, townLost, look } = place!;
   const [readers] = useState(() => mapReaders(() => link.get().maps!));
   const [view, setView] = useState<View>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -75,6 +77,8 @@ function Maps({ version }: { version: number }) {
     nonce: number;
     stay: boolean;
   } | null>(null);
+  /** The hex outside a town that was asked for */
+  const [lookAt, setLookAt] = useState<LookAt | null>(null);
   const [centerVersion, setCenterVersion] = useState(0);
   const cover = useRef<HTMLDivElement>(null);
   useFingers(cover);
@@ -115,6 +119,7 @@ function Maps({ version }: { version: number }) {
   const at = floors.indexOf(floor);
   const showTown = (townId: number, z: number | null = null) => {
     setPicked(null);
+    setLookAt(null);
     setView({ townId, floor: z });
   };
 
@@ -138,6 +143,7 @@ function Maps({ version }: { version: number }) {
     setView(null);
     setPicked(null);
     setFocus(null);
+    setLookAt(null);
     mapViews.clearPan('all:hex');
     if (town) mapViews.clearPan(`all:t${town.id}:f${town.floor}`);
     setCenterVersion((v) => v + 1);
@@ -162,7 +168,24 @@ function Maps({ version }: { version: number }) {
       title: roomTitle(room),
       about: room.label ? room.name : home ? '' : (townName ?? ''),
       go: () => link.ask({ do: 'walkToRoom', townId, roomId }),
+      outside: readers.getWaysOut(townId).get(roomId)?.hexes[0],
     });
+  };
+  /** The hex beside a room was tapped */
+  const pickOutside = (at: HexPos) => {
+    setFocus(null);
+    setPicked({
+      ...describeHex(readers, at.q, at.r, at.island),
+      title: `Outside ${townName ?? 'here'}`,
+      about: TERRAIN_NAMES[readers.getCellAt(at.q, at.r, at.island)?.terrain ?? 'unknown'],
+      townId: undefined,
+      outside: at,
+    });
+  };
+  const showOutside = ({ island, q, r }: HexPos) => {
+    setLookAt({ island, hex: { q, r } });
+    setView('world');
+    setPicked(describeHex(readers, q, r, island));
   };
   // Another town, another room: the one that was tapped is no longer meant
   useEffect(() => setPicked(null), [town?.id]);
@@ -175,9 +198,10 @@ function Maps({ version }: { version: number }) {
             (shownTown === null ? (
               <MapCanvas
                 {...size}
-                showArt
-                showFog={false}
+                showArt={look.terrainArt}
+                showFog={look.fog}
                 readOnly
+                lookAt={lookAt}
                 marked={picked?.hex}
                 onWalkTo={(q, r, island) =>
                   setPicked(describeHex(readers, q, r, island ?? readers.homeIsland()))
@@ -189,9 +213,10 @@ function Maps({ version }: { version: number }) {
                 {...size}
                 townId={shownTown}
                 floor={floor}
-                showLabels
+                showLabels={look.roomLabels}
                 focus={picked && focus}
                 onWalkTo={pickRoom}
+                onWalkToHex={pickOutside}
               />
             ))}
         </MapProvider>
@@ -212,7 +237,11 @@ function Maps({ version }: { version: number }) {
                   key={kind}
                   aria-pressed={on}
                   disabled={kind === 'town' && townId === undefined}
-                  onClick={() => (kind === 'world' ? setView('world') : showTown(townId))}
+                  onClick={() => {
+                    if (kind === 'town') return showTown(townId);
+                    setLookAt(null);
+                    setView('world');
+                  }}
                   className="h-10 px-2.5 text-[12.5px]"
                 >
                   <span
@@ -304,6 +333,9 @@ function Maps({ version }: { version: number }) {
           {picked.townId !== undefined && (
             <TextButton onClick={() => showTown(picked.townId!)}>Its map</TextButton>
           )}
+          {picked.outside && (
+            <TextButton onClick={() => showOutside(picked.outside!)}>World map</TextButton>
+          )}
           <TextButton
             tone="good"
             onClick={() => {
@@ -312,6 +344,7 @@ function Maps({ version }: { version: number }) {
               picked.go();
               setPicked(null);
               setFocus(null);
+              setLookAt(null);
               setView(null);
             }}
           >
@@ -322,29 +355,56 @@ function Maps({ version }: { version: number }) {
           </IconTap>
         </div>
       )}
-      {searching && <Search onPick={showHit} onClose={() => setSearching(false)} />}
+      {searching && (
+        <Search
+          onPick={showHit}
+          onGone={() => {
+            setSearching(false);
+            setPicked(null);
+            toPlayer();
+          }}
+          onClose={() => setSearching(false)}
+        />
+      )}
     </div>
   );
 }
 
-function Search({ onPick, onClose }: { onPick: (hit: RoomHit) => void; onClose: () => void }) {
+/** With nothing typed: the favorites, and the rooms the player named */
+function Search({
+  onPick,
+  onGone,
+  onClose,
+}: {
+  onPick: (hit: RoomHit) => void;
+  /** Off to a place of the list */
+  onGone: () => void;
+  onClose: () => void;
+}) {
   const [text, setText] = useState('');
   const [result, setResult] = useState<RoomSearchResult | null>(null);
+  const typed = text.trim().length >= MIN_QUERY ? text : '';
+  const { inGame } = useTold();
   useEffect(() => {
-    if (text.trim().length < MIN_QUERY) {
-      setResult(null);
-      return;
-    }
     let old = false;
-    const timer = setTimeout(async () => {
-      const answer = await link.search(text);
-      if (!old && answer) setResult(answer.result);
-    }, 200);
+    const timer = setTimeout(
+      async () => {
+        const answer = await link.search(typed);
+        if (!old && answer) setResult(answer.result);
+      },
+      typed ? 200 : 0
+    );
     return () => {
       old = true;
       clearTimeout(timer);
     };
-  }, [text]);
+  }, [typed]);
+  const go = (hit: RoomHit) => {
+    if (!inGame) return refuse();
+    buzz();
+    link.ask({ do: 'walkToRoom', townId: hit.townId, roomId: hit.roomIds[0] });
+    onGone();
+  };
   return (
     <div className="absolute inset-0 bg-bg-primary flex flex-col">
       <div className="shrink-0 flex border-b border-border-subtle">
@@ -357,30 +417,43 @@ function Search({ onPick, onClose }: { onPick: (hit: RoomHit) => void; onClose: 
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-1">
         {result?.hits.map((hit) => (
-          <button
-            key={`${hit.kind}:${hit.townId}:${hit.name}`}
-            onClick={() => onPick(hit)}
-            className="block w-full text-left px-3 py-2 active:bg-white/5"
+          <div
+            key={`${hit.kind}:${hit.townId}:${hit.name}:${hit.roomIds[0]}`}
+            className="flex items-center pr-2 hover:bg-white/5"
           >
-            <span className="block truncate text-[13px]">{hit.name}</span>
-            <span className="block truncate text-[11px] text-text-dim">
-              {[
-                hit.gameName,
-                hit.kind === 'town' || hit.name === hit.townName ? null : hit.townName,
-                !result.located
-                  ? null
-                  : hit.distance
-                    ? describeDistance(hit.distance) || 'you are here'
-                    : 'no known way',
-                ...hit.boxes,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
-          </button>
+            <button
+              onClick={() => onPick(hit)}
+              className="flex-1 min-w-0 text-left px-3 py-2 active:bg-white/5"
+            >
+              <span className="block truncate text-[13px]">{hit.name}</span>
+              <span className="block truncate text-[11px] text-text-dim">
+                {[
+                  hit.gameName,
+                  hit.kind === 'town' || hit.name === hit.townName ? null : hit.townName,
+                  !result.located
+                    ? null
+                    : hit.distance
+                      ? describeDistance(hit.distance) || 'you are here'
+                      : 'no known way',
+                  ...hit.boxes,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </button>
+            {!(hit.distance && describeDistance(hit.distance) === '') && (
+              <TextButton tone="good" onClick={() => go(hit)}>
+                Go
+              </TextButton>
+            )}
+          </div>
         ))}
         {result && result.hits.length === 0 && (
-          <p className="p-4 text-[12px] text-text-dim">Nothing mapped by that name</p>
+          <p className="p-4 text-[12px] text-text-dim">
+            {typed
+              ? 'Nothing mapped by that name'
+              : 'Your favorites are listed here. On the computer, Shift+click a room on its map to make it one'}
+          </p>
         )}
         {result && result.more > 0 && (
           <p className="px-3 py-2 text-[11px] text-text-dim">

@@ -14,6 +14,8 @@ import {
   type PhoneChatMessage,
   type PhoneChatRules,
   type PhoneKind,
+  type PhoneMapLook,
+  type PhoneMapState,
 } from '../lib/companion';
 import { MapTeller } from '../lib/mapNews';
 import { useLatestRef } from './useLatestRef';
@@ -45,10 +47,13 @@ export interface CompanionPageApp {
     colorsReady: boolean;
   };
   map: MapTrackerState & MapTrackerActions;
+  mapLook: PhoneMapLook;
   aliases: ItemStore<Alias>;
   triggers: ItemStore<Trigger>;
   separator: string;
   onCounter: (id: string, act: 'toggle' | 'clear' | 'undo') => void;
+  onRunning: (id: string) => void;
+  onMacro: (id: string) => void;
 }
 
 /**
@@ -159,7 +164,7 @@ export function useCompanionPage(app: CompanionPageApp): number {
   }, [anyone, shows.map, version, hellos, wholeMaps, invoke, appRef]);
 
   // Where the player is, and the walk under way: small, and at once
-  const place: Record<string, unknown> = {
+  const place: PhoneMapState = {
     currentPos: map.currentPos,
     cellCount: map.cellCount,
     visitedCount: map.visitedCount,
@@ -174,6 +179,7 @@ export function useCompanionPage(app: CompanionPageApp): number {
     townWalking: map.townWalking,
     traveling: map.traveling,
     stoppedWalk: map.stoppedWalk,
+    look: app.mapLook,
   };
   const placeText = anyone && shows.map ? JSON.stringify(place) : '';
   useEffect(() => {
@@ -261,6 +267,12 @@ export function useCompanionPage(app: CompanionPageApp): number {
           return;
         case 'counter':
           now.onCounter(ask.id, ask.act);
+          return;
+        case 'running':
+          now.onRunning(String(ask.id));
+          return;
+        case 'macro':
+          now.onMacro(String(ask.id));
           return;
         case 'switch':
           store(ask.kind).change([ask.id], (item) => switched(item, ask.on === true));

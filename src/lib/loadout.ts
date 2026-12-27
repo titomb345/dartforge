@@ -147,7 +147,7 @@ const EQ_LINE = /^([a-z][a-z ]*hands?[a-z ]*): (.+)$/;
 const HEALTH_LINE = /^\s*([a-z][a-z ]*?)\s+\(([a-z][a-z ]*)\)\s*$/;
 
 /** Examine-self commands (post-alias-expansion). DartMUD's native command
- *  is `view` (Bill's `x` is an alias for it); the others are tolerated. */
+ *  is `view` (`x` is a common alias for it); the others are tolerated. */
 const EXAMINE_SELF_CMD = /^(?:view|x|ex|exa|exam|examine|l|look)(?: at)? me$/i;
 const EQUIP_CMD = /^(?:eq|equip)(?: held)?$/i;
 const SHOW_HEALTH_CMD = /^(?:sh|show health)$/i;
@@ -307,8 +307,7 @@ export class LoadoutTracker {
   /**
    * Delta lines. Hands are NEVER guessed at: the game usually doesn't say
    * which hand ("hold X in right hand" on a four-handed race, one of three
-   * identical tonfas dissolving), and per Bill the interim guesses were
-   * pure visual noise. Any hand-affecting event just flags the hands
+   * identical tonfas dissolving), and interim guesses are only visual noise. Any hand-affecting event just flags the hands
    * unverified — the caller's auto-verify eq replaces that with truth
    * moments later. Worn tracking stays live: wear/remove echoes name the
    * item exactly and involve no limb guessing.

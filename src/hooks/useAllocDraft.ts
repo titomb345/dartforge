@@ -25,6 +25,9 @@ export function useAllocDraft<S extends string, A extends Record<S, number>>(
   const [from, setFrom] = useState<string | null>(null);
   const fromRef = useRef(from);
 
+  /** Rows that are a whole set of numbers, not the game's with a slot changed */
+  const wholeRef = useRef(new Set<string>());
+
   const put = useCallback(
     (next: Record<string, A>, source = fromRef.current) => {
       const kept = Object.fromEntries(
@@ -32,6 +35,7 @@ export function useAllocDraft<S extends string, A extends Record<S, number>>(
       );
       const old = draftRef.current;
       const rows = Object.keys(kept);
+      for (const row of wholeRef.current) if (!kept[row]) wholeRef.current.delete(row);
       fromRef.current = rows.length > 0 ? source : null;
       setFrom(fromRef.current);
       if (rows.length === Object.keys(old).length && rows.every((r) => kept[r] === old[r])) return;
@@ -41,8 +45,23 @@ export function useAllocDraft<S extends string, A extends Record<S, number>>(
     [empty]
   );
 
-  // The game now holds what was typed here: no longer a change
-  useEffect(() => put(draftRef.current), [live, put]);
+  // The game now holds what was typed here: no longer a change. A slot that was
+  // not changed here goes with the game: a set from elsewhere (an alias) must
+  // not be undone by the change of another slot that waits
+  const oldLiveRef = useRef(live);
+  useEffect(() => {
+    const old = oldLiveRef.current;
+    oldLiveRef.current = live;
+    const next = { ...draftRef.current };
+    for (const [row, a] of Object.entries(next)) {
+      const [was, now] = [old[row], live[row]];
+      if (!was || !now || same(was, now) || wholeRef.current.has(row)) continue;
+      const follow = (Object.keys(a) as S[]).filter((s) => a[s] === was[s] && a[s] !== now[s]);
+      if (follow.length > 0)
+        next[row] = { ...a, ...Object.fromEntries(follow.map((s) => [s, now[s]])) };
+    }
+    put(next);
+  }, [live, put]);
 
   const edit = useCallback(
     (rows: string[], slot: S, change: SlotChange) => {
@@ -57,12 +76,19 @@ export function useAllocDraft<S extends string, A extends Record<S, number>>(
   );
 
   const undo = useCallback(() => put({}), [put]);
-  const load = useCallback((rows: Record<string, A>, source: string) => put(rows, source), [put]);
-  /** A row takes these numbers, or none: what the game holds */
+  const load = useCallback(
+    (rows: Record<string, A>, source: string) => {
+      wholeRef.current = new Set(Object.keys(rows));
+      put(rows, source);
+    },
+    [put]
+  );
+  /** A row takes these numbers (of that profile), or none: what the game holds */
   const setRow = useCallback(
-    (row: string, alloc: A | null) => {
+    (row: string, alloc: A | null, source?: string | null) => {
       const { [row]: _, ...rest } = draftRef.current;
-      put(alloc ? { ...rest, [row]: alloc } : rest);
+      if (alloc) wholeRef.current.add(row);
+      put(alloc ? { ...rest, [row]: alloc } : rest, source ?? fromRef.current);
     },
     [put]
   );
@@ -82,6 +108,7 @@ export function useAllocDraft<S extends string, A extends Record<S, number>>(
       draft,
       from,
       get: () => draftRef.current,
+      getFrom: () => fromRef.current,
       edit,
       load,
       setRow,

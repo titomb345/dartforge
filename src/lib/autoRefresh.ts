@@ -172,7 +172,7 @@ export class AutoRefresh {
     this._phase = 'waiting-bebt';
     this._onChange();
 
-    echo(`[Autorefresh: ${this._describeTargets()} — starting]`);
+    echo(`[Autorefresh: ${this._describeTargets()}, starting]`);
     send('conc');
   }
 
@@ -193,7 +193,7 @@ export class AutoRefresh {
       const fn = this._echoFn;
       this._cleanup();
       this._onChange();
-      fn?.('[Autorefresh: stopped — you fell unconscious]');
+      fn?.('[Autorefresh: stopped, you fell unconscious]');
       return;
     }
 

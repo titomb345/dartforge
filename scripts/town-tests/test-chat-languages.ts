@@ -28,7 +28,7 @@ function check(label: string, ok: boolean, detail = '') {
 }
 
 function chat(line: string) {
-  return matchChatLine(line, 'Mazorn');
+  return matchChatLine(line, 'Tester');
 }
 
 // --- Speech with no language (lines taken from real logs) ---

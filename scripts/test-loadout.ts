@@ -1,6 +1,6 @@
 /**
- * Loadout tracker regression test — feeds REAL output excerpts from Bill's
- * session logs (x me snapshot, equip held block, summon/dismiss, wear/
+ * Loadout tracker regression test — feeds output as the game sends
+ * it (x me snapshot, equip held block, summon/dismiss, wear/
  * remove, the stow sequence, hold+Okay pairing) and asserts the resulting
  * hands/worn state.
  *
@@ -28,8 +28,7 @@ const wornAnywhere = (name: string) =>
   tracker.state.wornLoose.some((n) => n.includes(name)) ||
   tracker.state.limbs.some((l) => l.worn.some((n) => n.includes(name)));
 
-// --- 1. Full examine-self snapshot (verbatim from session_2026-07-04;
-// `view me` is what Bill's `x me` alias expands to) ---------------------------
+// --- 1. Full examine-self snapshot (as the game sends it) ---------------------------
 cmd('view me');
 lines(`He is an overgrown arachnid with four legs, four arms, eight black eyes, white
 fur, and dripping mandibles.  He looks like a strong warrior.  An intense amber
@@ -128,7 +127,7 @@ check(
 );
 
 // --- 2. Hands are never guessed: deltas only flag unverified ----------------
-// (Bill: the interim guesses were always wrong — a dismissal of one of
+// (interim guesses were always wrong — a dismissal of one of
 // three tonfas wiped all three, holds picked arbitrary hands. Deltas now
 // only mark handsStale; the hook then fires a silent gagged eq.)
 line(

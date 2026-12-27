@@ -1,6 +1,8 @@
 /** The command line: what types into it, and what it sends */
 
 import { useSyncExternalStore } from 'react';
+import { typesNowhere } from '../lib/commandFocus';
+import { hotkeyFromEvent, hotkeyToString } from '../types/macro';
 import { link } from './link';
 import { screen } from './screen';
 
@@ -26,6 +28,21 @@ link.subscribe(() => {
   if (wasPassword && !password && field) field.value = '';
   wasPassword = password;
 });
+/** Right after the field turned into a password field: Chrome can leave the
+ *  cursor stuck in front, and a password would go in backwards, unseen. Its
+ *  text put in anew cures that (setting only the cursor does not) */
+export function freshCursor(): void {
+  if (!field) return;
+  const text = field.value;
+  field.value = `${text} `;
+  field.value = text;
+}
+/** The same with several letters put in at once (pasted, say): now and then
+ *  Chrome leaves the cursor in front of them, where nothing typed ever does */
+export function cursorBehind(): void {
+  if (!wasPassword || !field?.value || field.selectionStart !== 0) return;
+  if (field.selectionEnd === 0) field.setSelectionRange(field.value.length, field.value.length);
+}
 export const focusLine = () => field?.focus({ preventScroll: true });
 
 let historyIndex = -1;
@@ -123,6 +140,32 @@ document.addEventListener(
   true
 );
 
+// ── The macros of the computer, by their keys ───────────────────────
+
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (otherField(e.target) || link.get().atPrompt) return;
+    const combo = hotkeyFromEvent(e);
+    const key = combo && hotkeyToString(combo);
+    const macro = link.get().macros.find((m) => m.key === key);
+    if (!macro) return;
+    // (Else F1 opens the browser's own help)
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    if (!link.canSend()) return refuse();
+    link.ask({ do: 'macro', id: macro.id });
+    screen.toEnd();
+  },
+  true
+);
+
+// (After a click on a panel the line has the focus no more)
+document.addEventListener('keydown', (e) => {
+  if (!e.defaultPrevented && typesNowhere(e)) focusLine();
+});
+
 const FIELDS = 'input, textarea, select, [contenteditable]';
 /** Another field than the command line: what is typed there is its own */
 const otherField = (target: EventTarget | null) =>
@@ -136,6 +179,33 @@ document.addEventListener('click', (e) => {
   if (String(window.getSelection() ?? '')) return;
   if (document.activeElement !== field) focusLine();
 });
+
+// ── A mouse and a keyboard, or fingers ──────────────────────────────
+
+const mouse = matchMedia('(pointer: fine)');
+/** It is used with a mouse: a laptop, a computer */
+export const useMouse = (): boolean =>
+  useSyncExternalStore(
+    (listener) => {
+      mouse.addEventListener('change', listener);
+      return () => mouse.removeEventListener('change', listener);
+    },
+    () => mouse.matches
+  );
+
+/** The player has this page before them, not another tab or window. (Fingers
+ *  need no focus: beside another app on a split screen it is looked at too) */
+const isWatched = () =>
+  document.visibilityState === 'visible' && (!mouse.matches || document.hasFocus());
+export const useWatched = (): boolean =>
+  useSyncExternalStore((listener) => {
+    document.addEventListener('visibilitychange', listener);
+    for (const event of ['focus', 'blur']) window.addEventListener(event, listener);
+    return () => {
+      document.removeEventListener('visibilitychange', listener);
+      for (const event of ['focus', 'blur']) window.removeEventListener(event, listener);
+    };
+  }, isWatched);
 
 // ── How much room there is ──────────────────────────────────────────
 

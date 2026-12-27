@@ -16,8 +16,7 @@
  *    without its leading whitespace. Hex art is column-aligned, so a survey
  *    row lost its alignment and its hexes — 533 of 8,704 DartForge-logged
  *    surveys (6.1%) have a border row that lost its indentation this way,
- *    mostly the art's bottom row (session_2026-06-19T17-53-55-411.log:2620:
- *    5 leading spaces instead of 14, hex 0,2 dropped). An indented board
+ *    mostly the art's bottom row (5 leading spaces instead of 14, hex 0,2 dropped). An indented board
  *    name in the OOC Entry Hall named the hall after the board ("     Chat"
  *    cut after its spaces arrived as "Chat").
  *  - a line ending in a "<tag>" (taken for complete): "< n s w >" (a

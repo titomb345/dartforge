@@ -368,9 +368,7 @@ const LIGHTING_SENTENCE = 'It is [^.]{1,60}\\.';
  * 856 of the legacy replay's 1,616 description disagreements) — Market
  * blocks carrying "The air is quite chilly." against stored descriptions
  * without it became desc floaters, and Garrison Road / Bailey moves were
- * swallowed as re-prints of the wrong segment
- * (session_2026-07-06T02-10-10-259.log:1297-1385). Bill's live map had
- * learned none of the weather lines.
+ * swallowed as re-prints of the wrong segment.
  */
 const AMBIENT_SENTENCE =
   'The air is quite (?:warm|humid|chilly|dry)\\.|A sheet of silvery-white fire fills the (?:[a-z]+ )?portal(?: and the [a-z]+ portal)*\\.';
@@ -465,12 +463,11 @@ export function parseHexAnchor(key: string): { island: number; q: number; r: num
 }
 
 /**
- * A command that steps into a portal ("enter portal", "enter n portal" —
- * Bill's `port` alias). Never a named exit: a working portal prints its
+ * A command that steps into a portal ("enter portal", "enter n portal"). Never a named exit: a working portal prints its
  * transit line (TownLocalizer.onPortalTransit) and lands in another town,
  * so a portal command that a room block "answered" had failed — every
  * portal named link in the corpus replay was one (Forecourt -[enter
- * portal]-> a phantom Market in Bill's live save).
+ * portal]-> a phantom Market).
  */
 export function isPortalCommand(cmd: string): boolean {
   return /\bportal\b/.test(cmd);
@@ -674,7 +671,7 @@ export class TownMapStore {
    * one place, so the key moves here from any other town holding it (last
    * writer wins): left in place, a key learned twice — through hex
    * mislocalization, island churn, or a stale login position — kept
-   * flip-flopping between towns (session_2026-07-04T03-06-07-253.log: Bone
+   * flip-flopping between towns (Bone
    * Pit / Cove), and findTownByAnchor read whichever town came first.
    */
   setAnchor(town: Town, anchor: string, roomId: number): void {
@@ -963,12 +960,11 @@ export class TownMapStore {
    * The half-plane shift this replaced moved every placed room beyond the
    * cut, on every floor and in every link component, so each collision
    * opened a gap line through every street it crossed, and nothing ever
-   * closed one (Bill's live Eris: 58 of its 179 n/s/e/w links two cells
-   * long, the market plaza drawn on gap columns). Frozen-corpus replay, 39
+   * closed one (a third of a town's n/s/e/w links were two cells long). Frozen-corpus replay, 39
    * collisions under either rule (37 of them the same; the layouts differ,
    * so a few cells are taken by other rooms): rooms shifted 1,419 -> 1,133,
    * stretches reaching 2+ floors 23 -> 14, exact links lengthened 148 -> 82
-   * (the Soriktos stables' "Byre", session_2026-07-06T00-03-28-376.log:2933:
+   * (the Soriktos stables' "Byre":
    * 67 rooms on 3 floors and 14 links -> 6 rooms and 2 links); end state
    * 82.6% -> 90.0% exact cardinal links with localization identical. That
    * needs graph-lockstep merges (mergeTowns): under the old translated-cell
@@ -1178,8 +1174,7 @@ export class TownMapStore {
    * A "positive" identification is only name-verified, though (matches()):
    * a walked link or a look can land on a word-identical twin — a login
    * resumed on the wrong wing's Bedchamber, and the link to "its" Vestibule
-   * then reached the other wing's (session_2026-07-06T20-19-27-332.log:112,
-   * "north side" stored, "south side" printed). When the block opens with a
+   * then reached the other wing's ("north side" stored, "south side" printed). When the block opens with a
    * different identity headline than the room (see headlinesConflict: no
    * DF-era room ever changed its first sentence), the sighting is someone
    * else's: it neither teaches volatile prose nor replaces the stored
@@ -1737,9 +1732,8 @@ export class TownMapStore {
    * lead to the originals). Reachable means: by walked links (named exits
    * included) from a room known to be real, namely the entry room, every
    * anchor, portal and teleport arrival, the player's room and every room
-   * with a game room number. In Bill's Soriktos (Dec 2026) this found 17
-   * rooms, all one to three visits, on Onyx Street, Port Street and the
-   * Souk; a shop reached only through one of them (a real room with a real
+   * with a game room number. The copies it finds have one to three visits; a
+   * shop reached only through one of them (a real room with a real
    * description) has a unique name and is not one.
    */
   unreachableCopies(town: Town): Set<number> {
@@ -2094,8 +2088,8 @@ export class TownMapStore {
    * Soriktos as a floater component. That was the shared-store replay,
    * which mixed characters' maps; the per-character replay's only
    * multi-component merge carried a 17-room keep component along with the
-   * OOC piece that matched (15 duplicate copies), and the live save's Eris
-   * holds such an OOC component too.
+   * OOC piece that matched (15 duplicate copies), and saved maps hold
+   * such OOC components too.
    *
    * Rooms new to the target are copied (or, in a same-town merge, moved)
    * next to an already-placed neighbor along their own link, so floors
@@ -2592,10 +2586,8 @@ export class TownMapStore {
    * BFS over confirmed links (directional + named). Returns the command
    * sequence, or null when unreachable. Door edges cost the same — the walk
    * executor stops cleanly if a door turns out to be closed. Edges a walk
-   * cannot take are skipped: portal and boat commands (walkableNamed —
-   * Bill's live save had 372 of 8,961 Eris routes planned through false
-   * "enter portal" links, e.g. Healer's Garden -> Market = nw, nw, e, enter
-   * portal), and a direction the room's own exits line has never listed (a
+   * cannot take are skipped: portal and boat commands (walkableNamed:
+   * routes were planned through false "enter portal" links), and a direction the room's own exits line has never listed (a
    * queue-desync scar the load cleanse would cut; until then it is a wall).
    */
   findPath(town: Town, fromId: number, toId: number): TownWalkStep[] | null {
@@ -2800,7 +2792,7 @@ export class TownMapStore {
       if (town.id >= store.nextTownId) store.nextTownId = town.id + 1;
     }
     // Boats are no town rooms (see TownLocalizer.onBoardBoat), but saves
-    // made before boats were recognized filed them as ones: Bill's had
+    // made before boats were recognized filed them as ones:
     // "Westmore Dock -[enter rowboat]-> In a Rowboat" and "North Pier
     // -[enter galley]-> Oar Deck". Cut every boat room, and with it any room
     // only boat rooms connect to (below a galley's hatch). Before the
@@ -2915,10 +2907,9 @@ export class TownMapStore {
     // a named exit (isPortalCommand); a named exit never leads back into its
     // own room (a dead move consuming a look's re-print); "out" / "back" /
     // "exit" lead nowhere from a room whose exits line doesn't list the word
-    // (the Armory -[out]-> Bailey after "What ?"). Bill's live save carried
-    // three "enter portal" links; one was the ONLY way to a phantom Market
-    // component, so a walk there would have sent "enter portal" in the
-    // temple Forecourt — a real portal.
+    // (the Armory -[out]-> Bailey after "What ?"). A false "enter portal"
+    // link can be the ONLY way to a phantom component, so a walk there would
+    // send "enter portal" beside a real portal.
     for (const town of store.towns.values()) {
       for (const room of town.rooms.values()) {
         const listsExits = room.exitsEver.length > 0 || room.namedExits.length > 0;

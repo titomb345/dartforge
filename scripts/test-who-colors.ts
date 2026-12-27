@@ -31,7 +31,7 @@ const on = `              ${E}38;5;10mVibrant${E}0m`;
 const { players } = snapshot([
   `  ${E}37m${E}1m${E}7m[HG]${E}0m ${E}0m${E}38;5;13mKyfiri the human${E}0m${on}`,
   `  ${E}0m${E}38;5;5m[${E}0m${E}0m${E}38;5;11mBH${E}0m${E}0m${E}38;5;5m]${E}0m ${E}0m${E}38;5;11mMaster Rukthar the spyder${E}0m${on}`,
-  ` ${E}37m${E}1m${E}41m[RoE]${E}0m ${E}0m${E}38;5;8mMazorn the spyder${E}0m${on}`,
+  ` ${E}37m${E}1m${E}41m[RoE]${E}0m ${E}0m${E}38;5;8mTester the spyder${E}0m${on}`,
   `  ${E}37m${E}1m${E}7m[HG]${E}0m ${E}0m${E}38;5;1mTrampin the ogre${E}0m${on}`,
   `  [BH] Mistress Destiny the gnome${on}`,
   `  ${E}48;5;22;38;2;255;128;0m[BH]${E}0m Relic the ogre${on}`,

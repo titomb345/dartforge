@@ -125,6 +125,6 @@ const message = (parts: unknown[]) =>
   check('not listed: kept', out.alchemy === mine.alchemy);
   check('the second time nothing changes', applySkillList(out, list) === out);
   check('damaged list', parseSkillList('{').length === 0 && parseSkillList('null').length === 0);
-  check('name', parseCharName('{ "race": "spyder", "name": "Mazorn" }') === 'Mazorn');
+  check('name', parseCharName('{ "race": "spyder", "name": "Tester" }') === 'Tester');
 }
 process.exit(failed);

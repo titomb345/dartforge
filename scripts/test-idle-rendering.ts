@@ -269,7 +269,7 @@ console.log('3. useImproveCounters');
   const notes: string[] = [];
   const Host = () => {
     renders++;
-    hook = useImproveCounters('mazorn', true, undefined, (c, imps) =>
+    hook = useImproveCounters('tester', true, undefined, (c, imps) =>
       notes.push(`${c.name} ${imps}`)
     );
     return null;

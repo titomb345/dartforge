@@ -676,7 +676,7 @@ for (const bounded of [false, true]) {
   const plain: DoorRoom = { id: 23, doorDirs: [], links: { w: 19 } };
   check(!linkHasDoor(street, plain, 'e'), 'no door on either side must not tick');
 
-  // Bill's live save, Garrison Road -e-> Garrison Plaza: the plaza was saved
+  // Garrison Road -e-> Garrison Plaza: the plaza was saved
   // before the exits list grammar, whose predecessor read "an open wrought
   // iron gate leading east and west" as two gates — its west "door" is a
   // phantom (no noun), so the far side must not tick the road's link...

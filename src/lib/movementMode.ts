@@ -55,7 +55,7 @@ export function getNextMode(current: MovementMode, hasSneaking: boolean): Moveme
 /**
  * "enter <thing>" walks a named exit ("enter town", "enter portal"), and
  * the mode verb leads it like a direction: "lead enter town" took the
- * party through (session_2026-10-14T14-23-19-637.log:17010), and the
+ * party through, and the
  * party sees "Arthur leads you enter clearing." Only bare "enter" was
  * prefixed before, so "enter town" left the party behind.
  */

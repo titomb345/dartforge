@@ -39,7 +39,7 @@ export interface GmcpImprove {
 /**
  * Read a Char.Improve message's data:
  *
- *   { "who": "Mazorn", "is_pet": 0, "skill": "parry", "rank": "Mythic",
+ *   { "who": "Tester", "is_pet": 0, "skill": "parry", "rank": "Mythic",
  *     "group": "fighter" }
  *
  * The game sends one for every improvement, beside its "* You think your

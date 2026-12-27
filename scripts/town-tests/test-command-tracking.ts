@@ -6,32 +6,30 @@
  * replies -> onUnknownCommand, portal transits, TownParser blocks), so it
  * pins the server-line wiring the live app must mirror.
  *
- *  A. `port` in a stable (session_2026-06-30T16-31-43-082.log:4300): "What ?"
+ *  A. `port` in a stable: "What ?"
  *     twice, then `e` — the dead "enter portal" used to claim the next
  *     Stable as a named-exit room (duplicate Stable, bogus links).
- *  B. Failed swims (session_2026-08-25T01-56-18-669.log:16807): "You splash
+ *  B. Failed swims: "You splash
  *     around, but get nowhere." left every dead `n` queued — a column of
  *     phantom Pools.
- *  C. The skull trap (session_2026-07-13T03-35-32-238.log:8853): "Sparks
+ *  C. The skull trap: "Sparks
  *     flare up from the shimmering field as try to push through it." (sic)
  *     — the dead `u` built a phantom fourth stairwell floor.
- *  D. The OOC hall's guarded room (session_2026-07-16T18-04-45-303.log:356):
+ *  D. The OOC hall's guarded room:
  *     "As you enter this room, a powerful force sends shivers of fear..."
  *     then the re-print — filed as a new "OOC Area" north on every try.
  *  E. "You try, but you cannot move in your current condition." (MUSH x4).
  *  F. DartMUD commands are case-sensitive ("W" / "OUT" draw "What ?"), and a
  *     movement verb ("lead e") is tracked — and failed by its "What ?". A
  *     name every object inherits ("constructor") is no direction.
- *  G. Moves typed after `port n` run at the destination
- *     (session_2026-06-19T17-53-55-411.log:22902).
- *  H. A dead named move under a look's re-print (session_2026-06-30T16-31-
- *     43-082.log:6476): no self-link, nothing left queued.
- *  I. "climb branch" (session_2026-06-19T17-53-55-411.log:16074) is an exit:
+ *  G. Moves typed after `port n` run at the destination.
+ *  H. A dead named move under a look's re-print no self-link, nothing left queued.
+ *  I. "climb branch" is an exit:
  *     Shady Islet -[climb branch]-> Terrace — also right after the tree
  *     refused "climb tree" (16071), whose dead move used to claim the
  *     Terrace as its own.
  *  J. "leap east" out of the Sepulcher Entrance, whose exits line lists only
- *     "out" (session_2026-07-18T01-32-16-462.log:16934): tracked, but no
+ *     "out": tracked, but no
  *     exit — no link the next load would cut, and after an app restart the
  *     next leap finds the same tunnel instead of building another.
  *  K. Each new failure line is a (soft) move failure on its own — the
@@ -67,7 +65,6 @@ const alias = (pattern: string, matchMode: 'exact' | 'prefix', body: string): Al
   createdAt: '2026-02-19T06:04:58.921Z',
   updatedAt: '2026-02-19T06:04:58.921Z',
 });
-// Bill's aliases (frozen aliases.json)
 const expand = makeExpander([
   alias('port', 'exact', 'activate portal\nenter portal'),
   alias('port', 'prefix', 'activate $1 portal\nenter $1 portal'),
@@ -214,8 +211,7 @@ const STABLE_E = `|Stable
 
   // A name every object inherits is no direction: the alias table answered
   // "constructor" with Object's constructor, queued as a direction (bare or
-  // led) — and in a room listing no exits (the spirit plane's Arena,
-  // session_2026-07-01T15-45-27-282.log) placing its destination threw at the
+  // led) — and in a room listing no exits (the spirit plane's Arena) placing its destination threw at the
   // next block
   check(
     classifyTownCommand('constructor', 0) === null &&
@@ -288,7 +284,7 @@ const ISLET_FULL = `|Shady Islet
     islet.namedLinks['climb branch'] === h.named('Terrace')[0]?.id,
     `I: Shady Islet -[climb branch]-> Terrace (${JSON.stringify(islet.namedLinks)})`
   );
-  // ... after the tree refused (session_2026-06-19T17-53-55-411.log:16071):
+  // ... after the tree refused:
   // the Terrace is the branch's, not the tree's
   const h2 = replay(
     `${ISLET_FULL}\n>> climb tree\n|You examine the tree, but its broad base, combined with the lack of branches in\n` +

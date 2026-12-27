@@ -1,8 +1,7 @@
 /**
  * Regression test: rows that leave the boat where it is are no hex moves.
- * Bill's first session rowing since boats count rows as hex moves
- * (session_2026-11-06T18-52-38-376.log) started three fresh hex islands on
- * one trip: only "You made some progress." moves the boat, but every row
+ * Counting every row as a hex move started three fresh hex islands on one
+ * trip: only "You made some progress." moves the boat, but every row
  * was queued, so on open water (where every candidate fits) the map
  * followed the dead rows and was 8 hexes off when land came into view.
  *
