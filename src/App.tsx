@@ -83,6 +83,8 @@ import { useNameColors } from './hooks/useNameColors';
 import { useSocial } from './hooks/useSocial';
 import { useBank } from './hooks/useBank';
 import { usePowercasts } from './hooks/usePowercasts';
+import { useSetupLog } from './hooks/useSetupLog';
+import { SetupLogProvider } from './contexts/SetupLogContext';
 import { useStats } from './hooks/useStats';
 import { mayChangeStats } from './lib/stats';
 import { useBabel } from './hooks/useBabel';
@@ -1442,6 +1444,7 @@ function AppMain() {
   const allocState = useAllocations(allocSendRef, dataStore, activeCharacter, (text) =>
     writeToTermRef.current?.(`\x1b[31m[${text}]\x1b[0m\r\n`)
   );
+  const setupLog = useSetupLog(dataStore, activeCharacter, allocState.held);
   const allocStateRef = useLatestRef(allocState);
   const handleAllocParseRef = useLatestRef(allocState.handleAllocParse);
   const handleMagicParseRef = useLatestRef(allocState.handleMagicParse);
@@ -3383,315 +3386,327 @@ function AppMain() {
                                     <WhoTitleProvider value={whoTitleState}>
                                       <SocialProvider value={socialValue}>
                                         <BankProvider value={banks}>
-                                          <PowercastProvider value={powercastJournal}>
-                                            <BabelSource run={babelRun} nextAt={babelNextAt}>
-                                              <PanelProvider
-                                                layout={panelLayout}
-                                                activePanel={activePanel}
-                                                togglePanel={showPanel}
-                                                closePanel={closePanel}
-                                                pinPanel={pinPanel}
-                                                portrait={portrait}
-                                              >
-                                                <SpotlightProvider>
-                                                  <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-hidden">
-                                                    <Toolbar
-                                                      connected={connected}
-                                                      character={loggedIn ? activeCharacter : null}
-                                                      statusMessage={statusMessage}
-                                                      companionClients={companionClients}
-                                                      onReconnect={handleReconnect}
-                                                      onDisconnect={handleDisconnect}
-                                                      onScreenshot={handleScreenshot}
-                                                    />
-                                                    <div
-                                                      className={cn(
-                                                        'flex-1 overflow-hidden flex gap-1 relative',
-                                                        portrait ? 'flex-col' : 'flex-row'
-                                                      )}
-                                                    >
-                                                      {/* Left pinned region: beside the game screen, or a full-width row
+                                          <SetupLogProvider value={setupLog}>
+                                            <PowercastProvider value={powercastJournal}>
+                                              <BabelSource run={babelRun} nextAt={babelNextAt}>
+                                                <PanelProvider
+                                                  layout={panelLayout}
+                                                  activePanel={activePanel}
+                                                  togglePanel={showPanel}
+                                                  closePanel={closePanel}
+                                                  pinPanel={pinPanel}
+                                                  portrait={portrait}
+                                                >
+                                                  <SpotlightProvider>
+                                                    <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-hidden">
+                                                      <Toolbar
+                                                        connected={connected}
+                                                        character={
+                                                          loggedIn ? activeCharacter : null
+                                                        }
+                                                        statusMessage={statusMessage}
+                                                        companionClients={companionClients}
+                                                        onReconnect={handleReconnect}
+                                                        onDisconnect={handleDisconnect}
+                                                        onScreenshot={handleScreenshot}
+                                                      />
+                                                      <div
+                                                        className={cn(
+                                                          'flex-1 overflow-hidden flex gap-1 relative',
+                                                          portrait ? 'flex-col' : 'flex-row'
+                                                        )}
+                                                      >
+                                                        {/* Left pinned region: beside the game screen, or a full-width row
                                                 above it (and above the right dock). Full, collapsed strip, or hidden */}
-                                                      {effectiveLeftSize > 0 ? (
-                                                        <>
-                                                          <PinnedRegion
-                                                            side="left"
-                                                            panels={panelLayout.left}
-                                                            size={effectiveLeftSize}
-                                                            otherSidePanels={panelLayout.right}
-                                                            onUnpin={unpinPanel}
-                                                            onSwapSide={swapPanelSide}
-                                                            onSwapWith={swapPanelsWith}
-                                                            onMovePanel={movePanel}
-                                                            folded={foldedPanels}
-                                                            onToggleFold={toggleFold}
-                                                            heightRatios={panelHeights.left}
-                                                            onHeightRatiosChange={
-                                                              onLeftHeightRatiosChange
-                                                            }
-                                                          />
-                                                          {panelLayout.left.length > 0 && (
-                                                            <ResizeHandle
-                                                              side="left"
-                                                              axis={portrait ? 'y' : 'x'}
-                                                              onMouseDown={
-                                                                leftResize.handleMouseDown
-                                                              }
-                                                              isDragging={leftResize.isDragging}
-                                                              constrained={
-                                                                effectiveLeftSize < pinnedSizes.left
-                                                              }
-                                                              onCollapse={collapseLeft}
-                                                            />
-                                                          )}
-                                                        </>
-                                                      ) : leftIsCollapsed &&
-                                                        panelLayout.left.length > 0 ? (
-                                                        <CollapsedPanelStrip
-                                                          side="left"
-                                                          panels={panelLayout.left}
-                                                          panelSize={pinnedSizes.left}
-                                                          otherSidePanels={panelLayout.right}
-                                                          onUnpin={unpinPanel}
-                                                          onSwapSide={swapPanelSide}
-                                                          onSwapWith={swapPanelsWith}
-                                                          onMovePanel={movePanel}
-                                                          onExpand={
-                                                            collapsedSides.left &&
-                                                            !budget.leftCollapsed
-                                                              ? expandLeft
-                                                              : undefined
-                                                          }
-                                                        />
-                                                      ) : null}
-
-                                                      {/* The game screen and the right dock beside it. Always rendered,
-                                                so turning portrait mode on or off never remounts the game
-                                                screen. */}
-                                                      <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-row gap-1">
-                                                        {/* Center: Terminal + bottom controls */}
-                                                        <div
-                                                          className="flex-1 overflow-hidden flex flex-col"
-                                                          style={{ minWidth: MIN_TERMINAL_WIDTH }}
-                                                        >
-                                                          <div className="flex-1 overflow-hidden rounded-lg flex flex-col">
-                                                            <Terminal
-                                                              terminalRef={terminalRef}
-                                                              inputRef={inputRef}
-                                                              theme={xtermTheme}
-                                                              display={display}
-                                                              onUpdateDisplay={updateDisplay}
-                                                              onAddToTrigger={handleAddToTrigger}
-                                                              onGagLine={handleGagLine}
-                                                              onOpenInNotes={handleOpenInNotes}
-                                                              onScreenshot={handleScreenshot}
-                                                            />
-                                                          </div>
-                                                          {/* Quick buttons, vitals and command input, in one box */}
-                                                          <div
-                                                            onMouseDown={keepCommandFocus}
-                                                            className="relative mt-1 rounded-lg bg-bg-primary overflow-hidden shrink-0"
-                                                          >
-                                                            <QuickButtonBar
-                                                              buttons={quickButtonsCRUD.items}
-                                                              onFire={fireQuickButton}
-                                                              onAdd={quickButtonsCRUD.add}
-                                                              onUpdate={quickButtonsCRUD.update}
-                                                              onDelete={quickButtonsCRUD.remove}
-                                                              onReorder={quickButtonsCRUD.reorder}
-                                                              getVariable={getVariableByName}
-                                                              onSetVariable={setCharacterVariable}
-                                                            >
-                                                              <RunningChips />
-                                                            </QuickButtonBar>
-                                                            <div
-                                                              ref={statusBarRef}
-                                                              data-help-id="status-bar"
-                                                              className="status-bar flex items-center gap-0.5 px-1 py-[3px] min-h-[26px]"
-                                                            >
-                                                              {loggedIn && (
-                                                                <SortableStatusBar
-                                                                  items={readoutConfigs}
-                                                                  order={statusBarOrder}
-                                                                  onReorder={reorderStatusBar}
-                                                                  theme={theme}
-                                                                  autoCompact={autoCompact}
-                                                                  compactReadouts={compactReadouts}
-                                                                  filterFlags={filterFlags}
-                                                                  toggleFilter={toggleFilter}
-                                                                  toggleCompactReadout={
-                                                                    toggleCompactReadout
-                                                                  }
-                                                                />
-                                                              )}
-                                                              {loginWait && (
-                                                                <LoginWaitNotice
-                                                                  wait={loginWait}
-                                                                  statusMessage={statusMessage}
-                                                                />
-                                                              )}
-                                                              <div className="ml-auto">
-                                                                <GameClock
-                                                                  compact={
-                                                                    autoCompact ||
-                                                                    !!compactReadouts.clock
-                                                                  }
-                                                                  onToggleCompact={
-                                                                    toggleCompactClock
-                                                                  }
-                                                                />
-                                                              </div>
-                                                            </div>
-                                                            <CommandInput
-                                                              ref={inputRef}
-                                                              onSend={handleSend}
-                                                              onReconnect={reconnect}
-                                                              promptChar={display.promptChar}
-                                                              promptColor={display.promptColor}
-                                                            />
-                                                          </div>
-                                                        </div>
-
-                                                        {/* Right pinned region: beside the game screen (under the top row in
-                                                portrait mode). Full, collapsed strip, or hidden */}
-                                                        {effectiveRightSize > 0 ? (
+                                                        {effectiveLeftSize > 0 ? (
                                                           <>
-                                                            {panelLayout.right.length > 0 && (
-                                                              <ResizeHandle
-                                                                side="right"
-                                                                axis="x"
-                                                                onMouseDown={
-                                                                  rightResize.handleMouseDown
-                                                                }
-                                                                isDragging={rightResize.isDragging}
-                                                                constrained={
-                                                                  effectiveRightSize <
-                                                                  pinnedSizes.right
-                                                                }
-                                                                onCollapse={collapseRight}
-                                                              />
-                                                            )}
                                                             <PinnedRegion
-                                                              side="right"
-                                                              panels={panelLayout.right}
-                                                              size={effectiveRightSize}
-                                                              otherSidePanels={panelLayout.left}
+                                                              side="left"
+                                                              panels={panelLayout.left}
+                                                              size={effectiveLeftSize}
+                                                              otherSidePanels={panelLayout.right}
                                                               onUnpin={unpinPanel}
                                                               onSwapSide={swapPanelSide}
                                                               onSwapWith={swapPanelsWith}
                                                               onMovePanel={movePanel}
                                                               folded={foldedPanels}
                                                               onToggleFold={toggleFold}
-                                                              heightRatios={panelHeights.right}
+                                                              heightRatios={panelHeights.left}
                                                               onHeightRatiosChange={
-                                                                onRightHeightRatiosChange
+                                                                onLeftHeightRatiosChange
                                                               }
                                                             />
+                                                            {panelLayout.left.length > 0 && (
+                                                              <ResizeHandle
+                                                                side="left"
+                                                                axis={portrait ? 'y' : 'x'}
+                                                                onMouseDown={
+                                                                  leftResize.handleMouseDown
+                                                                }
+                                                                isDragging={leftResize.isDragging}
+                                                                constrained={
+                                                                  effectiveLeftSize <
+                                                                  pinnedSizes.left
+                                                                }
+                                                                onCollapse={collapseLeft}
+                                                              />
+                                                            )}
                                                           </>
-                                                        ) : rightIsCollapsed &&
-                                                          panelLayout.right.length > 0 ? (
+                                                        ) : leftIsCollapsed &&
+                                                          panelLayout.left.length > 0 ? (
                                                           <CollapsedPanelStrip
-                                                            side="right"
-                                                            panels={panelLayout.right}
-                                                            panelSize={pinnedSizes.right}
-                                                            otherSidePanels={panelLayout.left}
+                                                            side="left"
+                                                            panels={panelLayout.left}
+                                                            panelSize={pinnedSizes.left}
+                                                            otherSidePanels={panelLayout.right}
                                                             onUnpin={unpinPanel}
                                                             onSwapSide={swapPanelSide}
                                                             onSwapWith={swapPanelsWith}
                                                             onMovePanel={movePanel}
                                                             onExpand={
-                                                              collapsedSides.right &&
-                                                              !budget.rightCollapsed
-                                                                ? expandRight
+                                                              collapsedSides.left &&
+                                                              !budget.leftCollapsed
+                                                                ? expandLeft
                                                                 : undefined
                                                             }
                                                           />
                                                         ) : null}
-                                                      </div>
 
-                                                      {/* Slide-out overlays */}
-                                                      <SlideOut panel={SETTINGS_PANELS}>
-                                                        <SettingsPanel
-                                                          companionServer={companionServer}
-                                                          look={look}
-                                                        />
-                                                      </SlideOut>
-                                                      <SlideOut panel="skills" pinnable="skills">
-                                                        <SkillPanel mode="slideout" />
-                                                      </SlideOut>
-                                                      <SlideOut panel="chat" pinnable="chat">
-                                                        <ChatPanel mode="slideout" />
-                                                      </SlideOut>
-                                                      <SlideOut panel="counter" pinnable="counter">
-                                                        <CounterPanel mode="slideout" />
-                                                      </SlideOut>
-                                                      <SlideOut
-                                                        panel="notes"
-                                                        pinnable="notes"
-                                                        alwaysLive
-                                                      >
-                                                        <NotesPanel mode="slideout" />
-                                                      </SlideOut>
-                                                      <SlideOut panel={AUTOMATION_PANELS}>
-                                                        <AutomationPanel
-                                                          reads={triggerReads}
-                                                          globalScript={globalScript}
-                                                          playSound={playSoundByName}
-                                                        />
-                                                      </SlideOut>
-                                                      <SlideOut panel={TOOLS_PANELS}>
-                                                        <ToolsPanel
-                                                          reads={triggerReads}
-                                                          globalScript={globalScript}
-                                                          playSound={playSoundByName}
-                                                          macros={macrosCRUD.items}
-                                                          onMacros={macrosCRUD.persist}
-                                                          buttons={quickButtonsCRUD.items}
-                                                          onSaveScript={saveGlobalScript}
-                                                        />
-                                                      </SlideOut>
-                                                      <SlideOut panel="map" pinnable="map">
-                                                        <MapPanel mode="slideout" />
-                                                      </SlideOut>
-                                                      <SlideOut panel="alloc" pinnable="alloc">
-                                                        <AllocPanel mode="slideout" />
-                                                      </SlideOut>
-                                                      <SlideOut
-                                                        panel="currency"
-                                                        pinnable="currency"
-                                                      >
-                                                        <CurrencyPanel mode="slideout" />
-                                                      </SlideOut>
-                                                      <SlideOut panel="babel" pinnable="babel">
-                                                        <BabelPanel mode="slideout" />
-                                                      </SlideOut>
-                                                      <SlideOut panel="who" pinnable="who">
-                                                        <WhoPanel mode="slideout" />
-                                                      </SlideOut>
-                                                      <SlideOut panel="body" pinnable="body">
-                                                        <BodyPanel mode="slideout" />
-                                                      </SlideOut>
-                                                      {activePanel === 'logs' && (
-                                                        <SessionLogs
-                                                          onClose={closePanel}
-                                                          writing={currentLog()}
-                                                        />
-                                                      )}
-                                                      <SlideOut panel="help">
-                                                        <HelpPanel />
-                                                      </SlideOut>
+                                                        {/* The game screen and the right dock beside it. Always rendered,
+                                                so turning portrait mode on or off never remounts the game
+                                                screen. */}
+                                                        <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-row gap-1">
+                                                          {/* Center: Terminal + bottom controls */}
+                                                          <div
+                                                            className="flex-1 overflow-hidden flex flex-col"
+                                                            style={{ minWidth: MIN_TERMINAL_WIDTH }}
+                                                          >
+                                                            <div className="flex-1 overflow-hidden rounded-lg flex flex-col">
+                                                              <Terminal
+                                                                terminalRef={terminalRef}
+                                                                inputRef={inputRef}
+                                                                theme={xtermTheme}
+                                                                display={display}
+                                                                onUpdateDisplay={updateDisplay}
+                                                                onAddToTrigger={handleAddToTrigger}
+                                                                onGagLine={handleGagLine}
+                                                                onOpenInNotes={handleOpenInNotes}
+                                                                onScreenshot={handleScreenshot}
+                                                              />
+                                                            </div>
+                                                            {/* Quick buttons, vitals and command input, in one box */}
+                                                            <div
+                                                              onMouseDown={keepCommandFocus}
+                                                              className="relative mt-1 rounded-lg bg-bg-primary overflow-hidden shrink-0"
+                                                            >
+                                                              <QuickButtonBar
+                                                                buttons={quickButtonsCRUD.items}
+                                                                onFire={fireQuickButton}
+                                                                onAdd={quickButtonsCRUD.add}
+                                                                onUpdate={quickButtonsCRUD.update}
+                                                                onDelete={quickButtonsCRUD.remove}
+                                                                onReorder={quickButtonsCRUD.reorder}
+                                                                getVariable={getVariableByName}
+                                                                onSetVariable={setCharacterVariable}
+                                                              >
+                                                                <RunningChips />
+                                                              </QuickButtonBar>
+                                                              <div
+                                                                ref={statusBarRef}
+                                                                data-help-id="status-bar"
+                                                                className="status-bar flex items-center gap-0.5 px-1 py-[3px] min-h-[26px]"
+                                                              >
+                                                                {loggedIn && (
+                                                                  <SortableStatusBar
+                                                                    items={readoutConfigs}
+                                                                    order={statusBarOrder}
+                                                                    onReorder={reorderStatusBar}
+                                                                    theme={theme}
+                                                                    autoCompact={autoCompact}
+                                                                    compactReadouts={
+                                                                      compactReadouts
+                                                                    }
+                                                                    filterFlags={filterFlags}
+                                                                    toggleFilter={toggleFilter}
+                                                                    toggleCompactReadout={
+                                                                      toggleCompactReadout
+                                                                    }
+                                                                  />
+                                                                )}
+                                                                {loginWait && (
+                                                                  <LoginWaitNotice
+                                                                    wait={loginWait}
+                                                                    statusMessage={statusMessage}
+                                                                  />
+                                                                )}
+                                                                <div className="ml-auto">
+                                                                  <GameClock
+                                                                    compact={
+                                                                      autoCompact ||
+                                                                      !!compactReadouts.clock
+                                                                    }
+                                                                    onToggleCompact={
+                                                                      toggleCompactClock
+                                                                    }
+                                                                  />
+                                                                </div>
+                                                              </div>
+                                                              <CommandInput
+                                                                ref={inputRef}
+                                                                onSend={handleSend}
+                                                                onReconnect={reconnect}
+                                                                promptChar={display.promptChar}
+                                                                promptColor={display.promptColor}
+                                                              />
+                                                            </div>
+                                                          </div>
+
+                                                          {/* Right pinned region: beside the game screen (under the top row in
+                                                portrait mode). Full, collapsed strip, or hidden */}
+                                                          {effectiveRightSize > 0 ? (
+                                                            <>
+                                                              {panelLayout.right.length > 0 && (
+                                                                <ResizeHandle
+                                                                  side="right"
+                                                                  axis="x"
+                                                                  onMouseDown={
+                                                                    rightResize.handleMouseDown
+                                                                  }
+                                                                  isDragging={
+                                                                    rightResize.isDragging
+                                                                  }
+                                                                  constrained={
+                                                                    effectiveRightSize <
+                                                                    pinnedSizes.right
+                                                                  }
+                                                                  onCollapse={collapseRight}
+                                                                />
+                                                              )}
+                                                              <PinnedRegion
+                                                                side="right"
+                                                                panels={panelLayout.right}
+                                                                size={effectiveRightSize}
+                                                                otherSidePanels={panelLayout.left}
+                                                                onUnpin={unpinPanel}
+                                                                onSwapSide={swapPanelSide}
+                                                                onSwapWith={swapPanelsWith}
+                                                                onMovePanel={movePanel}
+                                                                folded={foldedPanels}
+                                                                onToggleFold={toggleFold}
+                                                                heightRatios={panelHeights.right}
+                                                                onHeightRatiosChange={
+                                                                  onRightHeightRatiosChange
+                                                                }
+                                                              />
+                                                            </>
+                                                          ) : rightIsCollapsed &&
+                                                            panelLayout.right.length > 0 ? (
+                                                            <CollapsedPanelStrip
+                                                              side="right"
+                                                              panels={panelLayout.right}
+                                                              panelSize={pinnedSizes.right}
+                                                              otherSidePanels={panelLayout.left}
+                                                              onUnpin={unpinPanel}
+                                                              onSwapSide={swapPanelSide}
+                                                              onSwapWith={swapPanelsWith}
+                                                              onMovePanel={movePanel}
+                                                              onExpand={
+                                                                collapsedSides.right &&
+                                                                !budget.rightCollapsed
+                                                                  ? expandRight
+                                                                  : undefined
+                                                              }
+                                                            />
+                                                          ) : null}
+                                                        </div>
+
+                                                        {/* Slide-out overlays */}
+                                                        <SlideOut panel={SETTINGS_PANELS}>
+                                                          <SettingsPanel
+                                                            companionServer={companionServer}
+                                                            look={look}
+                                                          />
+                                                        </SlideOut>
+                                                        <SlideOut panel="skills" pinnable="skills">
+                                                          <SkillPanel mode="slideout" />
+                                                        </SlideOut>
+                                                        <SlideOut panel="chat" pinnable="chat">
+                                                          <ChatPanel mode="slideout" />
+                                                        </SlideOut>
+                                                        <SlideOut
+                                                          panel="counter"
+                                                          pinnable="counter"
+                                                        >
+                                                          <CounterPanel mode="slideout" />
+                                                        </SlideOut>
+                                                        <SlideOut
+                                                          panel="notes"
+                                                          pinnable="notes"
+                                                          alwaysLive
+                                                        >
+                                                          <NotesPanel mode="slideout" />
+                                                        </SlideOut>
+                                                        <SlideOut panel={AUTOMATION_PANELS}>
+                                                          <AutomationPanel
+                                                            reads={triggerReads}
+                                                            globalScript={globalScript}
+                                                            playSound={playSoundByName}
+                                                          />
+                                                        </SlideOut>
+                                                        <SlideOut panel={TOOLS_PANELS}>
+                                                          <ToolsPanel
+                                                            reads={triggerReads}
+                                                            globalScript={globalScript}
+                                                            playSound={playSoundByName}
+                                                            macros={macrosCRUD.items}
+                                                            onMacros={macrosCRUD.persist}
+                                                            buttons={quickButtonsCRUD.items}
+                                                            onSaveScript={saveGlobalScript}
+                                                          />
+                                                        </SlideOut>
+                                                        <SlideOut panel="map" pinnable="map">
+                                                          <MapPanel mode="slideout" />
+                                                        </SlideOut>
+                                                        <SlideOut panel="alloc" pinnable="alloc">
+                                                          <AllocPanel mode="slideout" />
+                                                        </SlideOut>
+                                                        <SlideOut
+                                                          panel="currency"
+                                                          pinnable="currency"
+                                                        >
+                                                          <CurrencyPanel mode="slideout" />
+                                                        </SlideOut>
+                                                        <SlideOut panel="babel" pinnable="babel">
+                                                          <BabelPanel mode="slideout" />
+                                                        </SlideOut>
+                                                        <SlideOut panel="who" pinnable="who">
+                                                          <WhoPanel mode="slideout" />
+                                                        </SlideOut>
+                                                        <SlideOut panel="body" pinnable="body">
+                                                          <BodyPanel mode="slideout" />
+                                                        </SlideOut>
+                                                        {activePanel === 'logs' && (
+                                                          <SessionLogs
+                                                            onClose={closePanel}
+                                                            writing={currentLog()}
+                                                          />
+                                                        )}
+                                                        <SlideOut panel="help">
+                                                          <HelpPanel />
+                                                        </SlideOut>
+                                                      </div>
                                                     </div>
-                                                  </div>
-                                                  <SpotlightOverlay />
-                                                  {showCompanionQR && (
-                                                    <CompanionQRDialog
-                                                      onClose={() => setShowCompanionQR(false)}
-                                                    />
-                                                  )}
-                                                </SpotlightProvider>
-                                              </PanelProvider>
-                                            </BabelSource>
-                                          </PowercastProvider>
+                                                    <SpotlightOverlay />
+                                                    {showCompanionQR && (
+                                                      <CompanionQRDialog
+                                                        onClose={() => setShowCompanionQR(false)}
+                                                      />
+                                                    )}
+                                                  </SpotlightProvider>
+                                                </PanelProvider>
+                                              </BabelSource>
+                                            </PowercastProvider>
+                                          </SetupLogProvider>
                                         </BankProvider>
                                       </SocialProvider>
                                     </WhoTitleProvider>

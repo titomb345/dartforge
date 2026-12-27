@@ -72,7 +72,11 @@ export function totalsOf(periods: readonly Period[], { from, to }: Span): SpanTo
 }
 
 /** The parts in which `is` holds, a pause shorter than a rest included */
-function partsWhere(periods: readonly Period[], within: Span, is: (p: Period) => boolean): Span[] {
+export function partsWhere(
+  periods: readonly Period[],
+  within: Span,
+  is: (p: Period) => boolean
+): Span[] {
   const parts: Span[] = [];
   let pause = 0;
   for (let i = within.from; i < within.to; i++) {

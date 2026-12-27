@@ -128,6 +128,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         helpId: 'toolbar-counters',
       },
       {
+        title: 'Compare allocations',
+        also: 'setup setups profile profiles which better help helped faster change changed combat magic points limb train',
+        description:
+          'Which of your allocation setups trains a skill the fastest? Open the counter charts (the two arrows on the Counters panel) and click "Compare allocations". Each setup is a column with its points drawn limb by limb, and each skill shows how many improves an hour it brought. Green is clearly better than your other setups, so it is hardly luck. The letters under the chart say when you used which. DartForge follows your allocations by itself, however you set them, and counts small steps, like taking a point away as you improve, as the same setup. It needs two setups with half an hour of training each.',
+        helpId: 'toolbar-counters',
+      },
+      {
         title: 'Skills panel',
         description:
           'Your skills with their rank, their improves and how many more to the next rank; the bar under a row is how far through the rank you are. Combat, Magic (with your spells) and Craft are in the title, and "More" has the rest: what improved lately, all skills, movement, thief, languages and pets. Click a column heading to sort, and a group heading to fold it. "Powercasts" in the same menu is the powercast journal. The magnifying glass finds any skill by name or short form ("2hs", "lg"). Click a skill to see when it last improved, correct its count or delete it. At login the game sends its own list of your skills: ones the panel is missing are added at the start of their rank, and a count that does not fit its rank is moved to the nearest one that does. The game also names your rank at every improve; if your count does not fit it, the count is corrected and a yellow line in the game window tells you.',

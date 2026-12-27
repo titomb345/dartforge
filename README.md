@@ -2,20 +2,20 @@
 
 A dedicated desktop client for [DartMUD](http://dartmud.com), built with Tauri v2, React, and xterm.js.
 
-DartForge connects directly to `dartmud.com:2525` on launch -- no server lists, no configuration dialogs. It's a single-purpose client built for one MUD.
-
-<!-- ![DartForge screenshot](docs/screenshot.png) -->
+It's made for one game only, so there's no server list and nothing to set up: [download it](https://github.com/titomb345/dartforge/releases/latest), start it, and press Enter.
 
 ## Features
 
-- **Auto-connect** -- launches straight into DartMUD with connection/disconnection splash screens
-- **xterm.js terminal** -- full ANSI color support, clickable links, 10k line scrollback
-- **Command history** -- arrow keys to recall previous commands, with password masking for login prompts
-- **Appearance panel** -- customize all 16 ANSI colors plus background/foreground/cursor via color picker (react-colorful), choose font family and size
-- **Persistent settings** -- colors, font, and display preferences saved across sessions (tauri-plugin-store)
-- **Font zoom** -- `Ctrl +`/`Ctrl -` to resize on the fly, `Ctrl 0` to reset
-- **Debug mode** -- shows human-readable ANSI color labels (e.g. `[bright green]`) inline with terminal output, useful for tuning your theme
-- **Smart scrolling** -- new output won't yank you back to the bottom if you're reading history
+- **Maps** that draw themselves as you walk, for the wilderness and for towns. Search every town, and travel to any room with one click
+- **Body, stats, vitals and allocations** at a glance
+- **Counters and charts** for your improves, and a journal for powercasts
+- **Chat** in a window of its own, with colors, filters and sounds
+- **Who, castles and guilds**, notes, bank balances, a currency converter, and a language trainer
+- **Aliases, triggers, timers, macros and scripts**, with a way to try them before you save
+- **Mobile Companion**: the game, map and chat on your phone or laptop, over your own network
+- **Session logs** you can search, and automatic backups
+
+The Guide inside DartForge explains all of it. What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## Tech Stack
 

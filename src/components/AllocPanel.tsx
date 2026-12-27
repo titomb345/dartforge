@@ -4,7 +4,14 @@ import { useAppSettingsContext } from '../contexts/AppSettingsContext';
 import type { SlotChange } from '../hooks/useAllocDraft';
 import type { PinnablePanelProps } from '../types';
 import type { AllocSlot, AllocTab, MagicSlot } from '../types/alloc';
-import { MAGIC_POINTS, MAGIC_SLOT_SHORT, POINTS_PER_LIMB, SLOT_SHORT } from '../types/alloc';
+import {
+  ALLOC_SLOTS,
+  MAGIC_POINTS,
+  MAGIC_SLOT_SHORT,
+  MAGIC_SLOTS,
+  POINTS_PER_LIMB,
+  SLOT_SHORT,
+} from '../types/alloc';
 import {
   barParts,
   countChanges,
@@ -22,6 +29,7 @@ import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { FontSizeControl } from './FontSizeControl';
 import { MenuButton, MenuDeleteItem, menuItemClass } from './MenuButton';
 import { PanelHeader } from './PanelHeader';
+import { COMBAT_LOOK, MAGIC_LOOK, type SlotLook } from '../lib/allocColors';
 import { PopoverMenu } from './PopoverMenu';
 import { MudButton } from './shared';
 import { AllocIcon, CheckIcon, ChevronDownSmallIcon, GearIcon, UndoIcon } from './icons';
@@ -30,46 +38,20 @@ import { AllocIcon, CheckIcon, ChevronDownSmallIcon, GearIcon, UndoIcon } from '
 /*  Slots                                                              */
 /* ------------------------------------------------------------------ */
 
-interface SlotMeta {
+interface SlotMeta extends SlotLook {
   key: string;
-  name: string;
   short: string;
-  /** Behind the names and numbers, dark */
-  fill: string;
-  /** The same color, for the thin strip of a number field */
-  strip: string;
 }
 
-/** Far apart on purpose: two parts side by side must never look alike */
-const COMBAT_META: SlotMeta[] = (
-  [
-    ['bonus', 'Bonus', '#4d1f1d', '#ae3b36'],
-    ['daring', 'Daring', '#553445', '#c26f9a'],
-    ['speed', 'Speed', '#4b3c11', '#a88218'],
-    ['aiming', 'Aim', '#174432', '#25966a'],
-    ['parry', 'Parry', '#1f3f5b', '#3989cf'],
-    ['control', 'Control', '#2f2849', '#6151a2'],
-  ] as [AllocSlot, string, string, string][]
-).map(([key, name, fill, strip]) => ({
+const COMBAT_META: SlotMeta[] = ALLOC_SLOTS.map((key) => ({
   key,
-  name,
-  fill,
-  strip,
+  ...COMBAT_LOOK[key],
   short: SLOT_SHORT[key].toUpperCase(),
 }));
 
-const MAGIC_META: SlotMeta[] = (
-  [
-    ['air', 'Air', '#2c4342', '#5b9592'],
-    ['fire', 'Fire', '#4d231b', '#ae4431'],
-    ['water', 'Water', '#1f3f5b', '#3989cf'],
-    ['earth', 'Earth', '#3b4114', '#80901f'],
-  ] as [MagicSlot, string, string, string][]
-).map(([key, name, fill, strip]) => ({
+const MAGIC_META: SlotMeta[] = MAGIC_SLOTS.map((key) => ({
   key,
-  name,
-  fill,
-  strip,
+  ...MAGIC_LOOK[key],
   short: MAGIC_SLOT_SHORT[key].toUpperCase(),
 }));
 

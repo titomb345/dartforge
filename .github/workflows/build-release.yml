@@ -49,10 +49,12 @@ jobs:
 
       - run: npm ci
 
+      # docs/releases/<tag>.md when there is one, written for the players; else the
+      # changelog's section.
       # Both builds carry the notes, so whichever finishes first creates the release
       # with its description, even if the other one never gets a runner. awk rather
       # than sed because macOS ships BSD sed; tr drops the CRs of a Windows checkout.
-      - name: Extract changelog
+      - name: Release notes
         id: notes
         shell: bash
         env:
@@ -60,8 +62,13 @@ jobs:
         run: |
           {
             echo "body<<RELEASE_NOTES_EOF"
-            tr -d '\r' < CHANGELOG.md |
-              awk -v h="## [${TAG#v}]" 'index($0, h) == 1 { on = 1; next } /^## \[/ { on = 0 } on'
+            if [ -s "docs/releases/$TAG.md" ]; then
+              tr -d '\r' < "docs/releases/$TAG.md"
+            else
+              tr -d '\r' < CHANGELOG.md |
+                awk -v h="## [${TAG#v}]" 'index($0, h) == 1 { on = 1; next } /^## \[/ { on = 0 } on'
+            fi
+            echo
             echo "RELEASE_NOTES_EOF"
           } >> "$GITHUB_OUTPUT"
 

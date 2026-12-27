@@ -12,246 +12,200 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 
 ## [Unreleased-major]
 
+DartForge 2.0. Nearly every panel is new, the map knows the way between towns, and the Mobile Companion has the map and chat. The highlights, with pictures, are in the [release notes](https://github.com/titomb345/dartforge/releases/tag/v2.0.0).
+
 ### Added
 
-- `/autopowercast pause` and `resume`: cast something else in between without losing count of what is stored. It goes on once your concentration and aura are back
-- `/autopowercast` keeps its own "You channel power to" lines off the game screen, since the badge shows the count. Channels you type yourself, and ones that lose some power, still show
-- `/autopowercast student <name>`: powercast while you teach. It stops teaching after the last channel of each round and teaches your student again when the powercast is done. `/autopowercast student off` for nobody
-- A powercast journal. Every powercast is counted under its modifier, with how many improved your spell casting and the percent, and the best modifier in green. It is in the Skills panel under "More", and `/powercast stats` prints it. `/powercast` itself tells how its modifier did so far, or that it has no casts yet. The pause sign in the journal, or `/powercast pause`, leaves your casts out until you go on with `/powercast resume`. For a new body, the round arrow or `/powercast reset` starts it over: the older casts are put away, and can be brought back
-- Counter charts. The two arrows on the Counters panel open a large window with all bars of a counter, each skill in its color with a row of its own, your best hour and best stretches, how your pace holds hour by hour, and what stands out. Drag over a part of the chart to look closer. Bars remember when they were from now on, so the days stand under them
-- Powercast charts. The two arrows in the powercast journal open a large window that shows how sure each modifier is, every cast you made, and how your waits for a success compare with plain luck
-- `/autoinscribe rec 200 in spyder` writes the scrolls in a language, and `/autoinscribe language spyder` changes it. It stops and says so when you don't know the language well enough
-- The Mobile Companion is new from top to bottom. It looks like DartForge on your computer, and Chat and the Map are on it now, beside Who and Counters: tap a name at the top to open it above the game. Unfold the phone, or use a tablet, and two of them stand beside the game
-- Walk through closed doors. Turn on "Walk through closed doors" in Settings, and a direction with a closed door or gate in the way, typed or from the number pad, unlocks it, opens it, goes through, and closes and locks it behind you. While you lead, your party comes along. It works in rooms the town map knows. A door that stands open, or that you opened yourself, is left open
-- Go on with a walk that stopped. When a fight, a door or a step of your own stops a trip, the map offers "Go on to" the place for ten minutes, on the phone too
-- Put back your last allocations. A small arrow in the Allocations panel, or `/alloc undo`, sets again what was set before the last change, and puts the saved profile back too when it was changed with it. A set the game refused ("You are TOO MAD!") is taken out of the profile as well
-- The map on your phone. Drag it, zoom with two fingers, find a room in any town, and tap a hex or a room to walk there
-- Triggers and aliases on your phone. Switch them on and off, change their words, commands and sounds, and make new ones. Scripts are still changed on the computer
-- Search all your settings. Type "font" or "idle" at the top of Settings and the settings themselves show up, ready to change
-- Search the Guide. Ask it what you want to do ("how do I mute someone"), and the best answer opens at once. "Show me" also works for things in a panel that is closed: it points at the button that opens it
-- `/autostudy dpd 0 20` studies 20 times and then stops. The first number is still the wait between studies, in seconds
-- `/skill mt <>` shows the skill with the ones just above and below it. Groups and patterns work too: `/skill crafts`, `/skill *heal* >`
-- Aliases, triggers and timers know skill and spell nicknames: `$skillName(dpd)` in commands and `getSkillFromNickname("dpd")` in scripts give the full name
-- Scripts can reach web services that refuse requests from web pages. `fetch` in a script now goes out from DartForge itself, so phone alerts through ntfy.sh arrive again
-- The Variables list says what uses each variable, and which ones nothing uses
-- A quick button that turns a timer on and off with a script (`enableTimer`, `disableTimer`) follows along when you switch that timer somewhere else
-- Closing a panel with an alias, trigger, timer or macro in it that is not saved asks first: save it, throw it away or keep editing. Close it once more and it stays unfinished, for the next time
-- Catch a key: click the key box of a macro and press the keys you want. DartForge says what the keys already do, before you save
-- Try an alias, trigger or timer while you write it. The editor shows what it would send for a line you type or pick from what the game just said, what the line would look like, and whether another one gets in the way. A script shows its mistakes before it ever runs. Nothing you try reaches the game
-- "Just went off", behind the small pulse in the title of Aliases, Triggers and Timers: what ran last, newest first, with one button that stops all triggers and timers at once, also what they have running, until you start them again. The same button is in the Automation menu at the top
-- Choose several aliases, triggers or timers with Ctrl+click or Shift+click, and move, switch or delete them together. What you delete can be brought back with Undo
-- Town maps show the way out. Rooms that lead to the hexes have a green outline, with the hex outside drawn small beside them in the color of its terrain. Click either to see it on the world map, or right-click the hex to travel there from any town. On the phone, tap it
-- Improve counters can be corrected. Click a skill's count to type a new one, or "+2" or "-1"; 0 takes the skill off the list. "Add imps to a skill" under the list adds one that isn't on it. And clearing a counter can be undone, from under the list right after or later from the gear menu: you get back what it held, together with what came since, and it goes on counting if it was. A name typed there shows which skill it means before you press Enter
-- A fountain icon for both maps. A place on the world map without an icon of its own gets one by its name, so the Fountain of Renewal shows it by itself
-- Find a map icon by typing. Shift+click a room or a hex and type a few letters: the list narrows down, and Enter picks the first one. Other words for a place work too, like "blacksmith" for the smithy
-- Fill gaps in the world map by hand. Right-click a gap and pick its terrain, for one hex or for the whole gap, then Shift+drag to set more of the same. What the game shows later takes its place, and DartForge never uses your guesses to work out where you are
-- The Currency panel remembers your bank balances. When a teller tells you what you have, the new Bank tab keeps it, with the bank and the time, and shows what all of it is worth together
-- Places you have only reached by portal, like Easthaven, are on the world map: in a box beside the mainland, with their name, until you walk or sail there and the two join up. The arrow beside the place name on the map takes you to the box
-- `/skill` and `/apt` take the start of a word in a skill's name: "multi" is multiple attacks, "split" is split defense, "theory" is magic theory. When several skills fit, they are named
-- Castles and guilds. The Who panel is now the Social panel, with a second tab for the four castles and three guilds: who is in each, their rank, title or office, and who is on right now. It fills itself in when you read a guild's member list or the golden plaque in the palace of Soriktos, and from the flags on the who list. Titles keep themselves up to date: a castle has a ruler, at most one consort with the same title, a knight and a mage, and anyone the plaque no longer names loses theirs. You can add people who never show themselves, and correct or clear anything
-- People on under a title show as themselves once you say who they are, with the flag you last saw them fly: "Jane" with the SR flag instead of "a silver insomniac". The Mobile Companion shows it too
-- Search chat for a name and a word together, like "gaborn bug"
-- Looking at one person's chat, a search or a filter, you are told when somebody else sends you a tell. Muting someone from their message offers an Undo right there
-- Click a name on the who list or a roster to see your chat with them, set their castle, guild or title, keep a note, or pick their color
-- A note in the game window at the end of each counter period, like `[Counter "Session" 10m: 12 imps, 70.4/hr, 254 total]`. Turn it on for each counter in the Counters panel's gear menu
-- Open a town's map from the world map. Every hex that leads to a place with a room map now has a gold rim, and the bigger places show their name. Click the hex to open its map, and "Back to you" to go back. If two places share a hex, you choose which
-- Travel between towns with one click. Right-click a room on any town's map and DartForge walks you there: out of the town you are in, over the hexes, into the other town and on to the room. It works from the wilderness, and right-clicking a hex while you are inside a town now walks you out and there. It stops at anything unexpected, when you move yourself, or when you click the × of its button on the map. The button says where you are going and how many steps of the whole trip are left, and a click on the name shows the place
-- Your stats, in a new tab of the Body panel. Tell it once what is usual for you, and everything a spell, a potion or an injury has raised or lowered stands out: green with an arrow up, amber with an arrow down. DartForge checks them quietly at login, every few minutes, and right after a strength spell begins or ends. How often, or not at all, is in Settings, under By itself
-- Double-click a portal room on a town map to see the room its portal leads to. A room with several portals, like the Star Knights' Portal Chamber, asks which one
-- Trips use the Star Knight portals. If your character can light them, traveling from Eris to Soriktos goes through the portals instead of over the hexes, whenever that is shorter. DartForge learns that a character can the first time it sees you light one, and uses only portals somebody on your map has been through. If one does not open, the trip goes on by foot
-- Search every town at once. The magnifying glass on the map finds rooms and places in all your towns, nearest first, with how far each one is. Type a name or a kind of place ("bank", "healer"), and add a town's name to look only there. Click a result to see it on its map, or Go to travel there. This replaces the room search in the map's gear menu, which only looked in the town on show
-- Give a room a name of your own, like "My bedchamber". Shift+click it on its map and type the name. The map shows it instead of the game's name, and the map search finds it. The search also lists your named rooms and favorites as soon as you open it, so going home is two clicks (or type a few letters and press Shift+Enter)
-- Toggle buttons can have any number of steps, not just on and off. Click the + in the button editor; each click on the button goes to the next step, runs it, and keeps its number in the button's variable. Right-click a button with three or more steps to go straight to one. A step can also name text from the game that means it is the current one, so the button is right even when you change things by typing. Your on/off buttons work as before
-- Your command history in a small panel. Click the `>` on the command line or press Ctrl+H, and type to search it. Click a command to put it on the line; the buttons on a row send it, pin it to the top, or remove it
-- Hide the countdowns beside the quick buttons one by one: Alignment, Who list, Held equipment, Anti-idle and your own timers each have a switch in Settings, under Display on the Timers page. A hidden one keeps running
-- Names in chat have the color they have on the who list. Those without one get a color of their own, and you can pick one for anybody: click their name
-- Guild flags and who titles in the Social panel and on the phone page look as they do in the game: an old flag of a guild shows as that one, and "a black soul" is purple there too
-- Chat can show only what is said to you ("To me": tells, lines said to you, and any with your name in them), or only what you and one person said (click their name)
-- Scripts can check `isMuted(name)`: true for anyone you muted in the chat window and for gagged NPCs. A trigger that sends your phone a notification can use it to skip shopkeepers and animals
-- The town maps remember where you found blue and green demon boxes. A small blue or green square marks the room: solid if the box had not been opened when you were last there, an outline if it was open or gone. Hover over the room for when and how often. Search for "box", "blue box" or "green box" to list the rooms, nearest first
-- Clear a hex on the world map. Shift+click it and choose "Clear this hex" to remove its icon, its landmarks and any wrong entrance to a town. The hex, its terrain and the town's map stay
-- The map now remembers how you get in and out of each place ("enter town", "w"), and learns it each time you walk through. For places you mapped before this version it works the way out from the exits and the way in from the landmark. If it can't tell, it says which town, and walking through once teaches it
-- See how your body is doing. The new Body panel draws it part by part, for every race and even when you change form: parts turn yellow, orange or red as they get hurt, light up when they are hit, and show when they are disabled or destroyed. It shows what is in your hands, and in a fight whom you fight and how much is left of them. A second tab lists every part with its health in the game's own words and colors and what your hands hold, and a third lists your armor and clothes in the colors the game gives them. Open it from the toolbar or with Ctrl+8, and pin it like the others. When a part is hurt or stops working, a warning appears in the status bar with the worst part, and hovering over it lists them all
-- Announcements from the Creators show as "ANNOUNCEMENT" in the chat panel, in gold, so they stand out from OOC
-- The Skills panel fills itself in from the game's own list at login. Skills it was missing are added at the start of their rank, and a count that does not fit the rank the game gives is corrected
-- The chat window now also takes chat from the game's own data messages (GMCP), not just from the text on screen. The text still fills in what those leave out, like your own says, and does all of it when they are off. New in the window: Gaborn's announcements (under OOC), OOC emotes, and creatures whose name is more than one word, which never play a sound
+#### Map and travel
+
+- Travel between towns with one click. Right-click a room on any town's map and DartForge walks out of the town you are in, over the hexes, and on to that room. It stops at anything unexpected, when you move yourself, or at the × of its button on the map
+- Go on with a walk that stopped. For ten minutes the map offers "Go on to" the place, on the phone too
+- Search every town at once. The magnifying glass finds rooms and kinds of places ("bank", "healer"), nearest first, and Go takes you there
+- Open a town's map from the world map: hexes that lead to one have a gold rim. On a town map, the rooms that lead outside have a green outline with the hex outside drawn beside them
+- Walk through closed doors (off at first, in Settings). A direction with a closed door in the way unlocks it, opens it, goes through, and closes and locks it behind you
+- Name a room yourself, like "My bedchamber": Shift+click it on its map. The search finds it by that name
+- Trips use the Star Knight portals when your character can light them and they are the shorter way
+- Double-click a portal room to see the room its portal leads to
+- Rooms where you found blue and green demon boxes are marked, and the search finds them
+- Fill gaps in the world map by hand: right-click a gap and pick its terrain. What the game shows later takes its place
+- Clear one hex of the world map, or its icon and wrong entrances: Shift+click it
+- Places you only reached by portal stand in a box beside the mainland until you walk or sail there
+- A fountain icon, and a search among the icons
+
+#### Mobile Companion
+
+- The page is new from top to bottom, with Chat and the Map beside Who and Counters. Tap a name at the top to open it above the game. An unfolded phone or a tablet shows two of them beside the game
+- The map on your phone: drag it, zoom with two fingers, search any town, and tap a place to walk there
+- A layout for laptops, with all four open around the game. Your macro keys work there, and the browser tab counts the tells you have not seen
+- Triggers and aliases can be switched, changed and made on the phone. Scripts are still changed on the computer
+- A list of what runs by itself, with a Stop button for each
+- A tap on the `>` lists the commands you sent before
+
+#### Counters, skills and allocations
+
+- Counter charts: a large window with all bars of a counter, each skill in its color, your best hour and best stretches, how your pace holds, and what stands out
+- Compare allocations: the same window shows how fast each skill improves with each of your allocation setups. DartForge follows your allocations from this version on
+- An arrow beside a skill in the Counters panel when it improves clearly faster or slower than before
+- Correct a counter: click a skill's count to change it, add a skill that is missing, and undo a clearing
+- A note in the game window at the end of each counter period, if you like
+- A powercast journal in the Skills panel: how often each modifier improved your spell casting, which one is best, and a large window of charts. `/powercast stats` prints it, `/powercast pause` leaves casts out, and `/powercast reset` starts over for a new body
+- Put back your last allocations with the small arrow in the panel, or `/alloc undo`
+
+#### Body, people and money
+
+- The Body panel draws your body part by part, for every race: what is hurt, what was just hit, what is in your hands, and in a fight whom you fight. Other tabs list every part and what you wear. A warning shows in the status bar when a part is hurt
+- Your stats, in a tab of the Body panel. Tell it once what is usual for you, and whatever is raised or lowered stands out
+- Castles and guilds, in the new Social panel: who is in each, with rank, title or office, and who is on. It fills itself in from the member lists, the golden plaque in Soriktos and the who list
+- Someone on under a title shows as themselves once you say who they are
+- The Currency panel remembers your bank balances when a teller tells you them
+
+#### Chat
+
+- "To me" shows only what is said to you. Click a name to see only what you and that person said
+- Names in chat have their color from the who list, or one you pick
+- Search for a name and a word together, like "jane sword"
+- While you look at something else in chat, you are told when a tell comes in. Muting someone offers an Undo
+- Announcements from the Creators stand out in gold
+
+#### Aliases, triggers, timers and buttons
+
+- Try an alias, trigger or timer while you write it. The editor shows what it would do, and nothing you try reaches the game
+- "Just went off" lists what ran last, with one button that stops all triggers and timers
+- Choose several with Ctrl+click or Shift+click, and move, switch or delete them together. Deleting can be undone
+- Toggle buttons can have any number of steps, and a step can follow a text from the game
+- Search your settings, the Guide and everything you typed (click the `>` on the command line, or Ctrl+H)
+- Click the key box of a macro and press the keys. DartForge says what they already do
+- The Variables list says what uses each variable
+- Countdowns beside the quick buttons can be hidden one by one
+- `$skillName(dpd)` in commands, and `getSkillFromNickname("dpd")` and `isMuted(name)` in scripts
+
+#### Commands
+
+- `/autopowercast pause` and `resume`, and `/autopowercast student <name>` to powercast while you teach
+- `/autoinscribe rec 200 in spyder` writes scrolls in a language
+- `/autostudy dpd 0 20` studies 20 times and stops
+- `/skill mt <>` shows a skill with the ones just above and below it. Groups and patterns work too: `/skill crafts`, `/skill *heal*`
 
 ### Changed
 
-- The `/auto` commands all work alike. `/autoconc <action>` starts right away, like the others. `on` starts what you used last, for `/autocast`, `/autostudy` and `/autoinscribe` too. A setting is its name and value (`/autocast power 200`), without `set`, `adjust` or `@`, whether it runs or not. The command alone shows how it stands, with examples. What you typed before still works
-- `/autoinscribe` waits until you are only a bit off balance before it invokes a scroll, instead of invoking right away. Writing still waits until you are bright-eyed. It can start with a written scroll in your hand, and it says why when it stops, instead of waiting for ever when the scroll is gone
-- The Mobile Companion shows what runs by itself: `/autopowercast`, `/autoinscribe`, Babel, your timers and so on. A small button at the end of the quick buttons tells how far it is. Tap it for the list, with a Stop button for each
-- The map on the Mobile Companion follows the settings of the map on the computer: terrain pictures, fog of war and room labels
-- On a phone, the Mobile Companion shows as many quick buttons as fit, and the rest behind a "+3" button, instead of a line to swipe. An unfolded phone, a tablet or a laptop shows them all
-- The Mobile Companion has a layout for a laptop: the map and Who on the left of the game, Chat and Counters on the right, all open at once. A click on a name at the top puts one away. With a keyboard and mouse, the buttons that stand in for keys are gone, your macro keys work there too, and what you type always lands on the command line. The browser tab counts the tells you have not seen yet
-- The map search on the Mobile Companion lists your favorites and the rooms you named before you type anything, and every place in it has a Go button
-- On the Mobile Companion, the walking buttons go across the whole width and are easier to hit, also on an unfolded phone, where they were missing. The arrows beside the command line put them away. A tap on the > lists the commands you sent before
-- Gray text in every panel is a little lighter, so it can be read, and menus stand out from the panel under them
-- A toggle button follows when something else does what one of its steps does: the × of "Announce on", or `/announce off` typed, also sets a button that has `/announce off` as a step. That × now says "[Announce: off]" in the game window, too. The same with the × of the `/auto` commands
-- The kinds of chat above the messages are plain words now, and only the one you picked is colored. A time is shown once when several messages in a row have the same
-- A filter or a search in chat starts with the newest message it has, whatever day that was. It used to show an empty panel when there was nothing today
-- "Only Neo and me" also shows what you said to the room while the two of you talked, and "To me" includes SZ
-- A new counter starts counting as soon as you make it. Rates show a dash until the counter has run for two minutes: one improve in the first second used to read as thousands an hour
-- Changing the period length of the counters keeps the bars of the old length, and they are back when you set it back
-- Settings is new. Its front page says in a line how everything is set now, and each line opens a page of its own. The Appearance panel is the page "Look" in it (Alt+P still opens it), with a sample of the game screen that changes as you pick colors
-- Macros, Variables and the shared script are one panel with three tabs. The number pad is drawn under the macros with what each key sends: click a key to change it. It was in Settings before
-- The session logs window is new. Sessions are listed by day, with how long each took and who you played. Improves are green, tells purple and what you typed amber, and a strip at the side marks where the improves and tells are: click one to go there. The search goes through all logs at once and takes you to the line it found; a log opens whole, however long it is. With "What I typed", "Chat" or "Improves" chosen, the search looks only in those lines, and changing between them keeps your place
-- The Guide starts with what is new, then lists its sections. Long texts are in short pieces. The tour can be stopped at any step
-- Keeping fewer chat messages or commands asks first, since the older ones are gone for good. Choosing another data folder asks too, and says that nothing is copied
-- Aliases, Triggers and Timers are one panel with three tabs, with a new look. Every row says what it does, one search looks through all three (also in what they send), and the editor takes the place of the list, with the parts you rarely need folded into one line that says what is in them. Changes you have not saved are kept while you look elsewhere, and it asks before throwing any away. The keyboard works throughout: / to search, arrows, Enter to open, Space to switch, Ctrl+Enter to save, Escape to go back
-- Turning a group off remembers which of its aliases or triggers were on, and turning it on again brings back only those. Timers can be switched and folded by group too
-- The built-in timers (alignment, who list, held equipment, anti-idle) are at the end of the Timers list, with their countdowns, as well as in Settings
-- A new trigger looks for a part of the line unless you say otherwise, and its wait is in seconds instead of milliseconds
-- The quick buttons, vitals and command line are one box with a new look. Buttons are flat, and a toggle shows its name with what it is set to in color. Vitals are written the way the game says them, and one that needs you stands on red. Timers and everything else that runs moved from the command line up beside the buttons, so typing has the whole width
-- Clicking a vital shrinks it to its icon or brings its words back. Hiding its lines from the game screen, which a click did before, is now a right-click. The icon is filled while they are shown and an outline while they are hidden
-- New icons for the vitals, and one for each belief: an axe for war, a flame for passion, a sprout for renewal, a peace sign for peace, an hourglass for fatalism and a skull for destruction
-- Health lines can be hidden too, like those of the other vitals. A heal that says more than how you are stays on the screen, and so does dying
-- The quick button editor has the look of the new buttons. A toggle's steps stand at the top as they will on the bar: click one to edit it. A toggle no longer needs a variable, a button made into a toggle keeps its label and commands as the first step, and a click beside the editor no longer throws away what you typed
-- While an action like casting or studying holds back your commands, the `>` turns into a pause sign and the right end of the command line says why and what waits: the next two commands and how many more. Click it for the whole list, to drop some, drop them all or send them now. What is dropped, or lost with the connection, is named in the game window
-- You can type right after clicking a button or a panel: the letters go to the command line. They used to go nowhere
-- With one menu of the top bar open, a click on another opens that one at once, and a menu no longer stays open over a panel you open with its key
-- Vitals in the game's darkest colors are bright enough to read. "near death" was dark red on dark red
-- When you disconnect yourself or `quit`, the game window says so in one line. The big red DROPPED is only for a lost connection
-- The Babel panel shows what is left to learn. Languages you are not fluent in come first, with how far each has come and a click to start; while Babel runs you see how often you improved and who answers you, or that nobody has for a while. It can repeat one line instead of picking any, and stops when the language is fluent (you can turn that off in its gear menu)
-- Up to five pinned panels a side instead of three, so all ten fit. Click a pinned panel's icon to fold it and leave the room to the others: folded panels share one line at the bottom of their side, and a click on a name there opens that panel again. The titles of pinned panels are lower too, which leaves more room for what is in them. In Portrait Mode the top row holds three and the column seven. A panel keeps its height when you move it or pin another
-- Dragging the world map is smooth however much of it you have mapped, also zoomed all the way out
-- Cliffs on the world map are a light ledge with a shadow under it, so they stand out on every terrain, sand included. Each is drawn once, and zoomed far out they go when the lines between the hexes do
-- The world map zooms out until all of it fits in a pinned panel, and zooms toward the mouse: zoom out, point somewhere, and zoom back in to get there
-- New chat sounds: a soft drop for says, shouts and OOC, and two keys for tells and SZ. They are about as long as the old ones, on the phone page too. Sounds of your own are not touched
-- The bar at the top is one slim line and much shorter. The panels about the game stay in view with their names, and the rest is in two menus: Automation (aliases, triggers, timers, macros, variables, scripts) and DartForge (settings, appearance, session logs, screenshot, guide). Icons are gray until something is open, and a dot marks a pinned panel. Clicking the name of a pinned panel, or its key, opens it if it is folded and draws a line around it for a moment. All keys are the same
-- Your character's name is on the bar in place of the Online button. Disconnect is in its menu, so a stray click no longer takes you out of the game
-- The Currency panel names coins in full ("3 dirhams" instead of "3 dh") and shows what every coin is worth when nothing is typed. It also takes jumon and hyakumon, and the start of a coin's name ("3 gr")
-- The Notes panel is new. The names of your notes are its title, so there is more room to write. A line that starts with `[ ]` gets a box you can tick, and one that ends with a colon or starts with # is a heading. Right-click a name to rename or delete a note, or to show it for every character. There is no limit of 8 anymore
-- When the game's rank for a skill does not fit your count, a line in the game window says so: `[parry: the game says proficient, count corrected 198 → 200]`. It used to be corrected without a word
-- Every open panel has a close button (X) in its corner. Panels that can be pinned had none, so you had to click their icon again
-- The Skills panel is new. Combat, Magic (with your spells) and Craft are its title, and "More" holds the other groups, all skills, and what improved lately. Click a column heading to sort by name, improves or closest to the next rank. The search finds skills by name or short form, like "2hs". Click a skill to correct or delete it
-- Pinned panels have one menu button (three dots) for moving, swapping and unpinning, in place of up to four buttons, so their titles have more room
-- The Map panel has a new look and more room for the map. World and Town are the title, the buttons moved up beside them, and the row below is gone. The corner of the map says where you are and how far the nearest town is. Click a town's name on its map to pick another town. When you look at something other than where you are, one "Back to you" button returns and follows you again; it replaces the Auto button and the badges. Editing a town's map is in the gear menu now
-- You are easier to find on both maps: a bright rim around the room or hex you are in, and a solid dot when the world map is zoomed out. The way you are walking stands out on every terrain, and its end has a rim of its own
-- Names on the maps are easier to read. On the world map no name covers another place, and clicking a name opens its map. On a town map long room names take two lines, and a street says its name once
-- While you walk somewhere you can drag the map to look ahead: it stays there for a few seconds before it follows you again
-- Deleting a town's map and clearing the hex map say how many rooms or hexes would go before you confirm
-- The world map draws its terrain: trees in the woods, peaks in the mountains, waves on the water, and so on. Every terrain has a clear color of its own, so farmland no longer looks like hills, and mountains are red as they are in the game. Zoomed out, each hex shows one large sign. You can turn the pictures off in the map's gear menu; the switch takes the place of the terrain labels, which are gone
-- The world map no longer draws red marks where you could not walk, like along every coast. DartForge still remembers those directions, avoids them when it travels, and names them when you hover over a hex
-- The maps are no longer darkened while you look at the world from indoors, or at a town from outside
-- The Body panel replaces the Loadout panel and shows all it did. If you had Loadout pinned, Body takes its place, and Ctrl+8 opens Body
-- The who list takes less room: its text size is in the gear menu, and the four lines at the bottom are one
-- The Counters panel is new. The counters are its title, on one line however many you have, with the improves and rates on one line below. Small bars show how each of the last periods went (roll the mouse wheel over them to look back, with Shift for bigger steps, up to 5,000 periods). Point at a skill and the bars show its part of each period, or click its name to keep them on it. A small arrow beside a skill's rate tells when it improves clearly faster or slower in the last half hour than before, so you can see whether a change of allocations or power helped. A new column shows what every skill gained in the current one, and old counters can be compared in one list. Everything you rarely need is in the gear menu, and the per-minute rate is gone, so more skills fit
-- The Chat panel is new. Every speaker has a color of their own and their name stands out on the left, several in a row from the same person share one name with a thin line between them, and tells and lines said to you are highlighted. It also shows who someone was talking to. The four rows of buttons above the chat are now one: pick a kind of chat, search, and a gear with everything else (your own lines, order, 12 or 24-hour times, text size, sounds, muted people, signatures, languages). When you scroll back, the list stays where you are and says how many messages are new
-- Chat history can hold up to 50,000 messages (was 5,000), and tells are counted apart, so a busy room no longer pushes out what people told you. New messages go to a small file of their own, so the large history is not written again at every line
-- The Allocations panel is new. Every limb is one bar with the names and numbers written on it, in six calm colors that are easy to tell apart, and slots at zero are left out. Turn the mouse wheel over a number on a bar to change it by 1 (Shift: 5), or click the limb for all its numbers. "Show 0s" in the title shows the slots at zero too, as small letters to turn the wheel over. Old and new show side by side ("137 → 139") until you press "Set all". Change them in any order: a limb with too many points says so and waits until it fits. "Clear" puts every slot at 0 and "Undo" takes changes back, in a saved profile too. Your profiles are in one list at the top: "Set all" switches to one right away, a click on its name shows it first. "Live" is always what is set in the game right now, the check mark is on a profile only while your limbs really match it, and "Kill, changed" with a Save button shows when you moved away from it. Saving over a profile asks first. It takes up much less height than before
-- Setting allocations sends shorter commands. Slots at zero are left out ("set combat allocation = lower left hand,b,150,s,150,n,300"), for magic too
-- All your characters now share one map. What one explores, renames, edits or marks is there for the others, and each still picks up where they were standing. The first time you log in, your characters' maps are joined into one: places both had mapped become one place, and nothing either of them explored is lost. The old map files stay in your data folder, untouched, and restoring an older backup brings its maps back
-- The world map no longer puts a gold diamond on hexes that only have scenery, like wisps of smoke or a patch of green on the horizon. A diamond now means there may be a place to go. Hovering over the hex still tells what was seen there
-- Clearing the hex map or deleting a town now does it for all your characters
-- Clearing the hex map also forgets which hex each town is on (the town maps are kept). The new map counts its hexes from another starting point, so the old places would have been wrong. Walking into a town finds its hex again
-- With two DartForge windows open, only the first one writes the shared map, so they can't overwrite each other. What you map in the second one is added the next time you log in with only one window open
-- After you improve a skill, DartForge no longer sends "show skills" to check your rank when the game already told it.
+#### All over
+
+- The bar at the top is one slim line: the game panels by name, and two menus for the rest. Your character's name is on it, with Disconnect in its menu
+- Quick buttons, vitals and the command line are one box. Clicking a vital shrinks it to its icon, and a right-click hides its lines from the game screen (a click did that before)
+- While an action holds your commands back, the command line says why and what waits. Click it to drop them or send them now
+- Letters you type after clicking a button or a panel go to the command line
+- Up to five pinned panels a side instead of three. Click a pinned panel's icon to fold it. Moving and unpinning are in one menu, and every panel has a close button
+- Gray text and the darkest vitals are easier to read
+- When you `quit`, the game window says so in one line. The big red DROPPED is only for a lost connection
+- New chat sounds. Your own sounds are not touched
+
+#### Panels
+
+- Settings has a front page that says how everything is set, and a page for each part. Appearance is its page "Look"
+- Aliases, Triggers and Timers are one panel with three tabs and one search. So are Macros, Variables and the shared script
+- Changes you have not saved are kept while you look elsewhere, and closing asks before it throws any away
+- Turning a group on again brings back only what was on before
+- A new trigger looks for a part of the line, and its wait is in seconds
+- Chat has one row above the messages in place of four, and shows who is talking to whom. The history can hold up to 50,000 messages, with tells counted apart
+- Counters shows more skills, with a bar for each past period: roll the mouse wheel over them to look back
+- Allocations shows each limb as one bar with its names and numbers. Turn the mouse wheel over a number to change it, and "Set all" sends it. "Live" is always what the game holds
+- Skills has Combat, Magic and Craft in its title, sorts by any column, and finds skills by short form. It fills itself in from the game's own list at login, and tells you when it corrects a count
+- Notes has your notes as its title, boxes to tick, headings, and no limit of 8
+- Babel shows what is left to learn and who answers you, and stops when you are fluent
+- Currency names coins in full and knows jumon and hyakumon
+- The session logs open whole, by day, with improves and tells marked at the side. The search goes through all of them
+- The Guide starts with what is new
+
+#### Map
+
+- All your characters share one map. The first time you log in, their maps are joined and nothing is lost. The old files stay in your data folder. With two windows open, only the first writes the map, and what you map in the second is added later
+- The world map draws its terrain, with a clear color for each. It zooms toward the mouse, and out until all of it fits
+- The row under the map is gone. "Back to you" returns to where you are, and editing a town's map is in the gear menu
+- You, your way and the names are easier to see. While you walk you can drag the map to look ahead
+- A gold diamond means there may be a place to go, no longer just scenery
+- Clearing the hex map or deleting a town says how much would go, and does it for all your characters
+
+#### Commands
+
+- The `/auto` commands all work alike: `on` starts what you used last, a setting is its name and value (`/autocast power 200`), and the command alone shows how it stands. What you typed before still works
+- `/autoinscribe` waits until you are only a bit off balance before it invokes, and says why when it stops
+- `/skill` and `/apt` take the start of any word in a skill's name: "theory" is magic theory
+- Setting allocations sends shorter commands, without the slots at zero
 
 ### Removed
 
-- The bell button on the Mobile Companion. It was meant to buzz the phone or show a pop-up for tells, but phone browsers don't allow pop-ups from a page like this one, and Firefox and iPhones don't let a page buzz the phone. The speaker button covers tells: their sound plays on the phone
+- The Loadout panel. The Body panel shows all it did, and takes its place if you had it pinned
+- The bell button on the Mobile Companion, since phone browsers don't let a page like this one buzz the phone. The speaker button plays the sounds
+- The per-minute rate in Counters, the terrain labels, and the red marks on the world map where you could not walk
 
 ### Fixed
 
-- The aura on the status bar follows the game's data (GMCP) as well as its text. The game often doesn't print a line when your aura comes back, so the status bar stayed behind and `/autopowercast` could wait for an aura you already had
-- `/autopowercast` waits for full concentration after the discharge. It used to cast at once, into the concentration the discharge had just cost, which wasted the aura
-- Summoning your armor while you already have it on no longer leaves your commands waiting
-- Two DartForge windows open at once no longer undo each other's changes. The one that saved last used to put the other character's variables, chat, typed commands and counters back to what they were when it started. The same goes for two computers that share a Dropbox folder
-- `/door`, and your own door commands like "open w door", work on gates and trapdoors: DartForge uses the word the room gives the door, since some gates don't answer to "door"
-- Real dates on bulletin boards: posts of October showed a date around the year 2050, dates of the Adachian calendar were 20 days too early, and the arena's board and notes not read yet kept their in-game dates
-- Town maps: rooms whose way back is not the opposite direction, such as the balcony of the theater in Segliz, are no longer mapped again at each visit
-- Town maps: a mistyped "climb" is no longer kept as an exit
-- A button that sets a variable on one line and uses it on the next always sends the new value. It could send the old one, for example when the button was tapped on the phone
-- `/counter clear` followed by `/counter start` in one button starts the counter on the phone too
-- Another web page open on a computer in your home can no longer connect to the Mobile Companion and send commands to your game
-- With auto-login on, DartForge sent your password to the game as a command whenever a line had "password:" in it, even in what someone said. It is now sent only while logging in
-- A password you type is sent exactly as typed. One with `;;` in it, or like "3n2e", went out as several commands, and part of it could end up in the session log. The number pad types digits in it
-- With a wrong password saved for auto-login you could not log in by hand either: DartForge answered every password prompt with the saved one. It now tries that once, then leaves it to you
-- Logging in with your email address and picking a character kept the one you played before: skills, counters and chat of the new one went into the old one's files. DartForge now switches as soon as the game says who you are
-- After quitting and connecting again at once, DartForge no longer types its own `equip held` at the name prompt, nor the walking keys you pressed while it was connecting
-- A login line that arrives in two pieces is noticed. Without it nothing DartForge does at a login happened
-- A file that can't be saved because another program is holding it (Dropbox, a virus scanner) is tried again until it works, and DartForge tells you when that takes long. It used to give up without a word
-- Backups hold the shared script too
-- Two notes whose names differ only in a sign ("Eris" and "Eris!") shared one file, and deleting one emptied the other
-- Escape in the large script window of a quick button closes only that window. It closed the button's editor too, and what you had typed was gone
-- Clicking another hex while you are still walking no longer takes you past it
-- On your phone, half a typed password no longer turns readable when the connection drops, the number pad types digits into it, and colors no longer stop in the middle of a text
-- Your phone's screen stays on while the Mobile Companion is open. Browsers did not allow that the way it was done
-- Commands given while you are not logged in can no longer hold back your name and password at the next login
-- Enter connects again after a lost connection, also with something on the command line, which is kept until you are back in. It used to wipe the line and do nothing
-- Several lines sent at once go out in order. `look;;hp` with `who` on the next line sent the `who` before the `hp`
-- The down arrow no longer wipes what you are typing
-- What is left of a command with `/delay` in it is not sent after a reconnect. It landed in the login prompt
-- Coming back to the window no longer moves the cursor out of the field you were typing in
-- A toggle button stays on its step when its command could not be sent, and moving its steps around no longer changes the one it is on
-- Turning off "Commands wait while I am busy" during an action lets go of what was waiting
-- Another character no longer starts with the vitals of the one before
-- Hiding only hunger or only thirst no longer hides the line that tells both
-- A macro on Shift and a letter no longer goes off while you type in a note or another text box
-- The clock is no longer cut off when the vitals get longer
-- OOC lines with a plus in them ("anyone have 2+ ropes to spare?") show in chat. They were taken for improve announcements
-- A long chat message that the game broke right after an apostrophe came in cut off
-- Chat messages and improves that came in while your history or counters were loading were lost
-- For up to half a minute after midnight, new chat messages went under all of the evening's
-- Clearing a counter twice, deleting one, or making one after moving the names around no longer loses counts, runs an archived counter or puts the new one in the middle
-- Canceling a change to a muted name saved it all the same, and a signature was deleted without asking. Naming someone by a signature their message does not end in now says so
-- `getCounter(name)` in scripts and `/counter switch` could pick an archived counter with the same name
-- A number field (like the counters' period length) takes what you typed when you press Enter
-- Searching the session logs finds a word whatever its capitals, and no longer lists the data messages and the copies of your commands that a log keeps for itself
-- An alias written as a script no longer swallows the lines after it when a timer, trigger or login list calls it
-- A script that turns a trigger, alias or timer on and off again in one go no longer leaves it on
-- An alias that is a script works when it is part of a chain, or called by another alias, a trigger or a timer. It sent the script's text to the game
-- A command of several lines no longer loses letters when your command separator is longer than one character
-- Triggers over several lines keep to their wait, and can be turned back into one-line triggers
-- "Add line to trigger" on the game screen no longer replaces a trigger you were editing
-- The switch of a group works whatever capitals the group's name has (AFK, MUSHclient)
-- Moving an alias, trigger or timer between one character and all of them no longer turns it on
-- Pressing Enter in a number box saves the number you just typed, not the one before
-- Hiding a line that starts with spaces hides it. The trigger made for it never matched
-- A trigger keeps its color when you pick a custom one after a ready-made one
-- The currency converter read numbers of four digits or more without a comma wrong: "2500 suns" counted as 500 suns, in the panel and in `/convert`
-- The text size setting works in the Notes panel
-- A note is never lost when renaming it fails, and a new note never takes the file of another one
-- What you type in a note is saved while you type, not only once you stop, and two lines sent to your notes at once both arrive
-- Babel no longer starts by itself after a restart or as another character, and its lines no longer pile up while you are busy with an action
-- The currency converter was one small coin short for some decimals ("0.29 dirhams")
-- Taking off a ring no longer takes your earring or keyring off the list of what you wear
-- Names that begin with a state word or its letters, like "Dimitri", are whole on the who list
-- The last words typed in a note are saved when you close or unpin the panel right after
-- Two notes with nearly the same name ("Eris" and "Eris!") no longer overwrite each other
-- Two improvements at the same moment each show the right count in the game window
-- A skill count that is ahead of the game's rank goes down to the top of that rank. It went to the bottom, which could cost you dozens of improves
-- Correcting the count of a pet's skill in the Skills panel now changes the pet's. It changed your own skill of that name, or nothing
-- `/skill language magic` finds the skill, which the game writes as language#magic
-- Idle alerts in scripts no longer go off right after you log in. The time since your last command (`lastUserInputTime()`) kept counting while you were disconnected; logging in now starts it over
-- What you say to one person ("You say to Sora in common, 'hi'") now shows in chat. It was left out before
-- The game screen's scrollbar no longer flashes at every new line. It shows while you are scrolled back, or with the pointer over it
-- Pressing + twice quickly on a panel's text size no longer resets it. The reset button used to pop in right under the pointer; now it stays in place, and is grayed out when there is nothing to reset
-- The Allocations panel shows the right numbers after an alias or typed command that names only some slots and ends in "n,300". The game empties the slots it leaves out, but the panel kept their old numbers
-- Allocations that never reached the game (no connection, or waiting for an action to end) are no longer shown as set, and `/alloc` says so
-- `/alloc apply` followed by another `/alloc` in the same line starts from the applied numbers, not from the old ones
-- A typed allocation of more than 300 points, which the game refuses, no longer changes the numbers in the Allocations panel, and one for a limb the character does not have no longer adds that limb to every profile
-- Saving what is set now over a profile keeps its limbs that are not seen at the moment, new profiles never get a name that is taken, and a quick switch of characters can't mix up their profiles
-- The Mobile Companion's sounds can be heard on a phone. The chimes are recorded very quietly, so from a phone's speaker they were close to silent. The phone now plays them, and your own quiet sound files, as loud as they go without distorting, and turning the speaker button on plays one so you can check the volume
-- After a reconnect to a character still in the game, DartForge now accepts the game's own offer to send its data again. It used to ignore it, which may be why room numbers and vitals often stayed silent
-- Tells by name ("Gaborn tells you 'hello'", "Sora asks you 'ready?'") show in the chat window, with their sound. They were missing since the game changed how it words them. Your own show who they went to
-- In a town you came to by portal, the world map now highlights that town's hex and centers on it. It used to stay on the last hex you walked on, wherever that was
-- Going through a portal to another town and walking out at night no longer draws your walk in the wrong place on the world map. The map could think you were leaving the town you started from, and painted plains and woods over the ocean
-- Cliffs, rivers and bridges that are not there go away. If one was drawn between two hexes you had both been on, it stayed for good, and trips went around it. Now standing on either hex removes it, and the ones already on your map are removed when it loads
-- "Del?" in the map's gear menu can no longer delete something else than you asked for. If your character walked out of the town before you confirmed, it cleared the whole hex map instead of the town
-- Choosing another data folder right after exploring no longer writes the old folder's map over the one in the new folder
-- Dragging the world map with the right mouse button no longer sends you walking to where you let go
-- A name typed for a town in the gear menu goes to that town, also when you walk into another one before you press Enter, and Escape really drops it
-- Right-clicking a hex while you are in a town works for a character that has not been outside yet
-- Choosing "No icon" for a hex now leaves it empty. It still drew a small gold diamond when the hex had a landmark
-- Chat from anyone with an apostrophe or hyphen in their name (K'tan, Cap'n) shows in the chat window
-- "Lines of the game to scroll back" works. The game screen always kept 10,000 lines, whatever you had set
-- Your commands for after login are sent once, at the login. With that setting on, they were sent again each time DartForge checked the who list or your alignment by itself
-- Restoring a backup changes all of your files or none. When one could not be written, you were left with half of each
-- Changing the data folder can no longer write the settings of the old folder over those in the new one
-- A sound of your own that you replace with another kind of file plays the new one right away, and the old file is removed
-- A backup that can't be made at the start no longer brings up the first-time setup
+#### Logging in
+
+- With auto-login on, your password could go out as a command when a line had "password:" in it, even in what someone said. It is now sent only while logging in, and only once
+- A password is sent exactly as typed. One with `;;` in it, or like "3n2e", went out as several commands
+- Logging in with your email address no longer mixes the character you pick with the one you played before
+- Nothing types itself into the name prompt after a reconnect: held equipment checks, walking keys, or the rest of a `/delay`
+- Enter connects again after a lost connection, and keeps what is on the command line
+- Your commands for after login are sent once
+
+#### Your files
+
+- Two DartForge windows, or two computers that share a folder, no longer undo each other's changes
+- A file that another program is holding is tried again until it is saved, and you are told when that takes long
+- Restoring a backup changes all of your files or none, and backups hold the shared script too
+- Changing the data folder can't write the old folder's settings or map over those in the new one
+- Notes with nearly the same name no longer share a file, and the last words you type are always saved
+- Chat and improves that came in while your files were loading are kept
+
+#### Map
+
+- Walking out at night after a portal no longer draws your walk in the wrong place
+- Cliffs, rivers and bridges that are not there go away, on maps you already have too
+- Rooms whose way back is not the opposite direction are no longer mapped again at each visit
+- `/door` and "open w door" work on gates and trapdoors
+- Confirming "Del?" after your character walked on can't delete something else
+- Dragging with the right mouse button no longer sends you walking, and clicking another hex during a walk no longer takes you past it
+
+#### Chat and people
+
+- Tells by name ("Jane tells you 'hello'") and what you say to one person show again
+- Names with an apostrophe or hyphen, messages the game breaks after an apostrophe, and OOC lines with a plus in them show whole
+- For up to half a minute after midnight, new messages went under all of the evening's
+- Names that begin like a state word are whole on the who list
+- Bulletin boards show real dates for October and the Adachian calendar
+
+#### Aliases, triggers, timers and buttons
+
+- An alias that is a script works in a chain, or called by another alias, a trigger or a timer
+- Several lines sent at once go out in order, and none loses letters or lines
+- A button that sets a variable on one line and uses it on the next sends the new value
+- A toggle stays on its step when its command could not be sent
+- Triggers over several lines keep to their wait, and hiding a line that starts with spaces hides it
+- Number boxes take what you typed when you press Enter
+- Macros on Shift and a letter no longer go off while you type in a text box
+- Scripts can use `fetch` with services that refuse web pages, such as ntfy.sh, again
+
+#### Counting
+
+- Allocations that never reached the game, or that it refused, are no longer shown as set
+- The panel follows allocations set by an alias that ends in "n,300"
+- A skill count ahead of its rank goes to the top of that rank, not to the bottom
+- `/autopowercast` sees your aura come back, and waits for full concentration before it casts
+- The currency converter reads "2500 suns" as 2500, and is no longer a coin short for some decimals
+- Summoning armor that you already wear no longer holds your commands back
+- Taking off a ring no longer takes your earring off the list
+
+#### Mobile Companion
+
+- Its sounds can be heard on a phone, and the screen stays on
+- Another web page on your home network can no longer connect to it
+
+#### The game screen
+
+- "Lines of the game to scroll back" works. It was always 10,000
+- After reconnecting to a character still in the game, DartForge takes the game's offer to send its data again
+- The scrollbar no longer flashes at every line, and the text size buttons stay where they are
 
 ## [1.32.0] - 2026-12-23
 

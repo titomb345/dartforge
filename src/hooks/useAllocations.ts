@@ -71,9 +71,18 @@ function genId(): string {
   return `alloc-${Date.now()}-${nextId++}`;
 }
 
+/** The allocations in use, for the log of setups */
+export interface HeldSetups {
+  character: string;
+  combat: { rows: Rows; name?: string };
+  magic: { rows: Rows; name?: string };
+}
+
 export interface AllocState {
   // Connection
   activeCharacter: string | null;
+  /** What is set, once the character's file is read */
+  held: HeldSetups | null;
 
   // Combat
   data: AllocData;
@@ -221,6 +230,8 @@ export function useAllocations(
     setMagicData(magicDataRef.current);
   }, []);
   const magicLoadedRef = useRef(false);
+  /** Whose numbers `data` and `magicData` are */
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
   // Changes made in the panel, until they are sent
   const limbDraft = useAllocDraft(data.liveAllocations, updateSlot, EMPTY_LIMB);
@@ -239,6 +250,7 @@ export function useAllocations(
 
   // Load alloc data when character changes
   useEffect(() => {
+    setLoadedFor(null);
     if (!dataStore.ready || !activeCharacter) return;
     loadedRef.current = false;
     magicLoadedRef.current = false;
@@ -286,6 +298,7 @@ export function useAllocations(
         if (savedMagicView === 'live' || savedMagicView === 'profiles')
           setMagicView(savedMagicView);
         setShowZeros(savedZeros === true);
+        setLoadedFor(activeCharacter);
       } catch (e) {
         if (gone) return;
         console.error('Failed to load alloc data:', e);
@@ -1005,6 +1018,19 @@ export function useAllocations(
     if (magicInUse && !magicInUse.isActive) setMagicInUse(magicInUse.id);
   }, [magicInUse, setMagicInUse]);
 
+  const held = useMemo<HeldSetups | null>(() => {
+    if (loadedFor === null || loadedFor !== activeCharacter) return null;
+    const limbs = data.detectedLimbs.filter((l) => data.liveAllocations[l]);
+    return {
+      character: loadedFor,
+      combat: {
+        rows: Object.fromEntries(limbs.map((l) => [l, { ...data.liveAllocations[l] }])),
+        name: inUse?.name,
+      },
+      magic: { rows: { magic: { ...magicData.liveAllocation } }, name: magicInUse?.name },
+    };
+  }, [loadedFor, activeCharacter, data, magicData.liveAllocation, inUse, magicInUse]);
+
   const handleMagicParse = useCallback(
     (result: MagicParseResult) => {
       changeMagic((prev) => ({
@@ -1199,6 +1225,7 @@ export function useAllocations(
     () => ({
       // Connection
       activeCharacter,
+      held,
 
       // Combat
       data,
@@ -1267,6 +1294,7 @@ export function useAllocations(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- callbacks are stable (useCallback); only state/derived values trigger recomputation
     [
       activeCharacter,
+      held,
       data,
       view,
       allocTab,

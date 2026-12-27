@@ -27,8 +27,19 @@ import {
 import { shortTime } from '../lib/panelUtils';
 import { skillTrends, trendTitle } from '../lib/skillTrends';
 import type { ImproveCounter } from '../types/counter';
+import { useSetups } from '../contexts/SetupLogContext';
+import {
+  erasOf,
+  SETUP_KINDS,
+  setupsAlong,
+  setupsUsed,
+  sinceLastSetup,
+  type SetupKind,
+  type SetupUse,
+} from '../lib/setups';
 import { TrendIcon } from './icons';
 import { Figure, LargeWindow, WindowCard } from './LargeWindow';
+import { setupLetter, setupsThatFit, SetupTable } from './SetupTable';
 
 /** Colors of the biggest skills, checked to stay apart for color-blind eyes in
  *  this order; every other skill is gray */
@@ -129,6 +140,26 @@ function Charts({ counter, periodMinutes }: { counter: ImproveCounter; periodMin
   );
   const [mode, setMode] = useState<'bars' | 'growth'>('bars');
   const [quiet, setQuiet] = useState(false);
+
+  // The allocations each part was trained with, where they were followed
+  const setupLog = useSetups();
+  const eras = useMemo(
+    () => SETUP_KINDS.map((kind) => ({ kind, eras: erasOf(kind, setupLog[kind]) })),
+    [setupLog]
+  );
+  const setups = useMemo(
+    () =>
+      eras
+        .map(({ kind, eras }) => ({
+          kind,
+          along: setupsAlong(periods, eras),
+          uses: setupsUsed(periods.slice(span.from, span.to), eras),
+        }))
+        .filter(({ uses }) => uses.length > 1),
+    [eras, periods, span]
+  );
+  const [compare, setCompare] = useState<SetupKind | null>(null);
+  const compared = compare && (setups.find((s) => s.kind === compare) ?? null);
   /** The skill under the mouse, and the one clicked */
   const [pointed, setPointed] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -245,8 +276,20 @@ function Charts({ counter, periodMinutes }: { counter: ImproveCounter; periodMin
         onPoint={setPointed}
         onPick={(s) => setPicked((now) => (now === s ? null : s))}
         onZoom={setZoom}
+        setups={compared}
         tools={
           <>
+            {setups.map(({ kind }) => (
+              <button
+                key={kind}
+                onClick={() => setCompare(compared?.kind === kind ? null : kind)}
+                className={toolClass}
+                title="How fast each skill improves with each of your allocation setups"
+              >
+                {compared?.kind === kind ? 'Hide' : 'Compare'}{' '}
+                {setups.length > 1 ? `${kind} allocations` : 'allocations'}
+              </button>
+            ))}
             {zoom && (
               <button onClick={() => setZoom(null)} className={cn(toolClass, 'text-amber!')}>
                 Show all
@@ -274,17 +317,21 @@ function Charts({ counter, periodMinutes }: { counter: ImproveCounter; periodMin
         }
       />
 
-      <div className="grid grid-cols-[1.25fr_1fr_1.35fr] border-t border-border-subtle h-[164px] shrink-0">
-        <BestStretches periods={periods} stretches={stretches} colors={colors} onOpen={setZoom} />
-        <HourByHour hours={hoursOfStretches(periods, stretches)} />
-        <WorthKnowing
-          periods={periods}
-          stretches={stretches}
-          skills={skills}
-          pace={pace}
-          minutes={minutes}
-        />
-      </div>
+      {/* (The setups need the room) */}
+      {!compared && (
+        <div className="grid grid-cols-[1.25fr_1fr_1.35fr] border-t border-border-subtle h-[164px] shrink-0">
+          <BestStretches periods={periods} stretches={stretches} colors={colors} onOpen={setZoom} />
+          <HourByHour hours={hoursOfStretches(periods, stretches)} />
+          <WorthKnowing
+            periods={periods}
+            stretches={stretches}
+            skills={skills}
+            pace={pace}
+            minutes={minutes}
+            setups={setups}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -324,6 +371,7 @@ function Timeline({
   onPoint,
   onPick,
   onZoom,
+  setups,
   tools,
 }: {
   periods: readonly Period[];
@@ -342,6 +390,8 @@ function Timeline({
   onPoint: (skill: string | null) => void;
   onPick: (skill: string) => void;
   onZoom: (span: Span) => void;
+  /** The allocation setups side by side, in place of the rows */
+  setups: { along: readonly number[]; uses: readonly SetupUse[] } | null;
   tools: React.ReactNode;
 }) {
   const [box, width] = useElementWidth();
@@ -413,6 +463,7 @@ function Timeline({
   );
   const gap = barWidth >= 6 ? 2 : 1;
   const wide = Math.max(1, barWidth - gap);
+  const uses = useMemo(() => setups?.uses.slice(0, setupsThatFit(room)) ?? [], [setups, room]);
   const usualOf = useMemo(() => new Map(usual?.map((s) => [s.skill, s.perHour])), [usual]);
 
   return (
@@ -469,106 +520,188 @@ function Timeline({
 
       <div className="flex items-center h-[18px] pl-4 text-[9px] text-text-dim shrink-0 border-t border-border-subtle">
         <span style={{ width: GUTTER - 16 }} className="flex pr-3">
-          <span className="flex-1">Skill</span>
-          <span className="w-[42px] text-right">Imps</span>
-          <span
-            className="w-[56px] text-right"
-            title="While it was trained: from an improve to the last one before an hour without any"
-          >
-            An hour
-          </span>
-          {usual && (
+          <span className="flex-1">{setups ? 'Trained with setup' : 'Skill'}</span>
+          {!setups && <span className="w-[42px] text-right">Imps</span>}
+          {!setups && (
+            <span
+              className="w-[56px] text-right"
+              title="While it was trained: from an improve to the last one before an hour without any"
+            >
+              An hour
+            </span>
+          )}
+          {usual && !setups && (
             <span className="w-[44px] text-right" title="The same over the whole counter">
               Usual
             </span>
           )}
         </span>
+        {setups && (
+          <SetupMarks
+            bars={bars}
+            barWidth={barWidth}
+            along={setups.along}
+            uses={uses}
+            width={room}
+          />
+        )}
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto pb-1" onMouseLeave={() => onPoint(null)}>
-        {skills.map((s) => {
-          const color = colors.get(s.skill) ?? OTHER;
-          const most = Math.max(1, ...bars.map((bar) => bar.skills[s.skill] ?? 0));
-          const trend = trends.get(s.skill);
-          const faded = skill !== null && skill !== s.skill;
-          const was = usualOf.get(s.skill);
-          return (
-            <div
-              key={s.skill}
-              data-lane={s.skill}
-              onMouseEnter={() => onPoint(s.skill)}
-              className={cn('flex h-[20px]', skill === s.skill && 'bg-bg-secondary/70')}
-            >
-              <button
-                onClick={() => onPick(s.skill)}
-                aria-pressed={picked === s.skill}
-                title={
-                  trend
-                    ? trendTitle(s.skill, trend)
-                    : `${s.skill}: ${imps(s.imps)} in ${time(s.minutes)} of training it${s.longestWait > 0 ? `\nLongest wait for one: ${time(s.longestWait)}` : ''}\nClick to keep the chart on it`
-                }
-                style={{ width: GUTTER }}
-                className="shrink-0 pl-4 pr-3 flex items-center text-left text-[11px] cursor-pointer"
+      {setups ? (
+        <SetupTable
+          uses={uses}
+          gutter={GUTTER}
+          colors={colors}
+          skill={skill}
+          onPoint={onPoint}
+          onPick={onPick}
+        />
+      ) : (
+        <div className="flex-1 min-h-0 overflow-y-auto pb-1" onMouseLeave={() => onPoint(null)}>
+          {skills.map((s) => {
+            const color = colors.get(s.skill) ?? OTHER;
+            const most = Math.max(1, ...bars.map((bar) => bar.skills[s.skill] ?? 0));
+            const trend = trends.get(s.skill);
+            const faded = skill !== null && skill !== s.skill;
+            const was = usualOf.get(s.skill);
+            return (
+              <div
+                key={s.skill}
+                data-lane={s.skill}
+                onMouseEnter={() => onPoint(s.skill)}
+                className={cn('flex h-[20px]', skill === s.skill && 'bg-bg-secondary/70')}
               >
-                <span
-                  className="shrink-0 w-[7px] h-[7px] rounded-full mr-1.5"
-                  style={{ background: color }}
-                />
-                <span
-                  className={cn(
-                    'flex-1 min-w-0 truncate',
-                    faded ? 'text-text-dim' : 'text-text-primary',
-                    picked === s.skill && 'font-semibold text-amber!'
-                  )}
+                <button
+                  onClick={() => onPick(s.skill)}
+                  aria-pressed={picked === s.skill}
+                  title={
+                    trend
+                      ? trendTitle(s.skill, trend)
+                      : `${s.skill}: ${imps(s.imps)} in ${time(s.minutes)} of training it${s.longestWait > 0 ? `\nLongest wait for one: ${time(s.longestWait)}` : ''}\nClick to keep the chart on it`
+                  }
+                  style={{ width: GUTTER }}
+                  className="shrink-0 pl-4 pr-3 flex items-center text-left text-[11px] cursor-pointer"
                 >
-                  {s.skill}
-                </span>
-                {trend && (
-                  <span className={cn('ml-1', trend.up ? 'text-green' : 'text-[#6b9bd1]')}>
-                    <TrendIcon size={7} up={trend.up} />
+                  <span
+                    className="shrink-0 w-[7px] h-[7px] rounded-full mr-1.5"
+                    style={{ background: color }}
+                  />
+                  <span
+                    className={cn(
+                      'flex-1 min-w-0 truncate',
+                      faded ? 'text-text-dim' : 'text-text-primary',
+                      picked === s.skill && 'font-semibold text-amber!'
+                    )}
+                  >
+                    {s.skill}
                   </span>
-                )}
-                <span className="w-[36px] text-right tabular-nums text-text-primary">{s.imps}</span>
-                <span className="w-[56px] text-right tabular-nums text-text-label">
-                  {s.perHour === null ? '–' : rate(s.perHour)}
-                </span>
-                {usual && (
-                  <span className="w-[44px] text-right tabular-nums text-text-dim">
-                    {was == null ? '–' : rate(was)}
+                  {trend && (
+                    <span className={cn('ml-1', trend.up ? 'text-green' : 'text-[#6b9bd1]')}>
+                      <TrendIcon size={7} up={trend.up} />
+                    </span>
+                  )}
+                  <span className="w-[36px] text-right tabular-nums text-text-primary">
+                    {s.imps}
                   </span>
-                )}
-              </button>
-              <svg
-                width={room}
-                height={20}
-                className="shrink-0"
-                onPointerMove={(e) => setOver(barAt(e.clientX))}
-                onPointerLeave={() => setOver(null)}
-              >
-                {marked}
-                <line x1={0} x2={room} y1={19.5} y2={19.5} stroke="#1c1c1c" />
-                {bars.map((bar, i) => {
-                  const n = bar.skills[s.skill] ?? 0;
-                  return (
-                    n > 0 && (
-                      <rect
-                        key={i}
-                        x={bar.x}
-                        y={3}
-                        width={wide}
-                        height={14}
-                        rx={1.5}
-                        fill={color}
-                        opacity={(faded ? 0.35 : 1) * (0.3 + 0.7 * (n / most))}
-                      />
-                    )
-                  );
-                })}
-              </svg>
-            </div>
-          );
-        })}
-      </div>
+                  <span className="w-[56px] text-right tabular-nums text-text-label">
+                    {s.perHour === null ? '–' : rate(s.perHour)}
+                  </span>
+                  {usual && (
+                    <span className="w-[44px] text-right tabular-nums text-text-dim">
+                      {was == null ? '–' : rate(was)}
+                    </span>
+                  )}
+                </button>
+                <svg
+                  width={room}
+                  height={20}
+                  className="shrink-0"
+                  onPointerMove={(e) => setOver(barAt(e.clientX))}
+                  onPointerLeave={() => setOver(null)}
+                >
+                  {marked}
+                  <line x1={0} x2={room} y1={19.5} y2={19.5} stroke="#1c1c1c" />
+                  {bars.map((bar, i) => {
+                    const n = bar.skills[s.skill] ?? 0;
+                    return (
+                      n > 0 && (
+                        <rect
+                          key={i}
+                          x={bar.x}
+                          y={3}
+                          width={wide}
+                          height={14}
+                          rx={1.5}
+                          fill={color}
+                          opacity={(faded ? 0.35 : 1) * (0.3 + 0.7 * (n / most))}
+                        />
+                      )
+                    );
+                  })}
+                </svg>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** Under the bars: which setup they were trained with */
+function SetupMarks({
+  bars,
+  barWidth,
+  along,
+  uses,
+  width,
+}: {
+  bars: readonly Placed[];
+  barWidth: number;
+  along: readonly number[];
+  uses: readonly SetupUse[];
+  width: number;
+}) {
+  const runs: { which: number; from: number; to: number }[] = [];
+  for (const bar of bars) {
+    // The one most of its periods had
+    const counts = new Map<number, number>();
+    for (let i = bar.from; i < bar.to; i++) counts.set(along[i], (counts.get(along[i]) ?? 0) + 1);
+    const most = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const which = uses.findIndex((u) => u.setup === most);
+    const last = runs[runs.length - 1];
+    if (last?.which === which) last.to = bar.x + barWidth;
+    else runs.push({ which, from: bar.x, to: bar.x + barWidth });
+  }
+  return (
+    <svg width={width} height={16} className="shrink-0">
+      {runs.map(
+        ({ which, from, to }) =>
+          which >= 0 && (
+            <g key={from}>
+              <title>{`Setup ${setupLetter(which)}`}</title>
+              <rect
+                x={from}
+                y={2}
+                width={Math.max(2, to - from - 2)}
+                height={12}
+                rx={2}
+                fill={which % 2 ? '#262626' : '#383838'}
+              />
+              {to - from >= 12 && (
+                <text
+                  x={(from + to - 2) / 2}
+                  y={11.5}
+                  textAnchor="middle"
+                  fontSize={9}
+                  fill="#d4d4d4"
+                >
+                  {setupLetter(which)}
+                </text>
+              )}
+            </g>
+          )
+      )}
+    </svg>
   );
 }
 
@@ -905,15 +1038,24 @@ function WorthKnowing({
   skills,
   pace,
   minutes,
+  setups,
 }: {
   periods: readonly Period[];
   stretches: readonly SpanTotals[];
   skills: readonly SkillTotals[];
   pace: number;
   minutes: number;
+  setups: readonly { kind: SetupKind; uses: readonly SetupUse[] }[];
 }) {
   const facts = useMemo(() => {
     const facts: string[] = [];
+    for (const { kind, uses } of setups) {
+      const said = sinceLastSetup(uses)
+        .slice(0, 3)
+        .map((e) => `${e.skill} ${rate(e.now)} an hour (${rate(e.before)} before)`);
+      if (said.length > 0)
+        facts.push(`Your ${kind} allocations now, against those before: ${said.join(', ')}.`);
+    }
     const fast = skills.filter((s) => s.perHour !== null && s.imps >= 10);
     const quickest = [...fast].sort((a, b) => b.perHour! - a.perHour!);
     const slowest = quickest[quickest.length - 1];
@@ -947,7 +1089,7 @@ function WorthKnowing({
       );
     }
     return facts;
-  }, [periods, stretches, skills, pace, minutes]);
+  }, [periods, stretches, skills, pace, minutes, setups]);
   return (
     <WindowCard title="Worth knowing">
       {facts.length === 0 && (
