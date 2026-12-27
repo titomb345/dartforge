@@ -8,10 +8,11 @@
  */
 
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { parseHexArt, extractHexArtLines, generateFingerprint } from '../src/lib/hexArtParser';
 
-const LOG_DIR = path.join('C:', 'Users', 'titom', 'Dropbox', 'MUSH', 'MUSHclient', 'logs');
+const LOG_DIR = path.join(os.homedir(), 'Dropbox', 'MUSH', 'MUSHclient', 'logs');
 
 // Parse CLI args
 const args = process.argv.slice(2);
@@ -102,7 +103,9 @@ const allFiles = fs
   .filter((f) => !filePattern || f.includes(filePattern))
   .sort();
 
-const filesToProcess = allFiles.slice(-Math.min(allFiles.length, limit === Infinity ? allFiles.length : limit));
+const filesToProcess = allFiles.slice(
+  -Math.min(allFiles.length, limit === Infinity ? allFiles.length : limit)
+);
 console.log(`Processing ${filesToProcess.length} log files...\n`);
 
 let totalSurveys = 0;
@@ -151,8 +154,12 @@ for (const file of filesToProcess) {
 // Report
 console.log('\n--- Results ---\n');
 console.log(`Total surveys found: ${totalSurveys}`);
-console.log(`Successfully parsed: ${totalSuccess} (${((totalSuccess / totalSurveys) * 100).toFixed(1)}%)`);
-console.log(`Failed:              ${totalFailed} (${((totalFailed / totalSurveys) * 100).toFixed(1)}%)`);
+console.log(
+  `Successfully parsed: ${totalSuccess} (${((totalSuccess / totalSurveys) * 100).toFixed(1)}%)`
+);
+console.log(
+  `Failed:              ${totalFailed} (${((totalFailed / totalSurveys) * 100).toFixed(1)}%)`
+);
 
 console.log('\nRing distribution:');
 for (const [rings, count] of Object.entries(ringCounts).sort()) {
@@ -160,7 +167,9 @@ for (const [rings, count] of Object.entries(ringCounts).sort()) {
 }
 
 console.log('\nHex count distribution:');
-for (const [count, freq] of Object.entries(hexCountDist).sort((a, b) => Number(a[0]) - Number(b[0]))) {
+for (const [count, freq] of Object.entries(hexCountDist).sort(
+  (a, b) => Number(a[0]) - Number(b[0])
+)) {
   console.log(`  ${count} hexes: ${freq}`);
 }
 

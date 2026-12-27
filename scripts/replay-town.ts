@@ -24,7 +24,7 @@
  *    replaying without aliases;
  *  - PER-CHARACTER stores, swapped at each login like map-<char>.json
  *    (--single-store: the old one-store-for-everyone replay, which glued
- *    Trilok's Soriktos into Mazorn's Eris);
+ *    Helper's Soriktos into Tester's Eris);
  *  - TCP fragments rejoined (--no-rejoin to replay the raw log lines);
  *  - session files whose whole time span lies inside an earlier file's are
  *    a second, concurrent app instance and are skipped (--keep-nested);
@@ -57,15 +57,17 @@
  *
  * Usage:
  *   npx tsx scripts/replay-town.ts --dartforge [--df-dir D] [--aliases F] [--mush-dir D]
- *       [--single-store] [--switch-late] [--no-rejoin] [--keep-nested]
+ *       [--single-store | --shared] [--switch-late] [--no-rejoin] [--keep-nested]
  *       [--oracle oracle.json [--dump-wrong wrong.jsonl]]
  *       [--out towns.json] [--json metrics.json] [--limit N] [--file pattern]
  *       [--since YYYY-MM-DD] [--trace "<Room Name>"] [--trace-newtowns]
  *       [--tag-origins] [--samples N] [--verbose] [--legacy-expand]
  *       [--no-restart] [--snapshot-before <file pattern> --snapshot-out <path>]
  *       [--hex-out hex.json]
+ *   --shared: one map for every character, each with their own position, as
+ *   the app keeps it since v1.33 (without it: a map each, the older baseline)
  *   Corpus dirs fall back to DF_SESSIONS / MUSH_LOGS / DF_ALIASES, then
- *   Bill's live Dropbox (which drifts — measurements pin a frozen copy).
+ *   the live files (which drift — measurements pin a frozen copy).
  *   --out writes one store per character (towns-<char>.json, like the live
  *   map-<char>.json townData; --single-store: towns.json); --json has a
  *   section per character. --snapshot-out writes the live character's map
@@ -113,6 +115,7 @@ const useDartforge = has('--dartforge');
 const verbose = has('--verbose');
 const legacyExpand = has('--legacy-expand');
 const perChar = !has('--single-store');
+const shared = has('--shared');
 const switchLate = has('--switch-late');
 const rejoin = !has('--no-rejoin');
 const keepNested = has('--keep-nested');
@@ -244,7 +247,7 @@ const oracle = oracleFile ? new OracleTrace(new OracleIndex(loadOracle(oracleFil
 const lostBlockText: string[] = [];
 
 const engine: TownReplay = new TownReplay(
-  { expand: expandRawInput, perChar, switchLate, rejoin, restart },
+  { expand: expandRawInput, perChar, shared, switchLate, rejoin, restart },
   {
     beforeBlock(block) {
       if (!traceNewTowns) return;

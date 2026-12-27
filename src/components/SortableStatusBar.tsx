@@ -17,15 +17,19 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { StatusReadout } from './StatusReadout';
+import { VitalIcon } from './VitalIcon';
+import type { Belief } from '../lib/alignmentPatterns';
 import { PopoverMenu } from './PopoverMenu';
-import { CheckIcon, GearIcon } from './icons';
+import { GearIcon } from './icons';
 import type { ThemeColorKey } from '../lib/defaultTheme';
 import type { AnsiColorSegment, MudColor } from '../lib/ansiColorExtract';
 import { mudColorToCss } from '../lib/ansiColorExtract';
+import { ON_DANGER, ON_PANEL, readable } from '../lib/readable';
 import type { FilterFlags } from '../lib/outputFilter';
 
 export type StatusReadoutKey =
   | 'health'
+  | 'body'
   | 'concentration'
   | 'aura'
   | 'hunger'
@@ -36,6 +40,7 @@ export type StatusReadoutKey =
 
 export const DEFAULT_STATUS_BAR_ORDER: StatusReadoutKey[] = [
   'health',
+  'body',
   'concentration',
   'aura',
   'hunger',
@@ -63,10 +68,11 @@ export interface ReadoutData {
 export interface ReadoutConfig {
   id: StatusReadoutKey;
   data: ReadoutData | null;
-  icon: React.ReactNode;
   tooltip: (data: ReadoutData) => string;
+  /** The alignment's sign */
+  belief?: Belief | null;
   filterKey?: keyof FilterFlags;
-  /** Severity at or above which the readout flashes red */
+  /** Severity at or above which the readout stands on red */
   dangerThreshold: number;
 }
 
@@ -100,14 +106,11 @@ const MENU_ITEM_ACTIVE = `${MENU_ITEM_CLASS} text-text-label hover:bg-bg-seconda
 const MENU_ITEM_DISABLED = `${MENU_ITEM_CLASS} text-text-dim cursor-default`;
 const MENU_HINT_CLASS = 'px-3 pt-1 pb-0.5 text-[10px] text-text-dim italic';
 
-/** Menu row with a fixed-width check column so labels line up. */
 function MenuItem({
-  checked,
   disabled,
   onClick,
   children,
 }: {
-  checked?: boolean;
   disabled?: boolean;
   onClick: () => void;
   children: React.ReactNode;
@@ -119,21 +122,9 @@ function MenuItem({
       onClick={disabled ? undefined : onClick}
       className={disabled ? MENU_ITEM_DISABLED : MENU_ITEM_ACTIVE}
     >
-      <span className="w-3 h-3 flex items-center justify-center shrink-0 text-green">
-        {checked && <CheckIcon size={10} />}
-      </span>
       <span className="truncate">{children}</span>
     </button>
   );
-}
-
-function stopPropagation(e: React.SyntheticEvent) {
-  e.stopPropagation();
-}
-
-/** "hunger" -> "Hunger" for tooltips and menu headers. */
-function titleCase(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 const RAINBOW_COLORS = [
@@ -188,14 +179,17 @@ function RainbowText({ text }: { text: string }) {
 function MultiColorText({
   segments,
   theme,
+  on,
 }: {
   segments: AnsiColorSegment[];
   theme: Record<string, string>;
+  /** The color it stands on */
+  on: string;
 }) {
   return (
     <>
       {segments.map((seg, i) => (
-        <span key={i} style={{ color: theme[seg.color] ?? seg.color }}>
+        <span key={i} style={{ color: readable(theme[seg.color] ?? seg.color, on) }}>
           {seg.text}
         </span>
       ))}
@@ -230,9 +224,6 @@ function SortableReadout({
     transition,
     isDragging: isSelfDragging,
   } = useSortable({ id: config.id });
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const closeMenu = useCallback(() => setMenu(null), []);
-
   const { data } = config;
   if (!data) return null;
 
@@ -245,89 +236,52 @@ function SortableReadout({
   };
 
   const vital = config.id;
-  const color = mudColorToCss(data.mudColor, theme) ?? data.color ?? theme[data.themeColor];
+  const danger = data.severity >= config.dangerThreshold;
+  const on = danger ? ON_DANGER : ON_PANEL;
+  // The game's color, lightened where its dark red would vanish
+  const color = readable(
+    mudColorToCss(data.mudColor, theme) ?? data.color ?? theme[data.themeColor],
+    on
+  );
   const filterKey = config.filterKey;
   const filtered = filterKey ? filterFlags[filterKey] : false;
   const userCompact = !!compactReadouts[vital];
   const compact = autoCompact || userCompact;
 
-  // Tooltip: the vital's message, then a plain statement of what the clicks do.
+  // Tooltip: the vital's message, then what the clicks do
   const base = config.tooltip(data);
-  const hint = filterKey
-    ? filtered
-      ? `${titleCase(vital)} lines are hidden from the output. Click to show them. Right-click for options.`
-      : `Click to hide ${vital} lines from the output. Right-click for options.`
-    : 'Right-click for options.';
+  const hint = [
+    !autoCompact && (userCompact ? 'Click for its words' : 'Click for only its icon'),
+    filterKey &&
+      (filtered
+        ? 'Hidden from the game screen: right-click to show its lines'
+        : 'Right-click to hide its lines from the game screen'),
+  ]
+    .filter(Boolean)
+    .join('\n');
   const tooltip = base ? `${base}\n${hint}` : hint;
 
   return (
     <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
       <StatusReadout
-        icon={config.icon}
+        icon={<VitalIcon id={vital} belief={config.belief} filled={!filtered} />}
         label={data.label}
         color={color}
         tooltip={tooltip}
-        glow={data.severity <= 1}
-        danger={data.severity >= config.dangerThreshold}
+        danger={danger}
         labelNode={
           data.key === 'scintillating' ? (
             <RainbowText text={data.label} />
           ) : data.mudColors ? (
-            <MultiColorText segments={data.mudColors} theme={theme} />
+            <MultiColorText segments={data.mudColors} theme={theme} on={on} />
           ) : undefined
         }
         compact={compact}
         autoCompact={autoCompact}
         filtered={filterKey ? filtered : undefined}
-        onClick={filterKey ? () => toggleFilter(filterKey) : undefined}
-        onContextMenu={(e) => setMenu({ x: e.clientX, y: e.clientY })}
+        onClick={autoCompact ? undefined : () => toggleCompactReadout(vital)}
+        onContextMenu={() => filterKey && toggleFilter(filterKey)}
       />
-      {menu && (
-        /*
-         * The menu portals to body, but React events still bubble through
-         * this tree to the sortable wrapper's dnd-kit listeners. Fence them
-         * so a menu click or Space/Enter never starts a drag.
-         */
-        <span
-          className="contents"
-          onPointerDown={stopPropagation}
-          onKeyDown={stopPropagation}
-          onClick={stopPropagation}
-          onContextMenu={stopPropagation}
-        >
-          <PopoverMenu x={menu.x} y={menu.y} onClose={closeMenu} className={MENU_CLASS}>
-            <div
-              className="px-3 py-1 text-[10px] font-mono font-semibold uppercase tracking-wide truncate border-b border-border-dim mb-0.5"
-              style={{ color }}
-            >
-              {vital}
-            </div>
-            {filterKey && (
-              <MenuItem
-                checked={!filtered}
-                onClick={() => {
-                  toggleFilter(filterKey);
-                  closeMenu();
-                }}
-              >
-                {`Show ${vital} lines in output`}
-              </MenuItem>
-            )}
-            <MenuItem
-              checked={compact}
-              disabled={autoCompact}
-              onClick={() => {
-                toggleCompactReadout(vital);
-                closeMenu();
-              }}
-            >
-              {autoCompact ? 'Compact (automatic while the bar is narrow)' : 'Compact (icon only)'}
-            </MenuItem>
-            <div className="h-px bg-border-dim mx-1.5 my-0.5" />
-            <div className={MENU_HINT_CLASS}>Drag to reorder</div>
-          </PopoverMenu>
-        </span>
-      )}
     </div>
   );
 }
@@ -357,8 +311,8 @@ function StatusBarGear({
     e.preventDefault();
     e.stopPropagation();
     const rect = btnRef.current?.getBoundingClientRect();
-    // Anchor under the button so keyboard activation lands in the same spot.
-    setMenu(rect ? { x: rect.left - 4, y: rect.bottom } : { x: e.clientX, y: e.clientY });
+    // Over the button, so a second click of a double click hits nothing
+    if (rect) setMenu({ x: rect.left - 4, y: rect.top });
   };
 
   return (
@@ -372,17 +326,22 @@ function StatusBarGear({
         aria-label="Status bar options"
         aria-haspopup="menu"
         data-help-id="status-bar-gear"
-        className={`ml-0.5 w-[18px] h-[18px] shrink-0 flex items-center justify-center rounded-[4px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan ${
-          menu ? 'text-text-label bg-bg-secondary/60' : 'text-text-dim hover:text-text-label'
+        className={`status-gear ml-0.5 w-[18px] h-[18px] shrink-0 flex items-center justify-center rounded-[4px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan ${
+          menu
+            ? 'status-gear-open text-text-label bg-bg-secondary/60'
+            : 'text-text-dim hover:text-text-label'
         }`}
       >
         <GearIcon size={11} />
       </button>
       {menu && (
-        <PopoverMenu x={menu.x} y={menu.y} onClose={closeMenu} className={MENU_CLASS}>
-          <div className="px-3 py-1 text-[10px] font-mono font-semibold uppercase tracking-wide text-text-muted border-b border-border-dim mb-0.5">
-            Status bar
-          </div>
+        <PopoverMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={closeMenu}
+          className={MENU_CLASS}
+          style={{ top: 'auto', bottom: window.innerHeight - menu.y + 4 }}
+        >
           <MenuItem
             disabled={hiddenCount === 0}
             onClick={() => {
@@ -391,8 +350,8 @@ function StatusBarGear({
             }}
           >
             {hiddenCount === 0
-              ? 'Show all vital lines (none hidden)'
-              : `Show all vital lines (${hiddenCount} hidden)`}
+              ? 'Every vital shows its lines in the game'
+              : `Show all vital lines in the game (${hiddenCount} hidden)`}
           </MenuItem>
           <MenuItem
             disabled={autoCompact}
@@ -402,13 +361,13 @@ function StatusBarGear({
             }}
           >
             {autoCompact
-              ? 'Compact all (automatic while the bar is narrow)'
+              ? 'Only icons: there is no room for words'
               : allCompact
-                ? 'Expand all'
-                : 'Compact all'}
+                ? 'Icons and words'
+                : 'Only icons'}
           </MenuItem>
           <div className="h-px bg-border-dim mx-1.5 my-0.5" />
-          <div className={MENU_HINT_CLASS}>Drag a readout to reorder</div>
+          <div className={MENU_HINT_CLASS}>Drag one to move it</div>
         </PopoverMenu>
       )}
     </>

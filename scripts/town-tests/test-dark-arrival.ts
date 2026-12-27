@@ -6,7 +6,7 @@
  * it: the next lit block was resolved against the stale queue head, and
  * every later block lined up one move late.
  *
- *  A. Soriktos at night, session_2026-08-17T16-59-49-147.log:1643-1670:
+ *  A. Soriktos at night:
  *     from the Vestibule "e" and "n" land in dark streets, the second "n" in
  *     the lit Souk. The dark steps follow their walked links blindly, so the
  *     Souk is the "n" it is — before, the stale "e" claimed it, and the
@@ -27,11 +27,11 @@
  *     behind: door closes, portal departures, exit words, exit anchors.
  *  G. Stale moves expire before a dark line spends one.
  *  H. A dark line right after a transit (portal, teleport) is the transit's
- *     own arrival (dm-2025-12-26.txt:13748): no move spent, nothing learned
+ *     own arrival: no move spent, nothing learned
  *     about the portal, the next lit room a fresh entry — also when the
  *     transit came while the engine was inactive.
  *  I. A dark step along a walked NAMED exit advances blindly too
- *     (session_2026-08-25T01-56-18-669.log:17662: "out" of the Blue Pearl's
+ *     ("out" of the Blue Pearl's
  *     pool into the unlit Garden Courtyard, a look, then "n" to the Salon).
  *  J. Nothing local says where a transit into the dark led: the next lit
  *     room neither resumes onto the room left nor reads or learns the hex the
@@ -78,7 +78,7 @@ const parse = (fixture: string): TownRoomBlock => {
   return out[0];
 };
 
-// session_2026-08-17T16-59-49-147.log (the streets' text from the replayed map)
+// As the game sent it (the streets' text from the replayed map)
 const VESTIBULE = `|Vestibule
 |This arched passageway forms an elegant entry vestibule between the street and a
 |secluded and enclosed courtyard to the west.  The ground is paved in white
@@ -336,13 +336,13 @@ const open = (r: TownRoom | undefined) => JSON.stringify(r?.openDoorDirs);
 }
 
 // --- H: a transit into an unlit room ----------------------------------------------
-// dm-2025-12-26.txt:13748: the hub's north portal at night, ten pitch-black
+// the hub's north portal at night, ten pitch-black
 // steps to a lit Gatehouse. The first dark line is the portal's own arrival
 // (no move is spent); the steps after it are in a town the hub knows nothing
 // about, never along the hub's links; the Gatehouse is an entry of its own,
 // neither a portal room nor the portal's destination (the daylight Forecourt
 // stays remembered); and its own move is spent, not carried past it.
-// (Portal Chamber / Forecourt / Chapter Hall: session_2026-06-29T19-35-13-085.log)
+// (Portal Chamber / Forecourt / Chapter Hall)
 const CHAPTER_HALL = `|Chapter Hall
 |This is a circular chamber with a ring of elegantly fluted pillars around the
 |outside. In the center of the chamber is a large round table with heavy wooden
@@ -481,7 +481,7 @@ const TRAINING_HALL = `|Training Hall
 }
 
 // --- I: a dark step along a walked named exit ---------------------------------------------
-// session_2026-08-25T01-56-18-669.log: at dusk the Blue Pearl's Garden Courtyard
+// at dusk the Blue Pearl's Garden Courtyard
 // -[enter pool]-> Pool -[out]-> Garden Courtyard is walked (16750-16788); at
 // night "out" of the shallow end prints the dark (17662), a look the dark
 // again, and "n" the lit Salon. The dark step follows the walked "out", so the

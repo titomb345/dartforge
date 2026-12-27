@@ -1,6 +1,5 @@
 /**
- * Regression test: a shop's back room that turns the player away (Gilmore,
- * session_2026-12-23T05-54-50-988.log:21112-21153). "w" in the petshop drew
+ * Regression test: a shop's back room that turns the player away (Gilmore). "w" in the petshop drew
  * "You aren't allowed back there.", which no pattern knew: the dead move
  * took the corner reached by the next "s", and the market was mapped twice.
  *
@@ -24,6 +23,7 @@ const check = (cond: boolean, msg: string) => {
 for (const line of [
   "You aren't allowed back there.",
   '> You are not allowed back there.',
+  "You wouldn't get anywhere that way.",
   'You are too large to go that way.',
   'You try to squeeze under the portcullis but you are too large.',
   'You try to enter the backroom, but a powerful odor repels you.',

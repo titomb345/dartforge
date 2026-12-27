@@ -9,7 +9,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const dir = import.meta.dirname;
-/** Measures the parser against Bill's own game logs, which only he has */
+/** Measures the parser against real game logs, which are not in the repository */
 const NEEDS_LOGS = ['test-hex-parser.ts'];
 const tests = readdirSync(dir)
   .filter((f) => /^test-.*\.ts$/.test(f) && f !== 'test-all.ts' && !NEEDS_LOGS.includes(f))

@@ -1,5 +1,4 @@
 import type { SkillCategory } from '../types/skills';
-import { fuzzyMatchKey } from './nameUtils';
 
 /** Metadata for a non-spell DartMUD skill */
 export interface SkillInfo {
@@ -86,7 +85,7 @@ export const SKILL_DATA: Record<string, SkillInfo> = {
   sneaking: { abbr: null, category: 'thief' },
 
   // ── Other (shown under "other") ─────────────────────────────
-  'animal training': { abbr: null, category: null },
+  'animal training': { abbr: 'at', category: null },
   juggling: { abbr: null, category: null },
   teaching: { abbr: null, category: null },
 };
@@ -98,9 +97,4 @@ export function getSkillByAbbr(abbr: string): string | null {
     if (info.abbr === lower) return name;
   }
   return null;
-}
-
-/** Fuzzy-match a skill by name with punctuation stripped (e.g. "two handed sword" → "two-handed sword") */
-export function findSkillFuzzy(input: string): string | null {
-  return fuzzyMatchKey(input, SKILL_DATA);
 }

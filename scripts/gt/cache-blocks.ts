@@ -29,7 +29,7 @@ const cacheDir = argValue('--cache') ?? path.join(here, '.cache');
 const dfDir = resolveDfDir(argValue('--df-dir'));
 const mushDir = resolveMushDir(argValue('--mush-dir'));
 const aliasesFile = resolveAliasesFile(argValue('--aliases'));
-// Global aliases only: the extraction does not track characters, and Bill's
+// Global aliases only: the extraction does not track characters, and
 // character aliases (combat/equipment) never change a tracked move — see
 // replayInput.makeCharExpander
 const expand = makeExpander(loadAliasSetsOrExit(aliasesFile).global);

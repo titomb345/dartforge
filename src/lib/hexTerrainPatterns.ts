@@ -37,6 +37,22 @@ export const TERRAIN_CHAR_MAP: Record<string, HexTerrainType> = {
 };
 
 /** Short labels for display inside hexes */
+/** In full, for menus */
+export const TERRAIN_NAMES: Record<HexTerrainType, string> = {
+  plains: 'Plains',
+  mountains: 'Mountains',
+  water: 'Water',
+  river: 'River',
+  ocean: 'Ocean',
+  farmland: 'Farmland',
+  woods: 'Woods',
+  hills: 'Hills',
+  swamp: 'Swamp',
+  desert: 'Desert',
+  wasteland: 'Wasteland',
+  unknown: 'Unknown',
+};
+
 export const TERRAIN_LABELS: Record<HexTerrainType, string> = {
   plains: 'Plains',
   mountains: 'Mtns',

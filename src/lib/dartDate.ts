@@ -44,7 +44,7 @@ const YEAR_LENGTH: Record<Reckoning, number> = {
 const DATE_OFFSET: Record<Reckoning, number> = {
   [Reckoning.Common]: 0,
   [Reckoning.Thorpian]: 0,
-  [Reckoning.Adachian]: -864000, // −3 common years
+  [Reckoning.Adachian]: -864000, // the year begins on 1 Saprise: 4 months, 10 real days
 };
 
 const YEAR_OFFSET: Record<Reckoning, number> = {
@@ -105,7 +105,7 @@ const ADACHIAN_MONTHS = [
   'Minazuki',
   'Fumizuki',
   'Hazuki',
-  'Nagatsuki',
+  'Nagazuki',
   'Kannazuki',
   'Shimotsuki',
   'Shiwasu',
@@ -116,7 +116,7 @@ const ADACHIAN_MONTHS = [
 const ADACHIAN_MONTHS_ABBREV = [
   'Yay',
   'Uzu',
-  'Saz',
+  'Sat',
   'Min',
   'Fum',
   'Haz',
@@ -124,7 +124,7 @@ const ADACHIAN_MONTHS_ABBREV = [
   'Kan',
   'Shm',
   'Shw',
-  'Muz',
+  'Mut',
   'Kis',
 ];
 
@@ -362,6 +362,8 @@ for (const r of [Reckoning.Common, Reckoning.Thorpian, Reckoning.Adachian]) {
     ABBREV_LOOKUP.set(abbrevs[i].toLowerCase(), { reckoning: r, monthIdx: i });
   }
 }
+/** Years from here on are the real world's (Thorpian 1980 begins in 2047) */
+const REAL_YEARS_FROM = 1980;
 
 /**
  * Convert an in-game date string to a real-world date string.
@@ -369,8 +371,9 @@ for (const r of [Reckoning.Common, Reckoning.Thorpian, Reckoning.Adachian]) {
  * Input format: "Sap  1, 605" or "Red 12, 1150" (abbreviation + day + year)
  * Output format: "Sep 20, 2019" (Mon DD, YYYY)
  *
- * Returns null if the date string can't be parsed or the month abbreviation
- * is unrecognized.
+ * Returns null if the date string can't be parsed, the month abbreviation is
+ * unrecognized, or the date is a real one already: "Oct" is October on the
+ * boards with real dates ("Oct 15, 2026") and Octarine on the others.
  */
 export function convertDartmudDate(dateString: string): string | null {
   // Split "Sap  1, 605" → ["Sap  1", "605"]
@@ -393,10 +396,12 @@ export function convertDartmudDate(dateString: string): string | null {
   const lookup = ABBREV_LOOKUP.get(abbrev);
   if (!lookup) return null;
   const { reckoning, monthIdx } = lookup;
+  if (REAL_MONTHS.some((m) => m.toLowerCase() === abbrev) && year >= REAL_YEARS_FROM) return null;
 
-  // Calculate Unix timestamp (seconds)
+  // Calculate Unix timestamp (seconds). The query functions add the offset to
+  // the real time, so the way back takes it off
   const yearTimestamp =
-    DATE_OFFSET[reckoning] + (year - YEAR_OFFSET[reckoning]) * YEAR_LENGTH[reckoning];
+    -DATE_OFFSET[reckoning] + (year - YEAR_OFFSET[reckoning]) * YEAR_LENGTH[reckoning];
   const monthTimestamp = yearTimestamp + monthIdx * MONTH_LENGTH[reckoning];
   const timestamp = monthTimestamp + (dayOfMonth - 1) * COMMON_DAY;
 

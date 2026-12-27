@@ -10,7 +10,7 @@
  * must call TownLocalizer.onLogin at that line, before the burst; the
  * replay engine does.
  *
- *  A. session_2026-07-04T00-44-41-433.log:612-1191: Mazorn idles in the
+ *  A. Tester idles in the
  *     Bone Pit's Cave, the session is taken over elsewhere, and the
  *     reconnect at :1131 finds him out on the mountainside; his first
  *     survey is open ocean (`swim se`). Still "inside" the Cave, the engine
@@ -58,7 +58,7 @@ const CAVE = `|Cave
 |what looks like garbage are piled near the wall.  It is well lit.
 |There is one obvious exit: out.
 |a disgusting carrion demon.`;
-// session_2026-07-04T00-44-41-433.log:1169-1192, verbatim
+// 1169-1192, verbatim
 const OCEAN = String.raw`|You gaze at your surroundings.
 |              -----               #) a fortress on a crag.
 |             /~  ~~\
@@ -86,14 +86,14 @@ const OCEAN = String.raw`|You gaze at your surroundings.
   const h = replay(
     [
       '|Running under version 3.2.10-dev.608.',
-      '|You are Mazorn the spyder.  You are a middle aged spyder.',
+      '|You are Tester the spyder.  You are a middle aged spyder.',
       CAVE,
       '@9000',
       '|Name: ',
       '|Password: ',
       '|You are already playing, reconnecting to old object.',
       '|You are on the side of a rocky mountain.  Rain is making the rock somewhat',
-      '|> You are Mazorn the spyder.  You are a middle aged spyder.',
+      '|> You are Tester the spyder.  You are a middle aged spyder.',
       '>> swim se',
       OCEAN,
     ].join('\n')
@@ -115,13 +115,13 @@ const OCEAN = String.raw`|You gaze at your surroundings.
   const h = replay(
     [
       '|Running under version 3.2.10-dev.608.',
-      '|You are Mazorn the spyder.  You are a middle aged spyder.',
+      '|You are Tester the spyder.  You are a middle aged spyder.',
       STABLE,
       '>> n',
       '@5',
       '|You are already playing, reconnecting to old object.',
       STABLE,
-      '|> You are Mazorn the spyder.  You are a middle aged spyder.',
+      '|> You are Tester the spyder.  You are a middle aged spyder.',
     ].join('\n')
   );
   const kinds = h.blocks.map((b) => b.res.kind as TownResolution['kind']);
@@ -220,14 +220,14 @@ function twinned(room: TownRoomBlock) {
   // Typed at the Name: prompt (the late-switch race applies to typed names)
   const SWITCH = [
     '|Running under version 3.2.10-dev.608.',
-    '|You are Mazorn the spyder.  You are a middle aged spyder.',
+    '|You are Tester the spyder.  You are a middle aged spyder.',
     '|Stable\n|A stable with stalls for the horses and a loft above.  It is bright.\n|There is one obvious exit: north.',
-    '|Saving Mazorn.',
+    '|Saving Tester.',
     '|Name: ',
-    '>> trilok',
+    '>> helper',
     '|Password: ',
     '|Running under version 3.2.10-dev.608.',
-    '|You are Trilok the mohnkee.  You are a young mohnkee.',
+    '|You are Helper the mohnkee.  You are a young mohnkee.',
     '|The Souk\n|This is the southern side of the Souk, the central marketplace.  It is bright.\n|There is one obvious exit: north.',
   ].join('\n');
   const reset = new Set<TownLocalizer>();
@@ -249,12 +249,12 @@ function twinned(room: TownRoomBlock) {
     );
     r.replayLog(fx.write(SWITCH));
     const mode = switchLate ? 'late switch' : 'switch';
-    check(r.char === 'trilok', `D (${mode}): Trilok's stores are live (${r.char})`);
+    check(r.char === 'helper', `D (${mode}): Helper's stores are live (${r.char})`);
     check(
       !!souk && reset.has(souk),
       `D (${mode}): the localizer that resolved the burst was reset at the login`
     );
-    check(reset.has(r.townLocalizer), `D (${mode}): Trilok's own localizer starts after a login`);
+    check(reset.has(r.townLocalizer), `D (${mode}): Helper's own localizer starts after a login`);
   }
   TownLocalizer.prototype.onLogin = orig;
 }

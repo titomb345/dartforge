@@ -3,9 +3,8 @@
  *
  * GMCP is structured data a MUD can send beside the text ("Char.Vitals
  * {...}", "Room.Info {...}"). DartMUD speaks it when asked, and the backend
- * asks on every connection (connection.rs). Apart from the login vitals
- * (lib/gmcpVitals.ts), DartForge doesn't act on it yet. Every message goes
- * in the session log, and /gmcp shows them on screen as they arrive and lists
+ * asks on every connection (connection.rs). What DartForge uses is read by
+ * the gmcp*.ts files beside this one. Every message goes in the session log, and /gmcp shows them on screen as they arrive and lists
  * what has come in.
  *
  * The state is per app run and shared by both tabs.

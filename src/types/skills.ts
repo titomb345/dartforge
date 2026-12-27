@@ -23,7 +23,7 @@ export type SkillCategory =
 export interface SkillRecord {
   skill: string;
   count: number;
-  lastImproveAt: string; // ISO timestamp
+  lastImproveAt: string; // ISO timestamp, '' when not known
 }
 
 /** Per-character store file structure (skills-{name}.json) */

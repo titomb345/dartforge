@@ -1,12 +1,12 @@
 /**
  * Self-test of the ground-truth checker: does check-towns.ts catch planted
  * defects? Takes a real map (a character's replay store, e.g.
- * towns-mazorn.json from replay-town.ts --out) and plants, one at a time:
+ * towns-tester.json from replay-town.ts --out) and plants, one at a time:
  *   1. a duplicate of the Eris Gatehouse (unlinked copy)  → dup +1
  *   2. Ash Street's s-link rewired to the plaza center     → 1 more contradicted link
  *   3. the keep Day Room moved up one floor                → "+1 floor(s) off"
  *
- *   npx tsx scripts/gt/check-selftest.ts <towns-mazorn.json> [--oracle oracle.json]
+ *   npx tsx scripts/gt/check-selftest.ts <towns-tester.json> [--oracle oracle.json]
  *
  * Exits non-zero when a planted defect goes unnoticed.
  */

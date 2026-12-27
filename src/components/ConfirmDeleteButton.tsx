@@ -8,7 +8,7 @@ import { TrashIcon } from './icons';
  * it this soon after it appears are ignored (Windows' double-click window is
  * 500ms).
  */
-const CONFIRM_GUARD_MS = 500;
+export const CONFIRM_GUARD_MS = 500;
 
 interface ConfirmDeleteButtonProps {
   onDelete: () => void;
@@ -52,7 +52,12 @@ export function ConfirmDeleteButton({
           setConfirming(false);
         }}
         onBlur={() => setConfirming(false)}
-        className={`text-[8px] font-mono text-red border border-red/40 rounded px-1 py-px cursor-pointer hover:bg-red/10 shrink-0 transition-colors duration-150 ${className ?? ''}`}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault(); // only this, not the panel too
+          setConfirming(false);
+        }}
+        className={`text-[11px] leading-[14px] font-sans text-[#f08a80] border border-red/40 rounded px-1 cursor-pointer hover:bg-red/10 shrink-0 transition-colors duration-150 ${className ?? ''}`}
       >
         {confirmText}
       </button>

@@ -2,7 +2,7 @@
  * Regression test: door state after a crossing (Oct 2026 deep dive, walking
  * lens).
  *
- * A door crossing — the /door built-in behind Bill's `door <dir>` alias, a
+ * A door crossing — the /door built-in behind a `door <dir>` alias, a
  * walk's door step — fires unlock / open / MOVE / close / lock blind, so the
  * arrival room prints its exits BEFORE the close runs, listing the door just
  * crossed as open, and the map kept it so. 104 of the 112 corpus door opens
@@ -10,14 +10,14 @@
  * sent a bare move into it ("The gate is closed." — walk stopped at step
  * one).
  *
- *  A. session_2026-07-04T20-38-50-676.log:1298-1362: `door e` from the
+ *  A. `door e` from the
  *     Stable into the Stall ("an open gate leading west"), then `door w`
  *     back ("an open gate leading east"): both gates end up closed on both
  *     sides.
  *  B. A close with nothing queued shuts the current room's door, in any
  *     noun form ("close w gate").
  *  C. A close without a direction names the room's one door of that noun
- *     (session_2026-07-06T00-03-28-376.log:3266-3279: up from the Cellar
+ *     (up from the Cellar
  *     into the Kitchen, "close trapdoor"); typed behind a move it shuts
  *     nothing in the room the move leaves.
  *  D. A close typed behind a move runs in the room the move lands in — the
@@ -39,7 +39,7 @@ const check = (cond: boolean, msg: string) => {
   }
 };
 
-// Bill's alias (frozen aliases.json): `door e` runs the /door built-in
+// An alias: `door e` runs the /door built-in
 const doorAlias: Alias = {
   id: 'door',
   pattern: '^door (ne|se|nw|sw|n|s|e|w|d|u|in|out)$',

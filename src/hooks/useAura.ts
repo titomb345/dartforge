@@ -13,12 +13,16 @@ export function useAura() {
    * aura while still processing the line (the autopowercast loop) reads this.
    */
   const auraRef = useRef<AuraLevel | null>(null);
+  /** The game's colors for each level, from its text: GMCP sends the words only. */
+  const seenColors = useRef(new Map<string, Pick<AuraMatch, 'mudColor' | 'mudColors'>>());
 
   const updateAura = useCallback((match: AuraMatch) => {
     auraRef.current = match.level;
+    if (match.mudColor || match.mudColors) seenColors.current.set(match.level.key, match);
+    const colors = seenColors.current.get(match.level.key) ?? match;
     setAura(keepIfEqual(match.level));
-    setAuraMudColor(keepIfEqual(match.mudColor));
-    setAuraMudColors(keepIfEqual(match.mudColors));
+    setAuraMudColor(keepIfEqual(colors.mudColor));
+    setAuraMudColors(keepIfEqual(colors.mudColors));
   }, []);
 
   const clearAura = useCallback(() => {

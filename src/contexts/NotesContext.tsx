@@ -12,7 +12,8 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
   const [pendingAppend, setPendingAppend] = useState<string | null>(null);
 
   const appendToNotes = useCallback((text: string) => {
-    setPendingAppend(text);
+    // (Another line can still be waiting for the panel)
+    setPendingAppend((waiting) => (waiting === null ? text : `${waiting}\n${text}`));
   }, []);
 
   const consumeAppend = useCallback(() => {

@@ -36,6 +36,8 @@ function expandSpeedwalk(input: string): string[] {
 /** Options threaded through expansion for special substitutions. */
 interface SubstitutionOptions {
   activeCharacter?: string | null;
+  /** Told of each alias used */
+  onAlias?: (alias: Alias) => void;
 }
 
 /**
@@ -224,6 +226,12 @@ function expandSegment(
   // Exclude this alias from matching in its own body expansion to prevent self-recursion
   const childExcludeIds = excludeIds ? new Set(excludeIds) : new Set<string>();
   childExcludeIds.add(match.alias.id);
+  subOptions?.onAlias?.(match.alias);
+
+  // A script runs as one, with its words as arguments, wherever it stands
+  if (match.alias.bodyMode === 'script') {
+    return [{ type: 'script', alias: match.alias, args: match.args, exclude: childExcludeIds }];
+  }
 
   // Substitute arguments into alias body (variables expanded at execution time)
   const expanded = substituteArgs(match.alias.body, match.args, subOptions);
@@ -263,9 +271,9 @@ function expandSegment(
 /**
  * Find the position of the next unescaped separator or newline in the input.
  * Respects /spam and /var which consume the rest of the line.
- * Returns -1 if none found.
+ * Null if there is none; `length` is what to leave out there.
  */
-function findNextSplit(input: string, separator = ';;'): number {
+function findNextSplit(input: string, separator = ';;'): { at: number; length: number } | null {
   const sepLen = separator.length;
   for (let i = 0; i < input.length; i++) {
     // Escaped separator: \ followed by separator → skip
@@ -278,14 +286,14 @@ function findNextSplit(input: string, separator = ';;'): number {
         i += sepLen - 1;
         continue;
       }
-      return i;
+      return { at: i, length: sepLen };
     } else if (input[i] === '\r') {
       continue;
     } else if (input[i] === '\n') {
-      return i;
+      return { at: i, length: 1 };
     }
   }
-  return -1;
+  return null;
 }
 
 /**
@@ -307,14 +315,15 @@ export function expandInput(
     activeCharacter?: string | null;
     separator?: string;
     excludeAliasIds?: Set<string>;
+    onAlias?: (alias: Alias) => void;
   }
 ): ExpansionResult {
   const enableSpeedwalk = options?.enableSpeedwalk ?? true;
   const separator = options?.separator ?? ';;';
   const excludeIds = options?.excludeAliasIds;
-  const sepLen = separator.length;
   const subOptions: SubstitutionOptions = {
     activeCharacter: options?.activeCharacter,
+    onAlias: options?.onAlias,
   };
 
   const commands: ExpandedCommand[] = [];
@@ -323,6 +332,18 @@ export function expandInput(
   while (remaining.length > 0) {
     const trimmed = remaining.trim();
     if (!trimmed) break;
+
+    // A script gets its line as it was typed, separators and all, but not
+    // the lines after it: those are other commands of a list
+    const end = trimmed.indexOf('\n');
+    const line = end < 0 ? trimmed : trimmed.slice(0, end).trimEnd();
+    if (matchAlias(line, aliases, excludeIds)?.alias.bodyMode === 'script') {
+      commands.push(
+        ...expandSegment(line, aliases, enableSpeedwalk, 0, subOptions, separator, excludeIds)
+      );
+      remaining = end < 0 ? '' : trimmed.slice(end + 1);
+      continue;
+    }
 
     // Try matching the full remaining text against a prefix alias BEFORE
     // separator splitting so that prefix aliases with $* capture the full
@@ -337,11 +358,12 @@ export function expandInput(
       fullMatch && /^\/(?:spam|var)\s/i.test(fullMatch.alias.body.trim());
     if (
       fullMatch &&
+      fullMatch.alias.bodyMode !== 'script' &&
       fullMatch.alias.matchMode === 'prefix' &&
       fullMatch.args.length > 0 &&
-      (findNextSplit(trimmed, separator) === -1 || argsStartWithDirective || bodyStartsWithGreedy)
+      (!findNextSplit(trimmed, separator) || argsStartWithDirective || bodyStartsWithGreedy)
     ) {
-      // Prefix alias consumes the rest of the line
+      // It takes the rest of the line
       commands.push(
         ...expandSegment(trimmed, aliases, enableSpeedwalk, 0, subOptions, separator, excludeIds)
       );
@@ -350,8 +372,8 @@ export function expandInput(
 
     // No prefix alias match on the full remaining text.
     // Extract the next command up to the first unescaped separator/newline.
-    const splitPos = findNextSplit(remaining, separator);
-    if (splitPos === -1) {
+    const split = findNextSplit(remaining, separator);
+    if (!split) {
       // No separators — process the rest as a single segment
       commands.push(
         ...expandSegment(trimmed, aliases, enableSpeedwalk, 0, subOptions, separator, excludeIds)
@@ -359,8 +381,8 @@ export function expandInput(
       break;
     }
 
-    const segment = remaining.slice(0, splitPos).trim();
-    remaining = remaining.slice(splitPos + sepLen);
+    const segment = remaining.slice(0, split.at).trim();
+    remaining = remaining.slice(split.at + split.length);
 
     if (segment) {
       commands.push(

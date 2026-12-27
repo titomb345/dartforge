@@ -39,7 +39,7 @@ function check(what: string, cond: boolean) {
 const REPLIES: Record<string, string> = {
   who:
     '       Name                                     State\r\n' +
-    '  [SR] Annie the human                          Vibrant\r\n' +
+    '  [SR] Jane the human                          Vibrant\r\n' +
     '  We extrapolate that there are 16 players on.  Only 9 returned their census forms.\r\n' +
     '    Estimated active characters: 70 this month, 30 today.\r\n' +
     '  Ferdarchi was last renewed 6 days 23 hours 37 minutes 14 seconds ago.\r\n',
@@ -180,6 +180,34 @@ function session() {
   s.checks.reset();
   s.mud(FINISH);
   check('disconnect: what was due is forgotten', s.sent.length === 1);
+}
+
+{
+  // The commands of one's own after login: once, not after each check
+  let after = 0;
+  const filter = new OutputFilter();
+  filter.onLoginSynced = () => void after++;
+  filter.startSync({ login: true });
+  filter.endSync();
+  filter.startWhoSync();
+  filter.endSync();
+  filter.startSync({ login: false });
+  filter.endSync();
+  check('commands after login are sent after the login only', after === 1);
+}
+
+// A summoning that never starts does not leave everything waiting
+for (const line of [
+  'You have already summoned your Starmail and Starplate!',
+  'A suit of amber Starplate armor materializes around you!',
+]) {
+  const s = session();
+  s.send('summon armor');
+  s.send('l');
+  s.mud('> You touch the pectoral on your chest.\r\n');
+  const waited = s.sent.join() === 'summon armor';
+  s.mud(`${line}\r\n`);
+  check(`summon armor ends at "${line}"`, waited && s.sent.join() === 'summon armor,l');
 }
 
 process.exit(failed);

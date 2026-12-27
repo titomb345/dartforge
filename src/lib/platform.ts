@@ -21,6 +21,19 @@ export async function setWindowTitle(title: string): Promise<void> {
   }
 }
 
+/** May this window write the map all characters share? Not while another
+ *  DartForge window does (storage.rs; see lib/sharedMap.ts) */
+export async function claimSharedMap(): Promise<boolean> {
+  if (getPlatform() !== 'tauri') return true;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<boolean>('claim_shared_map');
+  } catch (e) {
+    console.error('Could not claim the shared map:', e);
+    return true;
+  }
+}
+
 /**
  * Flash the taskbar icon (Tauri) or send a browser notification (web)
  * to alert the user when the window is unfocused.

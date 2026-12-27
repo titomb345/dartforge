@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { DataStore } from '../contexts/DataStoreContext';
 import type { SignatureId, SignatureMapping } from '../types/signatureMap';
+import { signedWith } from '../lib/chatPatterns';
 
 const SIGNATURES_FILE = 'signatures.json';
 
@@ -89,7 +90,7 @@ export function useSignatureMappings(dataStore: DataStore, activeCharacter: stri
   const resolveSignature = useCallback(
     (messageBody: string): SignatureResolution | null => {
       for (const mapping of sortedMappings) {
-        if (messageBody.endsWith(mapping.signature)) {
+        if (signedWith(messageBody, mapping.signature)) {
           const stripped = messageBody.slice(0, -mapping.signature.length).trimEnd();
           return { playerName: mapping.playerName, message: stripped };
         }

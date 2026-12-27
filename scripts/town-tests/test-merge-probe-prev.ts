@@ -6,8 +6,8 @@
  * fragment town is born; the structural probe fuses it back once a probed
  * room has two links matching the real town. It only probed the CURRENT
  * room — and walking straight through new rooms, the current room only
- * ever holds its one back-link. The corpus fragment of 2026-07-31 walked
- * Bill's whole keep-to-market route (19 rooms, about 13 hours of play)
+ * ever holds its one back-link. A whole
+ * keep-to-market route (19 rooms) was walked
  * showing a separate "Bedchamber" town before a revisit finally fused it.
  * The previous room has just gained its second link: probing it too fuses
  * the fragment on the second step. The current room stays the first probe

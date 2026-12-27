@@ -1,6 +1,16 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef, type SetStateAction } from 'react';
 import { useDataStore } from '../contexts/DataStoreContext';
 import type { ImproveCounter, CounterStatus } from '../types/counter';
+import {
+  clearCounts,
+  counterAfter,
+  endedPeriod,
+  lastOrder,
+  rollPeriod,
+  undoClear,
+  withCount,
+  withPeriodLength,
+} from '../lib/counterPeriods';
 import type { SkillMatchResult } from '../types/skills';
 
 const COUNTERS_FILE = 'counters.json';
@@ -100,11 +110,24 @@ function migrateCounter(c: ImproveCounter & Record<string, unknown>): ImproveCou
     lastResumedAt,
     periodStartActiveMs,
     impsInCurrentPeriod: c.impsInCurrentPeriod,
+    periodSkills: c.periodSkills ?? {},
+    recentPeriods: c.recentPeriods ?? [],
+    recentPeriodSkills: c.recentPeriodSkills ?? [],
+    recentPeriodEnds: c.recentPeriodEnds ?? [],
+    recentPeriodMinutes: c.recentPeriodMinutes,
+    otherPeriods: c.otherPeriods,
+    otherPeriodSkills: c.otherPeriodSkills,
+    otherPeriodEnds: c.otherPeriodEnds,
+    cleared: c.cleared,
+    notePeriods: c.notePeriods === true,
     autoPaused: c.autoPaused === true,
     archived: c.archived ?? false,
     order: c.order,
   };
 }
+
+/** A period of a counter with notes on has ended, with this many improves */
+export type CounterPeriodEnd = (counter: ImproveCounter, imps: number, activeMs: number) => void;
 
 export type CounterAutoToggle = (names: string[], action: 'paused' | 'resumed') => void;
 
@@ -132,34 +155,47 @@ export interface PeriodProgress {
  *   back, so time spent offline is never counted.
  * @param onAutoToggle Called with the names of counters paused/resumed by a
  *   login state change, for a terminal notice.
+ * @param onPeriodEnd Called when a period of a counter with `notePeriods` ends.
  */
 export function useImproveCounters(
   activeCharacter: string | null,
   loggedIn: boolean,
-  onAutoToggle?: CounterAutoToggle
+  onAutoToggle?: CounterAutoToggle,
+  onPeriodEnd?: CounterPeriodEnd
 ) {
   const dataStore = useDataStore();
-  const [counters, setCounters] = useState<ImproveCounter[]>([]);
-  const [activeCounterId, setActiveCounterId] = useState<string | null>(null);
+  const [counters, showCounters] = useState<ImproveCounter[]>([]);
+  const [activeCounterId, showActiveCounterId] = useState<string | null>(null);
+  // What they are now, before anything is drawn: "/counter start" in the next
+  // line of a button must see what "/counter clear" just did
+  const countersRef = useRef(counters);
+  const activeCounterIdRef = useRef(activeCounterId);
+  const setCounters = useCallback((to: SetStateAction<ImproveCounter[]>) => {
+    countersRef.current = typeof to === 'function' ? to(countersRef.current) : to;
+    showCounters(countersRef.current);
+  }, []);
+  const setActiveCounterId = useCallback((to: SetStateAction<string | null>) => {
+    activeCounterIdRef.current = typeof to === 'function' ? to(activeCounterIdRef.current) : to;
+    showActiveCounterId(activeCounterIdRef.current);
+  }, []);
   const [periodLengthMinutes, setPeriodLengthMinutesState] = useState(10);
   /** True once the active character's counters have finished loading. */
   const loaded = useRef(false);
   /** Character key the in-memory counters belong to. */
   const loadedCharRef = useRef<string | null>(null);
   const lastImproveRef = useRef<{ skill: string } | null>(null);
+  /** What came in while the counters were loading */
+  const heldRef = useRef<SkillMatchResult[]>([]);
   const dataStoreRef = useRef(dataStore);
   dataStoreRef.current = dataStore;
   const loggedInRef = useRef(loggedIn);
   loggedInRef.current = loggedIn;
   const onAutoToggleRef = useRef(onAutoToggle);
   onAutoToggleRef.current = onAutoToggle;
+  const onPeriodEndRef = useRef(onPeriodEnd);
+  onPeriodEndRef.current = onPeriodEnd;
 
   const charKey = activeCharacter ? activeCharacter.toLowerCase() : null;
-
-  const countersRef = useRef(counters);
-  countersRef.current = counters;
-  const activeCounterIdRef = useRef(activeCounterId);
-  activeCounterIdRef.current = activeCounterId;
 
   // Save helper — counters are scoped to a character
   const saveCounters = useCallback(
@@ -216,6 +252,7 @@ export function useImproveCounters(
 
     loaded.current = false;
     loadedCharRef.current = charKey;
+    heldRef.current = [];
 
     if (!charKey) {
       setCounters([]);
@@ -271,7 +308,8 @@ export function useImproveCounters(
         });
 
         setCounters(resumed);
-        setActiveCounterId(savedActiveId ?? resumed[0]?.id ?? null);
+        const shown = resumed.find((c) => c.id === savedActiveId && !c.archived);
+        setActiveCounterId(shown?.id ?? resumed.find((c) => !c.archived)?.id ?? null);
       } catch (e) {
         console.error('Failed to load counter data:', e);
         if (!cancelled) {
@@ -279,13 +317,15 @@ export function useImproveCounters(
           setActiveCounterId(null);
         }
       }
-      if (!cancelled) loaded.current = true;
+      if (cancelled) return;
+      loaded.current = true;
+      for (const match of heldRef.current.splice(0)) matchRef.current(match);
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [dataStore.ready, charKey, saveCounters]);
+  }, [dataStore.ready, charKey, saveCounters, setCounters, setActiveCounterId]);
 
   // Disconnect pauses every running counter; the next login resumes the ones
   // the disconnect paused (never one you paused yourself). Only a change in
@@ -319,7 +359,7 @@ export function useImproveCounters(
     if (names.length === 0) return;
     setCounters(next);
     onAutoToggleRef.current?.(names, loggedIn ? 'resumed' : 'paused');
-  }, [loggedIn]);
+  }, [loggedIn, setCounters]);
 
   // Persist on change
   useEffect(() => {
@@ -328,6 +368,23 @@ export function useImproveCounters(
     if (!char) return;
     saveCounters(char, counters, activeCounterId);
   }, [counters, activeCounterId, saveCounters]);
+
+  // Tell of ended periods. Here and not where they are closed: React may run a
+  // state update twice
+  const beforeRef = useRef(counters);
+  useEffect(() => {
+    const before = beforeRef.current;
+    beforeRef.current = counters;
+    if (before === counters) return;
+    for (const c of counters) {
+      if (!c.notePeriods) continue;
+      const imps = endedPeriod(
+        before.find((b) => b.id === c.id),
+        c
+      );
+      if (imps !== null) onPeriodEndRef.current?.(c, imps, activeElapsed(c, Date.now()));
+    }
+  }, [counters]);
 
   // Derive a stable boolean for whether any counter is running
   const hasRunning = counters.some((c) => c.status === 'running');
@@ -343,7 +400,6 @@ export function useImproveCounters(
   useEffect(() => {
     if (!hasRunning) return;
     lastBeatRef.current = Date.now();
-    const periodMs = periodLengthMinutes * 60_000;
     const id = setInterval(() => {
       const now = Date.now();
       const gap = now - lastBeatRef.current;
@@ -369,19 +425,9 @@ export function useImproveCounters(
           // countdown stay honest even when no improves are arriving (the
           // per-improve handler also rolls, but only when an improve lands).
           // Measured in active time, so a paused/slept stretch never rolls it.
-          if (updated.periodStartActiveMs != null) {
-            const over = activeElapsed(updated, now) - updated.periodStartActiveMs;
-            if (over >= periodMs) {
-              updated = {
-                ...updated,
-                periodStartActiveMs:
-                  updated.periodStartActiveMs + Math.floor(over / periodMs) * periodMs,
-                impsInCurrentPeriod: 0,
-              };
-              changed = true;
-            }
-          }
-          return updated;
+          const rolled = rollPeriod(updated, activeElapsed(updated, now), periodLengthMinutes);
+          if (rolled !== updated) changed = true;
+          return rolled;
         });
         // Return the same reference when nothing changed so the periodic-save
         // effect doesn't fire every heartbeat.
@@ -389,7 +435,7 @@ export function useImproveCounters(
       });
     }, HEARTBEAT_MS);
     return () => clearInterval(id);
-  }, [hasRunning, periodLengthMinutes]);
+  }, [hasRunning, periodLengthMinutes, setCounters]);
 
   // Periodic save for running counters — flush elapsed into accumulatedMs
   useEffect(() => {
@@ -408,15 +454,18 @@ export function useImproveCounters(
       });
     }, SAVE_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [hasRunning]);
+  }, [hasRunning, setCounters]);
 
   // --- CRUD ---
-  const createCounter = useCallback((name: string): string => {
-    const counter = makeCounter(name);
-    setCounters((prev) => [...prev, counter]);
-    setActiveCounterId(counter.id);
-    return counter.id;
-  }, []);
+  const createCounter = useCallback(
+    (name: string): string => {
+      const counter = makeCounter(name);
+      setCounters((prev) => [...prev, { ...counter, order: lastOrder(prev) }]);
+      setActiveCounterId(counter.id);
+      return counter.id;
+    },
+    [setActiveCounterId, setCounters]
+  );
 
   const deleteCounter = useCallback(
     (id: string) => {
@@ -424,107 +473,135 @@ export function useImproveCounters(
         const next = prev.filter((c) => c.id !== id);
         return next;
       });
-      setActiveCounterId((prevActive) => {
-        if (prevActive === id) {
-          // Switch to another counter
-          const remaining = counters.filter((c) => c.id !== id);
-          return remaining[0]?.id ?? null;
-        }
-        return prevActive;
-      });
+      setActiveCounterId((prevActive) =>
+        prevActive === id ? counterAfter(counters, id) : prevActive
+      );
     },
-    [counters]
+    [counters, setActiveCounterId, setCounters]
   );
 
-  const renameCounter = useCallback((id: string, name: string) => {
-    setCounters((prev) => prev.map((c) => (c.id === id ? { ...c, name } : c)));
-  }, []);
+  const renameCounter = useCallback(
+    (id: string, name: string) => {
+      setCounters((prev) => prev.map((c) => (c.id === id ? { ...c, name } : c)));
+    },
+    [setCounters]
+  );
 
   // --- Controls ---
-  const startCounter = useCallback((id: string) => {
-    const now = Date.now();
-    setCounters((prev) =>
-      prev.map((c) => {
-        if (c.id !== id) return c;
-        return {
-          ...c,
-          status: 'running' as CounterStatus,
-          autoPaused: false,
-          startedAt: c.startedAt ?? new Date(now).toISOString(),
-          lastResumedAt: now,
-          // Start a period at the current active mark if one isn't already
-          // open (a stopped counter keeps its window so it resumes in place).
-          periodStartActiveMs: c.periodStartActiveMs ?? c.accumulatedMs,
-        };
-      })
-    );
-  }, []);
+  const startCounter = useCallback(
+    (id: string) => {
+      const now = Date.now();
+      setCounters((prev) =>
+        prev.map((c) => {
+          if (c.id !== id) return c;
+          return {
+            ...c,
+            status: 'running' as CounterStatus,
+            autoPaused: false,
+            startedAt: c.startedAt ?? new Date(now).toISOString(),
+            lastResumedAt: now,
+            // Start a period at the current active mark if one isn't already
+            // open (a stopped counter keeps its window so it resumes in place).
+            periodStartActiveMs: c.periodStartActiveMs ?? c.accumulatedMs,
+          };
+        })
+      );
+    },
+    [setCounters]
+  );
 
-  const pauseCounter = useCallback((id: string) => {
-    const now = Date.now();
-    setCounters((prev) =>
-      prev.map((c) => {
-        if (c.id !== id || c.status !== 'running') return c;
-        const elapsed = c.lastResumedAt ? awakeMs(c.lastResumedAt, now) : 0;
-        return {
-          ...c,
-          status: 'paused' as CounterStatus,
-          autoPaused: false,
-          accumulatedMs: c.accumulatedMs + elapsed,
-          lastResumedAt: null,
-        };
-      })
-    );
-  }, []);
+  const pauseCounter = useCallback(
+    (id: string) => {
+      const now = Date.now();
+      setCounters((prev) =>
+        prev.map((c) => {
+          if (c.id !== id || c.status !== 'running') return c;
+          const elapsed = c.lastResumedAt ? awakeMs(c.lastResumedAt, now) : 0;
+          return {
+            ...c,
+            status: 'paused' as CounterStatus,
+            autoPaused: false,
+            accumulatedMs: c.accumulatedMs + elapsed,
+            lastResumedAt: null,
+          };
+        })
+      );
+    },
+    [setCounters]
+  );
 
-  const resumeCounter = useCallback((id: string) => {
-    const now = Date.now();
-    setCounters((prev) =>
-      prev.map((c) => {
-        if (c.id !== id || c.status !== 'paused') return c;
-        return { ...c, status: 'running' as CounterStatus, lastResumedAt: now, autoPaused: false };
-      })
-    );
-  }, []);
+  const resumeCounter = useCallback(
+    (id: string) => {
+      const now = Date.now();
+      setCounters((prev) =>
+        prev.map((c) => {
+          if (c.id !== id || c.status !== 'paused') return c;
+          return {
+            ...c,
+            status: 'running' as CounterStatus,
+            lastResumedAt: now,
+            autoPaused: false,
+          };
+        })
+      );
+    },
+    [setCounters]
+  );
 
-  const stopCounter = useCallback((id: string) => {
-    const now = Date.now();
-    setCounters((prev) =>
-      prev.map((c) => {
-        if (c.id !== id) return c;
-        if (c.status === 'stopped') return c;
-        const elapsed =
-          c.status === 'running' && c.lastResumedAt ? awakeMs(c.lastResumedAt, now) : 0;
-        return {
-          ...c,
-          status: 'stopped' as CounterStatus,
-          autoPaused: false,
-          accumulatedMs: c.accumulatedMs + elapsed,
-          lastResumedAt: null,
-        };
-      })
-    );
-  }, []);
+  const stopCounter = useCallback(
+    (id: string) => {
+      const now = Date.now();
+      setCounters((prev) =>
+        prev.map((c) => {
+          if (c.id !== id) return c;
+          if (c.status === 'stopped') return c;
+          const elapsed =
+            c.status === 'running' && c.lastResumedAt ? awakeMs(c.lastResumedAt, now) : 0;
+          return {
+            ...c,
+            status: 'stopped' as CounterStatus,
+            autoPaused: false,
+            accumulatedMs: c.accumulatedMs + elapsed,
+            lastResumedAt: null,
+          };
+        })
+      );
+    },
+    [setCounters]
+  );
 
-  const clearCounter = useCallback((id: string) => {
-    setCounters((prev) =>
-      prev.map((c) => {
-        if (c.id !== id) return c;
-        return {
-          ...c,
-          status: 'stopped' as CounterStatus,
-          autoPaused: false,
-          skills: {},
-          totalImps: 0,
-          startedAt: null,
-          accumulatedMs: 0,
-          lastResumedAt: null,
-          periodStartActiveMs: null,
-          impsInCurrentPeriod: 0,
-        };
-      })
-    );
-  }, []);
+  const clearCounter = useCallback(
+    (id: string) => {
+      const now = Date.now();
+      setCounters((prev) =>
+        prev.map((c) => (c.id === id ? clearCounts(c, activeElapsed(c, now)) : c))
+      );
+    },
+    [setCounters]
+  );
+
+  const undoClearCounter = useCallback(
+    (id: string) => {
+      const now = Date.now();
+      const online = loggedInRef.current;
+      setCounters((prev) => prev.map((c) => (c.id === id ? undoClear(c, now, online) : c)));
+    },
+    [setCounters]
+  );
+
+  const setSkillCount = useCallback(
+    (id: string, skill: string, count: number) => {
+      setCounters((prev) => prev.map((c) => (c.id === id ? withCount(c, skill, count) : c)));
+    },
+    [setCounters]
+  );
+
+  const setNotePeriods = useCallback(
+    (id: string, on: boolean) => {
+      setCounters((prev) => prev.map((c) => (c.id === id ? { ...c, notePeriods: on } : c)));
+    },
+    [setCounters]
+  );
 
   const archiveCounter = useCallback(
     (id: string) => {
@@ -545,35 +622,43 @@ export function useImproveCounters(
         })
       );
       // Switch active to another non-archived counter if needed
-      setActiveCounterId((prevActive) => {
-        if (prevActive === id) {
-          const remaining = counters.filter((c) => c.id !== id && !c.archived);
-          return remaining[0]?.id ?? null;
-        }
-        return prevActive;
-      });
+      setActiveCounterId((prevActive) =>
+        prevActive === id ? counterAfter(counters, id) : prevActive
+      );
     },
-    [counters]
+    [counters, setActiveCounterId, setCounters]
   );
 
-  const unarchiveCounter = useCallback((id: string) => {
-    setCounters((prev) => prev.map((c) => (c.id === id ? { ...c, archived: false } : c)));
-    setActiveCounterId(id);
-  }, []);
+  const unarchiveCounter = useCallback(
+    (id: string) => {
+      setCounters((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, archived: false, order: lastOrder(prev) } : c))
+      );
+      setActiveCounterId(id);
+    },
+    [setActiveCounterId, setCounters]
+  );
 
-  const reorderCounters = useCallback((ids: string[]) => {
-    setCounters((prev) =>
-      prev.map((c) => {
-        const idx = ids.indexOf(c.id);
-        return idx >= 0 ? { ...c, order: idx } : c;
-      })
-    );
-  }, []);
+  const reorderCounters = useCallback(
+    (ids: string[]) => {
+      setCounters((prev) =>
+        prev.map((c) => {
+          const idx = ids.indexOf(c.id);
+          return idx >= 0 ? { ...c, order: idx } : c;
+        })
+      );
+    },
+    [setCounters]
+  );
 
   // --- Match handler (called from App.tsx onOutputChunk) ---
   const handleCounterMatch = useCallback(
     (match: SkillMatchResult) => {
       if (match.type === 'shown-skill') return;
+      if (!loaded.current && loadedCharRef.current) {
+        heldRef.current.push(match);
+        return;
+      }
 
       if (match.type === 'self-improve' || match.type === 'pet-improve') {
         const skill = match.skill;
@@ -581,32 +666,26 @@ export function useImproveCounters(
 
         setCounters((prev) => {
           const now = Date.now();
-          const periodMs = periodLengthMinutes * 60_000;
           return prev.map((c) => {
             if (c.status !== 'running') return c;
 
             // Roll the period window if the active-time elapsed since it began
             // has passed a full period (fallback to the heartbeat's rollover).
             const active = activeElapsed(c, now);
-            let periodStart = c.periodStartActiveMs;
-            let periodImps = c.impsInCurrentPeriod;
-            if (periodStart != null) {
-              const over = active - periodStart;
-              if (over >= periodMs) {
-                periodStart += Math.floor(over / periodMs) * periodMs;
-                periodImps = 0;
-              }
-            } else {
-              periodStart = active;
-              periodImps = 0;
-            }
+            const open =
+              c.periodStartActiveMs == null
+                ? { ...c, periodStartActiveMs: active, impsInCurrentPeriod: 0, periodSkills: {} }
+                : rollPeriod(c, active, periodLengthMinutes);
 
             return {
-              ...c,
+              ...open,
               skills: { ...c.skills, [skill]: (c.skills[skill] ?? 0) + 1 },
               totalImps: c.totalImps + 1,
-              periodStartActiveMs: periodStart,
-              impsInCurrentPeriod: periodImps + 1,
+              impsInCurrentPeriod: open.impsInCurrentPeriod + 1,
+              periodSkills: {
+                ...open.periodSkills,
+                [skill]: (open.periodSkills?.[skill] ?? 0) + 1,
+              },
             };
           });
         });
@@ -631,14 +710,24 @@ export function useImproveCounters(
               ...c,
               skills: newSkills,
               totalImps: Math.max(0, c.totalImps - 1),
-              impsInCurrentPeriod: Math.max(0, c.impsInCurrentPeriod - 1),
+              // (It can have come in the period before)
+              ...((c.periodSkills?.[last.skill] ?? 0) > 0 && {
+                impsInCurrentPeriod: Math.max(0, c.impsInCurrentPeriod - 1),
+                periodSkills: {
+                  ...c.periodSkills,
+                  [last.skill]: c.periodSkills![last.skill] - 1,
+                },
+              }),
             };
           })
         );
       }
     },
-    [periodLengthMinutes]
+    [periodLengthMinutes, setCounters]
   );
+
+  const matchRef = useRef(handleCounterMatch);
+  matchRef.current = handleCounterMatch;
 
   // --- Computed helpers ---
   const getElapsedMs = useCallback((counter: ImproveCounter): number => {
@@ -717,21 +806,36 @@ export function useImproveCounters(
     [getElapsedMs, periodLengthMinutes]
   );
 
-  const setPeriodLength = useCallback(async (minutes: number) => {
-    const clamped = Math.max(1, Math.min(60, minutes));
-    setPeriodLengthMinutesState(clamped);
-    try {
-      const ds = dataStoreRef.current;
-      await ds.set(SETTINGS_FILE, 'counterPeriodLength', clamped);
-      await ds.save(SETTINGS_FILE);
-    } catch (e) {
-      console.error('Failed to save counter period length:', e);
-    }
-  }, []);
+  const setPeriodLength = useCallback(
+    async (minutes: number) => {
+      const clamped = Math.max(1, Math.min(60, minutes));
+      const now = Date.now();
+      setPeriodLengthMinutesState(clamped);
+      setCounters((prev) => {
+        const next = prev.map((c) => withPeriodLength(c, activeElapsed(c, now), clamped));
+        return next.some((c, i) => c !== prev[i]) ? next : prev;
+      });
+      try {
+        const ds = dataStoreRef.current;
+        await ds.set(SETTINGS_FILE, 'counterPeriodLength', clamped);
+        await ds.save(SETTINGS_FILE);
+      } catch (e) {
+        console.error('Failed to save counter period length:', e);
+      }
+    },
+    [setCounters]
+  );
+
+  /** As they are now, though not drawn yet */
+  const newest = useCallback(
+    () => ({ counters: countersRef.current, activeCounterId: activeCounterIdRef.current }),
+    []
+  );
 
   return useMemo(
     () => ({
       counters,
+      newest,
       activeCounterId,
       periodLengthMinutes,
       setActiveCounterId,
@@ -743,6 +847,9 @@ export function useImproveCounters(
       resumeCounter,
       stopCounter,
       clearCounter,
+      undoClearCounter,
+      setSkillCount,
+      setNotePeriods,
       archiveCounter,
       unarchiveCounter,
       reorderCounters,
@@ -758,6 +865,7 @@ export function useImproveCounters(
     }),
     [
       counters,
+      newest,
       activeCounterId,
       periodLengthMinutes,
       setActiveCounterId,
@@ -769,6 +877,9 @@ export function useImproveCounters(
       resumeCounter,
       stopCounter,
       clearCounter,
+      undoClearCounter,
+      setSkillCount,
+      setNotePeriods,
       archiveCounter,
       unarchiveCounter,
       reorderCounters,

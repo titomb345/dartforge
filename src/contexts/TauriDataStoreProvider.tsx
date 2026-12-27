@@ -3,11 +3,20 @@ import { invoke } from '@tauri-apps/api/core';
 import { load } from '@tauri-apps/plugin-store';
 import { message } from '@tauri-apps/plugin-dialog';
 import { DataFileCache, encodeDataFileWrite } from '../lib/dataFileCache';
+import { writeHeldBack } from '../lib/unsaved';
 import { DataStoreContext, type DataStore } from './DataStoreContext';
 
 const LOCAL_CONFIG_FILE = 'local-config.json';
 const DATA_DIRS_KEY = 'dataDirs';
 const DEBOUNCE_MS = 200;
+/** How long a file counts as just looked at (see `lookAgain`) */
+const FRESH_MS = 1000;
+/** Tries to save a file that another window keeps changing at that moment */
+const MERGE_TRIES = 5;
+/** A file another program holds (Dropbox, a virus scanner) is tried again */
+const RETRY_MS = [2000, 5000, 10_000, 30_000];
+/** Failing for this long: the player hears of it */
+const TELL_AFTER_MS = 15_000;
 const BACKUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
 /**
@@ -59,15 +68,18 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
+  const canWrite = useCallback((filename: string) => !unreadableRef.current.has(filename), []);
+
   // Initialize: check if setup is needed
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const localStore = await load(LOCAL_CONFIG_FILE);
-        const candidates = (await localStore.get<string[]>(DATA_DIRS_KEY)) ?? [];
+        // (An empty list: every folder was taken out again, so the usual one)
+        const candidates = await localStore.get<string[]>(DATA_DIRS_KEY);
 
-        if (candidates.length === 0) {
+        if (!candidates) {
           // No location configured — require setup before doing anything
           if (!cancelled) setNeedsSetup(true);
           return;
@@ -98,8 +110,13 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     const backupsEnabled = settings?.autoBackupEnabled !== false; // default true
 
     if (backupsEnabled) {
-      await invoke('create_backup', { tag: 'session-start' });
-      await invoke('prune_backups', { keep: 30 });
+      // (A file that Dropbox holds for a moment is no reason not to start)
+      try {
+        await invoke('create_backup', { tag: 'session-start' });
+        await invoke('prune_backups', { keep: 30 });
+      } catch (e) {
+        console.error('The backup at the start failed:', e);
+      }
     }
 
     setReady(true);
@@ -117,7 +134,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     await localStore.save();
 
     // Now that a location is active, create first backup and go
-    await invoke('create_backup', { tag: 'session-start' });
+    await invoke('create_backup', { tag: 'session-start' }).catch(console.error);
 
     setNeedsSetup(false);
     setReady(true);
@@ -138,20 +155,84 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(interval);
   }, [ready]);
 
-  /** Write a file as it is now. A failed write leaves it unsaved. */
-  const writeFile = useCallback(async (filename: string): Promise<void> => {
-    if (restoringRef.current) await restoringRef.current;
-    const files = cacheRef.current;
-    const cache = files.peek(filename);
-    if (!cache) return;
-    const change = files.unsaved(filename);
-    try {
-      await invoke('write_data_file', encodeDataFileWrite(filename, cache));
-      files.markSaved(filename, change);
-    } catch (e) {
-      console.error(`Failed to write ${filename}:`, e);
+  /** Files that could not be written: how often in a row, since when, and
+   *  whether the player was told */
+  const failedRef = useRef(new Map<string, { times: number; since: number; told: boolean }>());
+  const writeFileRef = useRef<(filename: string) => Promise<boolean>>(async () => false);
+
+  /** Not written: later again, and the player hears of it when that goes on */
+  const tryAgain = useCallback((filename: string, e: unknown) => {
+    const now = Date.now();
+    const failed = failedRef.current.get(filename) ?? { times: 0, since: now, told: false };
+    failedRef.current.set(filename, failed);
+    failed.times++;
+    // (A change made meanwhile has its own write waiting)
+    if (!dirtyRef.current.has(filename)) {
+      const timer = setTimeout(
+        () => {
+          dirtyRef.current.delete(filename);
+          void writeFileRef.current(filename);
+        },
+        RETRY_MS[Math.min(failed.times, RETRY_MS.length) - 1]
+      );
+      dirtyRef.current.set(filename, timer);
     }
+    if (failed.told || now - failed.since < TELL_AFTER_MS) return;
+    failed.told = true;
+    message(
+      `DartForge can't save ${filename}. It keeps trying, so leave it open if you can: ` +
+        `what changed there since is not on disk yet.\n\n` +
+        `Another program may be holding the file, or the disk may be full.\n\n` +
+        errorText(e),
+      { title: 'DartForge could not save a file', kind: 'error' }
+    ).catch(() => {});
   }, []);
+
+  /** The write of each file that is under way */
+  const writingRef = useRef(new Map<string, Promise<boolean>>());
+
+  /** Write a file as it is now. A failed write leaves it unsaved, and is
+   *  tried again. True when the file is on disk. */
+  const writeFile = useCallback(
+    (filename: string): Promise<boolean> => {
+      const write = async (): Promise<boolean> => {
+        if (restoringRef.current) await restoringRef.current;
+        const files = cacheRef.current;
+        try {
+          for (let tries = 0; tries < MERGE_TRIES; tries++) {
+            const out = files.outgoing(filename);
+            if (!out) return true;
+            const written = await invoke<boolean>(
+              'write_data_file',
+              encodeDataFileWrite(filename, out.data)
+            );
+            if (written !== false) {
+              files.markSaved(filename, out.change, out);
+              failedRef.current.delete(filename);
+              return true;
+            }
+            // Another window saved it since: its changes stay, ours go on top
+            files.foundChanged(filename, await readDataFile(filename));
+          }
+          throw new Error(`${filename} keeps changing`);
+        } catch (e) {
+          console.error(`Failed to write ${filename}:`, e);
+          tryAgain(filename, e);
+          return false;
+        }
+      };
+      // One at a time for each file: the next has to know what this one left
+      const before = writingRef.current.get(filename);
+      const turn = before ? before.then(write) : write();
+      writingRef.current.set(filename, turn);
+      void turn.finally(() => {
+        if (writingRef.current.get(filename) === turn) writingRef.current.delete(filename);
+      });
+      return turn;
+    },
+    [tryAgain]
+  );
+  writeFileRef.current = writeFile;
 
   /** Schedule a debounced write for a file. */
   const scheduleDebouncedWrite = useCallback(
@@ -168,19 +249,44 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     [writeFile]
   );
 
+  /**
+   * A file read long ago may hold more by now: another window played the
+   * character that this one switches to. (Its map has a way of its own.)
+   */
+  const lookedRef = useRef(new Map<string, number>());
+  const lookAgain = useCallback(async (filename: string) => {
+    const now = Date.now();
+    const known = cacheRef.current.peek(filename);
+    const looked = lookedRef.current.get(filename) ?? 0;
+    lookedRef.current.set(filename, now);
+    if (!known || now - looked < FRESH_MS || restoringRef.current || filename.startsWith('map-'))
+      return;
+    try {
+      if (!(await invoke<boolean>('data_file_changed', { filename }))) return;
+      const disk = await readDataFile(filename);
+      // (The data folder may have moved meanwhile)
+      if (disk && cacheRef.current.peek(filename) === known)
+        cacheRef.current.foundChanged(filename, disk);
+    } catch (e) {
+      console.warn(`Could not look at ${filename} again:`, e);
+    }
+  }, []);
+
   // A failed read hands back nothing (as before) but blocks writes to the file
   const get = useCallback(
     async <T,>(filename: string, key: string): Promise<T | null> => {
       try {
+        await lookAgain(filename);
         const cache = await cacheRef.current.load(filename);
         const value = cache[key];
+        cacheRef.current.noteGiven(filename, key, value);
         return value !== undefined ? (value as T) : null;
       } catch (e) {
         markUnreadable(filename, e);
         return null;
       }
     },
-    [markUnreadable]
+    [markUnreadable, lookAgain]
   );
 
   const set = useCallback(
@@ -194,22 +300,22 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       cache[key] = value;
-      cacheRef.current.set(filename, cache);
+      cacheRef.current.set(filename, cache, key);
       scheduleDebouncedWrite(filename);
     },
     [scheduleDebouncedWrite, markUnreadable, writeBlocked]
   );
 
   const save = useCallback(
-    async (filename: string): Promise<void> => {
+    async (filename: string): Promise<boolean> => {
       // Cancel any pending debounced write
       const existing = dirtyRef.current.get(filename);
       if (existing) {
         clearTimeout(existing);
         dirtyRef.current.delete(filename);
       }
-      if (unreadableRef.current.has(filename)) return;
-      await writeFile(filename);
+      if (unreadableRef.current.has(filename)) return false;
+      return writeFile(filename);
     },
     [writeFile]
   );
@@ -225,7 +331,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       delete cache[key];
-      cacheRef.current.set(filename, cache);
+      cacheRef.current.set(filename, cache, key);
       scheduleDebouncedWrite(filename);
     },
     [scheduleDebouncedWrite, markUnreadable, writeBlocked]
@@ -257,14 +363,31 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     [markUnreadable]
   );
 
+  /** The last write asked for of each text file: an older one is not tried again */
+  const textTurnRef = useRef(new Map<string, number>());
   const writeText = useCallback(
     async (filename: string, content: string): Promise<void> => {
       if (writeBlocked(filename)) return;
+      const turn = (textTurnRef.current.get(filename) ?? 0) + 1;
+      textTurnRef.current.set(filename, turn);
       if (restoringRef.current) await restoringRef.current;
-      try {
-        await invoke('write_text_file', { filename, content });
-      } catch (e) {
-        console.error(`Failed to write text file ${filename}:`, e);
+      for (let failed = 0; ; failed++) {
+        if (failed > 0 && textTurnRef.current.get(filename) !== turn) return;
+        try {
+          await invoke('write_text_file', { filename, content });
+          return;
+        } catch (e) {
+          console.error(`Failed to write text file ${filename}:`, e);
+          if (failed < 2) await new Promise((r) => setTimeout(r, 1000));
+          else {
+            message(
+              `DartForge couldn't save ${filename}. What you wrote there last is not on disk: ` +
+                `keep a copy of it, or change it again to save it.\n\n${errorText(e)}`,
+              { title: 'DartForge could not save a file', kind: 'error' }
+            ).catch(() => {});
+            return;
+          }
+        }
       }
     },
     [writeBlocked]
@@ -284,6 +407,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const flushAll = useCallback(async (): Promise<void> => {
+    await writeHeldBack();
     // Cancel all debounce timers
     for (const timer of dirtyRef.current.values()) {
       clearTimeout(timer);
@@ -322,29 +446,51 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     [flushAll]
   );
 
+  /**
+   * Look for the data folder anew. When that is another one, the app loads
+   * again from it: what is in memory (aliases, counters, skills...) is the old
+   * folder's, and saved once more it would replace the new folder's files.
+   */
   const reloadFromDir = useCallback(
     async (candidates: string[]): Promise<string> => {
-      // Flush current state first
+      if (restoringRef.current) throw new Error('A backup is being restored');
+      // Flush current state first; from here on every write waits
       await flushAll();
+      let resume = () => {};
+      restoringRef.current = new Promise((resolve) => (resume = resolve));
+      const goOn = () => {
+        restoringRef.current = null;
+        resume();
+      };
 
       // Clear caches, before the move and again once it lands: anything read
       // until then came from the old dir (see DataFileCache.moveTo)
-      const resolved = await cacheRef.current.moveTo(async () => {
-        // Save candidates to local config
-        const localStore = await load(LOCAL_CONFIG_FILE);
-        await localStore.set(DATA_DIRS_KEY, candidates);
-        await localStore.save();
+      const resolved = await cacheRef.current
+        .moveTo(async () => {
+          // Save candidates to local config
+          const localStore = await load(LOCAL_CONFIG_FILE);
+          await localStore.set(DATA_DIRS_KEY, candidates);
+          await localStore.save();
 
-        // Re-resolve
-        return invoke<string>('resolve_data_dir', { candidates });
-      });
+          // Re-resolve
+          return invoke<string>('resolve_data_dir', { candidates });
+        })
+        .catch((e) => {
+          goOn();
+          throw e;
+        });
+      if (activeDataDir !== null && resolved !== activeDataDir) {
+        window.location.reload();
+        return resolved;
+      }
+      goOn();
       // Read failures belonged to the old dir
       unreadableRef.current.clear();
       setActiveDataDir(resolved);
 
       return resolved;
     },
-    [flushAll]
+    [flushAll, activeDataDir]
   );
 
   const store: DataStore = useMemo(
@@ -357,6 +503,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
       readText,
       writeText,
       deleteText,
+      canWrite,
       flushAll,
       activeDataDir,
       ready,
@@ -374,6 +521,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
       readText,
       writeText,
       deleteText,
+      canWrite,
       flushAll,
       activeDataDir,
       ready,

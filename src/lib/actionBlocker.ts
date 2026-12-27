@@ -14,7 +14,8 @@ export interface ActionBlockerState {
   blocked: boolean;
   blockType: string | null;
   blockLabel: string | null;
-  queueLength: number;
+  /** What waits, first to go out first */
+  queue: readonly string[];
 }
 
 export class ActionBlocker {
@@ -25,6 +26,9 @@ export class ActionBlocker {
 
   /** Callback invoked whenever state changes — wire to React setState. */
   onChange: (() => void) | null = null;
+
+  /** Told of commands that waited and will not go out after all */
+  onDropped: ((commands: string[]) => void) | null = null;
 
   get blocked(): boolean {
     return this._blocked;
@@ -44,7 +48,7 @@ export class ActionBlocker {
       blocked: this._blocked,
       blockType: this._blockType,
       blockLabel: this._blockLabel,
-      queueLength: this._queue.length,
+      queue: [...this._queue],
     };
   }
 
@@ -114,6 +118,22 @@ export class ActionBlocker {
     return { toSend, reblocked };
   }
 
+  /** Take one command out of the queue, if it is still the one at that place */
+  remove(index: number, command: string): void {
+    if (this._queue[index] !== command) return;
+    this._queue.splice(index, 1);
+    this._onChange();
+    this.onDropped?.([command]);
+  }
+
+  /** Drop what waits; the block itself stays */
+  clearQueue(): void {
+    const dropped = this._queue;
+    this._queue = [];
+    this._onChange();
+    if (dropped.length > 0) this.onDropped?.(dropped);
+  }
+
   /** Force-unblock (manual /unblock). Returns all queued commands to send. */
   forceUnblock(): string[] {
     const queued = [...this._queue];
@@ -125,13 +145,15 @@ export class ActionBlocker {
     return queued;
   }
 
-  /** Reset on disconnect. */
+  /** Reset on disconnect: nothing waits for the next connection. */
   reset(): void {
+    const dropped = this._queue;
     this._blocked = false;
     this._blockType = null;
     this._blockLabel = null;
     this._queue = [];
     this._onChange();
+    if (dropped.length > 0) this.onDropped?.(dropped);
   }
 
   private _onChange(): void {

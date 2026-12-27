@@ -28,13 +28,13 @@ function check(label: string, ok: boolean, detail = '') {
 }
 
 function chat(line: string) {
-  return matchChatLine(line, 'Mazorn');
+  return matchChatLine(line, 'Tester');
 }
 
 // --- Speech with no language (lines taken from real logs) ---
 {
-  const m = chat("Sindri says, 'Okay that looks pretty reasonable so far'");
-  check('creator say matched', m?.type === 'say' && m.sender === 'Sindri', JSON.stringify(m));
+  const m = chat("Sander says, 'Okay that looks pretty reasonable so far'");
+  check('creator say matched', m?.type === 'say' && m.sender === 'Sander', JSON.stringify(m));
   check('creator say has no language', m?.language === undefined);
   check('creator say not directed', !m?.directed);
 
@@ -54,14 +54,14 @@ function chat(line: string) {
   check('no-language yell is a shout', y?.type === 'shout' && y.language === undefined);
 
   check('multi-word NPC not matched', chat("The guard says, 'Halt'") === null);
-  check('wrapped no-language say buffers', isIncompleteChatLine("Sindri says, 'Okay so it should"));
+  check('wrapped no-language say buffers', isIncompleteChatLine("Sander says, 'Okay so it should"));
 }
 
 // --- Existing speech is unchanged ---
 {
   const l = chat("Bob says in adachian, 'Jistrgol suhalan'");
   check('language say', l?.type === 'say' && l.language === 'adachian', JSON.stringify(l));
-  const t = chat("Ynsriel asks Kyfiri in magic, 'Would you mind?'");
+  const t = chat("Yasmeen asks Kymber in magic, 'Would you mind?'");
   check('say to someone in a language', t?.language === 'magic', JSON.stringify(t));
   const o = chat("Bob says (OOC), 'hello'");
   check('ooc still ooc', o?.type === 'ooc' && o.sender === 'Bob', JSON.stringify(o));

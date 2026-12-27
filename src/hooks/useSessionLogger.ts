@@ -99,5 +99,7 @@ export function useSessionLogger(
     [writer, enabled]
   );
 
-  return { logOutput, logCommand, logSent, logGmcp };
+  const currentLog = useCallback(() => writer.current, [writer]);
+
+  return { logOutput, logCommand, logSent, logGmcp, currentLog };
 }

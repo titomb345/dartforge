@@ -1,5 +1,6 @@
+use std::collections::HashMap;
 use std::fs;
-use std::io::{Read as _, Write as _};
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -14,12 +15,17 @@ pub struct StorageState {
     /// One log search at a time, in the order asked: the viewer shows
     /// whichever answer comes last
     search: tokio::sync::Mutex<()>,
+    /// The shared map's lock file while this window has the map (see
+    /// `claim_shared_map`), and the data folder it is for
+    map_claim: Mutex<Option<(PathBuf, fs::File)>>,
 }
 
 /// Backups run beside the main thread, which writes the data files. Take
 /// `backup` before `files` when both are needed.
 #[derive(Default)]
 struct DiskLocks {
+    /// Each data file as this window last read or wrote it (see `is_as_seen`)
+    seen: Mutex<HashMap<PathBuf, Stamp>>,
     /// Held while a backup is made: two in the same second share a file name
     backup: Mutex<()>,
     /// Held while data files are written, or read for a backup, so a backup
@@ -37,6 +43,7 @@ impl StorageState {
             data_dir: Mutex::new(default_dir),
             locks: Arc::default(),
             search: tokio::sync::Mutex::default(),
+            map_claim: Mutex::default(),
         }
     }
 
@@ -98,7 +105,8 @@ fn is_dir_writable(path: &Path) -> bool {
     }
 }
 
-/// List all data files (*.json + *.txt, excluding backups dir) in a directory.
+/// List all data files (*.json, *.txt and the shared script, excluding the
+/// backups dir) in a directory.
 fn list_data_files(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return vec![];
@@ -108,8 +116,10 @@ fn list_data_files(dir: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| {
             p.is_file()
-                && p.extension()
+                && (p
+                    .extension()
                     .is_some_and(|ext| ext == "json" || ext == "txt")
+                    || p.file_name().is_some_and(|name| name == "global-script.js"))
                 && p.file_name()
                     .is_some_and(|name| name != "local-config.json")
         })
@@ -158,6 +168,101 @@ pub fn get_active_data_dir(state: tauri::State<'_, StorageState>) -> String {
     state.get_dir().to_string_lossy().to_string()
 }
 
+/// When a file was written, and how long it is
+type Stamp = (std::time::SystemTime, u64);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Is the file as this window last read or wrote it? Another window or, through
+/// Dropbox, another computer may have saved it since: written over whole, their
+/// changes would be gone. (A file that is gone, or was never read, is no reason
+/// not to write.) A map's files have one writer (`claim_shared_map`), and their
+/// parts belong together, so they are never merged.
+fn is_as_seen(seen: &HashMap<PathBuf, Stamp>, path: &Path, filename: &str) -> bool {
+    filename.starts_with("map-")
+        || match (seen.get(path), stamp(path)) {
+            (Some(seen), Some(now)) => *seen == now,
+            _ => true,
+        }
+}
+
+/// The lock file for a data folder's shared map: in the computer's temp
+/// folder, since a file held open in the data folder would trouble Dropbox
+fn map_lock_path(data_dir: &Path) -> PathBuf {
+    lock_path("map", data_dir)
+}
+
+fn lock_path(what: &str, data_dir: &Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    data_dir
+        .to_string_lossy()
+        .to_lowercase()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .hash(&mut hasher);
+    std::env::temp_dir().join(format!("dartforge-{what}-{:016x}.lock", hasher.finish()))
+}
+
+/// Held for the moment of a write, so that no other window writes between the
+/// look at the file and the write. One that does not come free is not waited
+/// for long: this is the main thread.
+fn hold_write_lock(data_dir: &Path) -> Option<fs::File> {
+    let path = lock_path("write", data_dir);
+    for _ in 0..50 {
+        match hold_lock_file(&path) {
+            Ok(Some(file)) => return Some(file),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Err(_) => break,
+        }
+    }
+    None
+}
+
+/// Open the lock file so that no other process can (`None`: one has it).
+/// Windows lets go of it when the process ends, however it ends.
+fn hold_lock_file(path: &Path) -> std::io::Result<Option<fs::File>> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    match options.open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(e) if cfg!(windows) && e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// May this window write the shared map? The first window to ask keeps it
+/// until it closes (src/lib/sharedMap.ts). When the lock itself fails the
+/// answer is yes: one window is the usual case, and its map must be saved.
+#[tauri::command]
+pub fn claim_shared_map(state: tauri::State<'_, StorageState>) -> bool {
+    let dir = state.get_dir();
+    let mut claim = state.map_claim.lock().unwrap_or_else(|e| e.into_inner());
+    if claim.as_ref().is_some_and(|(held, _)| *held == dir) {
+        return true;
+    }
+    match hold_lock_file(&map_lock_path(&dir)) {
+        Ok(Some(file)) => {
+            *claim = Some((dir, file));
+            true
+        }
+        Ok(None) => false,
+        Err(e) => {
+            log::warn!("Could not lock the shared map: {e}");
+            true
+        }
+    }
+}
+
 /// Tries per read before a file counts as unreadable: Dropbox can hold a file
 /// for a moment while it syncs it.
 const READ_ATTEMPTS: u32 = 3;
@@ -197,6 +302,14 @@ pub async fn read_data_file(
 ) -> Result<Option<serde_json::Value>, String> {
     validate_filename(&filename)?;
     let path = state.get_dir().join(&filename);
+    // (Before the reading: a save that comes in between counts as a change)
+    {
+        let mut seen = state.locks.seen.lock().unwrap_or_else(|e| e.into_inner());
+        match stamp(&path) {
+            Some(now) => seen.insert(path.clone(), now),
+            None => seen.remove(&path),
+        };
+    }
     read_file_with(&path, &filename, |contents| {
         serde_json::from_str(&contents).map_err(|e| e.to_string())
     })
@@ -214,8 +327,21 @@ fn replace_file(path: &Path, tmp_path: &Path, filename: &str, bytes: &[u8]) -> R
         return Ok(());
     }
     fs::write(tmp_path, bytes).map_err(|e| format!("Failed to write {filename}: {e}"))?;
-    fs::rename(tmp_path, path).map_err(|e| format!("Failed to rename {filename}: {e}"))
+    // Dropbox and virus scanners hold a file for a moment: a short wait is
+    // enough for most (the frontend tries again later for the rest)
+    let mut renamed = fs::rename(tmp_path, path);
+    for _ in 0..RENAME_RETRIES {
+        if renamed.is_ok() {
+            break;
+        }
+        std::thread::sleep(RENAME_RETRY_DELAY);
+        renamed = fs::rename(tmp_path, path);
+    }
+    renamed.map_err(|e| format!("Failed to rename {filename}: {e}"))
 }
+
+const RENAME_RETRIES: u32 = 4;
+const RENAME_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(15);
 
 /// Accepts exactly the JSON that `serde_json::Value` accepts, keeping
 /// nothing. (`IgnoredAny` is laxer: it lets through string escapes the
@@ -267,7 +393,7 @@ impl<'de> Deserialize<'de> for ValidJson {
 /// The big files only the program reads, rewritten every few seconds in play:
 /// saved without indentation (40% of a map file was spaces)
 fn is_compact_file(filename: &str) -> bool {
-    filename == "chat-history.json" || (filename.starts_with("map-") && filename.ends_with(".json"))
+    (filename.starts_with("chat-") || filename.starts_with("map-")) && filename.ends_with(".json")
 }
 
 /// The bytes to store for a data file sent as `json`. Files people may open
@@ -303,11 +429,14 @@ fn split_data_file_write(body: &[u8]) -> Result<(&str, &[u8]), String> {
 ///
 /// Not async on purpose: commands on the main thread run in the order they
 /// were sent and finish before the app can exit.
+///
+/// False, and nothing is written, when the file is not as this window last saw
+/// it: the frontend reads it again and puts its own changes on top.
 #[tauri::command]
 pub fn write_data_file(
     request: tauri::ipc::Request<'_>,
     state: tauri::State<'_, StorageState>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let from_json: Vec<u8>;
     let body: &[u8] = match request.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => bytes,
@@ -323,8 +452,38 @@ pub fn write_data_file(
     let _files = lock(&state.locks.files);
     let dir = state.get_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create data dir: {e}"))?;
+    save_as_seen(&state.locks, &dir, filename, &bytes)
+}
+
+fn save_as_seen(
+    locks: &DiskLocks,
+    dir: &Path,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<bool, String> {
     let path = dir.join(filename);
-    replace_file(&path, &path.with_extension("json.tmp"), filename, &bytes)
+    let _writing = hold_write_lock(dir);
+    let mut seen = locks.seen.lock().unwrap_or_else(|e| e.into_inner());
+    if !is_as_seen(&seen, &path, filename) {
+        return Ok(false);
+    }
+    replace_file(&path, &path.with_extension("json.tmp"), filename, bytes)?;
+    if let Some(now) = stamp(&path) {
+        seen.insert(path, now);
+    }
+    Ok(true)
+}
+
+/// Has somebody else saved this file since this window last read or wrote it?
+#[tauri::command]
+pub fn data_file_changed(
+    filename: String,
+    state: tauri::State<'_, StorageState>,
+) -> Result<bool, String> {
+    validate_filename(&filename)?;
+    let path = state.get_dir().join(&filename);
+    let seen = state.locks.seen.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(!is_as_seen(&seen, &path, &filename))
 }
 
 #[tauri::command]
@@ -521,6 +680,23 @@ pub fn list_backups(state: tauri::State<'_, StorageState>) -> Vec<BackupEntry> {
     backups
 }
 
+/// The map every character shares (src/lib/sharedMap.ts)
+const SHARED_MAP_FILE: &str = "map-_shared.json";
+
+/// Do these files (a backup's) hold characters' own maps but no shared one?
+fn holds_only_own_maps<'a>(mut files: impl Iterator<Item = &'a str>) -> bool {
+    let mut own = false;
+    files.all(|f| {
+        own |= f.starts_with("map-") && f.ends_with(".json");
+        f != SHARED_MAP_FILE
+    }) && own
+}
+
+/// Is it what a second window mapped, waiting to be joined into the shared map?
+fn is_side_map(name: &str) -> bool {
+    name.starts_with("map-_shared-") && name.ends_with(".json")
+}
+
 #[tauri::command]
 pub fn restore_backup(
     backup_path: String,
@@ -547,30 +723,87 @@ pub fn restore_backup(
     let data_dir = state.get_dir();
     back_up("pre-restore", &data_dir, &state.locks)?;
 
-    // Extract zip contents to data dir
     let _files = lock(&state.locks.files);
-    let zip_file = fs::File::open(&backup).map_err(|e| format!("Failed to open backup: {e}"))?;
+    put_back(&backup, &data_dir)
+}
+
+/// Put a backup's files in the data folder: all of them, or none. It is read
+/// to its end before anything is touched, and an error on the way (a file that
+/// Dropbox holds, a full disk) gives every file back what it held.
+fn put_back(backup: &Path, data_dir: &Path) -> Result<(), String> {
+    let zip_file = fs::File::open(backup).map_err(|e| format!("Failed to open backup: {e}"))?;
     let mut archive =
         zip::ZipArchive::new(zip_file).map_err(|e| format!("Invalid backup zip: {e}"))?;
-
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("Failed to read zip entry: {e}"))?;
         let name = entry.name().to_string();
-
         // Safety: only extract files with safe names
         validate_filename(&name)?;
-
-        let dest = data_dir.join(&name);
         let mut contents = Vec::new();
         entry
             .read_to_end(&mut contents)
             .map_err(|e| format!("Failed to read {name} from zip: {e}"))?;
-        fs::write(&dest, &contents).map_err(|e| format!("Failed to restore {name}: {e}"))?;
+        files.push((name, contents));
     }
 
-    Ok(())
+    let mut gone: Vec<PathBuf> = Vec::new();
+    // A backup from before characters shared one map holds a map each: the
+    // shared one (in the safety backup just made) goes, and is built again
+    // from them. Kept, it would hide the restored maps.
+    if holds_only_own_maps(files.iter().map(|(name, _)| name.as_str())) {
+        let shared = data_dir.join(SHARED_MAP_FILE);
+        if shared.exists() {
+            gone.push(shared);
+        }
+    }
+    // Nor may a second window's map bring back what the restore undoes
+    if files.iter().any(|(name, _)| name.starts_with("map-")) {
+        gone.extend(list_data_files(data_dir).into_iter().filter(|path| {
+            path.file_name()
+                .is_some_and(|name| is_side_map(&name.to_string_lossy()))
+        }));
+    }
+
+    let mut before: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    let paths = files.iter().map(|(name, _)| data_dir.join(name));
+    for path in paths.chain(gone.iter().cloned()) {
+        let held = match fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("Failed to read {}: {e}", path.display())),
+        };
+        before.push((path, held));
+    }
+
+    let write = |path: &Path, bytes: &[u8]| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        replace_file(path, &data_dir.join(format!("{name}.tmp")), &name, bytes)
+    };
+    let done = files
+        .iter()
+        .try_for_each(|(name, contents)| write(&data_dir.join(name), contents))
+        .and_then(|()| {
+            gone.iter().try_for_each(|path| {
+                fs::remove_file(path)
+                    .map_err(|e| format!("Failed to replace {}: {e}", path.display()))
+            })
+        });
+    if done.is_err() {
+        for (path, held) in &before {
+            let undone = match held {
+                Some(bytes) => write(path, bytes),
+                None if path.exists() => fs::remove_file(path).map_err(|e| e.to_string()),
+                None => Ok(()),
+            };
+            if let Err(e) = undone {
+                log::error!("Could not undo the restore of {}: {e}", path.display());
+            }
+        }
+    }
+    done
 }
 
 #[tauri::command]
@@ -638,6 +871,21 @@ fn find_custom_sound(sounds_dir: &Path, sound_id: &str) -> Option<PathBuf> {
     None
 }
 
+/// Remove a sound's files, in whatever formats there are, but not `keep`
+fn remove_sound_files(
+    sounds_dir: &Path,
+    sound_id: &str,
+    keep: Option<&Path>,
+) -> Result<(), String> {
+    for ext in ALLOWED_SOUND_EXTENSIONS {
+        let path = sounds_dir.join(format!("custom-{sound_id}.{ext}"));
+        if path.is_file() && keep != Some(path.as_path()) {
+            fs::remove_file(&path).map_err(|e| format!("Failed to remove custom sound: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// A custom sound's bytes and content type, if there is one for this id.
 pub fn read_custom_sound(sounds_dir: &Path, sound_id: &str) -> Option<(Vec<u8>, &'static str)> {
     validate_sound_id(sound_id).ok()?;
@@ -699,11 +947,7 @@ pub fn import_sound_file(
 
     // Remove old custom sound only after new one is safely in place
     // (it may have a different extension, e.g. old .mp3 replaced by new .wav)
-    if let Some(existing) = find_custom_sound(&sounds_dir, &sound_id) {
-        if existing != dest {
-            let _ = fs::remove_file(&existing);
-        }
-    }
+    remove_sound_files(&sounds_dir, &sound_id, Some(&dest))?;
 
     Ok(dest_name)
 }
@@ -722,11 +966,7 @@ pub fn remove_custom_sound(
 ) -> Result<(), String> {
     validate_sound_id(&sound_id)?;
 
-    let sounds_dir = state.get_dir().join("sounds");
-    if let Some(path) = find_custom_sound(&sounds_dir, &sound_id) {
-        fs::remove_file(&path).map_err(|e| format!("Failed to remove custom sound: {e}"))?;
-    }
-    Ok(())
+    remove_sound_files(&state.get_dir().join("sounds"), &sound_id, None)
 }
 
 #[tauri::command]
@@ -776,8 +1016,6 @@ pub struct SearchMatch {
     pub filename: String,
     pub line_number: usize,
     pub line: String,
-    pub context_before: Vec<String>,
-    pub context_after: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -796,13 +1034,7 @@ pub fn list_session_logs(state: tauri::State<'_, StorageState>) -> Vec<SessionLo
 
     let mut logs: Vec<SessionLogEntry> = entries
         .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path().is_file()
-                && e.path().extension().is_some_and(|ext| ext == "log")
-                && e.path()
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with("session_"))
-        })
+        .filter(|e| is_session_log(&e.path()))
         .filter_map(|e| {
             let meta = e.metadata().ok()?;
             let modified = meta.modified().ok()?;
@@ -819,6 +1051,102 @@ pub fn list_session_logs(state: tauri::State<'_, StorageState>) -> Vec<SessionLo
     logs
 }
 
+/// A log's first and last stamps (as written: "2026-12-25 8:45:31 AM") and who played
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SessionLogFacts {
+    pub filename: String,
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub character: Option<String>,
+}
+
+/// Who played is said within this much of a log's start: at the login, or with the score
+const LOG_HEAD_BYTES: u64 = 64 * 1024;
+const LOG_TAIL_BYTES: u64 = 16 * 1024;
+
+fn describe_log(path: &Path, who: &Regex) -> std::io::Result<SessionLogFacts> {
+    fn stamp(line: &str) -> Option<String> {
+        let (stamp, _) = line.strip_prefix('[')?.split_once(']')?;
+        stamp
+            .starts_with(|c: char| c.is_ascii_digit())
+            .then(|| stamp.to_string())
+    }
+    let mut file = fs::File::open(path)?;
+    let mut head = Vec::new();
+    (&file).take(LOG_HEAD_BYTES).read_to_end(&mut head)?;
+    let head = String::from_utf8_lossy(&head);
+
+    let size = file.metadata()?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(LOG_TAIL_BYTES)))?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail)?;
+    let tail = String::from_utf8_lossy(&tail);
+
+    Ok(SessionLogFacts {
+        filename: String::new(),
+        start: head.lines().find_map(stamp),
+        end: tail.lines().rev().find_map(stamp),
+        character: who
+            .captures(&head)
+            .and_then(|c| c.iter().skip(1).flatten().next())
+            .map(|m| m.as_str().to_string()),
+    })
+}
+
+/// "Entering the game as Tester...", or the score's "You are Tester the spyder."
+fn who_played() -> Result<Regex, regex::Error> {
+    Regex::new(r"\] (?:> )?(?:Entering the game as ([A-Z][\w'-]+)|You are ([A-Z][\w'-]+) the )")
+}
+
+/// What the list of logs shows of each. Beside the main thread: it opens every one
+#[tauri::command]
+pub async fn describe_session_logs(
+    state: tauri::State<'_, StorageState>,
+) -> Result<Vec<SessionLogFacts>, String> {
+    let sessions_dir = state.get_dir().join("sessions");
+    tauri::async_runtime::spawn_blocking(move || {
+        let who = who_played().map_err(|e| e.to_string())?;
+        let entries = fs::read_dir(&sessions_dir).map_err(|e| e.to_string())?;
+        Ok(entries
+            .filter_map(|e| e.ok())
+            .filter(|e| is_session_log(&e.path()))
+            .filter_map(|e| {
+                Some(SessionLogFacts {
+                    filename: e.file_name().to_string_lossy().to_string(),
+                    ..describe_log(&e.path(), &who).ok()?
+                })
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn is_session_log(path: &Path) -> bool {
+    path.is_file()
+        && path.extension().is_some_and(|ext| ext == "log")
+        && path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("session_"))
+}
+
+/// Opens a log in whatever the player opens .log files with
+#[tauri::command]
+pub fn open_session_log(
+    filename: String,
+    state: tauri::State<'_, StorageState>,
+) -> Result<(), String> {
+    validate_filename(&filename)?;
+    let path = state.get_dir().join("sessions").join(&filename);
+    if !is_session_log(&path) {
+        return Err("That log is gone".into());
+    }
+    tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// The longest log there is has some 150,000 lines: enough to send one whole
+const MAX_LOG_LINES: usize = 1_000_000;
+
 #[tauri::command]
 pub fn read_session_log(
     filename: String,
@@ -831,7 +1159,7 @@ pub fn read_session_log(
     let content = fs::read_to_string(&path).map_err(|e| format!("Failed to read log: {e}"))?;
     let all_lines: Vec<&str> = content.lines().collect();
     let total = all_lines.len();
-    let clamped = limit.min(5000);
+    let clamped = limit.min(MAX_LOG_LINES);
     let page: Vec<String> = all_lines
         .iter()
         .skip(offset)
@@ -851,24 +1179,54 @@ pub fn read_session_log(
 pub async fn search_session_logs(
     query: String,
     is_regex: bool,
-    context_lines: usize,
+    kind: LineKind,
     max_results: usize,
     state: tauri::State<'_, StorageState>,
 ) -> Result<SearchResult, String> {
     let _turn = state.search.lock().await;
     let sessions_dir = state.get_dir().join("sessions");
     tauri::async_runtime::spawn_blocking(move || {
-        search_logs(&sessions_dir, &query, is_regex, context_lines, max_results)
+        search_logs(&sessions_dir, &query, is_regex, kind, max_results)
     })
     .await
     .map_err(|e| format!("Search stopped: {e}"))?
 }
 
+/// Which lines a search looks at. What is chat and what an improve is decided
+/// in lib/logView.ts: this only leaves out what cannot be one.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineKind {
+    All,
+    Typed,
+    Chat,
+    Improve,
+}
+
+impl LineKind {
+    fn may_be(self, text: &str) -> bool {
+        // (A prompt can stand before a line of the game's)
+        let line = || text.trim_start_matches(['>', ' ']);
+        match self {
+            LineKind::All => true,
+            LineKind::Typed => text.starts_with(">> "),
+            LineKind::Improve => line().starts_with("* You think"),
+            LineKind::Chat => {
+                let end = text.trim_end();
+                end.ends_with('\'') || end.ends_with("'.") || line().starts_with("[ann")
+            }
+        }
+    }
+}
+
+/// A search stops counting here (after the log it is in)
+const ENOUGH_FINDS: usize = 10_000;
+
 fn search_logs(
     sessions_dir: &Path,
     query: &str,
     is_regex: bool,
-    context_lines: usize,
+    kind: LineKind,
     max_results: usize,
 ) -> Result<SearchResult, String> {
     if query.is_empty() {
@@ -879,14 +1237,30 @@ fn search_logs(
         });
     }
 
-    let ctx = context_lines.min(10);
-    let cap = max_results.min(500);
-    let query_lower = query.to_lowercase();
-
-    let re = if is_regex {
-        Some(Regex::new(query).map_err(|e| format!("Invalid regex: {e}"))?)
+    let cap = max_results.min(ENOUGH_FINDS);
+    let pattern = if is_regex {
+        query.to_string()
     } else {
-        None
+        regex::escape(query)
+    };
+    let re = regex::RegexBuilder::new(&pattern)
+        .case_insensitive(true)
+        .build()
+        .map_err(|e| format!("Invalid regex: {e}"))?;
+    // Only what the log's window shows: no messages of the game's to the
+    // client, and no commands as sent. The time before a line is not its text.
+    let text_of = |line: &str| -> Option<usize> {
+        let at = if line.starts_with('[') {
+            line.find("] ").map_or(line.len(), |i| i + 2)
+        } else {
+            0
+        };
+        let text = &line[at..];
+        // ("Password:" stands in every login: who looks for a sword wants none of it)
+        (!text.starts_with("<< [gmcp] ")
+            && !text.starts_with(">> [sent] ")
+            && !text.trim_end().ends_with("Password:"))
+        .then_some(at)
     };
 
     let Ok(dir_entries) = fs::read_dir(sessions_dir) else {
@@ -900,60 +1274,40 @@ fn search_logs(
     // Collect and sort files newest-first
     let mut files: Vec<_> = dir_entries
         .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path().is_file()
-                && e.path().extension().is_some_and(|ext| ext == "log")
-                && e.path()
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with("session_"))
-        })
+        .filter(|e| is_session_log(&e.path()))
         .collect();
-    files.sort_by(|a, b| {
-        b.file_name()
-            .to_string_lossy()
-            .cmp(&a.file_name().to_string_lossy())
+    // (Those of the test server have another start: "session_beta_2026-…")
+    files.sort_by_cached_key(|e| {
+        let name = e.file_name().to_string_lossy().to_string();
+        let from = name.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
+        std::cmp::Reverse(name[from..].to_string())
     });
 
     let mut results = Vec::new();
     let mut total = 0usize;
 
-    'outer: for entry in &files {
+    for entry in &files {
         let Ok(content) = fs::read_to_string(entry.path()) else {
             continue;
         };
-        let lines: Vec<&str> = content.lines().collect();
         let fname = entry.file_name().to_string_lossy().to_string();
-
-        for (i, line) in lines.iter().enumerate() {
-            let matched = match &re {
-                Some(r) => r.is_match(line),
-                None => line.to_lowercase().contains(&query_lower),
-            };
-            if !matched {
-                continue;
-            }
-            total += 1;
-            if results.len() < cap {
-                let before_start = i.saturating_sub(ctx);
-                let after_end = (i + 1 + ctx).min(lines.len());
-                results.push(SearchMatch {
-                    filename: fname.clone(),
-                    line_number: i + 1,
-                    line: line.to_string(),
-                    context_before: lines[before_start..i]
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect(),
-                    context_after: lines[i + 1..after_end]
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect(),
-                });
-            }
-            // Stop counting after a reasonable amount to avoid scanning forever
-            if total >= 10_000 {
-                break 'outer;
-            }
+        let found: Vec<_> = content
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                text_of(line).is_some_and(|at| kind.may_be(&line[at..]) && re.is_match(&line[at..]))
+            })
+            .collect();
+        total += found.len();
+        // Of a log that holds more than there is room for, the newest
+        let over = found.len().saturating_sub(cap - results.len());
+        results.extend(found[over..].iter().map(|(i, line)| SearchMatch {
+            filename: fname.clone(),
+            line_number: i + 1,
+            line: line.to_string(),
+        }));
+        if total >= ENOUGH_FINDS {
+            break;
         }
     }
 
@@ -1070,6 +1424,66 @@ mod tests {
         serde_json::from_str(&contents).map_err(|e| e.to_string())
     }
 
+    #[test]
+    fn an_old_backup_replaces_the_shared_map() {
+        let old = ["settings.json", "map-tester.json", "map-helper.json"];
+        assert!(holds_only_own_maps(old.into_iter()));
+        let new = ["map-_shared.json", "map-tester.json"];
+        assert!(!holds_only_own_maps(new.into_iter()));
+        assert!(!holds_only_own_maps(["settings.json"].into_iter()));
+        assert!(!holds_only_own_maps(std::iter::empty()));
+    }
+
+    #[test]
+    fn a_file_another_window_saved_is_not_written_over() {
+        let dir = temp_dir("two-windows");
+        let (one, two) = (DiskLocks::default(), DiskLocks::default());
+        let save = |locks: &DiskLocks, name: &str, text: &str| {
+            save_as_seen(locks, &dir, name, text.as_bytes()).unwrap()
+        };
+        assert!(save(&one, "variables.json", "{}"));
+        assert!(save(&one, "variables.json", "{\"a\":1}"));
+        let path = dir.join("variables.json");
+        let now = stamp(&path).unwrap();
+        two.seen.lock().unwrap().insert(path.clone(), now);
+        assert!(save(&two, "variables.json", "{\"b\":22}"));
+        assert!(!save(&one, "variables.json", "{\"a\":333}"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"b\":22}");
+        // Read again, it may; and one that is gone is written anew
+        let now = stamp(&path).unwrap();
+        one.seen.lock().unwrap().insert(path.clone(), now);
+        assert!(save(&one, "variables.json", "{\"a\":4444}"));
+        fs::remove_file(&path).unwrap();
+        assert!(save(&two, "variables.json", "{\"b\":5}"));
+        // A map has one writer
+        assert!(save(&one, "map-x.json", "{}"));
+        assert!(save(&two, "map-x.json", "{\"c\":1}"));
+        assert!(save(&one, "map-x.json", "{\"d\":12}"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_window_has_the_shared_map() {
+        let dir = temp_dir("claim");
+        let path = dir.join("map.lock");
+        let first = hold_lock_file(&path).unwrap();
+        assert!(first.is_some());
+        #[cfg(windows)]
+        assert!(hold_lock_file(&path).unwrap().is_none(), "a second one");
+        drop(first);
+        assert!(
+            hold_lock_file(&path).unwrap().is_some(),
+            "once it is closed"
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        let one = map_lock_path(Path::new("C:/Data/DartForge"));
+        assert_eq!(one, map_lock_path(Path::new("c:\\data\\dartforge\\")));
+        assert_ne!(one, map_lock_path(Path::new("C:/Data/Other")));
+        assert!(is_side_map("map-_shared-helper.json"));
+        assert!(!is_side_map("map-_shared.json") && !is_side_map("map-helper.json"));
+    }
+
     #[tokio::test]
     async fn read_file_with_tells_missing_apart_from_damaged() {
         let dir = std::env::temp_dir().join(format!("dartforge-read-test-{}", std::process::id()));
@@ -1098,6 +1512,125 @@ mod tests {
             .is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_logs_are_described_and_searched() {
+        let dir = temp_dir("logs");
+        let old = "session_beta_2026-12-10T16-01-43-119.log";
+        let new = "session_2026-12-25T15-45-29-253.log";
+        fs::write(
+            dir.join(new),
+            "[2026-12-25 8:45:31 AM] Welcome to DartMUD.\n\
+             [2026-12-25 8:45:31 AM] Entering the game as Tester...\n\
+             [2026-12-25 8:45:32 AM] >> [sent] look sword\n\
+             [2026-12-25 8:45:32 AM] << [gmcp] Room.Info {\"name\":\"Sword\"}\n\
+             [2026-12-25 9:04:55 AM] >> look Sword\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join(old),
+            "[2026-12-10 9:01:44 AM] > You are Helper the human.  You carry a sword.\n",
+        )
+        .unwrap();
+        fs::write(dir.join("notes.log"), "sword").unwrap();
+
+        let who = who_played().unwrap();
+        let facts = describe_log(&dir.join(new), &who).unwrap();
+        assert_eq!(facts.start.as_deref(), Some("2026-12-25 8:45:31 AM"));
+        assert_eq!(facts.end.as_deref(), Some("2026-12-25 9:04:55 AM"));
+        assert_eq!(facts.character.as_deref(), Some("Tester"));
+        let facts = describe_log(&dir.join(old), &who).unwrap();
+        assert_eq!(facts.character.as_deref(), Some("Helper"));
+
+        let found = search_logs(&dir, "sword", false, LineKind::All, 10).unwrap();
+        let at: Vec<_> = found
+            .matches
+            .iter()
+            .map(|m| (m.filename.as_str(), m.line_number))
+            .collect();
+        assert_eq!(at, [(new, 5), (old, 1)], "newest first, only what shows");
+        let count = |q: &str, re| {
+            search_logs(&dir, q, re, LineKind::All, 10)
+                .unwrap()
+                .total_matches
+        };
+        assert_eq!(count("8:45", false), 0, "the time is not its text");
+        assert_eq!(count("you (are|see)", true), 1);
+        assert_eq!(count("sword.", false), 1, "a dot is a dot");
+        assert!(search_logs(&dir, "(", true, LineKind::All, 10).is_err());
+
+        // Of one kind only, and the newest when there are too many
+        fs::write(
+            dir.join(new),
+            "[1] Ann says, 'a sword'\n[2] A sword.\n[3] >> get sword\n\
+             [4] > * You think your sword has improved.\n[5] Ann says, 'my sword'\n",
+        )
+        .unwrap();
+        let at = |kind, cap| {
+            let found = search_logs(&dir, "sword", false, kind, cap).unwrap();
+            let lines: Vec<_> = found.matches.iter().map(|m| m.line_number).collect();
+            (lines, found.total_matches)
+        };
+        assert_eq!(at(LineKind::Chat, 10), (vec![1, 5], 2));
+        assert_eq!(at(LineKind::Typed, 10), (vec![3], 1));
+        assert_eq!(at(LineKind::Improve, 10), (vec![4], 1));
+        assert_eq!(at(LineKind::All, 2), (vec![4, 5], 6));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_restore_changes_all_or_nothing() {
+        let dir = temp_dir("restore");
+        let put = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        let get = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
+        put("a.json", "old a");
+        put("map-tester.json", "old map");
+        let zip = dir
+            .join("backups")
+            .join(back_up("auto", &dir, &DiskLocks::default()).unwrap());
+
+        put("a.json", "new a");
+        put("map-_shared.json", "shared");
+        put("map-_shared-helper.json", "side");
+        put("z.json", "not in it");
+        // One of its files can't be written: a folder has its name
+        fs::remove_file(dir.join("map-tester.json")).unwrap();
+        fs::create_dir(dir.join("map-tester.json")).unwrap();
+        assert!(put_back(&zip, &dir).is_err());
+        assert_eq!(get("a.json"), "new a");
+        assert_eq!(get("map-_shared.json"), "shared");
+
+        // A temp file that can't be made stops it after the first file
+        fs::remove_dir(dir.join("map-tester.json")).unwrap();
+        fs::create_dir(dir.join("map-tester.json.tmp")).unwrap();
+        assert!(put_back(&zip, &dir).is_err());
+        assert_eq!(get("a.json"), "new a");
+        assert_eq!(get("map-_shared-helper.json"), "side");
+
+        fs::remove_dir(dir.join("map-tester.json.tmp")).unwrap();
+        put_back(&zip, &dir).unwrap();
+        assert_eq!(get("a.json"), "old a");
+        assert_eq!(get("map-tester.json"), "old map");
+        assert_eq!(get("z.json"), "not in it");
+        assert!(!dir.join("map-_shared.json").exists());
+        assert!(!dir.join("map-_shared-helper.json").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sound_goes_in_every_format() {
+        let dir = temp_dir("sound-files");
+        for ext in ["mp3", "wav"] {
+            fs::write(dir.join(format!("custom-chime1.{ext}")), ext).unwrap();
+        }
+        fs::write(dir.join("custom-chime2.mp3"), "other").unwrap();
+        remove_sound_files(&dir, "chime1", Some(&dir.join("custom-chime1.wav"))).unwrap();
+        assert_eq!(read_custom_sound(&dir, "chime1").unwrap().0, b"wav");
+        remove_sound_files(&dir, "chime1", None).unwrap();
+        assert!(read_custom_sound(&dir, "chime1").is_none());
+        assert!(read_custom_sound(&dir, "chime2").is_some());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -1140,7 +1673,7 @@ mod tests {
     #[test]
     fn big_files_are_compact_and_the_rest_indented() {
         let json = br#"{"b":1,"a":["x"]}"#;
-        for name in ["map-mazorn.json", "chat-history.json"] {
+        for name in ["map-tester.json", "chat-history.json", "chat-recent.json"] {
             assert_eq!(&*data_file_bytes(name, json).unwrap(), json, "{name}");
         }
         for name in ["settings.json", "map-notes.txt", "aliases.json"] {
@@ -1150,7 +1683,7 @@ mod tests {
                 "{name}"
             );
         }
-        for name in ["map-mazorn.json", "settings.json"] {
+        for name in ["map-tester.json", "settings.json"] {
             assert!(data_file_bytes(name, br#"{"b":1"#).is_err(), "{name}");
             assert!(data_file_bytes(name, b"").is_err(), "{name}");
         }

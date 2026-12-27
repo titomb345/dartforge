@@ -38,6 +38,8 @@ export type RoomParserEvent =
       type: 'move-failed';
       /** True when the block is physical terrain (worth marking on the map) */
       hard: boolean;
+      /** A closed door did it */
+      shut?: boolean;
     }
   | {
       type: 'forced-move';
@@ -121,13 +123,16 @@ const MOVE_FAIL_HARD_RE =
  *  - "You aren't allowed back there." (Dec 2026, the back rooms of Gilmore's
  *    shops; other towns say "are not"): the dead `w` in the petshop took the
  *    next street corner, and the map ran one step behind from there on;
+ *  - "You wouldn't get anywhere that way." ("climb" with a word that is no
+ *    direction): the dead "climb dwon" took the rope that "climb down" had
+ *    reached, and was kept as the exit there;
  *  - "You are too large to go that way.", "You try to squeeze under the
  *    portcullis but you are too large.", "You try to enter the backroom, but
  *    a powerful odor repels you." (and the ship's hold), and the Blue Pearl's
  *    cook, "A very large eunuch, ... glares at you".
  */
 const MOVE_FAIL_SOFT_RE =
-  /^(?:> )*(?:The .{1,40} is closed\.|You can't see to move!|You'll have to dismount first\.|You cannot ride (?:indoors|a hitched mount)|Invalid direction to lead to\.|You (?:are not|aren't) allowed back there|You are too large to go that way\.|You try to squeeze under the portcullis but you are too large\.|You try to (?:enter|descend into) the .{1,40}, but an? .{1,40} repels you\.|A very large eunuch, apparently the cook, glares at you|The portcullis is lowered!|[^'"]{1,60} (?:moves to block your (?:way|path)|steps out of the back room and blocks your way)|You have no free hands with which to climb\.|You (?:have to stand|'ll have to get) up first|You are too (?:exhausted|tired)|You're too injured to move\.|You're unconscious!|You \w+ around, but get nowhere\.|You try, but you cannot move in your current condition\.|Sparks flare up from the shimmering field as try to push through it\.|As you enter this room, a powerful force sends shivers of fear through your body\.|You examine the tree, but its broad base|You made a little progress\.|You catch a crab and make no progress\.|You just play around near the shore\.|Try as you might, the .{1,40} doesn't seem to want to be rowed)/;
+  /^(?:> )*(?:The .{1,40} is closed\.|You can't see to move!|You'll have to dismount first\.|You cannot ride (?:indoors|a hitched mount)|Invalid direction to lead to\.|You (?:are not|aren't) allowed back there|You (?:won't|wouldn't) get anywhere that way\.|You are too large to go that way\.|You try to squeeze under the portcullis but you are too large\.|You try to (?:enter|descend into) the .{1,40}, but an? .{1,40} repels you\.|A very large eunuch, apparently the cook, glares at you|The portcullis is lowered!|[^'"]{1,60} (?:moves to block your (?:way|path)|steps out of the back room and blocks your way)|You have no free hands with which to climb\.|You (?:have to stand|'ll have to get) up first|You are too (?:exhausted|tired)|You're too injured to move\.|You're unconscious!|You \w+ around, but get nowhere\.|You try, but you cannot move in your current condition\.|Sparks flare up from the shimmering field as try to push through it\.|As you enter this room, a powerful force sends shivers of fear through your body\.|You examine the tree, but its broad base|You made a little progress\.|You catch a crab and make no progress\.|You just play around near the shore\.|Try as you might, the .{1,40} doesn't seem to want to be rowed)/;
 
 /** Forced movement: a group leader moves the player */
 const FORCED_MOVE_RE = /^(?:> )*\w+ leads you (north(?:east|west)?|south(?:east|west)?)\b/;
@@ -141,6 +146,9 @@ const FORCED_MOVE_RE = /^(?:> )*\w+ leads you (north(?:east|west)?|south(?:east|
  * ("You pull the boat up onto the shore." is followed by a view.)
  */
 const HARBOR_RE = /^(?:> )*You pull into the harbor\./;
+
+/** Of those, a closed door ("The oak door is closed.") */
+const DOOR_SHUT_RE = /^(?:> )*The .{1,40} is closed\./;
 
 /** A reply to a move command: it ends the wait for a view's description */
 function isMoveReply(line: string): boolean {
@@ -256,7 +264,7 @@ export class RoomParser {
       return;
     }
     if (MOVE_FAIL_SOFT_RE.test(line)) {
-      this.onEvent({ type: 'move-failed', hard: false });
+      this.onEvent({ type: 'move-failed', hard: false, shut: DOOR_SHUT_RE.test(line) });
       return;
     }
     const forced = FORCED_MOVE_RE.exec(line);

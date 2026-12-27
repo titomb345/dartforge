@@ -18,6 +18,7 @@
  * Purely a town module: never touches the hex engine.
  */
 
+import { DOOR_COMMAND_RE, doorCommandNoun, type DoorAhead } from './doorSequence';
 import {
   BOAT_ROOM_NAMES,
   LISTED_NAMED_EXITS,
@@ -32,6 +33,7 @@ import {
   descUsable,
   isPortalCommand,
   linkContradicted,
+  ownIcon,
   parseHexAnchor,
   type FuseOptions,
   type Town,
@@ -39,9 +41,10 @@ import {
   type TownRoom,
   type TownPos,
 } from './townMap';
+import { joinBoxes } from './demonBoxes';
 import { roomInfoNames, townExitsOf, type GmcpRoomInfo } from './gmcpRoom';
-import { classifyRoomIcon } from './mapMarkers';
 import { linkedDirectly } from './townMapEdit';
+import { EnterTracker, learnWay, remapWays } from './townDoorways';
 
 // ---------------------------------------------------------------------------
 // Tuning
@@ -54,7 +57,7 @@ const QUEUE_MAX_AGE = 20_000;
  * server still runs every command in order, so the head stays aligned and
  * only the dropped move's block falls back to correlation. Dropping the
  * OLDEST shifted every later block onto the wrong move (a lag spike:
- * session_2026-09-28T14-32-22-078.log:7175, fourteen moves typed into 4 s
+ * 7175, fourteen moves typed into 4 s
  * of lag lost `w` and the portal command, so the transit kept nothing and
  * six blocks resolved by correlation). 30 holds any typed burst; the 20 s
  * expiry bounds staleness.
@@ -63,8 +66,7 @@ const QUEUE_MAX_LEN = 30;
 /**
  * Named moves sent within this window of each other came from ONE alias
  * expansion (the app awaits each send, a few ms apart; typing takes far
- * longer): Bill's "ep" = enter path + enter pool, "eg" = enter glade /
- * enter graveyard / enter grave — mutually exclusive tries, at most one of
+ * longer), such as enter glade / enter graveyard / enter grave: mutually exclusive tries, at most one of
  * which can be the move that printed the next block.
  */
 const NAMED_BURST_MS = 50;
@@ -224,8 +226,8 @@ const NAMED_MOVE_WORDS = new Set(['enter', 'board', 'exit', 'out', 'back', 'dise
  * Verbs that move the player in the direction that follows. App.tsx applies
  * the movement mode AFTER logging and BEFORE tracking, so in Leading mode
  * every bare direction (and bare named exit) reaches the tracker as
- * "lead n" / "lead out" — the town engine used to drop all of them (18
- * indoor moves in session_2026-09-17T02-43-52-553.log). "leap east" is the
+ * "lead n" / "lead out" — the town engine used to drop all of them.
+ * "leap east" is the
  * Sepulcher chasm crossing, "swim n" the Blue Pearl pool. NOT "row": rowing
  * moves the BOAT across hexes (each stroke prints a wilderness survey and
  * then the boat's own room) — the hex localizer tracks "row <dir>".
@@ -255,9 +257,7 @@ interface BoatTrip {
  * useTimerEngines.ts resend three of them). They pass through trackCommand
  * like every send but are never logged, so counting them as possible
  * "What ?" sources (see onUnknownCommand) would make the live app absorb a
- * dead named move's reply that the replay pops: the 07-16 `port` that
- * corrupted Bill's market plaza came right after an alignment / who / equip
- * sync. Keep in step with LOGIN_COMMANDS — though a sync missing here only
+ * dead named move's reply that the replay pops. Keep in step with LOGIN_COMMANDS — though a sync missing here only
  * costs pops (its reply is waited for in vain), never a wrong one.
  */
 const APP_SYNC_COMMANDS: ReadonlySet<string> = new Set([
@@ -266,6 +266,7 @@ const APP_SYNC_COMMANDS: ReadonlySet<string> = new Set([
   'show combat allocation:all',
   'show magic allocation',
   'show alignment',
+  'show stats',
   'who',
   'equip held',
 ]);
@@ -302,6 +303,15 @@ export function classifyTownCommand(command: string, now: number): TownMove | nu
   return null;
 }
 
+/** A move that led outdoors, as the command that walks it again (the
+ *  movement mode adds its own verb) */
+function wayOutCommand(move: TownMove | undefined): string | null {
+  if (!move || move.kind === 'look') return null;
+  if (move.kind === 'named') return move.cmd;
+  const own = move.verb === 'swim' || move.verb === 'climb' || move.verb === 'leap';
+  return own ? `${move.verb} ${move.dir}` : move.dir;
+}
+
 /** The verb a "<Verb> what?" reply to this move would name (a forced move
  *  was never sent: no reply names it) */
 function replyVerb(m: TownMove): string | undefined {
@@ -315,7 +325,7 @@ function replyVerb(m: TownMove): string | undefined {
  * indoors ("There is no exit in that direction." is its failure); a named
  * move whose exit or object isn't here does not ("enter portal", "out"),
  * nor does a movement verb the server rejects ("lead e" with nobody to
- * lead: session_2026-09-17T02-43-52-553.log:26292). A forced move is the
+ * lead). A forced move is the
  * server's own doing: never answered.
  */
 function canDrawWhat(m: TownMove): boolean {
@@ -338,6 +348,8 @@ function isTeleportCommand(cmd: string): boolean {
 /** "close e door", "close u trapdoor", "close trapdoor", "close s" — see
  *  noteDoorClose */
 const DOOR_CLOSE_RE = /^close (?:([a-z]+) )?([a-z]+)$/;
+/** The same for "open": see noteDoorOpen */
+const DOOR_OPEN_RE = /^open (?:([a-z]+) )?([a-z]+)$/;
 
 // ---------------------------------------------------------------------------
 // Localizer
@@ -345,6 +357,8 @@ const DOOR_CLOSE_RE = /^close (?:([a-z]+) )?([a-z]+)$/;
 
 export class TownLocalizer {
   private queue: TownMove[] = [];
+  /** The door the player opened by hand last (see noteDoorOpen) */
+  private opened: { townId: number; roomId: number; dir: TownDir } | null = null;
   /** True while the player is inside a town (activated by room blocks) */
   active = false;
   /** True when inside a town but position is unknown */
@@ -397,12 +411,13 @@ export class TownLocalizer {
    * (the player traveled with another client, or logged out in a town the
    * portal network delivered them to). 8 of the 17 hex-anchor collisions the
    * corpus replay learned were seeded that way — Tobermore's Servants
-   * Quarters learned for the Eris hex 0:7,5 at a login
-   * (session_2026-07-31T06-20-22-318.log:9), the Eris Assembly Hall for the
-   * Cove hex 0:-9,25 (07-04T13-54-29-349.log:12) — so until a survey places
+   * Quarters learned for the Eris hex 0:7,5 at a login,
+   * the Eris Assembly Hall for the Cove hex 0:-9,25 — so until a survey places
    * the player again, town entries neither use nor learn anchors.
    */
   private anchorStale = false;
+  /** The ways in typed outdoors (townDoorways.ts) */
+  private readonly enters = new EnterTracker();
   /** On a boat (see onBoardBoat), else null */
   private boat: BoatTrip | null = null;
   /** How the player reached the current room, while it is known */
@@ -498,7 +513,10 @@ export class TownLocalizer {
       this.noteBoatCommand(command, now);
       return false;
     }
-    if (!this.active) return false;
+    if (!this.active) {
+      this.enters.onCommand(command, now);
+      return false;
+    }
     const move = this.classifyCommand(command, now);
     if (!move) {
       // A bare Enter reaches here as '' (the input's raw-send fallback) and
@@ -507,6 +525,7 @@ export class TownLocalizer {
       if (cmd && !APP_SYNC_COMMANDS.has(cmd)) this.sends++;
       const norm = cmd.replace(/\s+/g, ' ');
       if (norm === PLANE_SHIFT) this.teleportSend = this.sends;
+      this.noteDoorOpen(norm);
       this.noteDoorClose(norm);
       return false;
     }
@@ -524,8 +543,7 @@ export class TownLocalizer {
    * opens sent after an exits line, 112 found the door the line called open
    * closed, 104 of them the door the player had just come through and
    * closed (none the other way round). A walk leaving by that door sent a
-   * bare move into it ("The gate is closed." — walk stopped at step one;
-   * session_2026-07-04T20-38-50-676.log:1317-1344). Commands run in order,
+   * bare move into it ("The gate is closed." — walk stopped at step one). Commands run in order,
    * so a close sent while moves are queued runs in the room the LAST of
    * them lands in: it rides on that move (closeAfter) and the door is
    * recorded shut — both sides — once the move lands (the /door sequence's
@@ -538,6 +556,7 @@ export class TownLocalizer {
   private noteDoorClose(cmd: string): void {
     const m = DOOR_CLOSE_RE.exec(cmd);
     if (!m) return;
+    this.opened = null;
     const [, first, last] = m;
     const dir: TownDir | undefined = TOWN_DIR_ALIASES[first ?? last];
     if (dir) {
@@ -560,27 +579,49 @@ export class TownLocalizer {
   }
 
   /**
+   * A door the player opens by hand: the step after it is a plain one
+   * (doorAhead), not one that closes and locks it behind them. No exits line
+   * tells of it, and the command alone is no proof (it may be locked), so
+   * the map is left as it is: the walker would send a bare move into it.
+   */
+  private noteDoorOpen(cmd: string): void {
+    const m = DOOR_OPEN_RE.exec(cmd);
+    const ahead = m && this.roomAhead();
+    if (!m || !ahead?.room) return;
+    const { town, room } = ahead;
+    const [, first, last] = m;
+    const named = room.doorDirs.filter((d) => doorCommandNoun(room.doorNouns?.[d]) === last);
+    const dir = TOWN_DIR_ALIASES[first ?? last] ?? (named.length === 1 ? named[0] : undefined);
+    if (dir && room.doorDirs.includes(dir)) this.opened = { townId: town.id, roomId: room.id, dir };
+  }
+
+  /** The game says a door is locked: it did not open */
+  onDoorLocked(): void {
+    this.opened = null;
+  }
+
+  /**
    * A bare exit word ("hole", "path", "mudschool", "backroom") moves the
    * player where the room's exits line lists it — and is no move anywhere
    * else, so only the map can classify it. It counts as a move when a room
    * the command may run in offers the word: the current room, or ANY room
    * the moves still queued lead to over known links. Which one it runs in
    * depends on which queued moves succeed (a walk pipelines its next step
-   * before the previous one is confirmed, Bill types ahead, and a queued
+   * before the previous one is confirmed, the player types ahead, and a queued
    * move may yet fail and leave the player where they are), so every room
    * on that path counts. A room offers the words its latest exits line
    * lists and the ones it has been walked through: some exits come and go
    * with the room's state (Syphe's Gem Shop lists "hole" only after "move
    * mat", and not when you come back up through it —
-   * session_2026-07-25T20-28-24-529.log:2138-2149 /
-   * session_2026-07-05T15-39-35-835.log:3187-3191), and findPath routes a
+   * 2138-2149 /
+   * 3187-3191), and findPath routes a
    * walk through the walked link either way. A movement verb may lead the
    * word ("lead path"), as on "out". Tracking a word that then fails costs
    * nothing — DartMUD answers "What ?" and onUnknownCommand pops it — while
    * an untracked move leaves its room block unexplained: "hole" out of the
    * Gem Shop made Main Entrance a "jumped" floater with no route from the
    * shop down the hole, and the way back up was a relocalization
-   * (session_2026-07-05T15-39-35-835.log:2954-3191). A word no room on the
+   *. A word no room on the
    * path offers is left alone.
    */
   private exitWordMove(command: string, now: number): TownMove | null {
@@ -611,21 +652,98 @@ export class TownLocalizer {
       : { kind: 'named', cmd: word, at: now };
   }
 
-  /** A movement failure arrived — the oldest pending move never happened. */
-  onMoveFailed(): void {
-    this.shiftMove();
+  /**
+   * The room the next command sent will run in: the one the player stands
+   * in, or the one the moves still on their way lead to. No `room` when the
+   * last of them goes where nobody has been (`from` and `dir` tell which it
+   * was); null when even that is not known.
+   */
+  private roomAhead(): { town: Town; room?: TownRoom; from?: TownRoom; dir?: TownDir } | null {
+    const pos = this.boat ? null : this.where();
+    const town = pos ? this.map.get(pos.townId) : undefined;
+    let room = pos ? town?.rooms.get(pos.roomId) : undefined;
+    if (!town || !room) return null;
+    let from: TownRoom | undefined;
+    let dir: TownDir | undefined;
+    for (const m of this.queue) {
+      if (m.kind === 'look') continue;
+      if (!room) return null;
+      from = room;
+      dir = m.kind === 'dir' ? m.dir : undefined;
+      const next: number | undefined =
+        m.kind === 'dir' ? room.links[m.dir] : room.namedLinks[m.cmd];
+      room = next === undefined ? undefined : town.rooms.get(next);
+    }
+    return { town, room, from, dir };
+  }
+
+  /** The door this move would meet, with the words the game knows it by on
+   *  both sides; null when the map knows of none */
+  doorAhead(command: string): DoorAhead | null {
+    const move = classifyTownCommand(command, 0);
+    if (move?.kind !== 'dir') return null;
+    const { dir } = move;
+    const ahead = this.roomAhead();
+    const room = ahead?.room;
+    if (!ahead || !room?.doorDirs.includes(dir)) return null;
+    const far = room.links[dir];
+    const noun = room.doorNouns?.[dir];
+    const farRoom = far === undefined ? undefined : ahead.town.rooms.get(far);
+    return {
+      dir,
+      open:
+        room.openDoorDirs.includes(dir) ||
+        (this.opened?.townId === ahead.town.id &&
+          this.opened.roomId === room.id &&
+          this.opened.dir === dir),
+      noun: doorCommandNoun(noun),
+      farNoun: doorCommandNoun(farRoom?.doorNouns?.[TOWN_REVERSE[dir]] ?? noun),
+      outdoors:
+        !farRoom &&
+        !!ahead.town.ways?.some(
+          (w) => w.roomId === room.id && !!w.out && TOWN_DIR_ALIASES[w.out.cmd] === dir
+        ),
+    };
   }
 
   /**
-   * A group leader moved the player (TOWN_FORCED_MOVE_RE: "Esira leads you
-   * up.", "Arthur leads you enter clearing."); `text` is the move as a
+   * "open w door" where the exits line calls it a gate (or a trapdoor, a
+   * curtain): some gates only answer to their own word (doorCommandNoun), so
+   * the player's "door" becomes that. Anything else stays as it is.
+   */
+  withDoorWord(command: string): string {
+    const m = DOOR_COMMAND_RE.exec(command);
+    const ahead = m && this.roomAhead();
+    if (!m || !ahead) return command;
+    const dir = TOWN_DIR_ALIASES[m[2]];
+    // (Just gone through where nobody has been: the door behind is the one gone through)
+    const noun = ahead.room
+      ? ahead.room.doorNouns?.[dir]
+      : ahead.dir && TOWN_REVERSE[ahead.dir] === dir
+        ? ahead.from?.doorNouns?.[ahead.dir]
+        : undefined;
+    const word = doorCommandNoun(noun);
+    return word === 'door' ? command : `${m[1]} ${word}${command.slice(m[0].length)}`;
+  }
+
+  /** A movement failure arrived — the oldest pending move never happened.
+   *  `shut`: a closed door stopped it, whatever the map had it down as */
+  onMoveFailed(shut = false): void {
+    const move = this.shiftMove();
+    const pos = this.where();
+    if (shut) this.opened = null;
+    if (shut && pos && move?.kind === 'dir') this.map.markDoorClosed(pos, move.dir);
+  }
+
+  /**
+   * A group leader moved the player (TOWN_FORCED_MOVE_RE: "Elvia leads you
+   * up.", "Aldwin leads you enter clearing."); `text` is the move as a
    * command ("up", "enter clearing", "path"). The arrival block comes next,
    * ahead of anything the player has queued, so the move goes to the FRONT
    * of the queue and the block resolves — and links — like a typed move.
    * Unrecognized, every led step was a block nothing explained: the 18 led
    * town moves of the DF corpus only resolved because their rooms were
-   * already linked (session_2026-09-17T02-43-52-553.log:12325 "Esira leads
-   * you up." -> Landing, "corrected" with an empty queue); into an unmapped
+   * already linked ("Jane leads you up.", "corrected" with an empty queue); into an unmapped
    * room it made a floater with no link, and with moves of the player's own
    * queued, the led room was filed under the player's move. The forced
    * move draws no reply of its own (see canDrawWhat). Returns true when
@@ -657,7 +775,7 @@ export class TownLocalizer {
    * is consumed here: a look stays put, a move along a walked link advances
    * blindly to that room. Unconsumed, it claimed the next lit block and every
    * later block lined up one move late (Soriktos at night,
-   * session_2026-08-17T16-59-49-147.log:1654-1808: three relocalizations,
+   * three relocalizations,
    * seven stale moves queued at the citadel gates, and the Parade Ground
    * filed one room behind).
    *
@@ -679,7 +797,7 @@ export class TownLocalizer {
    * blind-advanced along the DEPARTURE room's walked links, and the lit
    * block, still taken for the transit's arrival, was marked a portal room
    * and learned as the portal's destination, overwriting the real one
-   * (dm-2025-12-26.txt:13748, the hub's north portal at night: ten
+   * (the hub's north portal at night: ten
    * pitch-black steps to a lit Gatehouse; the next daylight trip would have
    * missed the remembered Forecourt and entered a fragment among its twins).
    * The way back of a teleport is still its departure (teleportReturn).
@@ -725,8 +843,7 @@ export class TownLocalizer {
    * two-way, so the arrival lands on the room the previous teleport left
    * when it matches (TownMapStore.teleportReturn), and otherwise is a fresh
    * town entry. Moves typed after the teleport command run at the
-   * destination and stay queued (session_2026-08-28T16-24-18-048.log:9175:
-   * "plane shift", then "s" before the transit line — the s walks from the
+   * destination and stay queued ("plane shift", then "s" before the transit line — the s walks from the
    * Eris OOC Entrance to the Post Office): every move sent before the
    * command has been answered by the time this line arrives, and the
    * command itself is the last queued "enter pool", or the last "plane
@@ -779,7 +896,10 @@ export class TownLocalizer {
    * leaves its block unexplained. Returns true when a queued move was failed.
    */
   onUnknownCommand(verb: string | null = null): boolean {
-    if (!this.active) return false;
+    if (!this.active) {
+      this.enters.onUnknownCommand(verb);
+      return false;
+    }
     if (verb) {
       const v = verb.toLowerCase();
       const i = this.queue.findIndex((m) => replyVerb(m) === v);
@@ -875,7 +995,15 @@ export class TownLocalizer {
     this.notedExit = null;
     // (Not from an unmapped dark room: the town exit it would anchor is a
     // room the player has left behind — see onDarkArrival)
-    if (this.active && this.map.pos && !this.darkUnanchored) this.pendingExit = this.map.pos;
+    if (this.active && this.map.pos && !this.darkUnanchored) {
+      this.pendingExit = this.map.pos;
+      // The view is the answer to the oldest move still out
+      const cmd = this.lost ? null : wayOutCommand(this.queue[0]);
+      // "back" retraces the last step from anywhere: the way out of this
+      // room only when its exits line lists it
+      const listed = cmd !== 'back' || this.map.room(this.map.pos)?.namedExits.includes('back');
+      this.exitCmd = listed ? cmd : null;
+    }
     this.active = false;
     this.lost = false;
     this.queue = [];
@@ -987,16 +1115,21 @@ export class TownLocalizer {
    */
   noteOutdoorPosition(anchor: string | null): void {
     const exit = this.pendingExit;
+    const cmd = this.exitCmd;
     this.pendingExit = null;
+    this.exitCmd = null;
     this.notedExit = null;
     if (!exit || !anchor) return;
     const town = this.map.get(exit.townId);
     if (!town || !town.rooms.has(exit.roomId)) return;
     this.map.setAnchor(town, anchor, exit.roomId);
     this.notedExit = { townId: exit.townId, roomId: exit.roomId, anchor };
+    if (cmd) learnWay(town, anchor, exit.roomId, 'out', cmd);
   }
 
   private pendingExit: TownPos | null = null;
+  /** The move that made the pending exit (null: not known) */
+  private exitCmd: string | null = null;
   /** The anchor the last town exit just learned, until the next survey */
   private notedExit: { townId: number; roomId: number; anchor: string } | null = null;
 
@@ -1013,6 +1146,15 @@ export class TownLocalizer {
     if (!town || !town.rooms.has(noted.roomId)) return;
     if (town.anchors[noted.anchor] === noted.roomId) delete town.anchors[noted.anchor];
     this.map.setAnchor(town, anchor, noted.roomId);
+    // The way out just learned leads to that hex, not the one before (an
+    // older record of the wrong hex stays, outvoted: see townDoorways)
+    const wrong = town.ways?.find((w) => w.hex === noted.anchor && w.roomId === noted.roomId);
+    if (wrong?.out) {
+      learnWay(town, anchor, noted.roomId, 'out', wrong.out.cmd);
+      if (wrong.out.n > 1) wrong.out = { ...wrong.out, n: wrong.out.n - 1 };
+      else delete wrong.out;
+      remapWays(town, (w) => (w.out || w.in ? w : null));
+    }
   }
 
   /**
@@ -1074,6 +1216,8 @@ export class TownLocalizer {
     this.sends = 0;
     this.answered = 0;
     this.pendingExit = null;
+    this.exitCmd = null;
+    this.enters.clear();
     this.clearTransits();
   }
 
@@ -1121,7 +1265,22 @@ export class TownLocalizer {
     // its Room.Info) is past: the player is indoors again
     this.pendingExit = null;
     const prev = this.where();
+    // Walking in from the hex map (not a login, a transit or a boat)
+    const hex =
+      this.active ||
+      this.anchorStale ||
+      this.boat ||
+      this.portalJump ||
+      this.pendingTeleport ||
+      this.darkTransit
+        ? null
+        : anchor;
+    const enterCmd = this.enters.take(now);
     const res = this.resolveBlock(block, this.anchorStale ? null : anchor, now);
+    if (hex && enterCmd && res.kind === 'entered' && res.pos) {
+      const town = this.map.get(res.pos.townId);
+      if (town) learnWay(town, hex, res.pos.roomId, 'in', enterCmd);
+    }
     // Doors closed behind this move (see noteDoorClose): this block printed
     // them before the close ran
     if (res.pos && res.kind !== 'lost' && res.moved?.closeAfter) {
@@ -1532,8 +1691,7 @@ export class TownLocalizer {
   /**
    * Do the room's exits, as its latest room text listed them, all appear in
    * the message? The message can list one the text hides (the Coastal
-   * Ruins' "down"); in the logs it never left one out (332 of 336 matched
-   * exactly, and the other four were a Market or Path next to another).
+   * Ruins' "down"), but it never leaves one out.
    */
   private exitsFit(room: TownRoom, info: GmcpRoomInfo): boolean {
     const { dirs, named } = townExitsOf(info);
@@ -1687,7 +1845,7 @@ export class TownLocalizer {
     this.arrival = arrival && !stayed ? { ...arrival, to, created: false } : null;
     this.visitAt = to;
     if (walkedIn && arrival.created && wrong.id !== to.roomId) {
-      this.dropInvented(to.townId, wrong, arrival.from);
+      this.dropInvented(to, wrong, arrival.from);
     }
   }
 
@@ -1723,11 +1881,12 @@ export class TownLocalizer {
    * back, no link into it from another room, no note, number or portal,
    * no icon the player chose, no anchor, not the entry room.
    */
-  private dropInvented(townId: number, room: TownRoom, fromPos: TownPos | null): void {
+  private dropInvented(to: TownPos, room: TownRoom, fromPos: TownPos | null): void {
+    const { townId } = to;
     const town = this.map.get(townId);
     if (!town || town.rooms.get(room.id) !== room || town.rooms.size < 2) return;
     if (room.visits !== 1 || room.notes || room.num || room.portal) return;
-    if (room.icon !== null && room.icon !== classifyRoomIcon(room.name, room.desc)) return;
+    if (ownIcon(room)) return;
     const fromId = fromPos?.townId === townId ? fromPos.roomId : null;
     const touches = (r: TownRoom) => [...Object.values(r.links), ...Object.values(r.namedLinks)];
     if (touches(room).some((id) => id !== fromId)) return;
@@ -1735,6 +1894,10 @@ export class TownLocalizer {
       if (r.id !== room.id && r.id !== fromId && touches(r).includes(room.id)) return;
     }
     if (town.entryRoomId === room.id || Object.values(town.anchors).includes(room.id)) return;
+    // (Named, or its boxes read, while it was taken for a room of its own)
+    const real = town.rooms.get(to.roomId);
+    if (real && room.label) real.label ??= room.label;
+    if (real && room.boxes) real.boxes = joinBoxes(real.boxes, room.boxes);
     this.map.deleteRooms(town, [room.id]);
     this.onRoomsRemoved(townId, new Map([[room.id, null]]));
   }
@@ -1947,7 +2110,7 @@ export class TownLocalizer {
     // shallow end [out,s] with queue [n,n,s] took the middle-of-the-pool
     // block as a re-print, overwrote its own exits, and every later lap
     // minted another "shallow end" one cell further north (12 Pool rooms,
-    // 2 real; session_2026-08-25T01-56-18-669.log).
+    // 2 real).
     if (droppedDead && reprint && this.queue[0]?.kind !== 'look') {
       this.map.touchRoom(current, block, now);
       return { kind: 'stationary', pos: this.map.pos, moved: null };
@@ -2135,8 +2298,11 @@ export class TownLocalizer {
         // Bedchambers differ ONLY in prose, name+exits are identical).
         const descVeto = (r: TownRoom) =>
           descUsable(block.desc) && descUsable(r.desc) && !this.map.descAgrees(r, block);
-        let reuse: TownRoom | null = null;
-        if (cands.length <= 1) {
+        const bent = this.bentReturn(town, current, move.dir, block);
+        let reuse: TownRoom | null = bent;
+        if (bent) {
+          // (settled: see bentReturn)
+        } else if (cands.length <= 1) {
           reuse = guarded.length === 1 && !descVeto(guarded[0]) ? guarded[0] : null;
         } else {
           // Uniform-fingerprint neighborhood (hall of mirrors): several
@@ -2166,7 +2332,9 @@ export class TownLocalizer {
         if (reuse) {
           this.shiftMove();
           if (missedLink) this.linkHeals++;
-          this.map.link(town, current, move.dir, reuse);
+          // (Of a bent way back the other side is not known)
+          if (bent) current.links[move.dir] = bent.id;
+          else this.map.link(town, current, move.dir, reuse);
           this.map.touchRoom(reuse, block, now);
           this.map.pos = { townId: town.id, roomId: reuse.id };
           return { kind: 'expected', pos: this.map.pos, moved: move };
@@ -2555,7 +2723,7 @@ export class TownLocalizer {
    * to the bridge at its north end, another "Dirt Road". Taken by name, the
    * bridge was filed into the south room, overwrote its exits and prose, and
    * a second copy of the city grew south of it
-   * (session_2026-12-03T00-20-20-161.log:788). Exits alone change with
+   *. Exits alone change with
    * doors and descriptions with dynamic prose, so it takes both (as
    * descAgrees says, a disagreeing description may veto a guess).
    */
@@ -2698,9 +2866,8 @@ export class TownLocalizer {
    * replies the movement-failure patterns never covered ("What ?" — popped
    * by onUnknownCommand when it can be attributed, but not always), and a
    * dead one used to claim the next block as its "first use": 27 of the 38
-   * named links in the corpus replay were false, three of them in Bill's
-   * live save (Forecourt -[enter portal]-> a phantom Market, which then
-   * overwrote the plaza center with the SE corner's exits).
+   * named links in the corpus replay were false (Forecourt -[enter portal]-> a phantom Market,
+   * which then overwrote the plaza center with the SE corner's exits).
    *  - A portal command still queued has failed by construction: a working
    *    portal prints its transit line, and onPortalTransit consumes the
    *    command before the arrival block.
@@ -2746,6 +2913,43 @@ export class TownLocalizer {
         block.exits.dirs.includes(TOWN_REVERSE[m.dir]) &&
         (current.exits.includes(m.dir) || current.links[m.dir] !== undefined)
     );
+  }
+
+  /**
+   * The room a first step `dir` out of `current` leads to when the two rooms
+   * are joined by exits that are no opposites: up the foyer's east stairs to
+   * the balcony, whose northwest leads down to the foyer again (Segliz).
+   * Everything else here takes the way back for the opposite direction, so
+   * each visit to the balcony made another foyer, street and balcony.
+   * Known from the exit already walked between them, the other way around:
+   * one of the two rooms lists no way straight back. The text must be that
+   * room's, word for word, and only one room may fit.
+   */
+  private bentReturn(
+    town: Town,
+    current: TownRoom,
+    dir: TownDir,
+    block: TownRoomBlock
+  ): TownRoom | null {
+    const lacks = (r: TownRoom, d: TownDir) =>
+      r.exitsEver.length > 0 && r.namedExits.length === 0 && !r.exitsEver.includes(d);
+    const fits: TownRoom[] = [];
+    for (const r of town.rooms.values()) {
+      if (r.id === current.id || r.links[TOWN_REVERSE[dir]] === current.id) continue;
+      const bent = (Object.entries(r.links) as [TownDir, number][]).some(
+        ([d, id]) =>
+          id === current.id &&
+          r.exitsEver.includes(d) &&
+          current.links[TOWN_REVERSE[d]] !== r.id &&
+          (lacks(current, TOWN_REVERSE[d]) || lacks(r, TOWN_REVERSE[dir]))
+      );
+      if (!bent || !this.map.matchesStrict(r, block)) continue;
+      if (!descUsable(block.desc) || !descUsable(r.desc) || !this.map.descAgrees(r, block)) {
+        continue;
+      }
+      fits.push(r);
+    }
+    return fits.length === 1 ? fits[0] : null;
   }
 
   /** The named moves at the queue head sent in one burst with it (one alias

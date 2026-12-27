@@ -9,6 +9,10 @@ export interface PinnedControlsValue {
   onMoveDown?: () => void;
   onSwapSide?: () => void;
   onUnpin: () => void;
+  /** Folded to its title line */
+  folded?: boolean;
+  /** Absent where a panel cannot fold (the top row, an icon strip) */
+  onToggleFold?: () => void;
   otherSidePanels?: PinnablePanel[];
   onSwapWith?: (target: PinnablePanel) => void;
 }

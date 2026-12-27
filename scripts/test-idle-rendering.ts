@@ -74,6 +74,7 @@ const others = (await Promise.all([
   import('../src/contexts/AllocContext').then((m) => m.AllocProvider),
   import('../src/contexts/LoadoutContext').then((m) => m.LoadoutProvider),
   import('../src/contexts/WhoTitleContext').then((m) => m.WhoTitleProvider),
+  import('../src/contexts/SocialContext').then((m) => m.SocialProvider),
 ])) as unknown as React.ComponentType<{ value: unknown; children?: ReactNode }>[];
 
 // Only now: React has its own scheduling set up on the real timers
@@ -265,9 +266,12 @@ console.log('3. useImproveCounters');
   } as unknown as DataStore;
   let renders = 0;
   let hook: ReturnType<typeof useImproveCounters>;
+  const notes: string[] = [];
   const Host = () => {
     renders++;
-    hook = useImproveCounters('mazorn', true);
+    hook = useImproveCounters('tester', true, undefined, (c, imps) =>
+      notes.push(`${c.name} ${imps}`)
+    );
     return null;
   };
   const m = mount();
@@ -295,6 +299,15 @@ console.log('3. useImproveCounters');
     c().impsInCurrentPeriod === 0 && c().totalImps === 1,
     c()
   );
+  check('what it held is kept', c().recentPeriods?.join() === '1', c().recentPeriods);
+  check('no note unless it is asked for', notes.length === 0, notes);
+  await act(async () => hook.setNotePeriods(c().id, true));
+  await act(async () =>
+    hook.handleCounterMatch({ type: 'self-improve', skill: 'stealth' } as never)
+  );
+  check('this period by skill', c().periodSkills?.stealth === 1, c().periodSkills);
+  await pass(20 * 60_000);
+  check('one note per period, quiet ones too', notes.join() === 'Session 1,Session 0', notes);
   const active = hook!.getElapsedMs(c());
   now += 3_600_000; // the machine slept for an hour
   await pass(1000);
@@ -351,22 +364,22 @@ console.log('5. Chat times');
 {
   const at = new Date(2026, 0, 5, 0, 7, 9);
   for (const hour12 of [true, false]) {
-    const short = { hour: '2-digit', minute: '2-digit', hour12 } as const;
+    const short = { hour: hour12 ? 'numeric' : '2-digit', minute: '2-digit', hour12 } as const;
     const full = {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
+      weekday: 'short',
+      month: 'short',
       day: 'numeric',
       second: '2-digit',
       ...short,
     } as const;
+    const otherYear = at.getFullYear() === new Date().getFullYear() ? '' : `, ${at.getFullYear()}`;
     check(
       `time of day, ${hour12 ? 12 : 24}h`,
       formatChatTime(at, hour12, now) === at.toLocaleTimeString([], short)
     );
     check(
       `tooltip, ${hour12 ? 12 : 24}h`,
-      formatFullTimestamp(at, hour12) === at.toLocaleString([], full)
+      formatFullTimestamp(at, hour12) === at.toLocaleString([], full) + otherYear
     );
   }
   const ago = (ms: number) => formatChatTime(new Date(now - ms), true, now);

@@ -18,14 +18,14 @@ function formatters(hour12: boolean): Formatters {
   }
   let f = cache.get(hour12);
   if (!f) {
+    const hour = hour12 ? 'numeric' : '2-digit'; // "9:01 PM", "09:01"
     f = {
-      time: new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hour12 }),
+      time: new Intl.DateTimeFormat([], { hour, minute: '2-digit', hour12 }),
       full: new Intl.DateTimeFormat([], {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
+        weekday: 'short',
+        month: 'short',
         day: 'numeric',
-        hour: '2-digit',
+        hour,
         minute: '2-digit',
         second: '2-digit',
         hour12,
@@ -58,7 +58,8 @@ export function formatChatTime(date: Date, hour12: boolean, now: number): string
   return formatters(hour12).time.format(date);
 }
 
-/** The whole date and time, for the row's tooltip */
+/** The whole date and time, for the row's tooltip; the year when it is another one */
 export function formatFullTimestamp(date: Date, hour12: boolean): string {
-  return formatters(hour12).full.format(date);
+  const text = formatters(hour12).full.format(date);
+  return date.getFullYear() === new Date().getFullYear() ? text : `${text}, ${date.getFullYear()}`;
 }

@@ -27,6 +27,8 @@ export interface Alias {
   enabled: boolean;
   /** User-assigned group for organization */
   group: string;
+  /** Off because its group was switched off: comes back on with the group */
+  offWithGroup?: boolean;
   /** Never written to disk: works this session, gone the next time DartForge opens */
   temporary?: boolean;
   /** When this alias was created (ISO string) */
@@ -43,7 +45,9 @@ export type ExpandedCommand =
   | { type: 'spam'; count: number; command: string }
   | { type: 'var'; name: string; value: string; scope: 'character' | 'global' }
   | { type: 'convert'; args: string }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  /** An alias written as a script; `exclude`: aliases that must not run again inside it */
+  | { type: 'script'; alias: Alias; args: string[]; exclude: Set<AliasId> };
 
 /** Result of expanding a single user command through the alias engine */
 export interface ExpansionResult {

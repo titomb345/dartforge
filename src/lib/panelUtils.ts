@@ -7,6 +7,14 @@ export function formatCountdown(remainingMs: number): string {
   return `${min}:${sec.toString().padStart(2, '0')}`;
 }
 
+/** "3h 36m", "12m", "40s" */
+export function shortTime(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60).toLocaleString()}h ${m % 60}m`;
+}
+
 /** CSS class for the root div of pinnable panels. */
 export function panelRootClass(isPinned: boolean): string {
   return isPinned

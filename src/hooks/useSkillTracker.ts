@@ -3,6 +3,7 @@ import type { Terminal as XTerm } from '@xterm/xterm';
 import type { CharacterSkillFile, SkillMatchResult, SkillRecord } from '../types/skills';
 import type { AnnounceMode } from '../types';
 import { getTierForCount, getTierByName, getImprovesToNextTier } from '../lib/skillTiers';
+import { applySkillList, correctionNotes, type ListedSkill } from '../lib/gmcpSkills';
 import { matchSkillLine } from '../lib/skillPatterns';
 import { smartWrite } from '../lib/terminalUtils';
 import { migrateCharacterFile } from '../lib/settingsMigrations';
@@ -13,6 +14,12 @@ const SETTINGS_FILE = 'settings.json';
 const ACTIVE_CHAR_KEY = 'activeCharacter';
 const INLINE_IMPROVES_KEY = 'showInlineImproves';
 const SHOW_SKILL_TIMEOUT_MS = 15_000;
+/** After an improvement the game names the rank itself (GMCP Char.Improve,
+ *  within a second): ask with `show skills` only when it hasn't by then */
+const RANK_WAIT_MS = 2000;
+/** Of several improvements at once, each names the rank after itself: only
+ *  the last one is held against the count, when they are all in */
+const RANK_CHECK_MS = 500;
 
 const EMPTY_SKILL_FILE: CharacterSkillFile = { skills: {}, pets: {} };
 
@@ -39,11 +46,58 @@ export function useSkillTracker(
   const [activeCharacter, setActiveCharacterState] = useState<string | null>(null);
   const activeCharacterRef = useRef<string | null>(null);
   const [skillData, setSkillData] = useState<CharacterSkillFile>({ ...EMPTY_SKILL_FILE });
+  /** What `skillData` is or is about to be: two improvements in one read
+   *  must each see the count the other left */
   const skillDataRef = useRef<CharacterSkillFile>(skillData);
-  skillDataRef.current = skillData;
-  const lastImproveRef = useRef<{ who: 'self' | string; skill: string; prevCount: number } | null>(
-    null
+  const changeSkills = useCallback((change: (prev: CharacterSkillFile) => CharacterSkillFile) => {
+    skillDataRef.current = change(skillDataRef.current);
+    setSkillData(skillDataRef.current);
+  }, []);
+  const lastImproveRef = useRef<{
+    who: 'self' | string;
+    skill: string;
+    /** What was counted before it, when anything was */
+    before: SkillRecord | undefined;
+  } | null>(null);
+  /** What came in while a character's file was read */
+  const heldRef = useRef<SkillMatchResult[]>([]);
+  const handleMatchRef = useRef<(match: SkillMatchResult) => void>(() => {});
+
+  /** Improved skills whose rank is still to come */
+  const rankWaitsRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const waits = rankWaitsRef.current;
+    return () => waits.forEach(clearTimeout);
+  }, []);
+
+  /** Bring counts in line with the game's ranks, and say which ones moved */
+  const correctCounts = useCallback(
+    (list: readonly ListedSkill[]) => {
+      const { skills } = skillDataRef.current;
+      const next = applySkillList(skills, list);
+      if (next === skills) return;
+      for (const note of correctionNotes(skills, next)) echoLine(`\x1b[33m${note}\x1b[0m\r\n`);
+      changeSkills((prev) => ({ ...prev, skills: next }));
+    },
+    [changeSkills, echoLine]
   );
+  const correctCountsRef = useRef(correctCounts);
+  correctCountsRef.current = correctCounts;
+
+  /** Ranks the game named, by skill, until they are checked */
+  const namedRanksRef = useRef(new Map<string, string>());
+  const rankCheckRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(rankCheckRef.current), []);
+  const checkRank = useCallback((skill: string, rank: string) => {
+    namedRanksRef.current.set(skill, rank);
+    clearTimeout(rankCheckRef.current);
+    rankCheckRef.current = setTimeout(() => {
+      const list = [...namedRanksRef.current].map(([name, rank]) => ({ name, rank }));
+      namedRanksRef.current.clear();
+      // (A skill never counted stays out: only the login's list adds)
+      correctCountsRef.current(list.filter((s) => skillDataRef.current.skills[s.name]));
+    }, RANK_CHECK_MS);
+  }, []);
 
   // Inline improve toggle
   const [showInlineImproves, setShowInlineImproves] = useState(false);
@@ -90,6 +144,26 @@ export function useSkillTracker(
   const loadedFileRef = useRef<string | null>(null);
   /** Only the latest load lands (a character switch can start one mid-load) */
   const loadSeqRef = useRef(0);
+  const loadingRef = useRef(false);
+  /** The game's skill list, until its character's file is loaded */
+  const gameListRef = useRef<{ character: string; list: ListedSkill[] } | null>(null);
+
+  /** Bring the counts in line with the waiting list, if it is this character's */
+  const applyGameListRef = useRef(() => {
+    const waiting = gameListRef.current;
+    if (!waiting || loadingRef.current) return;
+    if (loadedFileRef.current !== skillFileName(waiting.character)) return;
+    gameListRef.current = null;
+    correctCountsRef.current(waiting.list);
+  });
+
+  /** The game listed `character`'s skills (null: whoever is playing) */
+  const receiveSkillList = useCallback((character: string | null, list: ListedSkill[]) => {
+    const name = character?.toLowerCase() ?? activeCharacterRef.current;
+    if (!name || list.length === 0) return;
+    gameListRef.current = { character: name, list };
+    applyGameListRef.current();
+  }, []);
 
   async function loadCharacterSkills(name: string) {
     const lower = name.toLowerCase();
@@ -97,6 +171,9 @@ export function useSkillTracker(
     setActiveCharacterState(lower);
     const filename = skillFileName(lower);
     const seq = ++loadSeqRef.current;
+    loadingRef.current = true;
+    clearTimeout(rankCheckRef.current); // (they are the other character's)
+    namedRanksRef.current.clear();
     try {
       const ds = dataStoreRef.current;
       // Migrate character file if needed (e.g., spell renames)
@@ -105,13 +182,18 @@ export function useSkillTracker(
       const pets = await ds.get<CharacterSkillFile['pets']>(filename, 'pets');
       if (seq !== loadSeqRef.current) return;
       loadedFileRef.current = filename;
-      setSkillData({ skills: skills ?? {}, pets: pets ?? {} });
+      skillDataRef.current = { skills: skills ?? {}, pets: pets ?? {} };
+      setSkillData(skillDataRef.current);
     } catch (e) {
       console.error('Failed to load skill data for', lower, e);
       if (seq !== loadSeqRef.current) return;
       loadedFileRef.current = filename;
-      setSkillData({ ...EMPTY_SKILL_FILE });
+      skillDataRef.current = { ...EMPTY_SKILL_FILE };
+      setSkillData(skillDataRef.current);
     }
+    loadingRef.current = false;
+    for (const match of heldRef.current.splice(0)) handleMatchRef.current(match);
+    applyGameListRef.current();
   }
 
   async function saveSkillData(filename: string, data: CharacterSkillFile) {
@@ -146,6 +228,12 @@ export function useSkillTracker(
     await loadCharacterSkills(lower);
   }, []);
 
+  /** The connection is gone: a login prompt must not get these questions */
+  const dropRankChecks = useCallback(() => {
+    rankWaitsRef.current.forEach(clearTimeout);
+    rankWaitsRef.current.clear();
+  }, []);
+
   const toggleInlineImproves = useCallback(async (value: boolean) => {
     showInlineImprovesRef.current = value;
     setShowInlineImproves(value);
@@ -178,16 +266,21 @@ export function useSkillTracker(
 
   const handleSkillMatch = useCallback(
     (match: SkillMatchResult) => {
+      if (loadingRef.current) {
+        heldRef.current.push(match);
+        return;
+      }
       const charName = activeCharacterRef.current;
       if (!charName && match.type !== 'mistake') return;
 
       if (match.type === 'self-improve') {
         // Read current count from ref for inline display
-        const prevCount = skillDataRef.current.skills[match.skill]?.count ?? 0;
+        const before = skillDataRef.current.skills[match.skill];
+        const prevCount = before?.count ?? 0;
         const newCount = prevCount + 1;
 
         // Set ref outside updater
-        lastImproveRef.current = { who: 'self', skill: match.skill, prevCount };
+        lastImproveRef.current = { who: 'self', skill: match.skill, before };
 
         // Write inline outside updater (executes once)
         if (showInlineImprovesRef.current) {
@@ -201,24 +294,29 @@ export function useSkillTracker(
         // Announce via OOC if enabled
         announceImprove(announceModeRef.current, match.skill, newCount);
 
-        // Send verification command outside updater
-        if (sendCommandRef.current) {
-          sendCommandRef.current(`show skills ${match.skill}`).catch(console.error);
-        }
-        if (processorRef.current) {
-          const expectedSkill = match.skill;
-          processorRef.current.registerTempMatcher((line: string) => {
-            const result = matchSkillLine(line);
-            if (result && result.type === 'shown-skill' && result.skill === expectedSkill) {
-              return result;
-            }
-            return null;
-          }, SHOW_SKILL_TIMEOUT_MS);
-        }
+        // Check the count against the rank, asking for it if it doesn't come
+        const expectedSkill = match.skill;
+        const waits = rankWaitsRef.current;
+        clearTimeout(waits.get(expectedSkill));
+        waits.set(
+          expectedSkill,
+          setTimeout(() => {
+            waits.delete(expectedSkill);
+            if (activeCharacterRef.current !== charName) return;
+            sendCommandRef.current?.(`show skills ${expectedSkill}`).catch(console.error);
+            processorRef.current?.registerTempMatcher((line: string) => {
+              const result = matchSkillLine(line);
+              if (result && result.type === 'shown-skill' && result.skill === expectedSkill) {
+                return result;
+              }
+              return null;
+            }, SHOW_SKILL_TIMEOUT_MS);
+          }, RANK_WAIT_MS)
+        );
 
         // Pure state update
         const now = new Date().toISOString();
-        setSkillData((prev) => {
+        changeSkills((prev) => {
           const existing = prev.skills[match.skill];
           const pc = existing?.count ?? 0;
           const nc = pc + 1;
@@ -227,10 +325,11 @@ export function useSkillTracker(
         });
       } else if (match.type === 'pet-improve') {
         const petSkills = skillDataRef.current.pets[match.pet] ?? {};
-        const prevCount = petSkills[match.skill]?.count ?? 0;
+        const before = petSkills[match.skill];
+        const prevCount = before?.count ?? 0;
         const newCount = prevCount + 1;
 
-        lastImproveRef.current = { who: match.pet, skill: match.skill, prevCount };
+        lastImproveRef.current = { who: match.pet, skill: match.skill, before };
 
         if (showInlineImprovesRef.current) {
           const tier = getTierForCount(newCount);
@@ -244,7 +343,7 @@ export function useSkillTracker(
         announceImprove(announcePetModeRef.current, match.skill, newCount, match.pet);
 
         const now = new Date().toISOString();
-        setSkillData((prev) => {
+        changeSkills((prev) => {
           const ps = prev.pets[match.pet] ?? {};
           const existing = ps[match.skill];
           const pc = existing?.count ?? 0;
@@ -261,115 +360,122 @@ export function useSkillTracker(
         if (!last) return;
         lastImproveRef.current = null;
 
+        const { who, skill, before } = last;
+        const owned = (data: CharacterSkillFile) =>
+          (who === 'self' ? data.skills : data.pets[who]) ?? {};
+        const now = owned(skillDataRef.current)[skill];
+        if (!now) return;
+        // One less than now, which can have been corrected since. A skill
+        // that was new with it goes again
+        const count = Math.max(0, now.count - 1);
+
         // Write inline correction outside updater
         if (showInlineImprovesRef.current) {
-          const tier = getTierForCount(last.prevCount);
-          const label = last.who === 'self' ? last.skill : `${last.who}: ${last.skill}`;
-          const line = `\x1b[33m[${label} -1 (mistake) \u2192 ${last.prevCount} (${tier.abbr})]\x1b[0m\r\n`;
+          const label = who === 'self' ? skill : `${who}: ${skill}`;
+          const line = `\x1b[33m[${label} -1 (mistake) \u2192 ${count} (${getTierForCount(count).abbr})]\x1b[0m\r\n`;
           echoLine(line);
         }
 
-        // Pure state update using captured `last`
-        setSkillData((prev) => {
-          if (last.who === 'self') {
-            const existing = prev.skills[last.skill];
-            if (!existing) return prev;
-            return {
-              ...prev,
-              skills: { ...prev.skills, [last.skill]: { ...existing, count: last.prevCount } },
-            };
-          } else {
-            const petSkills = prev.pets[last.who];
-            if (!petSkills?.[last.skill]) return prev;
-            return {
-              ...prev,
-              pets: {
-                ...prev.pets,
-                [last.who]: {
-                  ...petSkills,
-                  [last.skill]: { ...petSkills[last.skill], count: last.prevCount },
-                },
-              },
-            };
-          }
+        changeSkills((prev) => {
+          const { [skill]: _, ...rest } = owned(prev);
+          const next =
+            !before && count === 0
+              ? rest
+              : {
+                  ...rest,
+                  [skill]: {
+                    ...now,
+                    count,
+                    lastImproveAt: before?.lastImproveAt ?? now.lastImproveAt,
+                  },
+                };
+          if (who === 'self') return { ...prev, skills: next };
+          const { [who]: _pet, ...pets } = prev.pets;
+          return {
+            ...prev,
+            pets: Object.keys(next).length > 0 ? { ...pets, [who]: next } : pets,
+          };
         });
       } else if (match.type === 'shown-skill') {
-        // Pure — no side effects needed
-        setSkillData((prev) => {
-          const existing = prev.skills[match.skill];
-          if (!existing) return prev;
-
-          const expectedTier = getTierForCount(existing.count);
-          const reportedTier = getTierByName(match.level);
-          if (!reportedTier) return prev;
-
-          if (expectedTier.level !== reportedTier.level) {
-            console.log(
-              `Skill mismatch: ${match.skill} expected ${expectedTier.name} (${existing.count}) but MUD reports ${reportedTier.name}. Resetting to ${reportedTier.min}.`
-            );
-            return {
-              ...prev,
-              skills: { ...prev.skills, [match.skill]: { ...existing, count: reportedTier.min } },
-            };
-          }
-          return prev;
-        });
+        if (getTierByName(match.level)) {
+          clearTimeout(rankWaitsRef.current.get(match.skill));
+          rankWaitsRef.current.delete(match.skill);
+          checkRank(match.skill, match.level);
+        }
       }
     },
-    [sendCommandRef, processorRef, echoLine, announceImprove]
+    [sendCommandRef, processorRef, echoLine, announceImprove, changeSkills, checkRank]
+  );
+  handleMatchRef.current = handleSkillMatch;
+
+  const addSkill = useCallback(
+    (skill: string, count = 0) => {
+      const lower = skill.toLowerCase();
+      const clamped = Math.max(0, Math.round(count));
+      changeSkills((prev) => {
+        if (prev.skills[lower]) return prev;
+        const record: SkillRecord = {
+          skill: lower,
+          count: clamped,
+          lastImproveAt: '', // (not known)
+        };
+        return { ...prev, skills: { ...prev.skills, [lower]: record } };
+      });
+    },
+    [changeSkills]
   );
 
-  const addSkill = useCallback((skill: string, count = 0) => {
-    const lower = skill.toLowerCase();
-    const clamped = Math.max(0, Math.round(count));
-    setSkillData((prev) => {
-      if (prev.skills[lower]) return prev;
-      const record: SkillRecord = {
-        skill: lower,
-        count: clamped,
-        lastImproveAt: new Date().toISOString(),
-      };
-      return { ...prev, skills: { ...prev.skills, [lower]: record } };
-    });
-  }, []);
-
-  const updateSkillCount = useCallback((skill: string, newCount: number) => {
-    const clamped = Math.max(0, Math.round(newCount));
-    setSkillData((prev) => {
-      const existing = prev.skills[skill];
-      if (!existing) return prev;
-      return {
-        ...prev,
-        skills: { ...prev.skills, [skill]: { ...existing, count: clamped } },
-      };
-    });
-  }, []);
-
-  const deleteSkill = useCallback((skill: string, petName?: string) => {
-    setSkillData((prev) => {
-      if (petName) {
-        const petSkills = prev.pets[petName];
-        if (!petSkills?.[skill]) return prev;
-        const { [skill]: _, ...rest } = petSkills;
-        const newPets = { ...prev.pets };
-        if (Object.keys(rest).length === 0) {
-          delete newPets[petName];
-        } else {
-          newPets[petName] = rest;
+  const updateSkillCount = useCallback(
+    (skill: string, newCount: number, petName?: string) => {
+      const clamped = Math.max(0, Math.round(newCount));
+      changeSkills((prev) => {
+        if (petName !== undefined) {
+          const own = prev.pets[petName];
+          if (!own?.[skill]) return prev;
+          const record = { ...own[skill], count: clamped };
+          return { ...prev, pets: { ...prev.pets, [petName]: { ...own, [skill]: record } } };
         }
-        return { ...prev, pets: newPets };
-      }
-      if (!prev.skills[skill]) return prev;
-      const { [skill]: _, ...rest } = prev.skills;
-      return { ...prev, skills: rest };
-    });
-  }, []);
+        const existing = prev.skills[skill];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          skills: { ...prev.skills, [skill]: { ...existing, count: clamped } },
+        };
+      });
+    },
+    [changeSkills]
+  );
+
+  const deleteSkill = useCallback(
+    (skill: string, petName?: string) => {
+      changeSkills((prev) => {
+        if (petName) {
+          const petSkills = prev.pets[petName];
+          if (!petSkills?.[skill]) return prev;
+          const { [skill]: _, ...rest } = petSkills;
+          const newPets = { ...prev.pets };
+          if (Object.keys(rest).length === 0) {
+            delete newPets[petName];
+          } else {
+            newPets[petName] = rest;
+          }
+          return { ...prev, pets: newPets };
+        }
+        if (!prev.skills[skill]) return prev;
+        const { [skill]: _, ...rest } = prev.skills;
+        return { ...prev, skills: rest };
+      });
+    },
+    [changeSkills]
+  );
 
   return {
     activeCharacter,
     skillData,
     setActiveCharacter,
+    dropRankChecks,
     handleSkillMatch,
+    receiveSkillList,
     showInlineImproves,
     toggleInlineImproves,
     addSkill,

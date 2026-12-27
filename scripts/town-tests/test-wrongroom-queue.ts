@@ -1,34 +1,31 @@
 /**
  * Regression test (wrong-room lens, Oct 2026): queue-attribution bugs that
- * put the player in the WRONG room, each reproduced from Bill's session
- * logs.
+ * put the player in the WRONG room, each reproduced from a session
+ * log.
  *
- * P — exits-sanity swallow (Soriktos, Blue Pearl garden pool,
- *     session_2026-08-25T01-56-18-669.log:16860-17580). Failed swims pile
+ * P — exits-sanity swallow (Soriktos, Blue Pearl garden pool). Failed swims pile
  *     dead `n`s up in the queue. At the shallow end (exits: out, south) with
  *     queue [n, n, s], the block for the real `s` (the middle of the pool)
  *     used to be declared STATIONARY after dropping a single dead `n`
  *     (name-only match): the shallow end took the middle's exits, and every
  *     later lap minted another "shallow end" one cell further north (12 Pool
  *     rooms in the corpus, 2 real).
- * Q — stale portal command (Eris, session_2026-08-06T14-16-16-246.log:8402).
- *     Bill's `port` alias sends "enter portal"; outside a portal room the
+ * Q — stale portal command (Eris).
+ *     A `port` alias sends "enter portal"; outside a portal room the
  *     command fails, and its block-time stand-in, the NEXT move's block, was
  *     consumed as its destination: a false named link "Market -[enter
  *     portal]-> Wharf Street" and the real `e` left queued.
- * R — portal type-ahead (Eris, session_2026-07-22T15-17-21-924.log:2066).
+ * R — portal type-ahead (Eris).
  *     `port n` then `w` typed BEFORE "You step into the north portal." — the
  *     transit cleared the whole queue, so the `w` into the market's SE corner
  *     had no move to explain it.
- * S — a dead move in a room with a NAMED exit (the galley, session_2026-07-
- *     25T20-28-24-529.log:5303): "You try to descend into the hold, but an
+ * S — a dead move in a room with a NAMED exit (the galley): "You try to descend into the hold, but an
  *     awful stench repels you." then a look — the re-print used to be filed
  *     as a phantom Oar Deck one floor down (the queue repair skipped every
  *     block with a named exit). Boats are no town rooms now (test-boats.ts),
  *     so a cellar with the deck's exits line stands in for it.
  * T — queue overflow keeps the oldest moves: in a lag spike the server still
- *     runs every command in order (session_2026-09-28T14-32-22-078.log:7175,
- *     `port n` and a dozen moves typed into 4 s of lag), so dropping the
+ *     runs every command in order (`port n` and a dozen moves typed into 4 s of lag), so dropping the
  *     OLDEST lost the portal command and the transit kept nothing.
  * U — exits sanity in a room whose exits line lists only named exits: a
  *     stray `n` that failed unrecognized in a shop ("There is one obvious

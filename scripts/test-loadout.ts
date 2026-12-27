@@ -1,12 +1,12 @@
 /**
- * Loadout tracker regression test — feeds REAL output excerpts from Bill's
- * session logs (x me snapshot, equip held block, summon/dismiss, wear/
+ * Loadout tracker regression test — feeds output as the game sends
+ * it (x me snapshot, equip held block, summon/dismiss, wear/
  * remove, the stow sequence, hold+Okay pairing) and asserts the resulting
  * hands/worn state.
  *
  * Usage: npx tsx scripts/test-loadout.ts
  */
-import { LoadoutTracker, isHandLimb } from '../src/lib/loadout';
+import { LoadoutTracker, isHandLimb, withArticle } from '../src/lib/loadout';
 import { OutputFilter } from '../src/lib/outputFilter';
 
 let t = 0;
@@ -28,8 +28,7 @@ const wornAnywhere = (name: string) =>
   tracker.state.wornLoose.some((n) => n.includes(name)) ||
   tracker.state.limbs.some((l) => l.worn.some((n) => n.includes(name)));
 
-// --- 1. Full examine-self snapshot (verbatim from session_2026-07-04;
-// `view me` is what Bill's `x me` alias expands to) ---------------------------
+// --- 1. Full examine-self snapshot (as the game sends it) ---------------------------
 cmd('view me');
 lines(`He is an overgrown arachnid with four legs, four arms, eight black eyes, white
 fur, and dripping mandibles.  He looks like a strong warrior.  An intense amber
@@ -91,6 +90,36 @@ check(
   !tracker.state.wornLoose.some((n) => /^(?:silver|iron|copper|steel|gold)$/.test(n.trim()))
 );
 check('prose: exactly 7 clothing items', tracker.state.wornLoose.length === 7);
+check(
+  'prose: articles are kept',
+  tracker.state.wornLoose.every((n) => /^(?:an?|the|some) /.test(n))
+);
+check(
+  'articles are put back where a name came without one',
+  ['aberrant iron torc', 'pair of leather boots', 'a hood', 'leather gloves', 'glass cap']
+    .map(withArticle)
+    .join() === 'an aberrant iron torc,a pair of leather boots,a hood,leather gloves,a glass cap'
+);
+{
+  // A body with other hands, two things without a comma, and part of a word
+  const t = LoadoutTracker.deserialize(tracker.serialize());
+  check(
+    'an earlier session: its health is not shown as now',
+    t.state.limbs.every((l) => l.health === null)
+  );
+  t.onCommand('eq', 1);
+  t.onLine('right hand: a dagger', 2);
+  t.onLine('Eye of the Temple', 3);
+  const held = (limb: string) =>
+    t.state.limbs.find((l) => l.limb === limb)?.held.map((h) => h.name);
+  check('eq: a hand of another body is a hand of its own', held('right hand')?.[0] === 'a dagger');
+  check('eq: and the old ones are empty', held('upper left hand')?.length === 0);
+  t.onLine('You remove your ring.', 4);
+  check(
+    'removing a ring leaves the keyring',
+    t.state.limbs.some((l) => l.worn.some((w) => w.includes('keyring')))
+  );
+}
 check('x me: hands not stale', tracker.state.handsStale === false);
 check(
   'x me: limb health captured',
@@ -98,7 +127,7 @@ check(
 );
 
 // --- 2. Hands are never guessed: deltas only flag unverified ----------------
-// (Bill: the interim guesses were always wrong — a dismissal of one of
+// (interim guesses were always wrong — a dismissal of one of
 // three tonfas wiped all three, holds picked arbitrary hands. Deltas now
 // only mark handsStale; the hook then fires a silent gagged eq.)
 line(

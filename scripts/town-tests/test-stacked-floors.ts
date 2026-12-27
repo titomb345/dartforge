@@ -42,7 +42,7 @@ const DAYROOM = block(
   'down, up, north, and south',
   'This is a comfortable sitting room on the second floor of the keep where the rangers can come and relax between their duties and training.'
 );
-// The real bedchamber texts Bill pasted — identical fingerprint (name +
+// The game's own bedchamber texts — identical fingerprint (name +
 // lone south exit), different prose.
 const BED3 = block(
   'Bedchamber',

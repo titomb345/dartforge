@@ -47,7 +47,7 @@ export function useDropbox(): DropboxState {
   return ctx;
 }
 
-const CLIENT_ID = import.meta.env.VITE_DROPBOX_APP_KEY as string | undefined;
+const CLIENT_ID = import.meta.env?.VITE_DROPBOX_APP_KEY as string | undefined;
 
 function getRedirectUri(): string {
   return window.location.origin + window.location.pathname;

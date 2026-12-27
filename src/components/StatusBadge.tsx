@@ -3,9 +3,9 @@ import { cn } from '../lib/cn';
 
 /**
  * running   = something you started (autocast, babel, a movement mode):
- *             filled chip with a glowing dot.
+ *             a chip with a glowing dot in its color.
  * scheduled = a refresher or timer ticking on a clock (who refresh, anti-idle,
- *             custom timers): outlined, quieter.
+ *             custom timers): plain text, its × shown under the mouse.
  */
 export type StatusBadgeKind = 'running' | 'scheduled';
 
@@ -24,14 +24,6 @@ interface StatusBadgeProps {
   children: ReactNode;
   /** Pulse the dot (running chips only). */
   animate?: boolean;
-}
-
-/** Hex color to rgba string for drop-shadow. */
-function hexToRgba(hex: string, alpha: number): string {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 export function StatusBadge({
@@ -57,25 +49,13 @@ export function StatusBadge({
       title={title}
       onClick={handleClick}
       className={cn(
-        'status-chip flex items-center gap-1 pl-1.5 py-[2px] rounded border text-[9px] font-mono',
-        'self-center shrink-0 ml-1 select-none whitespace-nowrap',
-        onStop ? 'pr-0.5' : 'pr-1.5',
+        'group relative flex items-center gap-1.5 h-[22px] pl-2 rounded-[5px] text-[11px] font-mono',
+        'shrink-0 select-none whitespace-nowrap',
+        onStop && running ? 'pr-1' : 'pr-2',
         onClick && 'cursor-pointer',
-        running ? 'status-chip-running' : 'status-chip-scheduled'
+        running ? 'bg-white/5 text-text-primary' : 'text-text-muted hover:bg-white/5'
       )}
-      style={
-        running
-          ? {
-              color,
-              borderColor: `${color}4d`,
-              backgroundColor: `${color}14`,
-              filter: `drop-shadow(0 0 3px ${hexToRgba(color, 0.25)})`,
-            }
-          : {
-              color: `color-mix(in srgb, ${color} 80%, var(--color-text-dim))`,
-              borderColor: `${color}33`,
-            }
-      }
+      style={{ '--chip-color': color } as React.CSSProperties}
     >
       {running && (
         <span className={cn('chip-dot', animate && 'animate-pulse-slow')} aria-hidden="true" />
@@ -90,7 +70,12 @@ export function StatusBadge({
             e.stopPropagation();
             onStop();
           }}
-          className="chip-stop"
+          className={cn(
+            'chip-stop',
+            // Over the time, so timers stand close together
+            !running &&
+              'absolute right-[3px] !bg-bg-tertiary opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+          )}
         >
           ×
         </button>

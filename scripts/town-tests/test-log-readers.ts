@@ -72,7 +72,7 @@ check(parserText(`${GMCP_PREFIX}Room.Info {"num":1}`) === null, 'A: a GMCP messa
 // --- B: the oracle's extractor --------------------------------------------------------------
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'log-readers-'));
-  // The Day Room as the old logger split it (session_2026-07-04T13-54-29-349.log:158)
+  // The Day Room as the old logger split it
   const DAY_ROOM = [
     'Day Room',
     'This is a comfortable sitting room on the second floor of the keep where the',

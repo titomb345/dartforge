@@ -6,9 +6,14 @@ const HISTORY_FILE = 'command-history.json';
 /** Pre-1.16 key in settings.json — history used to be shared by every character. */
 const LEGACY_HISTORY_KEY = 'commandHistory';
 const historyKey = (char: string) => `history:${char}`;
+/** Commands kept at the top of the history panel, last pinned first */
+const pinnedKey = (char: string) => `pinned:${char}`;
 
 export function useCommandHistory(dataStore: DataStore, activeCharacter: string | null) {
   const [commandHistory, setCommandHistory] = useState<string[]>([]);
+  const [pinnedCommands, setPinnedCommands] = useState<string[]>([]);
+  const pinnedRef = useRef(pinnedCommands);
+  pinnedRef.current = pinnedCommands;
   const loadedRef = useRef(false);
   /** Character key the in-memory history belongs to. */
   const historyCharRef = useRef<string | null>(null);
@@ -48,11 +53,17 @@ export function useCommandHistory(dataStore: DataStore, activeCharacter: string 
           }
         }
 
+        const pinned = await ds.get<string[]>(HISTORY_FILE, pinnedKey(charKey));
+
         if (cancelled) return;
         setCommandHistory(Array.isArray(saved) ? saved : []);
+        setPinnedCommands(Array.isArray(pinned) ? pinned : []);
       } catch (e) {
         console.error('Failed to load command history:', e);
-        if (!cancelled) setCommandHistory([]);
+        if (!cancelled) {
+          setCommandHistory([]);
+          setPinnedCommands([]);
+        }
       }
       if (!cancelled) loadedRef.current = true;
     })();
@@ -72,5 +83,18 @@ export function useCommandHistory(dataStore: DataStore, activeCharacter: string 
       .catch(console.error);
   }, []);
 
-  return { commandHistory, handleHistoryChange };
+  const togglePinned = useCallback((command: string) => {
+    const char = historyCharRef.current;
+    if (!loadedRef.current || !char) return;
+    const now = pinnedRef.current;
+    const next = now.includes(command) ? now.filter((c) => c !== command) : [command, ...now];
+    pinnedRef.current = next;
+    setPinnedCommands(next);
+    const ds = dataStoreRef.current;
+    ds.set(HISTORY_FILE, pinnedKey(char), next)
+      .then(() => ds.save(HISTORY_FILE))
+      .catch(console.error);
+  }, []);
+
+  return { commandHistory, handleHistoryChange, pinnedCommands, togglePinned };
 }

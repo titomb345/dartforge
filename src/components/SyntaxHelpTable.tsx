@@ -6,8 +6,7 @@ interface HelpRow {
 
 interface SyntaxHelpTableProps {
   rows: HelpRow[];
-  accentColor: string;
-  footer: React.ReactNode;
+  footer?: React.ReactNode;
 }
 
 export type { HelpRow };
@@ -35,42 +34,31 @@ export const SCRIPT_API_HELP_ROWS: HelpRow[] = [
   { token: 'disableTimerGroup(g)', desc: 'Disable all timers in a group' },
 ];
 
-export const SCRIPT_ACCENT = '#8be9fd';
-
-export function SyntaxHelpTable({ rows, accentColor, footer }: SyntaxHelpTableProps) {
+export function SyntaxHelpTable({ rows, footer }: SyntaxHelpTableProps) {
   return (
-    <div
-      className="mb-2 rounded border overflow-hidden"
-      style={{ borderColor: `${accentColor}33`, backgroundColor: `${accentColor}0d` }}
-    >
-      <table className="w-full text-[10px]">
+    <div className="text-[11.5px] leading-[16px]">
+      <table className="w-full">
         <tbody>
           {rows.map((row) => (
-            <tr
-              key={row.token}
-              className="last:border-b-0"
-              style={{ borderBottom: `1px solid ${accentColor}1a` }}
-            >
-              <td
-                className="px-2 py-1 font-mono whitespace-nowrap align-top w-[100px]"
-                style={{ color: accentColor }}
-              >
+            <tr key={row.token} className="border-b border-[#2a2724] last:border-b-0">
+              <td className="pl-2 pr-3 py-1 font-mono text-[11px] whitespace-nowrap align-top text-[#e8e2d8]">
                 {row.token}
               </td>
-              <td className="px-2 py-1 text-text-label align-top">
+              <td className="pr-2 py-1 align-top font-sans text-[#b5aea4]">
                 {row.desc}
-                {row.example && <div className="font-mono text-text-dim mt-0.5">{row.example}</div>}
+                {row.example && (
+                  <div className="font-mono text-[11px] text-[#8f887e]">{row.example}</div>
+                )}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <div
-        className="px-2 py-1.5 text-[10px] text-text-dim"
-        style={{ borderTop: `1px solid ${accentColor}1a` }}
-      >
-        {footer}
-      </div>
+      {footer && (
+        <div className="px-2 py-1.5 border-t border-[#2a2724] font-sans text-[#8f887e]">
+          {footer}
+        </div>
+      )}
     </div>
   );
 }

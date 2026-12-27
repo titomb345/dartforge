@@ -3,12 +3,11 @@ import type { Panel } from '../types';
 /**
  * Keyboard shortcuts for opening (and closing) panels.
  *
- * Ctrl+1 through Ctrl+9 follow the toolbar's Panels group left to right, so
- * the number printed in the corner of a toolbar button is its key. Ctrl+0 is
- * taken by the terminal's font-size reset, so Babel joins the Alt+letter set
- * used by the Tools and App groups. Matched on `code` (physical key) so the
- * digit row works regardless of layout, and never on the numpad, which is
- * reserved for movement.
+ * Ctrl+1 through Ctrl+9 follow the game panels on the top bar from left to
+ * right. Ctrl+0 is taken by the terminal's font-size reset, so Babel, the
+ * tenth, joins the Alt+letter set of the two menus. Matched on `code`
+ * (physical key) so the digit row works regardless of layout, and never on the
+ * numpad, which is reserved for movement.
  */
 export interface PanelShortcut {
   panel: Panel;
@@ -27,7 +26,7 @@ export const PANEL_SHORTCUTS: PanelShortcut[] = [
   { panel: 'notes', mod: 'ctrl', code: 'Digit5', key: '5' },
   { panel: 'map', mod: 'ctrl', code: 'Digit6', key: '6' },
   { panel: 'alloc', mod: 'ctrl', code: 'Digit7', key: '7' },
-  { panel: 'loadout', mod: 'ctrl', code: 'Digit8', key: '8' },
+  { panel: 'body', mod: 'ctrl', code: 'Digit8', key: '8' },
   { panel: 'currency', mod: 'ctrl', code: 'Digit9', key: '9' },
   { panel: 'babel', mod: 'alt', code: 'KeyB', key: 'B' },
   { panel: 'aliases', mod: 'alt', code: 'KeyA', key: 'A' },

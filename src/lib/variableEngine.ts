@@ -12,6 +12,17 @@ const RESERVED_PREFIXES = [
   'me', // $me
 ];
 
+/** Why a variable cannot have this name; null when it can */
+export function variableNameError(name: string): string | null {
+  const said = name.trim();
+  if (!said) return 'Give it a name first';
+  if (!/^\w+$/.test(said)) return 'Only letters, digits and _ in a name';
+  if (/^\d/.test(said)) return 'A name cannot start with a digit: $1 is the first word typed';
+  if (RESERVED_PREFIXES.includes(said.toLowerCase()) || /^opposite\d$/i.test(said))
+    return `$${said} means something of its own already`;
+  return null;
+}
+
 /** Cache compiled regex patterns keyed by the sorted variable name list */
 let cachedPatternKey = '';
 let cachedPattern: RegExp | null = null;
@@ -80,14 +91,17 @@ export function expandVariables(text: string, variables: Variable[]): string {
 // $skillNext(name), $skillGroup(name) in text-mode bodies.
 // Runs AFTER positional arg substitution so $skillCount($1) works.
 
-const SKILL_FN_PATTERN = /\$skill(Count|Level|Tier|Next|Group)\(([^)]+)\)/gi;
+const SKILL_FN_PATTERN = /\$skill(Count|Level|Tier|Next|Group|Name)\(([^)]+)\)/gi;
 
 export function expandSkillFunctions(
   text: string,
-  getSkillCount: (name: string) => number
+  getSkillCount: (name: string) => number,
+  findSkill: (nickname: string) => string = () => ''
 ): string {
   if (!text.includes('$skill')) return text;
   return text.replace(SKILL_FN_PATTERN, (full, fn, name) => {
+    // (What fits no skill stays as it was typed)
+    if (fn.toLowerCase() === 'name') return findSkill(name.trim()) || name.trim();
     const key = name.trim().toLowerCase();
     const count = getSkillCount(key);
     switch (fn.toLowerCase()) {

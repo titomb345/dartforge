@@ -96,7 +96,7 @@ function chargeUp(count: number) {
   }
 }
 
-// --- Shent's report: no wait after a powercast ---
+// --- No wait after a powercast ---
 start({ auraTarget: 'intense-violet' });
 check('nothing is channelled before the settling pause ends', channels() === 0);
 advance(5000);
@@ -108,6 +108,8 @@ advance(5000);
 check('waits out the pause again before discharging', sent.includes('discharge pearl'));
 game('You discharge the pearl.');
 game('You feel some power enter you.');
+advance(5000);
+check('casts when the discharge cost nothing', sent.at(-1) === '/powercast 0');
 game('You begin to cast the spell.');
 game('You finish practicing.');
 const channelsBefore = channels();
@@ -127,6 +129,19 @@ check('full concentration alone is not enough with an aura set', channels() === 
 game('Your aura appears to be intense violet.');
 check('channels again once both are back', channels() === channelsBefore + 1);
 check('counts the powercast', pc.getState().cycleCount === 1);
+
+// --- The game often tells an aura that came back by GMCP only ---
+start({ auraTarget: 'violet' });
+vitals.aura = findAuraLevel('dim-violet');
+pc.vitalsChanged();
+check('the settling pause holds for GMCP too', channels() === 0);
+advance(5000);
+check('waits for the aura', channels() === 0);
+vitals.aura = findAuraLevel('violet');
+pc.vitalsChanged();
+check('channels when GMCP has it back, without a line', channels() === 1);
+pc.vitalsChanged();
+check('once', channels() === 1);
 
 // --- The wait before discharging sees the drop from the last channel ---
 start({ channelCount: 1 });
@@ -165,7 +180,7 @@ check('tries again after a minute with no aura news', channels() === beforeAura 
 game(CHANNELLED);
 advance(0);
 game(CHANNELLED);
-check('finishes the round it started', pc.getState().waitingFor === 'cast');
+check('finishes the round it started', pc.getState().waitingFor === 'discharge');
 check('stored all three', pc.getState().channelsDone === 3);
 
 // --- A channel that stores nothing ---
@@ -188,7 +203,7 @@ check('eight lost channels in a row stop the loop', stoppedWith('8 channels in a
 // --- A channel the game never answers ---
 start();
 advance(5000);
-game('Moot waves.');
+game('Moss waves.');
 advance(59000);
 check('still waiting just under a minute', pc.active);
 advance(1000);
@@ -205,9 +220,166 @@ check('does not isolate before the discharge result', !sent.includes('set mind t
 game('You discharge the pearl.');
 game('You feel some power enter you.');
 check(
-  'then isolates, puts the focus back and casts',
-  sent.slice(-3).join('|') === 'set mind to isolated|put pearl in scrip|/powercast 0'
+  'then isolates at once and puts the focus back',
+  sent.slice(-2).join('|') === 'set mind to isolated|put pearl in scrip'
 );
+// (Dec 26 2026: it cast in the same second, into the concentration the discharge cost)
+game('mind                 Your mind is isolated.');
+game(BEBT);
+advance(1000);
+check('no powercast yet, though the reading is still full', !sent.includes('/powercast 0'));
+game("You're somewhat distracted.");
+check('none while concentration is down', !sent.includes('/powercast 0'));
+check('it waits to powercast', pc.getState().waitingFor === 'cast');
+check(
+  'and says so',
+  echoed.at(-1) === '[Autopowercast: waiting for full concentration before the powercast]'
+);
+check(
+  'the mind stays isolated',
+  !sent.slice(sent.indexOf('discharge pearl')).includes('set mind to open')
+);
+game("You're a bit off balance.");
+advance(1000);
+game(BEBT);
+check('casts the moment it is full, without the pause', sent.at(-1) === '/powercast 0');
+advance(20_000);
+check('once', sent.filter((c) => c === '/powercast 0').length === 1);
+game('You finish practicing.');
+check('then opens the mind', sent.at(-1) === 'set mind to open');
+
+start({ channelCount: 1 });
+chargeUp(1);
+game('You feel some power enter you.');
+pc.stop((m) => void echoed.push(m));
+check('stopping in that wait says the mind is isolated', echoed.at(-1)!.includes('still isolated'));
+
+// --- A student ---
+start({ channelCount: 2, student: 'jane' });
+advance(5000);
+game(CHANNELLED);
+check('keeps teaching while it channels', !sent.includes('stop teaching'));
+advance(5000);
+game(CHANNELLED);
+check('stops teaching after the last channel', sent.at(-1) === 'stop teaching');
+game('You are no longer teaching.');
+advance(5000);
+game('You feel some power enter you.');
+advance(5000);
+check('does not teach before the cast is done', !sent.includes('teach jane'));
+game('You finish practicing.');
+check(
+  'then opens the mind and teaches again',
+  sent.slice(-2).join('|') === 'set mind to open|teach jane'
+);
+advance(20_000);
+check('once', sent.filter((c) => c === 'teach jane').length === 1);
+
+start({ channelCount: 1, student: 'jane' });
+chargeUp(1);
+game('You feel some power enter you.');
+advance(5000);
+game('Your aura is too weak.');
+check('teaches again after a failed powercast too', sent.at(-1) === 'teach jane');
+
+start({ channelCount: 1, student: 'jane' });
+chargeUp(1);
+advance(60_000);
+check('and when the loop gives up', !pc.active && sent.at(-1) === 'teach jane');
+
+start({ channelCount: 1, student: 'jane' });
+chargeUp(1);
+game('You feel some power enter you.');
+const beforeStop = sent.length;
+pc.stop((m) => void echoed.push(m));
+check('stopping by hand sends nothing', sent.length === beforeStop);
+check(
+  'but says what is left undone',
+  echoed.at(-1)!.includes('(your mind is still isolated, you are not teaching jane)')
+);
+
+start({ channelCount: 1, student: 'jane' });
+chargeUp(1);
+pc.updateConfig({ student: '' });
+game('You feel nothing.');
+check('a student taken off meanwhile is not taught', !sent.includes('teach jane'));
+
+start({ channelCount: 1 });
+chargeUp(1);
+game('You feel some power enter you.');
+advance(5000);
+game('You finish practicing.');
+check('without a student nothing about teaching is sent', !sent.some((c) => /teach/.test(c)));
+
+// --- What stays off the game screen ---
+start({ channelCount: 3 });
+check('a channel typed before its first one shows', !pc.processServerLine(CHANNELLED));
+advance(5000);
+check('other lines show', !pc.processServerLine('Moss waves.'));
+check('its own channel is hidden', pc.processServerLine(CHANNELLED));
+check('and counted', pc.getState().channelsDone === 1);
+check('one typed in between shows', !pc.processServerLine(CHANNELLED));
+advance(5000);
+check('lost power shows', !pc.processServerLine('You channel power to pearl but some dissipates.'));
+advance(5000);
+check('a channel that stored nothing shows', !pc.processServerLine(LOST));
+pc.stop(() => {});
+check('nothing is hidden once it stopped', !pc.processServerLine(CHANNELLED));
+
+// --- Pausing ---
+const say = (m: string) => void echoed.push(m);
+start({ channelCount: 3, auraTarget: 'violet' });
+advance(5000);
+game(CHANNELLED);
+pc.pause(say);
+check('says what is stored', echoed.at(-1)!.includes('paused with 1 of 3 channels stored'));
+advance(300_000);
+game("You're somewhat distracted.");
+game(BEBT);
+check('nothing is sent while paused', channels() === 1);
+vitals.aura = findAuraLevel('dim-violet');
+pc.resume(say);
+advance(5000);
+check('going on waits for the aura', channels() === 1);
+game('Your aura appears to be violet.');
+check('then goes on', channels() === 2);
+game(CHANNELLED);
+check('with the same round', pc.getState().channelsDone === 2);
+
+start({ channelCount: 3 });
+advance(5000);
+pc.pause(say);
+game(CHANNELLED);
+check('a channel on its way still counts', pc.getState().channelsDone === 1);
+advance(60_000);
+check('and nothing follows it', channels() === 1);
+pc.resume(say);
+advance(5000);
+check('until it goes on', channels() === 2);
+
+start({ channelCount: 1, student: 'jane' });
+advance(5000);
+game(CHANNELLED);
+pc.pause(say);
+check('the student is taught in a pause before the discharge', sent.at(-1) === 'teach jane');
+advance(60_000);
+check('no discharge while paused', !sent.includes('discharge pearl'));
+pc.resume(say);
+check('and not any more after it', sent.at(-1) === 'stop teaching');
+advance(5000);
+check('then discharges', sent.includes('discharge pearl'));
+game('You feel some power enter you.');
+pc.pause(say);
+advance(5000);
+check('power that is out is cast, paused or not', sent.at(-1) === '/powercast 0');
+game('You finish practicing.');
+advance(60_000);
+check('and pauses then', channels() === 1 && pc.getState().paused);
+pc.resume(say);
+advance(5000);
+check('a new round after that', channels() === 2 && pc.getState().channelsDone === 0);
+pc.stop(say);
+check('stopping ends the pause', !pc.getState().paused);
 
 // --- An empty focus ---
 start({ channelCount: 1, container: 'scrip' });
@@ -240,11 +412,13 @@ check('a wrong item name stops the loop', stoppedWith('cannot channel to "pearl"
 start({ channelCount: 1 });
 chargeUp(1);
 game('You feel some power enter you.');
+advance(5000);
 game('Your aura is too weak.');
 check('a failed powercast recovers', pc.active && pc.getState().waitingFor === 'channel');
 for (let i = 0; i < 2; i++) {
   chargeUp(1);
   game('You feel some power enter you.');
+  advance(5000);
   game('Your aura is too weak.');
 }
 check('three failed powercasts in a row stop it', stoppedWith('3 powercasts in a row'));
@@ -252,6 +426,7 @@ check('three failed powercasts in a row stop it', stoppedWith('3 powercasts in a
 start({ channelCount: 1 });
 chargeUp(1);
 game('You feel some power enter you.');
+advance(5000);
 pc.stop((m) => void echoed.push(m));
 check('stopping mid-cast says the mind is isolated', echoed.at(-1)!.includes('still isolated'));
 

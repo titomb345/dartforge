@@ -10,9 +10,9 @@ DartMUD has mage, fighter, and multi-class archetypes. A class mode toggle in th
 
 ## Phase 0: Git Repo Setup
 
-1. Create `C:\Users\titom\Projects\dartforge\` directory
+1. Create the project directory
 2. `git init` + initial commit
-3. Create GitHub repo on `titomb345` account: `gh repo create titomb345/dartforge --public --source=.`
+3. Create GitHub repo `gh repo create titomb345/dartforge --public --source=.`
 4. Write `CLAUDE.md` with project conventions and architecture docs
 5. Copy this plan into `docs/PLAN.md` in the repo for future session context
 
@@ -25,7 +25,6 @@ DartMUD has mage, fighter, and multi-class archetypes. A class mode toggle in th
 ## Phase 1: Scaffold the Tauri project
 
 ```
-cd C:\Users\titom\Projects
 npm create tauri-app@latest dartforge
 # Select: TypeScript, npm, React, TypeScript
 cd dartforge

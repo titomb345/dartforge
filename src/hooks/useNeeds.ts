@@ -14,5 +14,10 @@ export function useNeeds() {
     setThirst(keepIfEqual(level));
   }, []);
 
-  return { hunger, thirst, updateHunger, updateThirst };
+  const clearNeeds = useCallback(() => {
+    setHunger(null);
+    setThirst(null);
+  }, []);
+
+  return { hunger, thirst, updateHunger, updateThirst, clearNeeds };
 }

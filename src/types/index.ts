@@ -21,7 +21,7 @@ export type Panel =
   | 'babel'
   | 'logs'
   | 'macros'
-  | 'loadout'
+  | 'body'
   | 'help';
 
 export type PinnablePanel =
@@ -34,7 +34,7 @@ export type PinnablePanel =
   | 'currency'
   | 'who'
   | 'babel'
-  | 'loadout';
+  | 'body';
 /** A pinned-panel dock. 'left' is beside the game screen, or in portrait
  *  mode a full-width row above it; 'right' is always a column on its right. */
 export type DockSide = 'left' | 'right';
@@ -50,15 +50,9 @@ export interface PinnablePanelProps {
 }
 
 export type { SkillTier, SkillRecord, CharacterSkillFile, SkillMatchResult } from './skills';
-export type { QuickButtonId, QuickButton, QuickButtonToggle } from './quickButton';
+export type { QuickButtonId, QuickButton, QuickButtonStep, QuickButtonToggle } from './quickButton';
 export type { MacroId, Macro, HotkeyCombo } from './macro';
-export {
-  formatHotkey,
-  hotkeyToString,
-  hotkeyFromEvent,
-  isReservedHotkey,
-  isNumpadKey,
-} from './macro';
+export { formatHotkey, hotkeyToString, hotkeyFromEvent, isNumpadKey } from './macro';
 
 export interface MudOutputPayload {
   data: string;

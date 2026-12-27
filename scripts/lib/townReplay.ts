@@ -50,14 +50,13 @@
  *    town) per character and swaps both at login (useMudConnection fires
  *    onCharacterName on "Running under version" / "reconnecting to old
  *    object"; useMapTracker loads the file and makes fresh localizers). One
- *    shared store let Trilok's Soriktos position swallow Mazorn's next
- *    login (session_2026-08-17T16-59-49-147.log:4114: the keep Bedchamber
+ *    shared store let Helper's Soriktos position swallow Tester's next
+ *    login (the keep Bedchamber
  *    filed as a floater INTO Soriktos, later merged — Soriktos ended up
  *    inside Eris at z=1..7). A same-character re-login resets nothing.
- *    Only MAZORN's numbers are live-faithful: a new character's replay
- *    store starts empty, but live map-trilok.json was hand-copied from
- *    Mazorn's map (Bill, 2026-10-02; the copy dates between Aug 16 23:01
- *    and Aug 17 16:08), so Trilok's rooms and his share of the ground-truth
+ *    Only TESTER's numbers are live-faithful: a new character's replay
+ *    store starts empty, but map-helper.json was copied by hand from
+ *    Tester's map, so Helper's rooms and their share of the ground-truth
  *    and link numbers describe a map the live app never had.
  *  - switchLate models the login race of the app BEFORE Oct 2026 (the
  *    login hold, mapSession.ts, closed it: today the stores switch at the
@@ -71,8 +70,8 @@
  *    swapped stores before reconnecting (PR #77), but an AUTO-login raced
  *    the same way whenever App.tsx's auto-login slot
  *    (autoLoginCharacters[autoLoginActiveSlot]) was not the active character
- *    (session_2026-08-17T02-35-53-777.log:664, trilok → mazorn right after
- *    a typed trilok login; deferring that one too added 17 new rooms and 7
+ *    (helper → tester right after
+ *    a typed helper login; deferring that one too added 17 new rooms and 7
  *    true duplicates, Eris 27 → 34, on the stage-1 engine).
  */
 import * as fs from 'fs';
@@ -84,6 +83,7 @@ import {
   type SurveyResolution,
 } from '../../src/lib/hexLocalizer';
 import { HexMapStore } from '../../src/lib/hexMap';
+import { BoxWatcher } from '../../src/lib/demonBoxes';
 import { dispatchTownLine } from '../../src/lib/townLineEvents';
 import { TownParser, type TownRoomBlock } from '../../src/lib/townParser';
 import {
@@ -134,6 +134,10 @@ export interface ReplayOptions {
   expand: (raw: string, char: string | null) => string[];
   /** One map store per character, swapped at logins (default true) */
   perChar?: boolean;
+  /** With perChar: the characters share one map and only their positions are
+   *  swapped, as live does since v1.33 (sharedMap.ts; default false: a map
+   *  each, which older baselines were measured with) */
+  shared?: boolean;
   /** Model the pre-hold login race for typed-name logins (default false) */
   switchLate?: boolean;
   /** Rejoin logger-split lines (default true) */
@@ -214,7 +218,7 @@ export function mergeCopyIds(
 
 /** The character a live map file belongs to — only its NAME says so
  *  (useMapTracker saves map-<character>.json; the content has no owner).
- *  A prefixed copy counts too ("live-map-mazorn.json"). */
+ *  A prefixed copy counts too ("live-map-tester.json"). */
 /**
  * Whether a hex Room.Info's terrain (its hex and the six around it) matches
  * the terrain `at` gives by relative hex ("dq,dr"): true when at least three
@@ -332,6 +336,8 @@ export class TownReplay {
   townMap = new TownMapStore();
   townLocalizer = new TownLocalizer(this.townMap);
   clock = 1_000_000;
+  /** Demon boxes, as live */
+  readonly boxes = new BoxWatcher();
   /** Basename of the file being replayed and the 1-based line being processed */
   file = '';
   line = 0;
@@ -407,6 +413,7 @@ export class TownReplay {
   ) {
     this.opts = {
       perChar: true,
+      shared: false,
       switchLate: false,
       rejoin: true,
       restart: true,
@@ -552,6 +559,10 @@ export class TownReplay {
     const from = this.char;
     this.retireCounters();
     const key = from ?? 'unknown';
+    if (this.opts.shared) {
+      this.switchPlace(key, next, login, late);
+      return;
+    }
     this.saved.set(
       key,
       JSON.stringify({ town: this.townMap.serialize(), hex: this.hexMap.serialize() })
@@ -569,6 +580,28 @@ export class TownReplay {
     );
     this.freshLocalizers();
     this.hooks.onSwitch?.({ from, to: next, login, late, fresh: !restored });
+  }
+
+  /** Characters on one map (`shared`): through the file, and on from where
+   *  `next` was */
+  private switchPlace(from: string, next: string, login: LoginInfo, late: boolean): void {
+    this.townMap.keepPlace(from);
+    this.hexMap.keepPlace(from);
+    const town = JSON.parse(JSON.stringify(this.townMap.serialize())) as unknown;
+    const hex = JSON.parse(JSON.stringify(this.hexMap.serialize())) as unknown;
+    this.townMap = TownMapStore.deserialize(town);
+    this.hexMap = HexMapStore.deserialize(hex);
+    const fresh = !this.townMap.places.has(next);
+    this.townMap.takePlace(next);
+    this.hexMap.takePlace(next);
+    this.char = next;
+    this.stats.switches++;
+    if (late) this.stats.lateSwitches++;
+    this.switchLog.push(
+      `${this.file}:${login.index + 1} ${from} -> ${next} (shared map${fresh ? ', first time' : ''})`
+    );
+    this.freshLocalizers();
+    this.hooks.onSwitch?.({ from, to: next, login, late, fresh });
   }
 
   // -------------------------------------------------------------------------
@@ -710,6 +743,7 @@ export class TownReplay {
             },
             () => {
               this.townLocalizer.onWilderness();
+              this.boxes.onRoom(null, this.clock);
               const wasWaiting = this.hexLocalizer.waitingForRoomInfo;
               this.countHex(
                 this.hexLocalizer.onSurvey({
@@ -851,10 +885,12 @@ export class TownReplay {
         switch (e.kind) {
           case 'portal':
             this.stats.portals++;
+            this.hexLocalizer.onTransit();
             this.hooks.onPortal?.(e.dirWord);
             break;
           case 'teleport':
             this.stats.teleports++;
+            this.hexLocalizer.onTransit();
             this.hooks.onTeleport?.();
             break;
           case 'forced-move':
@@ -889,6 +925,7 @@ export class TownReplay {
         emittedAtPending = emitted;
       }
       townParser.feedLine(text);
+      this.boxes.onLine(text, this.clock);
       recent.push(text);
       if (recent.length > 8) recent.shift();
       if (late && sawRoomOrSurvey) applyLate();
@@ -963,6 +1000,10 @@ export class TownReplay {
     const sizeBefore = new Map([...this.townMap.towns.values()].map((t) => [t.id, t.rooms.size]));
     const wasActive = this.townLocalizer.active;
     const res = this.townLocalizer.onRoomBlock(block, this.currentAnchor(), this.clock);
+    this.boxes.onRoom(
+      res.kind === 'lost' ? null : (this.townMap.room(res.pos) ?? null),
+      this.clock
+    );
     this.kinds[res.kind] = (this.kinds[res.kind] ?? 0) + 1;
     const byChar = (this.kindsByChar[this.char ?? 'unknown'] ??= {});
     byChar[res.kind] = (byChar[res.kind] ?? 0) + 1;

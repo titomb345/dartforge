@@ -189,9 +189,7 @@ export const PORTAL_TRANSIT_RE = /^(?:> )*You step (?:into|through) the(?: (\w+)
  *    columns on the way back — the regex reads only the first sentence).
  *    Every one is followed by the hall (273) or a city OOC Entrance (273).
  *    Unrecognized, the arrival was an unexplained block: the OOC realm was
- *    filed as floaters inside whichever city the player shifted from (Bill's
- *    live save: a 6-room OOC Area component in Eris; the corpus replay: 6
- *    OOC rooms glued into Eris, 11 into Soriktos).
+ *    filed as floaters inside whichever city the player shifted from.
  *  - the warriors' temple pools, Sanctum <-> Cave of Spirits, both ways with
  *    the same line ("enter pool": 8 DF / 46 MUSH). Only the success line
  *    counts: the failure, "... trying to take you elsewhere, but something
@@ -210,8 +208,8 @@ export const TELEPORT_TRANSIT_RE =
   /^(?:> )*(?:Your body becomes insubstantial\.|You step into the pool and feel power well up from deep within the ground, taking you elsewhere!)/;
 
 /**
- * Forced movement — a group leader moved the player: "Esira leads you up.",
- * "Arthur leads you enter clearing.", "Rikter leads you off to the west"
+ * Forced movement — a group leader moved the player: "Elvia leads you up.",
+ * "Aldwin leads you enter clearing.", "Rolman leads you off to the west"
  * (the one form without a period). Captures the move as a command ("up",
  * "enter clearing", "path"); the owner hands it to
  * TownLocalizer.onForcedMove. All 3,666 "leads you" lines of both corpora
@@ -229,8 +227,7 @@ export const TOWN_FORCED_MOVE_RE =
  * rowboats). A boat is no room of the town it is moored in: rowboats row
  * off to other docks and beaches, so a boat room filed into the town glues
  * whatever shore it puts in at onto that town ("Westmore Dock -[enter
- * rowboat]-> In a Rowboat" in Bill's live save,
- * session_2026-11-05T23-54-55-152.log:7748-7756). The owner calls
+ * rowboat]-> In a Rowboat"). The owner calls
  * TownLocalizer.onBoardBoat; the boat's rooms are not mapped.
  */
 export const BOAT_BOARD_RE = /^(?:> )*You board the [a-z]+\.\s*$/;
@@ -239,7 +236,7 @@ export const BOAT_BOARD_RE = /^(?:> )*You board the [a-z]+\.\s*$/;
  * Leaving a rowboat — "You climb out of the rowboat." (19 MUSH lines),
  * followed by the dock's room block or, on a beach, a wilderness survey.
  * The galley prints nothing: "exit" lands straight on North Pier
- * (session_2026-11-02T22-15-40-061.log:4198-4200), which the localizer
+ *, which the localizer
  * tells from the exit command instead. Only read while aboard.
  */
 export const BOAT_LEAVE_RE = /^(?:> )*You climb out of the [a-z]+\.\s*$/;
@@ -270,8 +267,8 @@ export const TOWN_DARK_RE = /^(?:> )*It is pitch black\./;
  * from a room with no out, "enter" with nothing to enter ("Enter what?": 28
  * DF / 492 MUSH lines). No movement-failure pattern ever covered them, so
  * the dead named move sat at the queue head and claimed the NEXT room
- * block: Bill's `port` alias (activate + enter portal) left "Market -[enter
- * portal]-> Wharf Street" and two more such links in his live save. Most of
+ * block: an alias that activates and enters a portal left "Market -[enter
+ * portal]-> Wharf Street". Most of
  * these replies answer ordinary commands, though (typos, "Read what?",
  * "Unlock what?" — 1,412 "What ?" lines in the DF corpus), so the owner
  * hands every match to TownLocalizer.onUnknownCommand, which attributes it
@@ -289,8 +286,7 @@ const DIR_WORD_RE = /\b(north(?:east|west)?|south(?:east|west)?|east|west|up|dow
  * — "enter pool", "climb branch" — name objects the exits line never
  * mentions.) The parser lists every exit word since Oct 2026, but rooms
  * saved before then carry only these three, and other words come and go
- * with the room ("move mat" uncovers Syphe's "hole":
- * session_2026-07-25T20-28-24-529.log:2138-2147) — a missing one proves
+ * with the room ("move mat" uncovers Syphe's "hole") — a missing one proves
  * nothing.
  */
 export const LISTED_NAMED_EXITS: ReadonlySet<string> = new Set(['back', 'out', 'exit']);
@@ -375,7 +371,7 @@ function isExitItem(item: string): boolean {
  * both exits are doors the phrase is repeated ("an open steel trapdoor
  * leading up and an open iron trapdoor leading down") — and the neighbours
  * agree: the Assembly Hall's east is the Messhall, whose plain "west"
- * leads back (session_2026-07-07T02-57-52-521.log:158-169), and all 470
+ * leads back, and all 470
  * corpus walks through an exit the two readings disagree on find the far
  * side agreeing with this one.
  */
@@ -540,8 +536,7 @@ export class TownParser {
       // A wrapped exits sentence continues on the next line(s) until it
       // closes with a period. The server's wrapper occasionally emits a
       // stray blank line inside one ("...southeast," / "" / " north, and"):
-      // skipped, it no longer truncates the list (dm-2022-02-04.txt:41165
-      // lost north and southwest). Bail if a clearly-foreign line interrupts.
+      // skipped, it no longer truncates the list. Bail if a clearly-foreign line interrupts.
       if (
         this.exitsWrap < MAX_EXITS_WRAP &&
         (blank || (!EXITS_START_RE.test(line) && !NOISE_RE.test(t)))
@@ -708,10 +703,10 @@ type ScanLineKind =
 
 /**
  * Short unterminated lines that are never a room name (none in five years
- * of logs is): speech ends in a quote ("Moirai asks in common, 'Ro
- * please?'"), who-list rows pad their columns ("Verite the troll   Online"),
+ * of logs is): speech ends in a quote ("Morwyn asks in common, 'Ro
+ * please?'"), who-list rows pad their columns ("Vernon the troll   Online"),
  * "Label: value" echoes ("Movement mode: WALKING", peeks "Name: short desc
- * < n s u >"), party-formation rows ("Row 3:Moirai"), "Autosaving
+ * < n s u >"), party-formation rows ("Row 3:Morwyn"), "Autosaving
  * character...Ok". A colon counts only before a space (a line ENDING in one
  * is a list intro, classified first), so a colon inside a word no longer
  * rejects a name; the formation rows are matched by their own shape.

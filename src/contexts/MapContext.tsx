@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { MapTrackerState, MapTrackerActions } from '../hooks/useMapTracker';
 
-type MapContextValue = MapTrackerState & MapTrackerActions;
+export type MapContextValue = MapTrackerState & MapTrackerActions;
 
 const MapContext = createContext<MapContextValue | null>(null);
 

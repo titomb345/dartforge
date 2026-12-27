@@ -45,8 +45,8 @@ winpath() {
   fi
 }
 
-DF_DIR="${DF_SESSIONS:-C:/Users/titom/Dropbox/DM/Dartforge/sessions}"
-ALIASES="${DF_ALIASES:-C:/Users/titom/Dropbox/DM/Dartforge/aliases.json}"
+DF_DIR="${DF_SESSIONS:-$HOME/Dropbox/DM/Dartforge/sessions}"
+ALIASES="${DF_ALIASES:-$HOME/Dropbox/DM/Dartforge/aliases.json}"
 ORACLE="${GT_ORACLE:-$REPO/scripts/gt/.cache/oracle.json}"
 OUT="$REPO/scripts/gt/.cache/validate/$(date +%Y%m%d-%H%M%S)"
 MODES="pc late"

@@ -75,7 +75,7 @@ const cases: [string, string[], TownLineEvent[]][] = [
     ['teleport'],
     [{ kind: 'teleport' }],
   ],
-  ['Esira leads you up.', ['forced:up@5000'], [{ kind: 'forced-move', move: 'up', queued: true }]],
+  ['Elvia leads you up.', ['forced:up@5000'], [{ kind: 'forced-move', move: 'up', queued: true }]],
   [
     'It is pitch black.  You smell damp, stagnant air.',
     ['dark@5000'],
@@ -102,7 +102,7 @@ for (const [line, calls, events] of cases) {
   const rec = new Recorder();
   rec.forcedResult = false;
   rec.unknownResult = true;
-  const forced = dispatchTownLine('Rikter leads you off to the west', rec, 1);
+  const forced = dispatchTownLine('Rolman leads you off to the west', rec, 1);
   check(
     JSON.stringify(forced) === '[{"kind":"forced-move","move":"west","queued":false}]',
     `A: an unqueued forced move says so (${JSON.stringify(forced)})`

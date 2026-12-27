@@ -84,6 +84,8 @@ export interface TriggerLineResult {
    * here; the line that completes the block is gagged by its match.
    */
   blockGag: boolean;
+  /** Too many went off within a second: some that match were left out */
+  skipped: boolean;
 }
 
 /** Counter to throttle cooldownMap pruning (runs every ~100 calls) */
@@ -115,17 +117,19 @@ export function matchTriggers(
 
   const matches: TriggerMatch[] = [];
   let blockGag = false;
+  let skipped = false;
 
   const lowerLine = strippedLine.toLowerCase();
 
   for (const prepared of single) {
     const { trigger } = prepared;
     // Global rate limit check
-    if (recentFires.length >= MAX_FIRES_PER_SECOND) break;
+    if (recentFires.length >= MAX_FIRES_PER_SECOND) {
+      skipped = true;
+      break;
+    }
 
-    // Per-trigger cooldown check
-    const lastFired = cooldownMap.get(trigger.id) ?? 0;
-    if (trigger.cooldownMs > 0 && now - lastFired < trigger.cooldownMs) continue;
+    if (coolingDown(trigger, now)) continue;
 
     const result = matchSingle(strippedLine, lowerLine, rawLine, prepared);
     if (result) {
@@ -143,7 +147,10 @@ export function matchTriggers(
     const buf = mlBuffers.get(trigger.id);
     if (!buf) continue;
 
-    if (recentFires.length >= MAX_FIRES_PER_SECOND) break;
+    if (recentFires.length >= MAX_FIRES_PER_SECOND) {
+      skipped = true;
+      break;
+    }
 
     buf.stripped.push(strippedLine);
     buf.raw.push(rawLine);
@@ -167,7 +174,11 @@ export function matchTriggers(
     const { trigger } = prepared;
     if (mlBuffers.has(trigger.id)) continue;
 
-    if (recentFires.length >= MAX_FIRES_PER_SECOND) break;
+    if (recentFires.length >= MAX_FIRES_PER_SECOND) {
+      skipped = true;
+      break;
+    }
+    if (coolingDown(trigger, now)) continue;
 
     const startResult = matchSingle(strippedLine, lowerLine, rawLine, prepared);
     if (startResult) {
@@ -178,8 +189,6 @@ export function matchTriggers(
       const endMatched = testEndPattern(prepared, strippedLine);
       if (endMatched) {
         // Fire immediately with this single line
-        const lastFired = cooldownMap.get(trigger.id) ?? 0;
-        if (trigger.cooldownMs > 0 && now - lastFired < trigger.cooldownMs) continue;
         const result = fireMultiLineBuffer(prepared, buf);
         if (result) {
           matches.push(result);
@@ -193,7 +202,43 @@ export function matchTriggers(
     }
   }
 
-  return { matches, blockGag };
+  return { matches, blockGag, skipped };
+}
+
+function coolingDown(trigger: Trigger, now: number): boolean {
+  return trigger.cooldownMs > 0 && now - (cooldownMap.get(trigger.id) ?? 0) < trigger.cooldownMs;
+}
+
+/**
+ * What would go off on a line, in the order it would: for trying things out.
+ * Cooldowns and the live triggers' counts play no part and are not touched.
+ * A multi-line trigger is asked for the line it starts on.
+ */
+export function previewTriggers(line: string, triggers: Trigger[]): TriggerMatch[] {
+  const { single, multiLine } = prepare(triggers);
+  const lower = line.toLowerCase();
+  return [...single, ...multiLine].flatMap((p) => matchSingle(line, lower, line, p) ?? []);
+}
+
+/**
+ * The same for a multi-line trigger and the lines of a block: where it starts,
+ * and where it ends (null: it does not within these lines). Null when none of
+ * them starts it.
+ */
+export function previewBlock(
+  lines: string[],
+  trigger: Trigger
+): { from: number; to: number | null; match: TriggerMatch } | null {
+  const [prepared] = prepare([{ ...trigger, enabled: true }]).multiLine;
+  if (!prepared) return null;
+  const from = lines.findIndex((l) => matchSingle(l, l.toLowerCase(), l, prepared));
+  if (from < 0) return null;
+  const block = lines.slice(from, from + ML_MAX_LINES);
+  const end = block.findIndex((l) => testEndPattern(prepared, l));
+  const held = end < 0 ? block : block.slice(0, end + 1);
+  const full = end >= 0 || held.length === ML_MAX_LINES;
+  const match = fireMultiLineBuffer(prepared, { stripped: held, raw: held });
+  return match && { from, to: full ? from + held.length - 1 : null, match };
 }
 
 /** Test an end pattern (regex) against a stripped line */

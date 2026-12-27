@@ -16,8 +16,8 @@
  *    through reboots. A hex's own `num` does not (47ca1a4315b7 became
  *    bf68cc683fd3, then cfd8f004c564, with the same six neighbor addresses),
  *    so a hex is known by the address its neighbors give it, never by num.
- *    A blank address is an exit the game does not offer: every blank one
- *    in the logs led onto water, or a few onto wasteland.
+ *    A blank address is an exit the game does not offer: the blank ones
+ *    lead onto water, or a few onto wasteland.
  *  - On live every town exit is blank: a town room's `num` is all it has.
  *    It names one room (no other room had it), and stays through a reboot
  *    (beta, Dec 4), but not always: the beta keep's senior Bedchamber was

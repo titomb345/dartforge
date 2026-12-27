@@ -27,6 +27,8 @@ export interface Trigger {
   enabled: boolean;
   /** User-assigned group for organization */
   group: string;
+  /** Off because its group was switched off: comes back on with the group */
+  offWithGroup?: boolean;
   /** Cooldown in milliseconds before this trigger can fire again (0 = no cooldown) */
   cooldownMs: number;
   /** Suppress the matched line from terminal output */
@@ -58,13 +60,6 @@ export interface Trigger {
 /** Pre-fill data for creating a trigger from the terminal context menu */
 export interface TriggerPrefill {
   pattern: string;
-  matchMode: TriggerMatchMode;
-  gag: boolean;
-  body: string;
-  group: string;
-  bodyMode?: BodyMode;
-  multiLine?: boolean;
-  endPattern?: string;
 }
 
 /** Result of a trigger match — used by the trigger engine */

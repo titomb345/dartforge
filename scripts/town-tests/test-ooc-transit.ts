@@ -7,18 +7,17 @@
  * pools move them between the Sanctum and the Cave of Spirits ("You step
  * into the pool and feel power well up ..."). Unrecognized, the arrival was
  * an unexplained block: the OOC realm was filed as floaters INSIDE the city
- * the player shifted from (Bill's live save: a 6-room OOC Area component in
- * Eris; the corpus replay glued 6 OOC rooms into Eris and 11 into Soriktos),
+ * the player shifted from (the corpus replay glued 6 OOC rooms into Eris and 11 into
+ * Soriktos),
  * and the pool's Cave of Spirits sat in the temple's town under an "enter
  * pool" link — plus two false "enter path" ones from the `ep` alias.
  *
  *  A. The live form (blank lines kept, as OutputFilter hands them over: the
- *     hall frames its notes notice with blank lines) of an Eris round trip,
- *     dm-2026-01-16.txt:263 / dm-2026-02-21.txt:307: the OOC realm is a town
+ *     hall frames its notes notice with blank lines) of an Eris round trip: the OOC realm is a town
  *     of its own; the shift back lands on the Entrance the player left, and
  *     its walked links survive.
  *  B. Moves typed after `plane shift` run at the destination
- *     (session_2026-08-28T16-24-18-048.log:9175: "s" before the transit
+ *     ("s" before the transit
  *     line walks from the Entrance to the Post Office), on a landing by
  *     memory and on a fresh entry alike; a move sent BEFORE it is spent by
  *     the time the transit line arrives.
@@ -27,8 +26,7 @@
  *  D. ... and the memory is persisted (a login inside the OOC realm), follows
  *     a merge, goes with a deleted town or a cleared store, and a bad saved
  *     one is dropped.
- *  E. The temple pool both ways (session_2026-07-01T15-45-27-282.log:13201-
- *     13265, `ep` = enter path + enter pool): the Cave of Spirits is not
+ *  E. The temple pool both ways (`ep` = enter path + enter pool): the Cave of Spirits is not
  *     filed into the temple, no "enter pool"/"enter path" named links, the
  *     way back lands on the Sanctum. The Blue Pearl's swimming pool, also
  *     "enter pool" but without the transit line, stays a plain named exit.
@@ -73,7 +71,6 @@ const alias = (pattern: string, body: string): Alias => ({
   createdAt: '2026-02-19T06:04:58.921Z',
   updatedAt: '2026-02-19T06:04:58.921Z',
 });
-// Bill's alias (frozen aliases.json)
 const expand = makeExpander([alias('ep', 'enter path\nenter pool')]);
 const fx = new SessionFixture('ooc-transit-');
 
@@ -417,7 +414,7 @@ const CAVE = `|Cave of Spirits
 |There is one obvious exit: out.`;
 const POOL_LINE =
   '|You step into the pool and feel power well up from deep within the ground, taking you elsewhere!';
-// The pool failing (all 4 MUSH sightings in the Cave, e.g. dm-2025-08-07.txt:10010)
+// The pool failing (all 4 MUSH sightings in the Cave)
 const UNRECEPTIVE =
   'You step into the pool and feel power well up from deep within the ground, trying to take you elsewhere, but something seems unreceptive on the other end.';
 {
@@ -491,13 +488,13 @@ for (const line of [
   'You feel reality bend around you as you are taken bodily to the spirit plane.',
   'You finish the incantation and the spell is unleashed!',
   'You step into the north portal.',
-  "Moirai says in common, 'Your body becomes insubstantial.'",
+  "Morwyn says in common, 'Your body becomes insubstantial.'",
 ]) {
   check(!TELEPORT_TRANSIT_RE.test(line), `F: no teleport: "${line.slice(0, 50)}..."`);
 }
 
 // --- G: the newest transit line wins -----------------------------------------------
-// (session_2026-06-29T19-35-13-085.log:1169-1186, the hub's north portal)
+// (the hub's north portal)
 const CHAMBER = `|Portal Chamber
 |This is a large open room ringed by seven arch-shaped portals of some dark
 |bluish stone, one at each of the compass points except for east.  Between the
@@ -707,8 +704,7 @@ const ERIS_ROAD = `|Eris Road
 const holders = (map: TownMapStore, key: string) =>
   [...map.towns.values()].filter((t) => t.anchors[key] !== undefined).map((t) => t.name);
 {
-  // Eris, entered from 0:7,5 at Eris Road (session_2026-06-19T06-54-30-220.log:627,
-  // the corpus replay's anchor); the player stands on the OOC Entrance
+  // Eris, entered from 0:7,5 at Eris Road (the corpus replay's anchor); the player stands on the OOC Entrance
   const map = new TownMapStore();
   const eris = map.createTown('Eris');
   const road = map.addRoom(eris, parse(ERIS_ROAD), 0, 0, 0, 0);

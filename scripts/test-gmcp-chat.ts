@@ -1,0 +1,171 @@
+/**
+ * Chat and improvements told twice, as text and as GMCP (src/lib/gmcpChat.ts,
+ * src/lib/twinFilter.ts, parseImprove in src/lib/gmcpSkills.ts): every message
+ * once, whichever side has it and whichever comes first.
+ *
+ * Usage: npx tsx scripts/test-gmcp-chat.ts
+ */
+import { isYell } from '../src/lib/chatPatterns';
+import { matchSkillLine } from '../src/lib/skillPatterns';
+import { parseImprove } from '../src/lib/gmcpSkills';
+import { OutputFilter } from '../src/lib/outputFilter';
+import { TWIN_WINDOW_MS, TwinFilter } from '../src/lib/twinFilter';
+import type { ChatMessage } from '../src/types/chat';
+
+let failed = 0;
+function check(what: string, cond: boolean, got?: unknown) {
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${what}${cond ? '' : ` (${JSON.stringify(got)})`}`);
+  if (!cond) failed = 1;
+}
+
+type Step = string | Record<string, string>;
+const say = (text: string, subtype = 'say') => ({ channel: 'say', subtype, talker: '', text });
+
+/** Text lines and GMCP messages in order; what reaches the chat window */
+function chat(...steps: Step[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  const filter = new OutputFilter({ onChat: (m) => out.push(m) });
+  filter.activeCharacter = 'tester';
+  filter.signatureResolver = (body) =>
+    body.endsWith(' -Ned') ? { playerName: 'Ned', message: body.slice(0, -5) } : null;
+  for (const s of steps) {
+    if (typeof s === 'string') filter.filter(`${s}\r\n`);
+    else filter.gmcpChat(JSON.stringify(s));
+  }
+  filter.reset();
+  return out;
+}
+const brief = (ms: ChatMessage[]) =>
+  ms.map((m) => `${m.type} ${m.sender}: ${m.message}`).join('; ');
+function reaches(what: string, steps: Step[], want: string) {
+  const got = brief(chat(...steps));
+  check(what, got === want, got);
+}
+
+const HELLO = "Jane says in magic, 'Hello'";
+reaches('text, then GMCP: once', [HELLO, say(HELLO)], 'say Jane: Hello');
+reaches('GMCP, then text: once', [say(HELLO), HELLO], 'say Jane: Hello');
+reaches('text alone (GMCP off)', [HELLO], 'say Jane: Hello');
+reaches('GMCP alone', [say(HELLO)], 'say Jane: Hello');
+reaches(
+  'said twice: twice',
+  [HELLO, HELLO, say(HELLO), say(HELLO)],
+  'say Jane: Hello; say Jane: Hello'
+);
+reaches(
+  'wrapped over two lines',
+  [
+    "Jane says in magic, 'a safe room. It's a",
+    "higher ceiling'",
+    say("Jane says in magic, 'a safe room. It's a\nhigher ceiling'"),
+  ],
+  "say Jane: a safe room. It's a higher ceiling"
+);
+
+const tell = (talker: string, text: string) => ({ channel: 'tell', talker, text });
+reaches(
+  'tell by name',
+  ["Gerold tells you 'not that one.'", tell('Gerold', 'not that one.')],
+  'tell Gerold: not that one.'
+);
+{
+  const own = chat("You tell Gerold 'oh?'", tell('Tester', 'oh?'));
+  check(
+    'own tell once, with whom it went to',
+    own.length === 1 && own[0].isOwn === true && own[0].to === 'Gerold',
+    own
+  );
+}
+reaches(
+  'a question by tell',
+  ["Gerold asks you 'oh?'", tell('Gerold', 'oh?'), "You ask Gerold 'eh?'", tell('Tester', 'eh?')],
+  'tell Gerold: oh?; tell tester: eh?'
+);
+reaches("a shopkeeper's list is no tell", ["Felora tells you, 'Here's what I've got:'"], '');
+const magic = (subtype: string, text: string) => ({ channel: 'magic', subtype, talker: '', text });
+reaches(
+  'mental touch, signed',
+  ["A mental touch tells you: 'may I help? -Ned'", magic('tell', 'may I help? -Ned')],
+  'tell Ned: may I help?'
+);
+reaches('zephyr', [magic('zephyr', 'hi -Ned'), "A voice seems to say: 'hi -Ned'"], 'sz Ned: hi');
+
+const ooc = (talker: string, text: string) => ({ channel: 'ooc', talker, text });
+reaches('OOC', ["Jane says (OOC),'hi'", ooc('Jane', 'hi')], 'ooc Jane: hi');
+reaches('own OOC once', ["You say (OOC), 'hi'", ooc('Tester', 'hi')], 'ooc tester: hi');
+reaches(
+  'improvements announced on OOC: kept out',
+  ["Reeve says (OOC),'hafted+'", ooc('Reeve', 'hafted+')],
+  ''
+);
+reaches(
+  "one's own words don't hide another's",
+  ["You say (OOC), 'hi'", ooc('Jane', 'hi')],
+  'ooc tester: hi; ooc Jane: hi'
+);
+reaches(
+  'announcement',
+  [
+    '[announcement] Gerold : back soon',
+    { channel: 'system', subtype: 'announcement', talker: '', text: 'Gerold : back soon' },
+  ],
+  'ooc Gerold: back soon'
+);
+
+const DEMON = "Carrion demon exclaims in dark_tongue, 'Mmmm, fresh meat!'";
+reaches('a name of two words', [DEMON, say(DEMON)], 'say Carrion demon: Mmmm, fresh meat!');
+const CAPN = "Cap'n shouts in common, 'All aboard for Argent!'";
+reaches(
+  'a name with an apostrophe',
+  [CAPN, say(CAPN, 'shout')],
+  "shout Cap'n: All aboard for Argent!"
+);
+reaches(
+  'bells and emotes: no chat',
+  [say('You hear the faint sound of bells.', 'shout'), say('Zebra nibbles.', 'emote')],
+  ''
+);
+{
+  const [m] = chat(say("Jane asks you in magic, 'Ready, are you?'"));
+  check(
+    'directed, with its language',
+    m?.directed === true && m.language === 'magic' && m.message === 'Ready, are you?',
+    m
+  );
+  const [other] = chat(say("The black knight says to Jane in common, 'Go'"));
+  check(
+    'to someone else',
+    other?.sender === 'The black knight' && !other.directed && other.language === 'common',
+    other
+  );
+  const [yell] = chat(say("Demon lord yells in common, 'Run'", 'yell'));
+  const [shout] = chat(say("Jane shouts in common, 'he yells'", 'shout'));
+  check('yells and shouts told apart', isYell(yell) && !isYell(shout));
+}
+{
+  const f = new OutputFilter({ onChat: () => check('damaged messages: nothing', false) });
+  for (const d of ['', '{', 'null', '[]', '{"channel":"say"}', '{"channel":"new","text":"x"}'])
+    f.gmcpChat(d);
+}
+{
+  const t = new TwinFilter();
+  t.isTwin('text', 'parry', 0);
+  check('too late to be the same', !t.isTwin('gmcp', 'parry', TWIN_WINDOW_MS + 1));
+}
+{
+  const data = (o: object) => JSON.stringify({ who: 'Tester', is_pet: 0, skill: 'parry', ...o });
+  const read = parseImprove(data({ rank: 'Mythic' }), 'Tester');
+  check('improvement with its rank', read?.skill === 'parry' && read.rank === 'Mythic', read);
+  check('without a rank', parseImprove(data({}), null)?.rank === null);
+  check(
+    "a pet's or another's: not ours",
+    !parseImprove(data({ is_pet: 1 }), 'Tester') && !parseImprove(data({}), 'Helper')
+  );
+}
+{
+  const improved = (skill: string) =>
+    matchSkillLine(`* You think your ${skill} skill has improved. *`);
+  check('an improvement by text', improved('parry')?.type === 'self-improve');
+  check("a Creator's clue-by-four counts too", improved('enlightenment')?.type === 'self-improve');
+}
+process.exit(failed);

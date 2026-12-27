@@ -1,6 +1,6 @@
 import type { TriggerMatch } from '../types/trigger';
 import { substituteCaptures, expandTriggerBody } from './triggerEngine';
-import { executeTriggerScript } from './scriptEngine';
+import { runScript, triggerWords } from './scriptEngine';
 import { executeCommands, type CommandRunner } from './commandUtils';
 
 export interface TriggerRunContext {
@@ -49,10 +49,14 @@ export function applyTriggerMatches(
     if (match.trigger.body.trim()) {
       const work =
         match.trigger.bodyMode === 'script'
-          ? executeTriggerScript(
+          ? runScript(
+              {
+                kind: 'trigger',
+                id: match.trigger.id,
+                name: match.trigger.name || match.trigger.pattern,
+              },
               match.trigger.body,
-              match,
-              ctx.activeCharacter,
+              triggerWords(match, ctx.activeCharacter),
               ctx.runner,
               ctx.globalScript
             )

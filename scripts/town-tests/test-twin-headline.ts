@@ -6,10 +6,10 @@
  * "Positive" identifications — a walked link followed, a look's re-print, a
  * walked named exit — are only name-verified, so they can land on a
  * word-identical twin. A login resumed on the keep's north-wing Bedchamber
- * while Bill stood in its south-wing twin (word-identical: no check can
+ * while the player stood in its south-wing twin (word-identical: no check can
  * tell them apart), and the walked link west reached "its" Vestibule —
  * printing the SOUTH vestibule's text into the north one
- * (session_2026-07-06T20-19-27-332.log:112). The overwritten room then
+ *. The overwritten room then
  * disagreed with its own next sighting (07-07T07-13-20-126.log:2777), and a
  * corrupted description vetoes correct reuse later. A block opening with a
  * different identity headline (first sentence, lighting / ambient /
@@ -39,7 +39,6 @@ const block = (name: string, exits: string, desc: string): TownRoomBlock => ({
   exits: parseTownExits(exits),
 });
 
-// session_2026-07-06T20-19-27-332.log / 07-07T07-13-20-126.log
 const vestibule = (side: 'north' | 'south') =>
   block(
     'Vestibule',

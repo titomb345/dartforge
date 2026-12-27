@@ -1,13 +1,15 @@
 import { createContext, useContext } from 'react';
 import type { ActiveTimerBadge } from '../hooks/useTimerEngines';
 import type { MovementMode } from '../lib/movementMode';
+import type { AutoChannelState } from '../lib/autoChannel';
 import type { AutoPowercastNext, AutoPowercastPhase } from '../lib/autoPowercast';
 import type { AnnounceMode } from '../types';
 
 export interface CommandInputState {
   // Connection
   connected: boolean;
-  disabled: boolean;
+  /** A character is in */
+  loggedIn: boolean;
   passwordMode: boolean;
   skipHistory: boolean;
   // Refs
@@ -35,10 +37,20 @@ export interface CommandInputState {
   equipRefreshMinutes: number;
   equipNextAt: number | null;
   onToggleEquipAutoRefresh: () => void;
+  statsCheckEnabled: boolean;
+  statsCheckMinutes: number;
+  statsNextAt: number | null;
+  onToggleStatsCheck: () => void;
   // Action blocking
   actionBlocked: boolean;
   actionBlockLabel: string | null;
-  actionQueueLength: number;
+  /** Commands waiting for it to end */
+  actionQueue: readonly string[];
+  /** Take one out (the command too: the queue may have moved on) */
+  onDropQueued: (index: number, command: string) => void;
+  onClearQueue: () => void;
+  /** Send them now, like /unblock */
+  onReleaseQueue: () => void;
   // Movement mode
   movementMode: MovementMode;
   onToggleMovementMode: () => void;
@@ -80,6 +92,7 @@ export interface CommandInputState {
   onStopRefresh: () => void;
   // Auto-powercast
   powercastActive: boolean;
+  powercastPaused: boolean;
   powercastPhase: AutoPowercastPhase;
   powercastWaitingFor: AutoPowercastNext | null;
   powercastAuraLabel: string | null;
@@ -87,15 +100,28 @@ export interface CommandInputState {
   powercastChannelCount: number;
   powercastCycleCount: number;
   onStopPowercast: () => void;
+  // Auto-channel
+  channelState: AutoChannelState;
+  /** What a powercast costs: the spell casting count (0: not known) */
+  castCost: number;
+  onStopChannel: () => void;
   // Announce
   announceMode: AnnounceMode;
   onStopAnnounce: () => void;
+
+  /** A chip did what this command does: toggle buttons with it go to that step */
+  onDoneBy: (command: string) => void;
   // Custom timers
   activeTimers: ActiveTimerBadge[];
+  /** When each running timer goes off next, by its id */
+  timerNextFires: Readonly<Record<string, number>>;
   onToggleTimer: (id: string) => void;
   // History
   initialHistory: string[];
   onHistoryChange: (history: string[]) => void;
+  /** Kept at the top of the history panel */
+  pinnedCommands: readonly string[];
+  onTogglePinned: (command: string) => void;
 }
 
 const CommandInputContext = createContext<CommandInputState | null>(null);

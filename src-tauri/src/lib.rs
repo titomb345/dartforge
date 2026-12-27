@@ -3,6 +3,7 @@ mod companion;
 mod connection;
 mod events;
 mod storage;
+mod web;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -219,7 +220,7 @@ pub fn run() {
     env_logger::init();
 
     // Create a long-lived broadcast channel for companion WebSocket clients
-    let (broadcast_tx, _) = broadcast::channel::<companion::CompanionMessage>(256);
+    let (broadcast_tx, _) = broadcast::channel::<companion::CompanionMessage>(1024);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -247,11 +248,14 @@ pub fn run() {
             companion::broadcast_companion_vitals,
             companion::broadcast_companion_config,
             companion::broadcast_companion_state,
+            companion::broadcast_companion_news,
             companion::broadcast_companion_sound,
             storage::resolve_data_dir,
             storage::get_active_data_dir,
+            storage::claim_shared_map,
             storage::read_data_file,
             storage::write_data_file,
+            storage::data_file_changed,
             storage::read_text_file,
             storage::write_text_file,
             storage::delete_text_file,
@@ -263,6 +267,8 @@ pub fn run() {
             storage::prune_backups,
             storage::append_to_log,
             storage::list_session_logs,
+            storage::describe_session_logs,
+            storage::open_session_log,
             storage::read_session_log,
             storage::search_session_logs,
             storage::delete_session_log,
@@ -270,6 +276,7 @@ pub fn run() {
             storage::get_sound_base64,
             storage::remove_custom_sound,
             storage::list_custom_sounds,
+            web::web_request,
             read_system_file,
             write_system_file,
             store_credential,

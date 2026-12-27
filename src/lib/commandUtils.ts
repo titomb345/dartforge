@@ -1,4 +1,4 @@
-import type { ExpandedCommand } from '../types/alias';
+import type { Alias, AliasId, ExpandedCommand } from '../types/alias';
 import type { Variable } from '../types/variable';
 import { expandVariables, expandSkillFunctions } from './variableEngine';
 
@@ -137,20 +137,51 @@ export function formatCommandPreview(
       case 'error':
         lines.push(`[error] ${cmd.message}`);
         break;
+      case 'script':
+        lines.push(`[script] ${cmd.alias.name || cmd.alias.pattern}`);
+        break;
     }
   }
   return lines;
+}
+
+export const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+/** "0.5 s", "45 s", "5 min", "1 min 30 s" */
+export function sayTime(ms: number): string {
+  if (ms < 60_000) return `${Math.round(ms / 100) / 10} s`;
+  const min = Math.floor(ms / 60_000);
+  const s = Math.round((ms % 60_000) / 1000);
+  return s ? `${min} min ${s} s` : `${min} min`;
 }
 
 /** Callbacks for command execution — lets callers customize send/echo behavior. */
 export interface CommandRunner {
   send: (text: string) => Promise<void>;
   echo: (text: string) => void;
-  expand: (input: string) => ExpandedCommand[];
+  /** `exclude`: aliases to leave alone (a script must not start itself again) */
+  expand: (input: string, exclude?: Set<AliasId>) => ExpandedCommand[];
+  /** Runs an alias written as a script, sending through `self` */
+  runAlias: (
+    alias: Alias,
+    args: string[],
+    exclude: Set<AliasId>,
+    self: CommandRunner
+  ) => Promise<void>;
   setVar: (name: string, value: string, scope: 'character' | 'global') => void;
+  /**
+   * Another number after every connect and disconnect. What was started on one
+   * connection sends nothing on the next: after a wait it would land in the
+   * login prompt. Left out: it does not matter
+   */
+  connection?: () => number;
+  /** Between commands; left out: really wait */
+  wait?: (ms: number) => Promise<void>;
   convert: (args: string) => void;
   getVariables: () => Variable[];
   getSkillCount: (skillName: string) => number;
+  /** "dpd" -> "delior's_pocket_dimension" (skillLookup.ts); '' when no one skill fits */
+  findSkill: (nickname: string) => string;
   readFile: (path: string) => Promise<string>;
   writeFile: (path: string, content: string) => Promise<void>;
   playSound: (id: number | string) => void;
@@ -177,6 +208,8 @@ export interface CommandRunner {
   } | null;
   getMovementMode: () => string;
   setMovementMode: (mode: string) => void;
+  /** Muted in the chat window, or a gagged NPC */
+  isMuted: (name: string) => boolean;
 }
 
 /**
@@ -197,10 +230,14 @@ export async function executeCommands(
   const overrides = localVars ?? [];
   const ev = (text: string) => {
     const withVars = expandVariables(text, [...overrides, ...runner.getVariables()]);
-    return expandSkillFunctions(withVars, runner.getSkillCount);
+    return expandSkillFunctions(withVars, runner.getSkillCount, runner.findSkill);
   };
 
+  const startedOn = runner.connection?.();
+
   for (const cmd of commands) {
+    // (A wait may have outlived the connection)
+    if (runner.connection?.() !== startedOn) return;
     switch (cmd.type) {
       case 'send': {
         const expanded = ev(cmd.text);
@@ -215,7 +252,7 @@ export async function executeCommands(
         break;
       }
       case 'delay':
-        await new Promise<void>((r) => setTimeout(r, cmd.ms));
+        await (runner.wait ?? wait)(cmd.ms);
         break;
       case 'echo':
         runner.echo(ev(cmd.text));
@@ -229,6 +266,7 @@ export async function executeCommands(
         runner.echo(`[Spam: ${cmd.command} (x${cmd.count})]`);
         const expanded = runner.expand(ev(cmd.command));
         for (let i = 0; i < cmd.count; i++) {
+          if (runner.connection?.() !== startedOn) return;
           await executeCommands(expanded, runner, spamDepth + 1, overrides);
         }
         break;
@@ -253,6 +291,9 @@ export async function executeCommands(
         break;
       case 'error':
         runner.echo(`\x1b[31m${cmd.message}\x1b[0m`);
+        break;
+      case 'script':
+        await runner.runAlias(cmd.alias, cmd.args.map(ev), cmd.exclude, runner);
         break;
     }
   }

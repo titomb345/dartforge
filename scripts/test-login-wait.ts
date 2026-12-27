@@ -9,6 +9,7 @@
 import { LoginWaitTracker, loginWaitText, type LoginWait } from '../src/lib/loginWait';
 import { OutputFilter } from '../src/lib/outputFilter';
 import { stripAnsi } from '../src/lib/ansiUtils';
+import { promptIn } from '../src/lib/loginPrompts';
 
 let failed = 0;
 function check(what: string, cond: boolean) {
@@ -24,6 +25,22 @@ const PROMPT =
   'Enter your \x1b[0;33mCharacter Name\x1b[0m (direct login) or \x1b[0;33mEmail Address\x1b[0m ' +
   '(account menu), or type \x1b[0;33mnew\x1b[0m to create an account.\r\n\r\n' +
   'Character Name or Email: ';
+
+// The saved password answers the login, never somebody's words
+check('name prompt', promptIn(PROMPT, false) === 'name');
+check('password prompt', promptIn('Password: ', false) === 'password');
+for (const said of [
+  "Soda says, 'the password: swordfish'\r\n",
+  "Soda tells you, 'password:'\r\n",
+  'Password: hunter2\r\n',
+  'A sign reads: Name: Bob\r\n> ',
+  "Soda says, 'my password:",
+])
+  check(`in the game, no prompt: ${said.trim()}`, promptIn(said, true) === null);
+check(
+  'in the game, a line left open for a new password',
+  promptIn('\r\n\x1b[0;33mNew password: \x1b[0m', true) === 'password'
+);
 
 function session() {
   let clock = 0;

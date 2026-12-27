@@ -1,7 +1,8 @@
 import type { ActionBlocker } from './actionBlocker';
-import { buildDoorSequence } from './doorSequence';
+import { buildDoorSequence, type DoorAhead } from './doorSequence';
 import { applyMovementMode, type MovementMode } from './movementMode';
 import type { AutoInscriber } from './autoInscriber';
+import type { AutoLast } from './autoLast';
 import {
   AUTOCAST_BLOCK_LABEL,
   describeBatchRule,
@@ -9,14 +10,17 @@ import {
   type AutoCaster,
 } from './autoCaster';
 import type { AutoConc } from './autoConc';
-import { formatDelay, type AutoStudy } from './autoStudy';
+import { formatDelay, formatStudies, type AutoStudy } from './autoStudy';
 import { MAX_REFRESH_TARGETS, type AutoRefresh } from './autoRefresh';
+import type { PowercastJournal } from '../contexts/PowercastContext';
+import { byModifier, castTable, percentText, sayBest } from './powercasts';
+import { channelPace, type AutoChannel } from './autoChannel';
+import { sayStored, SCINT } from './storedAura';
 import { auraPhrase, formatModifier, type AutoPowercast, type Vitals } from './autoPowercast';
 import { AURA_LEVELS, findAuraLevel } from './auraPatterns';
 import { parseConvertCommand, formatMultiConversion } from './currency';
+import { lookUpSkill, splitSkillArg } from './skillLookup';
 import { getSpellByAbbr, findSpellFuzzy } from './spellData';
-import { getSkillByAbbr, findSkillFuzzy } from './skillData';
-import { fuzzyMatchKey } from './nameUtils';
 import { SKILL_TIERS, getTierForCount, getImprovesToNextTier } from './skillTiers';
 import type { Variable } from '../types/variable';
 import type { AnnounceMode } from '../types';
@@ -29,11 +33,11 @@ import { EMPTY_LIMB, type AllocData, type AllocProfile, type LimbAllocation } fr
 /** Shared context passed to all built-in command handlers */
 export interface BuiltinContext {
   writeToTerm: (text: string) => void;
-  sendCommand: (cmd: string) => Promise<void>;
+  sendCommand: (cmd: string) => Promise<unknown>;
   sendCommandViaRef: () => Promise<(cmd: string) => Promise<void>>;
   /** Send a command the action blocker held, now released: past the
    *  blocker, but tracked (mapper, loadout) and logged as sent like any */
-  sendReleased: (cmd: string) => Promise<void>;
+  sendReleased: (cmd: string) => Promise<unknown>;
   /** Run the app's own checks (who, equip, ...) that came due during a block. */
   runBackgroundChecks: () => void;
   actionBlocker: ActionBlocker;
@@ -44,7 +48,14 @@ export interface BuiltinContext {
   autoStudy: AutoStudy;
   autoRefresh: AutoRefresh;
   autoPowercast: AutoPowercast;
+  autoChannel: AutoChannel;
+  /** The powercast journal, oldest first */
+  powercasts: () => PowercastJournal;
+  /** What /autocast, /autoinscribe and /autostudy were last started with */
+  autoLast: AutoLast;
   cycleMovementMode: () => void;
+  /** The door this way, as the town map knows it */
+  doorAhead: (dir: string) => DoorAhead | null;
   /** The live movement mode (lead / row / sneak prefix for bare moves) */
   movementMode: () => MovementMode;
   appSettings: {
@@ -63,8 +74,8 @@ export interface BuiltinContext {
   /** The status bar's live concentration and aura readings. */
   vitals: () => Vitals;
   improveCounters: () => {
-    counters: ImproveCounter[];
-    activeCounterId: string | null;
+    /** As they are now, though the page has not drawn it yet */
+    newest: () => { counters: ImproveCounter[]; activeCounterId: string | null };
     periodLengthMinutes: number;
     getElapsedMs: (c: ImproveCounter) => number;
     getPerMinuteRate: (c: ImproveCounter) => number;
@@ -92,9 +103,10 @@ export interface AllocCommandTarget {
   /** The newest data, including /alloc changes the panel hasn't drawn yet */
   getData: () => AllocData;
   setLimbAllocation: (limb: string, alloc: LimbAllocation) => Promise<string | null>;
-  applyAll: (profileId: string) => void;
-  setCurrentProfileIndex: (idx: number) => void;
+  applyAll: (profileId: string) => Promise<void>;
   updateProfileFromLive: (profileId: string) => void;
+  /** False: there is nothing to put back */
+  putBack: () => Promise<boolean>;
 }
 
 type Handler = (trimmed: string, ctx: BuiltinContext) => Promise<boolean>;
@@ -112,6 +124,37 @@ function error(ctx: BuiltinContext, text: string): void {
 /** Callback suitable for engine .start/.stop/.set* echo parameters. */
 function echoFn(ctx: BuiltinContext): (msg: string) => void {
   return (msg) => echo(ctx, msg);
+}
+
+// ── What all /auto commands have in common ───────────────────────────
+//
+// `/autoX <what> <numbers>` starts it, `on` starts the last one again, `off`
+// stops, nothing at all says how it stands and shows examples, and a setting is
+// its name and its value ("power 200"), running or not. The older forms with
+// "set" and "adjust" in front, and with @ before a power, keep working.
+
+/** Everything after the command, without "set" or "adjust" in front of a setting */
+const autoArgs = (trimmed: string, command: string) =>
+  trimmed
+    .slice(command.length)
+    .trim()
+    .replace(/^(?:set|adjust)(?:\s+|$)/i, '');
+
+const isOn = (args: string) => /^(on|start)$/i.test(args);
+const isOff = (args: string) => /^(off|stop)$/i.test(args);
+/** Nothing typed after it, or a word that asks */
+const asksHow = (args: string) => /^(status|help|\?)?$/i.test(args);
+
+/** "200" or "@200"; null for anything else */
+function powerOf(word: string | undefined): number | null {
+  const m = /^@?(\d+)$/.exec(word ?? '');
+  return m && Number(m[1]) > 0 ? Number(m[1]) : null;
+}
+
+/** A few lines of "what you type   what it does" */
+function examples(ctx: BuiltinContext, rows: [string, string][]): void {
+  const width = Math.max(...rows.map(([typed]) => typed.length)) + 3;
+  echo(ctx, rows.map(([typed, does]) => `  ${typed.padEnd(width)}${does}`).join('\r\n'));
 }
 
 const handleBlock: Handler = async (trimmed, ctx) => {
@@ -136,15 +179,17 @@ const handleUnblock: Handler = async (trimmed, ctx) => {
     return true;
   }
   const blocker = ctx.actionBlocker;
-  const queued = blocker.forceUnblock();
+  const waiting = blocker.queueLength;
   if (arg === 'clear') {
+    blocker.reset();
     ctx.writeToTerm(
       // green — intentionally different from echo
-      `\x1b[32m[UNBLOCKED — ${queued.length} queued command(s) cleared, nothing sent]\x1b[0m\r\n`
+      `\x1b[32m[UNBLOCKED — ${waiting} queued command(s) cleared, nothing sent]\x1b[0m\r\n`
     );
     ctx.runBackgroundChecks();
     return true;
   }
+  const queued = blocker.forceUnblock();
   ctx.writeToTerm(
     // green — intentionally different from echo
     `\x1b[32m[UNBLOCKED — ${queued.length} queued command(s) released]\x1b[0m\r\n`
@@ -166,211 +211,215 @@ const handleMovemode: Handler = async (trimmed, ctx) => {
 
 const handleAutoinscribe: Handler = async (trimmed, ctx) => {
   if (!/^\/autoinscribe\b/i.test(trimmed)) return false;
-  const args = trimmed.slice(14).trim();
-  const argsLower = args.toLowerCase();
+  let args = autoArgs(trimmed, '/autoinscribe');
   const inscriber = ctx.autoInscriber;
+  const last = ctx.autoLast.get('autoinscribe');
+  const showExamples = () =>
+    examples(ctx, [
+      ['/autoinscribe yb 250', 'Inscribe yb at 250 and invoke it, over and over'],
+      ['/autoinscribe yb 250 in spyder', 'The same, with the scrolls written in spyder'],
+      ['/autoinscribe power 300', 'Change the power'],
+      ['/autoinscribe language spyder', 'Change the language (none: magic, as usual)'],
+      ['/autoinscribe off', 'Stop'],
+      ['/autoinscribe on', last ? `Start again: ${last}` : 'Start the last one again'],
+    ]);
 
-  if (argsLower === 'off' || argsLower === 'stop') {
+  if (isOff(args)) {
     inscriber.stop(echoFn(ctx));
     return true;
   }
 
-  if (argsLower.startsWith('power ')) {
-    const p = parseInt(argsLower.slice(6).trim().replace(/^@/, ''), 10);
-    if (isNaN(p) || p < 1) {
-      error(ctx, '[Autoinscribe] Usage: /autoinscribe power @<number>');
-    } else {
-      inscriber.setPower(p, echoFn(ctx));
-    }
-    return true;
-  }
-
-  if (argsLower === 'status') {
+  if (asksHow(args) || (isOn(args) && inscriber.active)) {
     const s = inscriber.getState();
     if (!s.active) {
       echo(ctx, '[Autoinscribe: OFF]');
     } else {
-      echo(ctx, `[Autoinscribe: ${s.spell} @${s.power}]`);
-      echo(ctx, `  Phase: ${s.phase} | Cycles: ${s.cycleCount}`);
+      const doing = {
+        idle: '',
+        'waiting-inscribe': 'waiting for concentration to inscribe',
+        inscribing: 'inscribing',
+        'waiting-invoke': 'waiting for concentration to invoke',
+        invoking: 'invoking',
+      }[s.phase];
+      const written = s.language ? ` in ${s.language}` : '';
+      echo(ctx, `[Autoinscribe: ${s.spell} ${s.power}${written}, ${doing}, ${s.cycleCount} done]`);
+    }
+    showExamples();
+    return true;
+  }
+
+  if (isOn(args)) {
+    if (!last) {
+      error(ctx, '[Autoinscribe] Nothing to start again yet. Say what to inscribe:');
+      showExamples();
+      return true;
+    }
+    args = last;
+  }
+
+  /** Changed while it is off: for the next "on" */
+  const keep = (next: string) => {
+    ctx.autoLast.set('autoinscribe', next);
+    echo(ctx, `[Autoinscribe: OFF. "/autoinscribe on" starts ${next}]`);
+  };
+  const noneNamed = /^(none|off|clear|magic)$/i;
+
+  const toLanguage = /^language(?:\s+(?:in\s+)?(.+))?$/i.exec(args);
+  if (toLanguage) {
+    if (!toLanguage[1]) {
+      error(ctx, '[Autoinscribe] Which language? Like this: /autoinscribe language spyder');
+      return true;
+    }
+    const language = noneNamed.test(toLanguage[1]) ? null : toLanguage[1].toLowerCase();
+    if (inscriber.active) inscriber.setLanguage(language, echoFn(ctx));
+    else if (last) keep(last.replace(/ in .*$/, '') + (language ? ` in ${language}` : ''));
+    else error(ctx, '[Autoinscribe] Not running. Start it like this: /autoinscribe yb 250');
+    return true;
+  }
+
+  // "yb 250 in spyder", as the game's own inscribe takes it
+  const [, what, named] = /^(.*?)(?:\s+in\s+(\S.*))?$/i.exec(args)!;
+  const language = named && !noneNamed.test(named) ? named.toLowerCase() : null;
+  const written = language ? ` in ${language}` : '';
+  const [spellArg, powerWord] = what.split(/\s+/);
+  const power = powerOf(powerWord);
+  if (power === null) {
+    error(ctx, `[Autoinscribe] How much power? Like this: /autoinscribe ${spellArg} 250${written}`);
+    return true;
+  }
+  if (spellArg.toLowerCase() === 'power') {
+    if (inscriber.active) {
+      inscriber.setPower(power, echoFn(ctx));
+    } else if (last) {
+      keep(last.replace(/^(\S+) \S+/, (_, spell) => `${spell} ${Math.max(power, 100)}`));
+    } else {
+      error(ctx, '[Autoinscribe] Not running. Start it like this: /autoinscribe yb 250');
     }
     return true;
   }
-
-  const parts = args.split(/\s+/);
-  if (parts.length < 2) {
-    error(
-      ctx,
-      '[Autoinscribe] Usage:\r\n' +
-        '  /autoinscribe <spell> @<power>  Start inscribe loop\r\n' +
-        '  /autoinscribe off               Stop inscribing\r\n' +
-        '  /autoinscribe status             Show current state\r\n' +
-        '  /autoinscribe power @<n>         Adjust power mid-loop'
-    );
-    return true;
-  }
-
-  const spellArg = parts[0];
-  const powerRaw = parts[1].replace(/^@/, '');
-  const powerArg = parseInt(powerRaw, 10);
-  if (isNaN(powerArg) || powerArg < 1) {
-    error(ctx, '[Autoinscribe] Power must be a positive number (e.g. @200).');
-    return true;
-  }
+  ctx.autoLast.set('autoinscribe', `${spellArg} ${Math.max(power, 100)}${written}`);
 
   const spellLookup = getSpellByAbbr(spellArg) ?? findSpellFuzzy(spellArg);
   const displaySpell = spellLookup ? spellLookup.name : spellArg;
 
   inscriber.start(
     spellArg,
-    powerArg,
-    async (cmd) => await ctx.sendCommand(cmd),
-    (msg) => echo(ctx, msg.replace(spellArg, displaySpell)),
+    displaySpell,
+    Math.max(power, 100),
+    async (cmd) => void (await ctx.sendCommand(cmd)),
+    echoFn(ctx),
     (key, label) => {
       if (ctx.actionBlockingEnabled()) {
         ctx.actionBlocker.block({ key, label, pattern: /(?!)/ });
       }
-    }
+    },
+    () => ctx.actionBlockingEnabled() && ctx.actionBlocker.blocked,
+    language
   );
   return true;
 };
 
 const handleAutocast: Handler = async (trimmed, ctx) => {
   if (!/^\/autocast\b/i.test(trimmed)) return false;
-  const args = trimmed.slice(9).trim();
-  const argsLower = args.toLowerCase();
+  let args = autoArgs(trimmed, '/autocast');
   const caster = ctx.autoCaster;
+  const last = ctx.autoLast.get('autocast');
+  const showExamples = () =>
+    examples(ctx, [
+      ['/autocast thh 150', 'Cast thh at 150, over and over'],
+      ['/autocast thh 150 bat', 'The same, on the bat'],
+      ['/autocast power 200', 'Change the power'],
+      ['/autocast steps 10 5', 'Power goes up 10 when it is too hard, down 5 when too easy'],
+      ['/autocast batch 4 3 1', 'Judge every 4 casts: 3 good ones is too easy, 1 too hard'],
+      ['/autocast item tallow', 'What to carry when power alone is not hard enough'],
+      ['/autocast container bin', 'Where that is kept (none: on the ground)'],
+      ['/autocast weight 20', 'How much of it you carry now'],
+      ['/autocast weight 10 5', 'Take 10 when it is too easy, put back 5 when too hard'],
+      ['/autocast off', 'Stop'],
+      ['/autocast on', last ? `Start again: ${last}` : 'Start the last one again'],
+    ]);
 
-  if (argsLower === 'off' || argsLower === 'stop') {
+  if (isOff(args)) {
     caster.stop(echoFn(ctx));
     return true;
   }
 
-  if (argsLower.startsWith('adjust ')) {
-    const adjustRest = argsLower.slice(7).trim();
+  // A setting: its name and what it becomes
+  const [, name = '', value = ''] = /^(\S+)\s*(.*)$/.exec(args) ?? [];
+  const setting = /^clear$/i.test(name) && /^container$/i.test(value) ? 'none' : name.toLowerCase();
+  const numbers = value
+    .split(/\s+/)
+    .map((n) => (/^@?\d+$/.test(n) ? parseInt(n.replace('@', ''), 10) : NaN));
+  const wrong = (...rows: [string, string][]) => {
+    error(ctx, `[Autocast] That is not how "${name}" goes. Like this:`);
+    examples(ctx, rows);
+    return true;
+  };
 
-    if (adjustRest.startsWith('power ')) {
-      const adjustParts = adjustRest.slice(6).trim().replace(/^@/, '').split(/\s+/);
-      if (adjustParts.length === 1) {
-        const p = parseInt(adjustParts[0], 10);
-        if (isNaN(p) || p < 1) {
-          error(
-            ctx,
-            '[Autocast] Usage: /autocast adjust power @<n> | /autocast adjust power <up> <down>'
-          );
-        } else {
-          caster.setPower(p, echoFn(ctx));
-        }
-      } else {
-        const up = parseInt(adjustParts[0], 10);
-        const down = parseInt(adjustParts[1], 10);
-        if (isNaN(up) || isNaN(down) || up < 1 || down < 1) {
-          error(
-            ctx,
-            '[Autocast] Usage: /autocast adjust power @<n> | /autocast adjust power <up> <down>'
-          );
-        } else {
-          caster.setAdjust(up, down, echoFn(ctx));
-        }
-      }
-      return true;
+  if (setting === 'steps' || (setting === 'power' && numbers.length > 1)) {
+    const [up, down] = numbers;
+    if (numbers.length !== 2 || !(up >= 1) || !(down >= 1)) {
+      return wrong(['/autocast steps 10 5', 'Up 10 when it is too hard, down 5 when too easy']);
     }
-
-    if (adjustRest.startsWith('weight ')) {
-      const adjustParts = adjustRest.slice(7).trim().split(/\s+/);
-      if (adjustParts.length === 1) {
-        const w = parseInt(adjustParts[0], 10);
-        if (isNaN(w) || w < 0) {
-          error(
-            ctx,
-            '[Autocast] Usage: /autocast adjust weight <n> | /autocast adjust weight <up> <down>'
-          );
-        } else {
-          caster.setCarriedWeight(w, echoFn(ctx));
-        }
-      } else {
-        const up = parseInt(adjustParts[0], 10);
-        const down = parseInt(adjustParts[1], 10);
-        if (isNaN(up) || isNaN(down) || up < 1 || down < 1) {
-          error(
-            ctx,
-            '[Autocast] Usage: /autocast adjust weight <n> | /autocast adjust weight <up> <down>'
-          );
-        } else {
-          caster.setWeightAdjust(up, down, echoFn(ctx));
-        }
-      }
-      return true;
-    }
-
-    if (adjustRest.startsWith('batch ')) {
-      const [size, harder, easier] = adjustRest
-        .slice(6)
-        .trim()
-        .split(/\s+/)
-        .map((n) => (/^\d+$/.test(n) ? parseInt(n, 10) : NaN));
-      if (!isValidBatchRule(size, harder, easier)) {
-        error(
-          ctx,
-          '[Autocast] Usage: /autocast adjust batch <casts> <harder> <easier>\r\n' +
-            '  Every <casts> casts, <harder> or more successes make it harder,\r\n' +
-            '  <easier> or fewer make it easier, anything else holds.\r\n' +
-            '  <harder> must be at most <casts> and above <easier>.\r\n' +
-            '  Default: 4 3 1. Every cast like before: 1 1 0.'
-        );
-      } else {
-        caster.setBatch(size, harder, easier, echoFn(ctx));
-      }
-      return true;
-    }
-
-    error(
-      ctx,
-      '[Autocast] Usage:\r\n  /autocast adjust power @<n>\r\n  /autocast adjust power <up> <down>\r\n  /autocast adjust weight <n>\r\n  /autocast adjust weight <up> <down>\r\n  /autocast adjust batch <casts> <harder> <easier>'
-    );
+    caster.setAdjust(up, down, echoFn(ctx));
     return true;
   }
 
-  if (argsLower.startsWith('set ')) {
-    const setRest = args.slice(4).trim();
-    const setRestLower = setRest.toLowerCase();
-
-    if (setRestLower.startsWith('item ')) {
-      const itemName = setRest.slice(5).trim();
-      if (!itemName) {
-        error(ctx, '[Autocast] Usage: /autocast set item <item>');
-      } else {
-        caster.setWeightItem(itemName, echoFn(ctx));
-      }
-      return true;
+  if (setting === 'power') {
+    const power = numbers[0];
+    if (!(power >= 1)) return wrong(['/autocast power 200', 'Change the power']);
+    if (caster.active) {
+      caster.setPower(power, echoFn(ctx));
+    } else if (last) {
+      const next = last.replace(/^(\S+) \S+/, (_, spell) => `${spell} ${power}`);
+      ctx.autoLast.set('autocast', next);
+      echo(ctx, `[Autocast: OFF. "/autocast on" starts ${next}]`);
+    } else {
+      error(ctx, '[Autocast] Not running. Start it like this: /autocast thh 150');
     }
-
-    if (setRestLower.startsWith('container ')) {
-      const containerName = setRest.slice(10).trim();
-      if (!containerName) {
-        error(
-          ctx,
-          '[Autocast] Usage: /autocast set container <name> | /autocast clear container\r\n  Use "none" or "clear" to remove the container.'
-        );
-      } else {
-        const val = /^(none|null|clear)$/i.test(containerName) ? null : containerName;
-        caster.setWeightContainer(val, echoFn(ctx));
-      }
-      return true;
-    }
-
-    error(
-      ctx,
-      '[Autocast] Usage:\r\n  /autocast set item <item>\r\n  /autocast set container <name>'
-    );
     return true;
   }
 
-  if (argsLower === 'clear container') {
-    caster.setWeightContainer(null, echoFn(ctx));
+  if (setting === 'weight') {
+    const [first, second] = numbers;
+    if (numbers.length === 1 && first >= 0) caster.setCarriedWeight(first, echoFn(ctx));
+    else if (numbers.length === 2 && first >= 1 && second >= 1)
+      caster.setWeightAdjust(first, second, echoFn(ctx));
+    else
+      return wrong(
+        ['/autocast weight 20', 'You carry 20 now'],
+        ['/autocast weight 10 5', 'Take 10 when it is too easy, put back 5 when too hard']
+      );
     return true;
   }
 
-  if (argsLower === 'status') {
+  if (setting === 'batch') {
+    const [size, harder, easier] = numbers;
+    if (numbers.length !== 3 || !isValidBatchRule(size, harder, easier)) {
+      return wrong(
+        ['/autocast batch 4 3 1', 'Every 4 casts: 3 or more good ones make it harder,'],
+        ['', '1 or fewer make it easier. The usual rule'],
+        ['/autocast batch 1 1 0', 'After every cast']
+      );
+    }
+    caster.setBatch(size, harder, easier, echoFn(ctx));
+    return true;
+  }
+
+  if (setting === 'item') {
+    if (!value) return wrong(['/autocast item tallow', 'What to carry']);
+    caster.setWeightItem(value, echoFn(ctx));
+    return true;
+  }
+
+  if (setting === 'container' || setting === 'none') {
+    if (!value) return wrong(['/autocast container bin', 'Where it is kept (none: the ground)']);
+    const none = setting === 'none' || /^(none|null|clear|off)$/i.test(value);
+    caster.setWeightContainer(none ? null : value, echoFn(ctx));
+    return true;
+  }
+
+  if (asksHow(args) || (isOn(args) && caster.active)) {
     const s = caster.getState();
     const rule = `  Judging: ${describeBatchRule(s.batchSize, s.harderAt, s.easierAt)}`;
     const powerSteps = `  Power adjust: -${s.adjustDown} when harder / +${s.adjustUp} when easier`;
@@ -410,38 +459,28 @@ const handleAutocast: Handler = async (trimmed, ctx) => {
         echo(ctx, weightSteps);
       }
     }
+    showExamples();
     return true;
   }
 
-  const parts = args.split(/\s+/);
-  if (parts.length < 2) {
-    error(
-      ctx,
-      '[Autocast] Usage:\r\n' +
-        '  /autocast <spell> @<power> [args]   Start casting\r\n' +
-        '  /autocast off                       Stop casting\r\n' +
-        '  /autocast status                    Show current state\r\n' +
-        '  /autocast adjust power @<n>         Set power directly\r\n' +
-        '  /autocast adjust power <up> <down>  Set power adjust steps\r\n' +
-        '  /autocast adjust weight <n>         Set carried weight\r\n' +
-        '  /autocast adjust weight <up> <down> Set weight adjust steps\r\n' +
-        '  /autocast adjust batch <casts> <harder> <easier>  Set how casts are judged\r\n' +
-        '  /autocast set item <item>        Set weight item\r\n' +
-        '  /autocast set container <name>      Set weight container\r\n' +
-        '  /autocast clear container            Clear container (ground)'
-    );
-    return true;
+  if (isOn(args)) {
+    if (!last) {
+      error(ctx, '[Autocast] Nothing to start again yet. Say what to cast, like this:');
+      echo(ctx, '  /autocast thh 150');
+      return true;
+    }
+    args = last;
   }
 
-  const spellArg = parts[0];
-  const powerRaw = parts[1].replace(/^@/, '');
-  const powerArg = parseInt(powerRaw, 10);
-  if (isNaN(powerArg) || powerArg < 1) {
-    error(ctx, '[Autocast] Power must be a positive number (e.g. @200).');
+  const [spellArg, powerWord, ...rest] = args.split(/\s+/);
+  const powerArg = powerOf(powerWord);
+  if (powerArg === null) {
+    error(ctx, `[Autocast] How much power? Like this: /autocast ${spellArg} 150`);
     return true;
   }
+  const extraArgs = rest.join(' ') || null;
+  ctx.autoLast.set('autocast', [spellArg, powerArg, ...rest].join(' '));
 
-  const extraArgs = parts.slice(2).join(' ') || null;
   const spellLookup = getSpellByAbbr(spellArg) ?? findSpellFuzzy(spellArg);
   const displaySpell = spellLookup ? spellLookup.name : spellArg;
 
@@ -450,7 +489,7 @@ const handleAutocast: Handler = async (trimmed, ctx) => {
     spellArg,
     powerArg,
     extraArgs,
-    async (cmd) => await ctx.sendCommand(cmd),
+    async (cmd) => void (await ctx.sendCommand(cmd)),
     (msg) => echo(ctx, msg.replace(spellArg, displaySpell)),
     (key, label) => {
       if (ctx.actionBlockingEnabled()) {
@@ -475,93 +514,101 @@ const handleAutoconc: Handler = async (trimmed, ctx) => {
   const argsLower = args.toLowerCase();
   const conc = ctx.autoConc;
 
-  if (argsLower === 'off' || argsLower === 'stop') {
+  const start = () =>
+    conc.start(
+      conc.action!,
+      async (cmd) => void (await ctx.sendCommand(cmd)),
+      async (action) => await ctx.expandAndExecute(action),
+      echoFn(ctx)
+    );
+
+  if (isOff(args)) {
     conc.stop(echoFn(ctx));
     return true;
   }
 
-  if (argsLower === 'status') {
+  // (A "help" or "set" in front may be the game's own command here)
+  if (!args || argsLower === 'status' || (isOn(args) && conc.active)) {
     const s = conc.getState();
     if (!s.active) {
       echo(ctx, `[Autoconc: OFF${s.action ? ` | Action: ${s.action}` : ''}]`);
     } else {
-      echo(ctx, `[Autoconc: ${s.action}]`);
-      echo(ctx, `  Phase: ${s.phase} | Cycles: ${s.cycleCount}`);
+      echo(ctx, `[Autoconc: ${s.action}, done ${s.cycleCount} times]`);
     }
+    examples(ctx, [
+      ['/autoconc ambush ! bat;;hide', 'Do that each time your concentration is full'],
+      ['/autoconc off', 'Stop'],
+      ['/autoconc on', s.action ? `Start again: ${s.action}` : 'Start the last one again'],
+    ]);
     return true;
   }
 
-  if (argsLower === 'on' || argsLower === 'start') {
-    const saved = conc.action || ctx.appSettings.autoConcAction;
-    if (!saved) {
-      error(ctx, '[Autoconc] No action set. Use /autoconc <action> to set one first.');
-    } else {
-      conc.start(
-        saved,
-        async (cmd) => await ctx.sendCommand(cmd),
-        async (action) => await ctx.expandAndExecute(action),
-        echoFn(ctx)
+  if (isOn(args)) {
+    if (!conc.action && ctx.appSettings.autoConcAction) {
+      conc.setAction(ctx.appSettings.autoConcAction);
+    }
+    if (conc.action) start();
+    else
+      error(
+        ctx,
+        '[Autoconc] Nothing to start again yet. Say what to do: /autoconc ambush ! bat;;hide'
       );
-    }
-    return true;
-  }
-
-  if (!args) {
-    error(
-      ctx,
-      '[Autoconc] Usage:\r\n' +
-        '  /autoconc <action>    Set action (does not start)\r\n' +
-        '  /autoconc on          Start with saved action\r\n' +
-        '  /autoconc off         Stop the loop\r\n' +
-        '  /autoconc status      Show current state'
-    );
     return true;
   }
 
   conc.setAction(args);
   ctx.appSettings.updateAutoConcAction(args);
-  const verb = conc.active ? 'updated' : 'set';
-  echo(ctx, `[Autoconc: action ${verb} to "${args}"]`);
+  if (conc.active) echo(ctx, `[Autoconc: from now on "${args}"]`);
+  else start();
   return true;
 };
 
 const handleAutostudy: Handler = async (trimmed, ctx) => {
   if (!/^\/autostudy\b/i.test(trimmed)) return false;
-  const args = trimmed.slice('/autostudy'.length).trim();
-  const argsLower = args.toLowerCase();
+  let args = autoArgs(trimmed, '/autostudy');
   const study = ctx.autoStudy;
+  const last = ctx.autoLast.get('autostudy');
+  const showExamples = () =>
+    examples(ctx, [
+      ['/autostudy dpd', 'Study dpd in the book you hold, over and over'],
+      ['/autostudy dpd 5', 'The same, waiting 5 seconds between studies'],
+      ['/autostudy dpd 0 20', 'Without a wait, and stop after 20 studies'],
+      ['/autostudy delay 5', 'Change the wait'],
+      ['/autostudy off', 'Stop (the study under way still finishes)'],
+      ['/autostudy on', last ? `Start again: ${last}` : 'Start the last one again'],
+    ]);
+  const usage = () => {
+    error(ctx, '[Autostudy] That does not work. Like this:');
+    showExamples();
+  };
 
-  if (argsLower === 'off' || argsLower === 'stop') {
+  if (isOff(args)) {
     study.stop(echoFn(ctx));
     return true;
   }
 
-  if (argsLower === 'status') {
+  if (asksHow(args) || (isOn(args) && study.active)) {
     const s = study.getState();
     if (!s.active) {
       echo(ctx, '[Autostudy: OFF]');
     } else {
-      const n = s.cycleCount;
+      const n =
+        s.times > 0
+          ? `${s.cycleCount} of ${s.times} studies`
+          : `${formatStudies(s.cycleCount)} so far`;
       const wait = s.delaySeconds > 0 ? `, ${formatDelay(s.delaySeconds)} between studies` : '';
-      echo(ctx, `[Autostudy: ${s.label}, ${n} ${n === 1 ? 'study' : 'studies'} so far${wait}]`);
+      echo(ctx, `[Autostudy: ${s.label}, ${n}${wait}]`);
     }
+    showExamples();
     return true;
   }
 
-  const usage = () =>
-    error(
-      ctx,
-      '[Autostudy] Usage:\r\n' +
-        '  /autostudy <spell>             Study the spell in your book over and over\r\n' +
-        '  /autostudy <spell> <seconds>   Same, waiting that long between studies\r\n' +
-        '  /autostudy delay <seconds>     Change the wait while it runs (0 for none)\r\n' +
-        '  /autostudy off                 Stop (the study under way still finishes)\r\n' +
-        '  /autostudy status              Show current state'
-    );
-
-  if (!args) {
-    usage();
-    return true;
+  if (isOn(args)) {
+    if (!last) {
+      error(ctx, '[Autostudy] Nothing to start again yet. Say what to study: /autostudy dpd');
+      return true;
+    }
+    args = last;
   }
 
   // "5", "5s", "1.5": seconds
@@ -570,27 +617,45 @@ const handleAutostudy: Handler = async (trimmed, ctx) => {
     return m ? parseFloat(m[1]) : null;
   };
 
+  /** As it would be typed */
+  const studied = (what: string, seconds: number, count: string | undefined) =>
+    [what, ...(seconds || count ? [seconds] : []), ...(count ? [count] : [])].join(' ');
+
   const words = args.split(/\s+/);
   if (words[0].toLowerCase() === 'delay') {
     const seconds = words.length === 2 ? parseSeconds(words[1]) : null;
     if (seconds === null) {
       usage();
-    } else if (!study.active) {
-      error(ctx, '[Autostudy] Not running. Start it with /autostudy <spell> <seconds>.');
+    } else if (!study.active && !last) {
+      error(ctx, `[Autostudy] Not running. Start it like this: /autostudy dpd ${words[1]}`);
     } else {
-      study.setDelay(seconds, echoFn(ctx));
+      const [, what, , count] = /^(.*?)(?: (\d\S*))?(?: (\d+))?$/.exec(last ?? '')!;
+      const next = studied(what, seconds, count);
+      if (what) ctx.autoLast.set('autostudy', next);
+      if (study.active) study.setDelay(seconds, echoFn(ctx));
+      else echo(ctx, `[Autostudy: OFF. "/autostudy on" starts ${next}]`);
     }
     return true;
   }
 
-  // A number after the spell is the wait between studies
-  const trailing = words.length > 1 ? parseSeconds(words[words.length - 1]) : null;
-  const delaySeconds = trailing ?? 0;
-  const studyArgs = trailing === null ? args : words.slice(0, -1).join(' ');
+  // Numbers after the spell: the wait between studies, then how many studies
+  const isNumber = (word: string | undefined) => !!word && parseSeconds(word) !== null;
+  let numbers = 0;
+  while (numbers < 2 && words.length - numbers > 1 && isNumber(words[words.length - 1 - numbers]))
+    numbers++;
+  const [wait, times] = words.slice(words.length - numbers);
+  if (times !== undefined && !/^[1-9]\d*$/.test(times)) {
+    usage();
+    return true;
+  }
+  const delaySeconds = wait === undefined ? 0 : parseSeconds(wait)!;
+  const studyArgs = words.slice(0, words.length - numbers).join(' ');
 
   const spellArg = words[0];
   const spellLookup = getSpellByAbbr(spellArg) ?? findSpellFuzzy(spellArg);
   const label = spellLookup ? spellLookup.name : studyArgs;
+
+  ctx.autoLast.set('autostudy', studied(studyArgs, delaySeconds, times));
 
   // Through the blocker like a typed command: it holds what you type while
   // a study is under way, and the session log records each study
@@ -605,26 +670,39 @@ const handleAutostudy: Handler = async (trimmed, ctx) => {
       const b = ctx.actionBlocker;
       if (!ctx.actionBlockingEnabled() || !b.blocked) return null;
       return b.blockLabel ?? 'another action';
-    }
+    },
+    Number(times ?? 0)
   );
   return true;
 };
 
 const handleAutorefresh: Handler = async (trimmed, ctx) => {
   if (!/^\/autorefresh\b/i.test(trimmed)) return false;
-  const args = trimmed.slice(12).trim();
+  const args = autoArgs(trimmed, '/autorefresh');
   const argsLower = args.toLowerCase();
   const refresh = ctx.autoRefresh;
-  const parsePower = (raw: string) => parseInt(raw.replace(/^@/, ''), 10);
+  const showExamples = () =>
+    examples(ctx, [
+      [
+        '/autorefresh add jane',
+        `Refresh Jane at full concentration (up to ${MAX_REFRESH_TARGETS} people)`,
+      ],
+      ['/autorefresh add jane 200', 'The same, with a power just for Jane'],
+      ['/autorefresh remove jane', 'No longer Jane'],
+      ['/autorefresh clear', 'Nobody'],
+      ['/autorefresh power 300', 'The power for all others'],
+      ['/autorefresh on', 'Start'],
+      ['/autorefresh off', 'Stop'],
+    ]);
 
-  if (argsLower === 'off' || argsLower === 'stop') {
+  if (isOff(args)) {
     refresh.stop(echoFn(ctx));
     return true;
   }
 
-  if (argsLower === 'on' || argsLower === 'start') {
+  if (isOn(args) && !refresh.getState().active) {
     if (refresh.getState().targets.length === 0) {
-      error(ctx, '[Autorefresh] No targets. Use /autorefresh add <name> first.');
+      error(ctx, '[Autorefresh] Nobody to refresh yet. Add someone: /autorefresh add jane');
     } else {
       const sendViaRef = await ctx.sendCommandViaRef();
       refresh.start(async (cmd) => await sendViaRef(cmd), echoFn(ctx));
@@ -632,16 +710,17 @@ const handleAutorefresh: Handler = async (trimmed, ctx) => {
     return true;
   }
 
-  if (argsLower === 'status') {
+  if (asksHow(args) || isOn(args)) {
     const s = refresh.getState();
-    const list = s.targets.map((t) => `${t.name} @${t.power ?? s.power}`).join(', ') || 'none';
+    const list = s.targets.map((t) => `${t.name} ${t.power ?? s.power}`).join(', ') || 'none';
     echo(ctx, `[Autorefresh: ${s.active ? 'ON' : 'OFF'}]`);
     echo(ctx, `  Targets: ${list}`);
-    echo(ctx, `  Power:   @${s.power}`);
+    echo(ctx, `  Power:   ${s.power}`);
     if (s.active) {
       const doing = s.currentTarget ? `casting on ${s.currentTarget}` : 'waiting for full conc';
       echo(ctx, `  Now:     ${doing} | Rounds: ${s.cycleCount}`);
     }
+    showExamples();
     return true;
   }
 
@@ -656,9 +735,9 @@ const handleAutorefresh: Handler = async (trimmed, ctx) => {
   if (verb === 'add' && parts[1]) {
     let power: number | null = null;
     if (parts[2]) {
-      power = parsePower(parts[2]);
-      if (isNaN(power) || power < 1) {
-        error(ctx, '[Autorefresh] Usage: /autorefresh add <name> [@power]');
+      power = powerOf(parts[2]);
+      if (power === null) {
+        error(ctx, `[Autorefresh] The power is a number: /autorefresh add ${parts[1]} 200`);
         return true;
       }
     }
@@ -672,30 +751,21 @@ const handleAutorefresh: Handler = async (trimmed, ctx) => {
   }
 
   if (verb === 'power' && parts[1]) {
-    const power = parsePower(parts[1]);
-    if (isNaN(power) || power < 1) {
-      error(ctx, '[Autorefresh] Power must be a positive number (e.g. @200).');
+    const power = powerOf(parts[1]);
+    if (power === null) {
+      error(ctx, '[Autorefresh] The power is a number: /autorefresh power 300');
     } else {
       refresh.setPower(power, echoFn(ctx));
     }
     return true;
   }
 
-  error(
-    ctx,
-    '[Autorefresh] Usage:\r\n' +
-      `  /autorefresh add <name> [@power]  Add a target (max ${MAX_REFRESH_TARGETS}); power overrides the shared one\r\n` +
-      '  /autorefresh remove <name>        Remove a target\r\n' +
-      '  /autorefresh clear                Remove all targets\r\n' +
-      '  /autorefresh power @<n>           Set the shared power\r\n' +
-      '  /autorefresh on                   Start the loop\r\n' +
-      '  /autorefresh off                  Stop the loop\r\n' +
-      '  /autorefresh status               Show current state'
-  );
+  error(ctx, '[Autorefresh] That does not work. Like this:');
+  showExamples();
   return true;
 };
 
-/** Words that mean "switch this setting back off" in /autopowercast set. */
+/** Words that mean "switch this setting back off" */
 const CLEARING_WORDS = ['off', 'none', 'clear', 'any', 'no'];
 const isClearingWord = (value: string) => !value || CLEARING_WORDS.includes(value.toLowerCase());
 
@@ -709,18 +779,43 @@ function describeAuraLevels(): string[] {
 
 const handleAutopowercast: Handler = async (trimmed, ctx) => {
   if (!/^\/autopowercast\b/i.test(trimmed)) return false;
-  const args = trimmed.slice(14).trim();
-  const argsLower = args.toLowerCase();
+  const args = autoArgs(trimmed, '/autopowercast');
   const pc = ctx.autoPowercast;
+  const showExamples = () =>
+    examples(ctx, [
+      ['/autopowercast item orb', 'The focus to charge and discharge'],
+      ['/autopowercast container pack', 'Where it stays between discharges (off: in your hand)'],
+      ['/autopowercast channels 5', 'Channels to store before each powercast'],
+      ['/autopowercast power 100', 'Power of each channel'],
+      ['/autopowercast delay 3', 'Seconds between channels'],
+      ['/autopowercast modifier -5', 'Passed on to /powercast'],
+      ['/autopowercast aura intense violet', 'Wait for this aura too (off: do not)'],
+      ['/autopowercast student jane', 'Stop teaching to powercast, then teach again (off: nobody)'],
+      ['/autopowercast on', 'Start'],
+      ['/autopowercast pause', 'Hold on, keeping what is stored'],
+      ['/autopowercast resume', 'Go on, once concentration and aura are back'],
+      ['/autopowercast off', 'Stop'],
+    ]);
 
-  if (argsLower === 'off' || argsLower === 'stop') {
+  if (isOff(args)) {
     pc.stop(echoFn(ctx));
     return true;
   }
 
-  if (argsLower === 'on' || argsLower === 'start') {
-    if (!pc.getConfig().item) {
-      error(ctx, '[Autopowercast] No focus item. Use /autopowercast set item <item> first.');
+  if (/^pause$/i.test(args)) {
+    pc.pause(echoFn(ctx));
+    return true;
+  }
+  if (/^(resume|continue)$/i.test(args) || (isOn(args) && pc.getState().paused)) {
+    pc.resume(echoFn(ctx));
+    return true;
+  }
+
+  if (isOn(args) && !pc.getState().active) {
+    if (ctx.autoChannel.getState().active) {
+      error(ctx, '[Autopowercast] Autochannel is using your aura. Stop it first: /autochannel off');
+    } else if (!pc.getConfig().item) {
+      error(ctx, '[Autopowercast] No focus yet. Say what to charge: /autopowercast item orb');
     } else if (!ctx.skillData().skills['spell casting']?.count) {
       error(
         ctx,
@@ -738,7 +833,7 @@ const handleAutopowercast: Handler = async (trimmed, ctx) => {
     return true;
   }
 
-  if (argsLower === 'status') {
+  if (asksHow(args) || isOn(args)) {
     const s = pc.getState();
     const auraLevel = pc.auraLevel;
     echo(ctx, `[Autopowercast: ${s.active ? 'ON' : 'OFF'}]`);
@@ -750,27 +845,29 @@ const handleAutopowercast: Handler = async (trimmed, ctx) => {
       ctx,
       `  Waits for: full concentration${auraLevel ? ` and ${auraPhrase(auraLevel.label)}` : ''}`
     );
+    echo(ctx, `  Student:   ${s.student || '(none)'}`);
     if (s.active) {
       let doing: string;
       if (s.phase === 'waiting' && s.waitingFor === 'resume') {
         doing = `out of aura, ${s.channelsDone}/${s.channelCount} channels stored`;
       } else if (s.phase === 'waiting') {
-        doing = `waiting to ${s.waitingFor === 'cast' ? 'powercast' : 'channel'}`;
+        doing = `waiting to ${{ cast: 'powercast', discharge: 'discharge', continue: 'go on' }[s.waitingFor as string] ?? 'channel'}`;
       } else if (s.phase === 'casting') {
         doing = 'powercasting';
       } else {
         doing = `channel ${s.channelsDone}/${s.channelCount}`;
       }
+      if (s.paused) doing = `PAUSED, ${doing}`;
       echo(ctx, `  Now:       ${doing} | Powercasts: ${s.cycleCount}`);
     }
+    showExamples();
     return true;
   }
 
-  if (argsLower.startsWith('set ')) {
-    const rest = args.slice(4).trim();
-    const space = rest.indexOf(' ');
-    const key = (space === -1 ? rest : rest.slice(0, space)).toLowerCase();
-    const value = space === -1 ? '' : rest.slice(space + 1).trim();
+  {
+    const space = args.indexOf(' ');
+    const key = (space === -1 ? args : args.slice(0, space)).toLowerCase();
+    const value = space === -1 ? '' : args.slice(space + 1).trim();
     const n = parseInt(value, 10);
 
     if (key === 'item' && value) {
@@ -804,6 +901,19 @@ const handleAutopowercast: Handler = async (trimmed, ctx) => {
       echo(ctx, `[Autopowercast: waits for ${auraPhrase(level.label)} before channelling]`);
       return true;
     }
+    if (key === 'student') {
+      if (isClearingWord(value)) {
+        pc.updateConfig({ student: '' });
+        echo(ctx, '[Autopowercast: no student, your teaching is left alone]');
+      } else {
+        pc.updateConfig({ student: value });
+        echo(
+          ctx,
+          `[Autopowercast: stops teaching before each powercast, then teaches ${value} again]`
+        );
+      }
+      return true;
+    }
     if (key === 'modifier' && !isNaN(n)) {
       pc.updateConfig({ modifier: n });
       echo(ctx, `[Autopowercast: will /powercast ${formatModifier(n)}]`);
@@ -826,21 +936,106 @@ const handleAutopowercast: Handler = async (trimmed, ctx) => {
     }
   }
 
-  error(
-    ctx,
-    '[Autopowercast] Usage:\r\n' +
-      '  /autopowercast set item <item>       Focus item to charge and discharge\r\n' +
-      '  /autopowercast set container <name>  Where the focus lives between discharges\r\n' +
-      '  /autopowercast set channels <n>      Channels to store before casting\r\n' +
-      '  /autopowercast set power <n>         Power per channel\r\n' +
-      '  /autopowercast set delay <sec>       Seconds between channels\r\n' +
-      '  /autopowercast set modifier <n>      Adjustment passed to /powercast (e.g. -5)\r\n' +
-      '  /autopowercast set aura <level>      Wait for this aura too, e.g. intense violet\r\n' +
-      '  /autopowercast on                    Start the loop\r\n' +
-      '  /autopowercast off                   Stop the loop\r\n' +
-      '  /autopowercast status                Show current state\r\n' +
-      '  Use "off" as the value for container or aura to switch either back off'
-  );
+  error(ctx, '[Autopowercast] That does not work. Like this:');
+  showExamples();
+  return true;
+};
+
+const handleAutochannel: Handler = async (trimmed, ctx) => {
+  if (!/^\/autochannel\b/i.test(trimmed)) return false;
+  const args = autoArgs(trimmed, '/autochannel');
+  const ch = ctx.autoChannel;
+  const showExamples = () =>
+    examples(ctx, [
+      ['/autochannel pearl', 'Store aura in it until you stop'],
+      ['/autochannel pearl 5', 'Until it holds enough for 5 powercasts'],
+      ['/autochannel power 17', 'Percent of your aura with each channel'],
+      ['/autochannel delay 30', 'Seconds between channels'],
+      ['/autochannel aura dim violet', 'Wait for this aura before each one (off: do not)'],
+      ['/autochannel casts 5', 'Stop at this many powercasts (off: go on)'],
+      ['/autochannel stored 2.5', 'It holds this many scints: correct the count (0: empty)'],
+      ['/autochannel on', 'Start again'],
+      ['/autochannel off', 'Stop'],
+    ]);
+  const start = async () => {
+    if (ctx.autoPowercast.getState().active) {
+      error(
+        ctx,
+        '[Autochannel] Autopowercast is using your aura. Stop it first: /autopowercast off'
+      );
+    } else if (!ch.getState().item) {
+      error(ctx, '[Autochannel] No focus yet. Say what to fill: /autochannel pearl');
+    } else {
+      const send = await ctx.sendCommandViaRef();
+      ch.start(async (cmd) => await send(cmd), echoFn(ctx));
+    }
+    return true;
+  };
+  const holds = () => sayStored(ch.getState().stored, ch.castCost());
+
+  if (isOff(args)) {
+    ch.stop(echoFn(ctx));
+    return true;
+  }
+  if (isOn(args) && !ch.getState().active) return start();
+  if (asksHow(args) || isOn(args)) {
+    const s = ch.getState();
+    const level = s.auraTarget ? findAuraLevel(s.auraTarget) : null;
+    echo(ctx, `[Autochannel: ${s.active ? 'ON' : 'OFF'}]`);
+    echo(ctx, `  Item:      ${s.item || '(not set)'}`);
+    echo(ctx, `  Holds:     ${holds()}`);
+    echo(ctx, `  Channels:  ${s.power}% of your aura every ${s.delaySec}s`);
+    echo(ctx, `  Waits for: ${level ? auraPhrase(level.label) : 'nothing'}`);
+    echo(ctx, `  Stops at:  ${s.goal ? `${s.goal} powercasts` : '(only when you stop it)'}`);
+    const pace = channelPace(s, ch.castCost());
+    if (pace) echo(ctx, `  Pace:      ${pace}`);
+    showExamples();
+    return true;
+  }
+
+  const setting = /^(item|power|delay|aura|casts|stored)\b\s*(.*)$/i.exec(args);
+  if (setting) {
+    const key = setting[1].toLowerCase();
+    const value = setting[2].trim();
+    const n = /^\d+(\.\d+)?$/.test(value) ? Number(value) : NaN;
+    const done = (patch: Parameters<AutoChannel['updateConfig']>[0], said: () => string) => {
+      ch.updateConfig(patch);
+      echo(ctx, `[Autochannel: ${said()}]`);
+      return true;
+    };
+    if (key === 'item' && value) return done({ item: value }, () => `fills ${value}, ${holds()}`);
+    if (key === 'power' && Number.isInteger(n) && n >= 1 && n <= 100)
+      return done({ power: n }, () => `${n}% of your aura with each channel`);
+    if (key === 'delay' && n >= 0) return done({ delaySec: n }, () => `${n}s between channels`);
+    if (key === 'stored' && n >= 0)
+      return done({ stored: n * SCINT }, () => `${ch.getState().item || 'focus'}: ${holds()}`);
+    if (key === 'casts' && value && (isClearingWord(value) || n === 0))
+      return done({ goal: 0 }, () => 'goes on until you stop it');
+    if (key === 'casts' && n > 0) return done({ goal: n }, () => `stops at ${n} powercasts`);
+    if (key === 'aura' && value) {
+      if (isClearingWord(value))
+        return done({ auraTarget: null }, () => 'does not wait for an aura');
+      const level = findAuraLevel(value);
+      if (level && level.key !== 'none')
+        return done(
+          { auraTarget: level.key },
+          () => `waits for ${auraPhrase(level.label)} before each channel`
+        );
+      error(ctx, `[Autochannel] "${value}" is not an aura level. Pick one of:`);
+      for (const line of describeAuraLevels()) echo(ctx, `  ${line}`);
+      return true;
+    }
+  } else {
+    // "pearl", "pearl 5" or just "5"
+    const what = /^(\D*?)\s*(\d+)?$/.exec(args);
+    if (what && (what[1] || Number(what[2]) > 0)) {
+      ch.updateConfig({ ...(what[1] && { item: what[1] }), goal: Number(what[2] ?? 0) });
+      return start();
+    }
+  }
+
+  error(ctx, '[Autochannel] That does not work. Like this:');
+  showExamples();
   return true;
 };
 
@@ -957,32 +1152,43 @@ const handleApt: Handler = async (trimmed, ctx) => {
     error(ctx, '[Apt] Usage: /apt <abbreviation or name>');
     return true;
   }
-  const spell = getSpellByAbbr(arg) ?? findSpellFuzzy(arg);
-  const skill = !spell ? findSkill(arg, ctx) : null;
-  const resolved = spell ? spell.name : (skill ?? arg);
+  const resolved = findSkill(arg, ctx, 'Apt', 'spell') ?? arg;
   echo(ctx, `[Aptitude: ${resolved}]`);
   await ctx.sendCommand(`show aptitude:${resolved}`);
   return true;
 };
 
-/** A skill by abbreviation or name: the known list first, then any skill the
- *  character has counts for (languages, instruments, anything the list lacks) */
-function findSkill(arg: string, ctx: BuiltinContext): string | null {
-  return getSkillByAbbr(arg) ?? findSkillFuzzy(arg) ?? fuzzyMatchKey(arg, ctx.skillData().skills);
+/** The skill or spell `arg` means (skillLookup.ts); says so when it could be several */
+function findSkill(
+  arg: string,
+  ctx: BuiltinContext,
+  tag: string,
+  first: 'skill' | 'spell'
+): string | null {
+  const { name, several } = lookUpSkill(arg, Object.keys(ctx.skillData().skills), first);
+  if (several.length > 0) {
+    const more = several.length > 8 ? `, and ${several.length - 8} more` : '';
+    echo(ctx, `[${tag}: "${arg}" could be ${several.slice(0, 8).join(', ')}${more}]`);
+  }
+  return name;
 }
 
 const handleSkill: Handler = async (trimmed, ctx) => {
   if (!/^\/skill\b/i.test(trimmed)) return false;
-  const arg = trimmed.slice(6).trim();
-  if (!arg) {
-    error(ctx, '[Skill] Usage: /skill <abbreviation or name>');
+  const { text: arg, order, many } = splitSkillArg(trimmed.slice(6));
+  const send = (what: string) =>
+    ctx.sendCommand(['show skills', what, order].filter(Boolean).join(' '));
+  if (many) {
+    await send(arg);
     return true;
   }
-  const skill = findSkill(arg, ctx);
-  const spell = !skill ? (getSpellByAbbr(arg) ?? findSpellFuzzy(arg)) : null;
-  const resolved = skill ?? (spell ? spell.name : arg);
-  const known = !!(skill || spell);
-  if (known) {
+  if (!arg) {
+    error(ctx, '[Skill] Usage: /skill <abbreviation or name> [<>]');
+    return true;
+  }
+  const found = findSkill(arg, ctx, 'Skill', 'skill');
+  const resolved = found ?? arg;
+  if (found) {
     const rec = ctx.skillData().skills[resolved];
     if (rec) {
       const tier = getTierForCount(rec.count);
@@ -995,7 +1201,7 @@ const handleSkill: Handler = async (trimmed, ctx) => {
   } else {
     echo(ctx, '[Skill: unknown]');
   }
-  await ctx.sendCommand(`show skills ${resolved}`);
+  await send(resolved);
   return true;
 };
 
@@ -1022,9 +1228,8 @@ const handleCounter: Handler = async (trimmed, ctx) => {
   const argsLower = args.toLowerCase();
   const ic = ctx.improveCounters();
   const cv = ctx.counterValue();
+  const { counters: all, activeCounterId } = ic.newest();
   const {
-    counters,
-    activeCounterId,
     getElapsedMs,
     getPerMinuteRate,
     getPerPeriodRate,
@@ -1032,6 +1237,9 @@ const handleCounter: Handler = async (trimmed, ctx) => {
     getSkillsSorted,
     periodLengthMinutes,
   } = ic;
+
+  // (An archived one would run where nobody sees it)
+  const counters = all.filter((c) => !c.archived);
 
   /** Find the active counter or show an error. */
   const requireActive = (): ImproveCounter | null => {
@@ -1171,9 +1379,50 @@ const handleCounter: Handler = async (trimmed, ctx) => {
   return true;
 };
 
+const castCount = (n: number) => `${n.toLocaleString()} cast${n === 1 ? '' : 's'}`;
+
 const handlePowercast: Handler = async (trimmed, ctx) => {
   if (!/^\/powercast\b/i.test(trimmed)) return false;
   const arg = trimmed.slice(10).trim();
+
+  const journal = ctx.powercasts();
+  if (/^(?:pause|resume)$/i.test(arg)) {
+    const paused = arg.toLowerCase() === 'pause';
+    journal.pause(paused);
+    echo(
+      ctx,
+      paused
+        ? '[Powercast journal: paused. Your casts are not counted until /powercast resume]'
+        : '[Powercast journal: counting your casts]'
+    );
+    return true;
+  }
+  if (/^reset$/i.test(arg)) {
+    const count = journal.casts.length;
+    if (journal.reset()) {
+      echo(
+        ctx,
+        `[Powercast journal: starts over. ${castCount(count)} put away; /powercast reset undo brings them back]`
+      );
+    } else echo(ctx, '[Powercast journal: nothing in it to reset]');
+    return true;
+  }
+  if (/^(?:reset\s+undo|undo\s+reset)$/i.test(arg)) {
+    const count = journal.undoReset();
+    echo(
+      ctx,
+      count > 0
+        ? `[Powercast journal: ${castCount(count)} brought back]`
+        : '[Powercast journal: no reset to undo]'
+    );
+    return true;
+  }
+  const rows = byModifier(journal.casts);
+  if (/^(?:stats|log|journal)$/i.test(arg)) {
+    if (rows.length === 0) echo(ctx, '[Powercast] No powercasts in the journal yet.');
+    else for (const line of [...castTable(rows), sayBest(rows)]) if (line) echo(ctx, line);
+    return true;
+  }
 
   // Parse adjustment (default 0)
   let adjustment = 0;
@@ -1182,7 +1431,7 @@ const handlePowercast: Handler = async (trimmed, ctx) => {
     if (isNaN(adjustment)) {
       error(
         ctx,
-        '[Powercast] Adjustment must be a number (e.g. /powercast -5, /powercast +3, /powercast 0).'
+        '[Powercast] Adjustment must be a number (e.g. /powercast -5, /powercast +3, /powercast 0). /powercast stats shows how each one did, /powercast pause stops counting them, /powercast reset starts over for a new body.'
       );
       return true;
     }
@@ -1207,7 +1456,16 @@ const handlePowercast: Handler = async (trimmed, ctx) => {
     return true;
   }
 
-  echo(ctx, `[Powercast: spell casting ${scCount} + ${adjustment} = @${power}]`);
+  const before = rows.find((r) => r.modifier === adjustment);
+  const soFar = journal.paused
+    ? ', not counted: the journal is paused'
+    : before
+      ? `, ${before.improved} of ${before.casts} succeeded so far (${percentText(before)})`
+      : ', no casts yet';
+  echo(
+    ctx,
+    `[Powercast: spell casting ${scCount}, modifier ${formatModifier(adjustment)} = @${power}${soFar}]`
+  );
   await ctx.expandAndExecute(`cast ! lg @${power}`);
   return true;
 };
@@ -1267,7 +1525,9 @@ const handleDoor: Handler = async (trimmed, ctx) => {
     error(ctx, 'Usage: /door <direction>  (n/s/e/w/u/d, diagonals, in/out)');
     return true;
   }
-  const cmds = buildDoorSequence(m[1], ctx.appSettings.doorKeys);
+  // A gate or a trapdoor goes by its own word, as the room's exits have it
+  const door = ctx.doorAhead(m[1].toLowerCase());
+  const cmds = buildDoorSequence(m[1], ctx.appSettings.doorKeys, door?.noun, door?.farNoun);
   if (!cmds) {
     error(ctx, `/door: unknown direction "${m[1]}"`);
     return true;
@@ -1360,6 +1620,7 @@ const ALLOC_USAGE = [
   '[Alloc]    the active profile is updated too, so it stays in step with the game',
   '[Alloc] /alloc apply <profile>      apply a saved profile and make it the active one',
   '[Alloc] /alloc save [profile]       copy what is set now into the active (or named) profile',
+  '[Alloc] /alloc undo                 put back what was set before the last change',
 ];
 
 /** A profile by name: exact (any case) first, then a single name starting with it. */
@@ -1419,6 +1680,16 @@ const handleAlloc: Handler = async (trimmed, ctx) => {
     return true;
   }
 
+  if (/^undo$/i.test(arg)) {
+    try {
+      if (await target.putBack()) echo(ctx, '[Alloc] Put back what was set before the last change');
+      else error(ctx, '[Alloc] Nothing to put back');
+    } catch (e) {
+      error(ctx, `[Alloc] Could not send: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    return true;
+  }
+
   const apply = /^apply\s+(.+)$/i.exec(arg);
   if (apply) {
     const idx = findAllocProfile(data.profiles, apply[1]);
@@ -1428,8 +1699,12 @@ const handleAlloc: Handler = async (trimmed, ctx) => {
       return true;
     }
     const profile = data.profiles[idx];
-    target.setCurrentProfileIndex(idx);
-    target.applyAll(profile.id);
+    try {
+      await target.applyAll(profile.id);
+    } catch (e) {
+      error(ctx, `[Alloc] Could not send: ${e instanceof Error ? e.message : String(e)}`);
+      return true;
+    }
     echo(ctx, `[Alloc] Applied ${profile.name}. It is now the active profile`);
     return true;
   }
@@ -1495,6 +1770,7 @@ const BUILTIN_HANDLERS: Handler[] = [
   handleAutostudy,
   handleAutorefresh,
   handleAutopowercast,
+  handleAutochannel,
   handleAnnounce,
   handleConvert,
   handleVar,

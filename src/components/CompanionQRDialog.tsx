@@ -59,7 +59,7 @@ export function CompanionQRDialog({ onClose }: { onClose: () => void }) {
           <div className="text-[12px] font-mono text-[#6272a4] py-4 text-center leading-relaxed">
             Companion server is not running.
             <br />
-            Enable it in Settings &gt; Mobile Companion.
+            Turn it on in Settings &gt; On your phone.
           </div>
         ) : (
           <>

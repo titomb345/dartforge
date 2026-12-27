@@ -5,7 +5,7 @@
  * placed room on every floor and in every link component — so one local
  * collision opened a gap line through every street it crossed, and nothing
  * ever closed a gap again (frozen-corpus replay: the Soriktos stables'
- * "Byre" collision, session_2026-07-06T00-03-28-376.log:2933, moved 67
+ * "Byre" collision moved 67
  * rooms on 3 floors and lengthened 14 links; bounded, 6 rooms on one floor
  * and 2 links). Now only the occupant's structure moves: the placed rooms
  * linked to it beyond the cut (cardinal, u/d and diagonal links, either
@@ -417,7 +417,7 @@ const savedTown = (spec: Spec[]) => {
 // the same localization and layout numbers (one stretch of 39 fewer) while
 // its end state held two rooms in one cell (Massive Ruin Gates: the
 // curtained Alcove, w from the Sanctum on floor -1, written over the Arena
-// Armory; session_2026-07-13T03-35-32-238.log:8215). The gate's layout
+// Armory). The gate's layout
 // line now counts shared cells and grid errors.
 //
 //   floor 0                          floor 1
@@ -650,8 +650,7 @@ for (const arrival of ['nook-n', 'corridor-ne'] as const) {
 // ---------------------------------------------------------------------------
 {
   console.log('I. westward arrival: a cut-line neighbour and a one-way exit move along');
-  // A frozen-corpus westward stretch (session_2026-07-13T03-35-32-238.log:
-  // 8215): the curtained Alcove, w from the Sanctum, lands on the Arena
+  // A frozen-corpus westward stretch (8215): the curtained Alcove, w from the Sanctum, lands on the Arena
   // Armory, whose exit north leads into the Arena. The Arena prints "There
   // are no obvious exits." (the arena returns the player elsewhere), so that
   // link is ONE-WAY and only the Armory's OUTGOING link ties the Arena on (C

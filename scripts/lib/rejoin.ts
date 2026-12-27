@@ -43,7 +43,7 @@
  *     not be rejoined never heads a new pair ("ield" + "lower left hand")
  *   - the fragments were logged within 1 s of each other (chunks of one
  *     server write arrive milliseconds apart; a split can straddle a second
- *     boundary — session_2026-06-30T00-43-13-858.log:143-144)
+ *     boundary)
  *   - (roomOnly, the default) the join sits inside room prose: an exits line
  *     follows within ROOM_WINDOW lines, or the join completes a portal
  *     transit line. Outside room text most lines are not server-wrapped
@@ -70,7 +70,7 @@
  *  - The room-prose scope is a proximity test, not a block test: text read
  *    while standing in a room (a board note, census output) sits inside the
  *    window, and the DartForge logs do false-join there
- *    (session_2026-07-13T03-35-32-238.log:10288, a board note: "...turn to
+ *    (a board note: "...turn to
  *    sporethats badso Butcher..."). Those lines are never part of a room
  *    block.
  */

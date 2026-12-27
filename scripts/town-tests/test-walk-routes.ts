@@ -5,7 +5,7 @@
  * A. findPath never routes through portal or boat commands. Every portal
  *    named link in the corpus replay was the residue of a FAILED "enter
  *    portal" (a real transit consumes the command before the arrival block)
- *    and points at whatever room the next real move reached: Bill's live
+ *    and points at whatever room the next real move reached: a live
  *    save had "Market -[enter portal]-> Wharf Street", and 372 of its 8,961
  *    Eris routes went through such links (Healer's Garden -> Market = nw,
  *    nw, e, enter portal). Boats only take you aboard while docked.
@@ -13,7 +13,7 @@
  *    listed — a queue-desync scar the next load would cut anyway.
  * C. link() infers no way back through an exit the destination never lists:
  *    the Segliz nets drop you north into a basement whose only exit is up
- *    (session_2026-07-25T20-28-24-529.log:2289); an inferred "s" there was a
+ *   ; an inferred "s" there was a
  *    phantom exit the walker would take until the next load.
  * D. The load cleanse drops the named links failed commands forged — portal
  *    commands, self-links, "out"/"back"/"exit" from a room whose exits line

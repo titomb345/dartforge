@@ -115,6 +115,8 @@ interface MudNumberInputProps {
   className?: string;
   disabled?: boolean;
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
+  /** Tell of a valid number as it is typed, not only when the field is left */
+  live?: boolean;
 }
 
 /**
@@ -135,6 +137,7 @@ export const MudNumberInput = forwardRef<HTMLInputElement, MudNumberInputProps>(
       className,
       disabled,
       onKeyDown,
+      live = false,
     },
     ref
   ) => {
@@ -174,9 +177,27 @@ export const MudNumberInput = forwardRef<HTMLInputElement, MudNumberInputProps>(
         max={max}
         step={step}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          const typed = parseFn(e.target.value);
+          const inside = typed >= (min ?? -Infinity) && typed <= (max ?? Infinity);
+          if (live && inside) onChange(typed);
+        }}
         onBlur={commit}
-        onKeyDown={onKeyDown}
+        // Typing replaces what is there (once the click has put its cursor)
+        onFocus={(e) => {
+          const field = e.target;
+          setTimeout(() => document.activeElement === field && field.select());
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit();
+          // (Only what was typed goes, not the panel too)
+          if (e.key === 'Escape' && text !== String(value)) {
+            e.preventDefault();
+            setText(String(value));
+          }
+          onKeyDown?.(e);
+        }}
         disabled={disabled}
         spellCheck={false}
         autoComplete="off"
@@ -194,31 +215,46 @@ export function ToggleSwitch({
   onChange,
   disabled,
   accent = '#bd93f9',
+  small = false,
+  title,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   disabled?: boolean;
   accent?: string;
+  small?: boolean;
+  title?: string;
 }) {
   return (
     <button
+      type="button"
+      title={title}
       role="switch"
       aria-checked={checked}
-      onClick={() => !disabled && onChange(!checked)}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!disabled) onChange(!checked);
+      }}
       className={cn(
-        'relative w-[32px] h-[16px] rounded-full border transition-colors duration-200 cursor-pointer shrink-0',
-        disabled && 'opacity-30 cursor-default'
+        small ? 'w-[24px] h-[13px]' : 'w-[32px] h-[16px]',
+        'relative rounded-full border transition-colors duration-200 cursor-pointer shrink-0',
+        // (Easier to hit than it is large)
+        small && 'before:absolute before:-inset-[6px] before:content-[""]',
+        disabled && (small ? 'opacity-40 cursor-default' : 'opacity-30 cursor-default')
       )}
       style={{
-        background: checked ? `${accent}25` : '#1a1a1a',
-        borderColor: checked ? `${accent}60` : '#444',
+        background: checked ? `${accent}25` : small ? '#262422' : '#1a1a1a',
+        borderColor: checked ? `${accent}60` : small ? '#5a5650' : '#444',
       }}
     >
       <span
-        className="absolute top-[2px] w-[10px] h-[10px] rounded-full transition-all duration-200"
+        className={cn(
+          'absolute rounded-full transition-all duration-200',
+          small ? 'top-[1px] w-[9px] h-[9px]' : 'top-[2px] w-[10px] h-[10px]'
+        )}
         style={{
-          left: checked ? '18px' : '3px',
-          background: checked ? accent : '#666',
+          left: small ? (checked ? '12px' : '1px') : checked ? '18px' : '3px',
+          background: checked ? accent : small ? '#a09a90' : '#666',
           boxShadow: checked ? `0 0 6px ${accent}40` : 'none',
         }}
       />
@@ -288,6 +324,8 @@ export function ColorPicker({
       >
         <input
           type="color"
+          // (The system's color dialog is white otherwise)
+          style={{ colorScheme: 'dark' }}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"

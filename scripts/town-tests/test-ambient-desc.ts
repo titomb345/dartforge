@@ -14,7 +14,7 @@
  * learner never learned the portal line, and at the END of the text the
  * suffix tolerance doesn't absorb a weather line either. A block carrying
  * "The air is quite chilly." disagreed with the same room stored without it:
- * after an unlogged walk (session_2026-07-06T02-10-10-259.log:1297-1385) two
+ * after an unlogged walk two
  * Market blocks became desc floaters and the east Garrison Road segment and
  * the Bailey's east end were swallowed as re-prints of their western
  * neighbours. And the learner spent its 64 slots on chilly<->warm swaps.
@@ -85,7 +85,7 @@ check(
 
 // --- descAgrees + the correlation it feeds --------------------------------
 // The two Garrison Road segments, word-identical but for their middle
-// sentence (session_2026-07-06T02-10-10-259.log:1318-1327)
+// sentence
 const block = (name: string, exits: string, desc: string): TownRoomBlock => ({
   name,
   descFirst: desc.slice(0, 80),

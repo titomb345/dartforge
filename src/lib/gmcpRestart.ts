@@ -10,6 +10,8 @@
  * takes them back first and then asks anew; if that brings nothing, it
  * turns GMCP itself off and on. Which of the two the game answers is not
  * known yet: each step goes in the session log ("[gmcp] DartForge.Restart").
+ * Before either, the backend takes the game's own offer of GMCP when it
+ * makes one at the login (GmcpWill in connection.rs), logged the same way.
  *
  * When neither helps, the player is told once, and only after they moved
  * with nothing coming in: the game sends changes only, so silence while
@@ -18,8 +20,8 @@
 
 /** What Core.Supports.Set asks for (GMCP_SUPPORTS in connection.rs), taken back */
 const SUPPORTS_REMOVE =
-  'Core.Supports.Remove ["Core", "Char", "Char.Vitals", "Char.Status", "Char.Skills", ' +
-  '"Char.Items", "Char.Afflictions", "Char.Defences", "Room", "Room.Info", "Comm", ' +
+  'Core.Supports.Remove ["Core", "Char", "Char.Vitals", "Char.Status", "Char.Body", ' +
+  '"Char.Skills", "Char.Items", "Char.Afflictions", "Char.Defences", "Room", "Room.Info", "Comm", ' +
   '"Comm.Channel", "Group", "Game", "Client.Media"]';
 
 /** The game checks for changes every 4 seconds: a step gets two checks */

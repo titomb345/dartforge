@@ -162,6 +162,11 @@ export class SessionLogWriter {
     this.timers = io.timers ?? realTimers;
   }
 
+  /** The file that is written now, if any */
+  get current(): string | null {
+    return this.filename;
+  }
+
   /** Logging turned on (a new file, unless one is open) or off (what waits
    *  is written and the file closed) */
   setEnabled(enabled: boolean): void {

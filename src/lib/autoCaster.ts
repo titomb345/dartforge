@@ -292,7 +292,7 @@ export class AutoCaster {
     this._onChange();
 
     const argsStr = args ? ` ${args}` : '';
-    echo(`[Autocast: ${spell} @${power}${argsStr} — starting]`);
+    echo(`[Autocast: ${spell} ${power}${argsStr}, starting]`);
     echo(`[Autocast: ${describeBatchRule(this._batchSize, this._harderAt, this._easierAt)}]`);
     if (this._weightItem) {
       echo(
@@ -323,7 +323,7 @@ export class AutoCaster {
     // queues behind any in-progress cast and fires when the cast resolves.
     if (weightCmd) queueSend?.(weightCmd);
 
-    let msg = `[Autocast: stopped after ${cycles} cycle${cycles !== 1 ? 's' : ''} — ${successes} success, ${fails} fail`;
+    let msg = `[Autocast: stopped after ${cycles} cycle${cycles !== 1 ? 's' : ''}, ${successes} success, ${fails} fail`;
     if (wasWeightMode && carried > 0) {
       msg += ` | returned ${carried} ${this._weightItem}`;
     }
@@ -340,7 +340,7 @@ export class AutoCaster {
     const restarted = this._batchCasts > 0;
     this._resetBatch();
     this._onChange();
-    echo(`[Autocast: power adjusted to @${this._power}${restarted ? ', batch restarted' : ''}]`);
+    echo(`[Autocast: power adjusted to ${this._power}${restarted ? ', batch restarted' : ''}]`);
   }
 
   /** Set the batch rule (caller validates with isValidBatchRule). Restarts the current batch. */
@@ -430,7 +430,7 @@ export class AutoCaster {
 
       this._cleanup();
       this._onChange();
-      let msg = '[Autocast: stopped — you fell unconscious';
+      let msg = '[Autocast: stopped, you fell unconscious';
       if (wasWeightMode && carried > 0) {
         msg += ` | returned ${carried} ${this._weightItem}`;
       }
@@ -445,7 +445,7 @@ export class AutoCaster {
       this._cancelOutcomeTimer();
       this._cleanup();
       this._onChange();
-      fn?.('[Autocast: stopped — concentration broken]');
+      fn?.('[Autocast: stopped, concentration broken]');
       return;
     }
 

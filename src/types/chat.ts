@@ -10,6 +10,8 @@ export interface ChatMessage {
   timestamp: Date;
   directed?: boolean;
   isOwn?: boolean;
+  /** Whom an own tell went to */
+  to?: string;
 }
 
 export type ChatFilters = Record<ChatType, boolean>;

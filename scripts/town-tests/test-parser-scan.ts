@@ -16,7 +16,7 @@
  *  3. names ending in . ! ? are found by position (directly above the long
  *     first description line, no ordinary name line reachable above) — they
  *     were lost or replaced by the line before the block: speech, who rows,
- *     "Row 3:Moirai" — while a short closing sentence of a multi-paragraph
+ *     "Row 3:Morwyn" — while a short closing sentence of a multi-paragraph
  *     description is still description (the nameLineAbove guard), and so is
  *     every terminal line that fails one of the name conditions;
  *  4. foreign short lines (speech, who rows, "Label: value", formation rows,
@@ -76,7 +76,7 @@ const HALL_KEY = descKey(
 );
 
 // --- 1+2. The OOC Entry Hall, live (blank-framed) and logged (blank-less) ---
-// dm-2021-06-01.txt:3015-3024 (live form, two boards with unread notes)
+// 3015-3024 (live form, two boards with unread notes)
 const hallNotes = one(
   'OOC hall, new notes (live)',
   [
@@ -91,7 +91,7 @@ const hallNotes = one(
   ],
   'OOC Entry Hall'
 );
-// dm-2021-04-16.txt:8820-8827 (live form, nothing unread)
+// 8820-8827 (live form, nothing unread)
 const hallSadly = one(
   'OOC hall, no new notes (live)',
   [
@@ -104,7 +104,7 @@ const hallSadly = one(
   ],
   'OOC Entry Hall'
 );
-// session_2026-07-16T18-04-45-303.log:329-335 (logger form: blanks dropped)
+// 329-335 (logger form: blanks dropped)
 // — the scan used to take the board name: a room "Important Notices"
 const hallLogged = one(
   'OOC hall, new notes (session log)',
@@ -118,7 +118,7 @@ const hallLogged = one(
   'OOC Entry Hall'
 );
 // (synthetic: the session logger's chunk split, the "This is" / " a large
-// open plain." shape of session_2026-07-03T21-42-27-420.log:13963-13964)
+// open plain." shape)
 // "Sadly" heads no board list: a lighting line split as "  It is" /
 // " blindingly bright here." stays whole in the description, where descKey
 // strips it like any lighting sentence
@@ -164,7 +164,7 @@ one(
   ],
   'OOC Entry Hall'
 );
-// (dm-2021-06-01.txt:3015-3031, shortened: one board, no blank lines, the
+// (shortened: one board, no blank lines, the
 // hall's lighting line and the vending machine removed) a board list the
 // exits line cuts short ends there: the next room's name is not skipped as
 // a board name
@@ -186,7 +186,7 @@ check(
 );
 
 // The board skip is narrow: an indented description line elsewhere stays
-// (dm-2021-04-16.txt:38755-38760 — skipping every indented line rewrote
+// (skipping every indented line rewrote
 // 1,780 MUSH descriptions)
 const yard = one(
   'indented first description line',
@@ -206,7 +206,7 @@ check(
 );
 
 // --- 1. Blank lines and bare prompts elsewhere ---
-// dm-2022-03-10.txt:58-65: a login Bedchamber with a blank before its exits
+// a login Bedchamber with a blank before its exits
 one(
   'blank before the exits line',
   [
@@ -236,12 +236,12 @@ one(
 );
 
 // --- 3. Names ending in . ! ? ---
-// dm-2022-12-29.txt:18823-18830: the block's own name ends in a period and
+// the block's own name ends in a period and
 // the line above is speech — the room used to be named after the speech
 const cave = one(
   'terminal name below a speech line',
   [
-    "> Moirai asks in common, 'Ro please?'",
+    "> Morwyn asks in common, 'Ro please?'",
     'A circular cave.',
     'This is a damp and smelly cave.  It is too circular to have been formed in the',
     'rock naturally, yet not regular enough to be a product of normal mining',
@@ -256,11 +256,11 @@ check(
   !!cave?.desc.startsWith('This is a damp and smelly cave.'),
   `the terminal name is not description (desc "${cave?.desc.slice(0, 40)}")`
 );
-// dm-2025-07-15.txt:27327-27332: a question mark, the line above a forced move
+// a question mark, the line above a forced move
 one(
   'terminal name ending in ?',
   [
-    'Rikter leads you up.',
+    'Rolman leads you up.',
     'Demonic Ridge - Is this the last one?',
     'You are balanced on a ledge-like feature of a demonic sea monster!  It towers',
     'over the landscape like a siege tower made of knots of nightmarish marine life! ',
@@ -271,7 +271,7 @@ one(
 );
 // The guard: a short one-sentence line above the long first... line of a
 // LATER paragraph is description when an ordinary name sits above it
-// (dm-2021-05-02.txt:12403-12407; 449 such multi-paragraph descriptions)
+// (449 such multi-paragraph descriptions)
 const pawn = one(
   'short closing sentence of a paragraph',
   [
@@ -287,7 +287,7 @@ check(
   !!pawn?.desc.includes('Buy Most Everything - Sell Most Anything.'),
   'the paragraph-closing sentence stays in the description'
 );
-// dm-2022-01-01.txt:176-184: the weather sentence wrapped onto its own line
+// the weather sentence wrapped onto its own line
 // right above the exits line (5,213 MUSH blocks) — a one-sentence line with
 // no description below it is no name (and must not crash the check)
 const bailey = one(
@@ -356,7 +356,7 @@ for (const [why, lines] of [
 // (synthetic, corpus line shapes) no name line at all: the speech above the
 // description used to become the room's name — now there is no block
 const speechOnly = parseBoth('speech above a nameless block', [
-  "Moirai says in common, 'Fair'",
+  "Morwyn says in common, 'Fair'",
   'This is a damp and smelly cave.  It is too circular to have been formed in the',
   'rock naturally.  It is blindingly bright here.',
   'There are two exits: down and up.',
@@ -366,13 +366,12 @@ check(
   `a speech line is never a room name (got ${JSON.stringify(speechOnly.map((b) => b.name))})`
 );
 for (const foreign of [
-  'Verite the troll                         Online',
+  'Vernon the troll                         Online',
   'Movement mode: WALKING',
   'Autosaving character...Ok',
-  'Row 3:Moirai',
+  'Row 3:Morwyn',
   'A circular cave.: A cave, damp and smelly. < s >',
-  // a peek wrapped after its colon ("Felora's Backroom: " / this line,
-  // dm-2022-02-14.txt:31160-31161): only the exits tag gives it away
+  // a peek wrapped after its colon ("Felora's Backroom: " / this line): only the exits tag gives it away
   'A small storeroom < w >',
 ]) {
   one(
@@ -401,7 +400,7 @@ one(
 
 // --- 5. Minor bails ---
 // The Smoking Weed's description ends in an unterminated sentence of its
-// own (13 of its 36 MUSH sightings were lost). dm-2025-08-14.txt:5202-5206:
+// own (13 of its 36 MUSH sightings were lost):
 // after another sentence on the same short line (the two-sentence rule)...
 one(
   'unterminated description sentence after another',
@@ -414,7 +413,7 @@ one(
   ],
   'The Smoking Weed'
 );
-// ...and dm-2026-01-21.txt:6102-6106 alone on its line: a "There is"
+// ...and alone on its line: a "There is"
 // sentence start is prose, never a name
 one(
   'unterminated description sentence alone on its line',
@@ -442,7 +441,7 @@ one(
   'Assembly Hall'
 );
 // (synthetic: the session logger's "This is" / " a large open plain." split,
-// session_2026-07-03T21-42-27-420.log:13963-13964, on a town room) a slice
+// 13963-13964, on a town room) a slice
 // dangling on a function word is prose — the name is further up
 const lowerMain = one(
   'slice dangling on a function word',
@@ -459,7 +458,7 @@ check(
   !!lowerMain?.desc.startsWith('This is the main corridor of Lower Segliz.'),
   `the slice stays in the description ("${lowerMain?.desc.slice(0, 50)}")`
 );
-// dm-2022-04-04.txt:1503-1510: a list introduced by a colon
+// a list introduced by a colon
 one(
   'list intro ending in a colon',
   [
@@ -474,7 +473,7 @@ one(
   ],
   'Post Office'
 );
-// dm-2022-02-04.txt:13387-13404: a list intro alone on its line, above a
+// a list intro alone on its line, above a
 // terminal-named block — "It contains:" (a looked-in backpack) is not a
 // name line, so the cave below it keeps its own name (taken for one, it
 // named 11 MUSH blocks). The first exits line has nothing above it here.
@@ -502,11 +501,11 @@ one(
   ],
   'A circular cave.'
 );
-// dm-2024-02-07.txt:7067-7084: a 15-line description (the old scan stopped at 14)
+// a 15-line description (the old scan stopped at 14)
 one(
   '15-line description',
   [
-    'Verite leads you west.',
+    'Vernon leads you west.',
     'Garden',
     'This is a pleasant garden which occupies the rear part of the bailey of the',
     'castle.  Tall curtain walls flank two sides of the area and a much lower garden',
@@ -528,7 +527,7 @@ one(
   ],
   'Garden'
 );
-// dm-2022-02-04.txt:41165-41170 (the exits lines; the room text is
+// 41165-41170 (the exits lines; the room text is
 // shortened): a stray blank inside a wrapped exits sentence truncated the
 // list to [e,ne,nw,s,se,w]
 const dell = one(
@@ -552,7 +551,7 @@ check(
 );
 
 // --- 6. A room without exits ---
-// session_2026-07-01T15-45-27-282.log:3462-3466: the spirit plane's Arena
+// the spirit plane's Arena
 // (the room vanished, and the "n" into it stayed queued)
 const ARENA = [
   'Arena',

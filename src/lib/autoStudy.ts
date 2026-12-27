@@ -31,6 +31,8 @@ export interface AutoStudyState {
   cycleCount: number;
   /** Seconds to wait after a study finishes before the next (0 = none) */
   delaySeconds: number;
+  /** Studies to stop after (0 = no end) */
+  times: number;
 }
 
 const STUDY_STARTED = 'You study ';
@@ -54,6 +56,7 @@ export class AutoStudy {
   private _phase: AutoStudyPhase = 'idle';
   private _cycleCount = 0;
   private _delaySeconds = 0;
+  private _times = 0;
   /** The game called the book too simple: finish this study, then stop */
   private _stopAfterThis = false;
   /** The next study is held back until the blocker lets go of something else */
@@ -79,6 +82,7 @@ export class AutoStudy {
       phase: this._phase,
       cycleCount: this._cycleCount,
       delaySeconds: this._delaySeconds,
+      times: this._times,
     };
   }
 
@@ -86,7 +90,7 @@ export class AutoStudy {
    * Start the loop. `spell` goes after `study` in the command; `label` is
    * the name shown in messages. `delaySeconds` is the wait between studies
    * (0 for none). `busy` names what else holds the action blocker, or null
-   * when nothing does.
+   * when nothing does. `times`: stop after so many studies (0 for no end).
    */
   start(
     spell: string,
@@ -94,7 +98,8 @@ export class AutoStudy {
     delaySeconds: number,
     send: (cmd: string) => Promise<void>,
     echo: (msg: string) => void,
-    busy: () => string | null
+    busy: () => string | null,
+    times = 0
   ): void {
     if (this._active) this._cleanup();
 
@@ -102,6 +107,7 @@ export class AutoStudy {
     this._spell = spell;
     this._label = label;
     this._delaySeconds = Math.max(0, delaySeconds);
+    this._times = times;
     this._cycleCount = 0;
     this._sendFn = send;
     this._echoFn = echo;
@@ -109,7 +115,8 @@ export class AutoStudy {
 
     const wait =
       this._delaySeconds > 0 ? `, ${formatDelay(this._delaySeconds)} between studies` : '';
-    echo(`[Autostudy: studying ${label} on repeat${wait}]`);
+    const often = times > 0 ? formatStudies(times) : 'on repeat';
+    echo(`[Autostudy: studying ${label}, ${often}${wait}]`);
     this._studyOrWait();
   }
 
@@ -193,6 +200,10 @@ export class AutoStudy {
         this._finish('the book is too simple for you');
         return;
       }
+      if (this._times > 0 && this._cycleCount >= this._times) {
+        this._finish('as many as you asked for');
+        return;
+      }
       this._phase = 'waiting';
       this._onChange();
       const wait = Math.max(NEXT_STUDY_DELAY, this._delaySeconds * 1000);
@@ -233,10 +244,9 @@ export class AutoStudy {
 
   private _finish(reason: string | null, echo?: (msg: string) => void): void {
     const fn = echo ?? this._echoFn;
-    const n = this._cycleCount;
+    const studies = formatStudies(this._cycleCount);
     this._cleanup();
     this._onChange();
-    const studies = `${n} ${n === 1 ? 'study' : 'studies'}`;
     fn?.(`[Autostudy: stopped after ${studies}${reason ? `, ${reason}` : ''}]`);
   }
 
@@ -267,6 +277,7 @@ export class AutoStudy {
     this._phase = 'idle';
     this._cycleCount = 0;
     this._delaySeconds = 0;
+    this._times = 0;
     this._stopAfterThis = false;
     this._heldForOther = false;
     this._sendFn = null;
@@ -277,6 +288,11 @@ export class AutoStudy {
   private _onChange(): void {
     this.onChange?.();
   }
+}
+
+/** "1 study", "20 studies" */
+export function formatStudies(n: number): string {
+  return `${n} ${n === 1 ? 'study' : 'studies'}`;
 }
 
 /** "1 second", "5 seconds", "1.5 seconds". */

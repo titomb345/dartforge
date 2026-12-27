@@ -45,6 +45,7 @@ import type { Direction, HexCoord } from './hexUtils';
 import { applyDirection, getDirectionOffset, oppositeDirection, parseDirection } from './hexUtils';
 import type { HexTerrainType } from './hexTerrainPatterns';
 import type { ParsedHexArt } from './hexArtParser';
+import { parseBridgeDirections, parseCliffDirections, parseRiverDirections } from './hexEdges';
 import { HexMapStore, type HexPos } from './hexMap';
 import { ROOM_INFO_HEX_DIRS, type GmcpRoomInfo } from './gmcpRoom';
 
@@ -193,53 +194,6 @@ export interface RoomInfoResolution {
 // Description parsing
 // ---------------------------------------------------------------------------
 
-// Direction lists run until the sentence's period: "southeast, and south",
-// "northeast, southeast, and south". Tokenizing + parseDirection filtering
-// drops "and" and any stray words.
-const RIVER_DESC_RE = /\brivers?(?: with an? [a-z ]{1,30}?)? to the ([a-z, ]+)/gi;
-const CLIFF_DESC_RE = /\bcliffs? to the ([a-z, ]+)/gi;
-const BRIDGE_DESC_RE = /\brivers? with an? [a-z ]{0,20}?bridge to the ([a-z, ]+)/gi;
-
-function parseEdgeDirections(description: string, re: RegExp): Direction[] {
-  const dirs: Direction[] = [];
-  for (const m of description.matchAll(re)) {
-    for (const word of m[1].split(/[^a-z]+/i)) {
-      const dir = parseDirection(word);
-      if (dir && !dirs.includes(dir)) dirs.push(dir);
-    }
-  }
-  return dirs;
-}
-
-/**
- * Extract river directions from a wilderness description. Handles crossing
- * modifiers and multiple river sentences, e.g.
- *   "There is a swift river to the southeast, and south." → [se, s]
- *   "There is a swift river to the north.  There is a swift river with a
- *    fjord to the northwest." → [n, nw]
- *   "...river with a stone bridge to the northeast." → [ne]
- */
-export function parseRiverDirections(description: string): Direction[] {
-  return parseEdgeDirections(description, RIVER_DESC_RE);
-}
-
-/**
- * Extract cliff directions, e.g. "There is a cliff to the northeast,
- * southeast, and south." → [ne, se, s]
- */
-export function parseCliffDirections(description: string): Direction[] {
-  return parseEdgeDirections(description, CLIFF_DESC_RE);
-}
-
-/**
- * Extract BRIDGED river directions — "There is a swift river with a stone
- * bridge to the northeast." → [ne]. A bridge is a zero-concentration
- * crossing over the river edge.
- */
-export function parseBridgeDirections(description: string): Direction[] {
-  return parseEdgeDirections(description, BRIDGE_DESC_RE);
-}
-
 // ---------------------------------------------------------------------------
 // Localizer
 // ---------------------------------------------------------------------------
@@ -308,6 +262,11 @@ export class HexLocalizer {
    * outdoor hex the map is still parked on.
    */
   indoors = false;
+  /**
+   * A portal or teleport took the player on since the last survey (onTransit):
+   * out of a building now, they are not by the hex they went in from.
+   */
+  private displaced = false;
 
   constructor(private map: HexMapStore) {}
 
@@ -432,6 +391,18 @@ export class HexLocalizer {
   }
 
   /**
+   * "You step into the portal." (or a plane shift): the building the player
+   * comes out of next may be in another town. The position is then the hex
+   * the first one was entered from, and only the exit's anchors or a search
+   * may place the next survey. Trusted, it drew the whole walk out of Eris
+   * from the Soriktos gate, over the sea (Dec 9 2026: a one-hex view at
+   * night has nothing to contradict it).
+   */
+  onTransit(): void {
+    this.displaced = true;
+  }
+
+  /**
    * "You board the boat." The boat sits on the hex the player stood on, and
    * "row <dir>" moves it across hexes: hex moves count again, from here.
    * Its rooms are no building (the owner keeps them from onTownRoom while
@@ -442,6 +413,8 @@ export class HexLocalizer {
     this.queue = [];
     this.lastMove = null;
     this.waitingSince = null;
+    if (this.indoors && this.displaced) this.lost = true;
+    this.displaced = false;
     this.indoors = false;
   }
 
@@ -462,6 +435,7 @@ export class HexLocalizer {
     this.lastView = null;
     this.lost = false;
     this.indoors = false;
+    this.displaced = false;
     this.roomInfoFlowing = false;
     this.heldSurvey = null;
     this.waitingSince = null;
@@ -511,6 +485,8 @@ export class HexLocalizer {
     const { art, description, now } = input;
     const wasIndoors = this.indoors;
     this.indoors = false; // surveys only happen in the wilderness
+    if (wasIndoors && this.displaced) this.lost = true;
+    this.displaced = false;
     this.expireQueue(now);
     this.rebaseBacks();
     // The player moved on before Room.Info placed the last survey: this one

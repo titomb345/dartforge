@@ -7,6 +7,7 @@
  * overlap in time, and which character each login belongs to.
  */
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { PAGER_PROMPT } from '../../src/lib/partialLine';
 import { GMCP_PREFIX, SENT_PREFIX } from '../../src/lib/sessionLog';
@@ -14,13 +15,13 @@ import { rejoinFragments, type RejoinJoin } from './rejoin';
 import { parseStamp } from './replayInput';
 
 // ---------------------------------------------------------------------------
-// Corpus locations (CLI flag → environment → Bill's Dropbox)
+// Corpus locations (CLI flag → environment → the Dropbox folder)
 // ---------------------------------------------------------------------------
 
-export const DEFAULT_DF_DIR = 'C:/Users/titom/Dropbox/DM/Dartforge/sessions';
-export const DEFAULT_MUSH_DIR = 'C:/Users/titom/Dropbox/MUSH/MUSHclient/logs';
-
 const slashes = (p: string) => p.replace(/\\/g, '/');
+
+export const DEFAULT_DF_DIR = slashes(path.join(os.homedir(), 'Dropbox/DM/Dartforge/sessions'));
+export const DEFAULT_MUSH_DIR = slashes(path.join(os.homedir(), 'Dropbox/MUSH/MUSHclient/logs'));
 
 /** DartForge session logs: --df-dir, then DF_SESSIONS, then the live Dropbox dir */
 export function resolveDfDir(flag?: string): string {
@@ -166,16 +167,16 @@ export function nestedFiles(spans: readonly [number, number][]): Set<number> {
 
 /** The lines useMudConnection treats as a successful login (onCharacterName fires) */
 export const LOGIN_RE = /Running under version|reconnecting to old object/;
-/** The login burst's auto-`score` line: "You are Mazorn the spyder.  You are a
+/** The login burst's auto-`score` line: "You are Tester the spyder.  You are a
  *  middle aged spyder." — also bare, wrapped, or with parentheticals
- *  ("You are Mazorn the spyder (grappling with Carrion demon)."). */
+ *  ("You are Tester the spyder (grappling with Carrion demon)."). */
 const SCORE_RE = /^(?:> )*You are ([A-Z][a-z]+) the [a-z][a-z' -]*(?:\.|\s*\(|$)/;
 /** Quit line closing a login segment */
 const SAVING_RE = /^(?:> )*Saving ([A-Z][a-z]+)\.\s*$/;
 const NAME_PROMPT_RE = /^(?:> )*Name:\s*$/;
 /** The login burst: the score reply lands within ~3 s / 70 lines of the
  *  login line in the corpus (335 logins). Generous bounds, but well short of
- *  in-game prose like a shapeshifter's "You are Danor the rabbit." */
+ *  in-game prose like a shapeshifter's "You are Dalen the rabbit." */
 const BURST_MS = 30_000;
 const BURST_LINES = 150;
 

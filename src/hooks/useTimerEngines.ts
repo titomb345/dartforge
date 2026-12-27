@@ -2,13 +2,13 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useLatestRef } from './useLatestRef';
 import type { Timer } from '../types/timer';
 import type { TimerState } from '../contexts/TimerContext';
-import type { Alias } from '../types/alias';
 import type { OutputFilter } from '../lib/outputFilter';
 import type { BackgroundChecks } from '../lib/backgroundChecks';
 import type { CommandRunner } from '../lib/commandUtils';
-import { expandInput } from '../lib/aliasEngine';
 import { executeCommands } from '../lib/commandUtils';
-import { executeTimerScript } from '../lib/scriptEngine';
+import { runScript, timerWords } from '../lib/scriptEngine';
+import { automationRuns } from '../lib/automationRuns';
+import { switched } from '../lib/automationItems';
 import { DEFAULT_BABEL_PHRASES } from '../lib/babelPhrases';
 
 /** Shared hook for the recurring guard → setInterval → cleanup pattern. */
@@ -33,6 +33,13 @@ function usePollingTimer(active: boolean, intervalMs: number, onTick: () => void
   return nextAt;
 }
 
+/** The longest a browser timer can wait; anything longer goes off at once */
+const MAX_INTERVAL_MS = 2 ** 31 - 1;
+
+/** From a line that tells of a spell on the stats to the check. Several spells
+ *  in a row are one check (ms) */
+const STATS_SOON_MS = 1000;
+
 export interface ActiveTimerBadge {
   id: string;
   name: string;
@@ -51,22 +58,24 @@ interface TimerEnginesDeps {
   whoRefreshMinutes: number;
   equipAutoRefreshEnabled: boolean;
   equipRefreshMinutes: number;
+  statsCheckEnabled: boolean;
+  statsCheckMinutes: number;
   babelEnabled: boolean;
   babelLanguage: string;
   babelIntervalSeconds: number;
+  /** What it says, one at random; none: the built-in lines */
   babelPhrases: string[];
+  /** Commands are held back until an action ends */
+  blocked: () => boolean;
   mergedTimers: Timer[];
   timerState: TimerState;
   sendCommandRef: React.RefObject<((cmd: string) => Promise<void>) | null>;
   writeToTermRef: React.RefObject<(text: string) => void>;
   outputFilterRef: React.RefObject<OutputFilter | null>;
   backgroundChecksRef: React.RefObject<BackgroundChecks>;
-  mergedAliasesRef: React.RefObject<Alias[]>;
-  enableSpeedwalkRef: React.RefObject<boolean>;
   activeCharacterRef: React.RefObject<string | null>;
   triggerRunnerRef: React.RefObject<CommandRunner>;
   globalScriptRef: React.RefObject<string>;
-  commandSeparatorRef: React.RefObject<string>;
 }
 
 export function useTimerEngines({
@@ -81,22 +90,22 @@ export function useTimerEngines({
   whoRefreshMinutes,
   equipAutoRefreshEnabled,
   equipRefreshMinutes,
+  statsCheckEnabled,
+  statsCheckMinutes,
   babelEnabled,
   babelLanguage,
   babelIntervalSeconds,
   babelPhrases,
+  blocked,
   mergedTimers,
   timerState,
   sendCommandRef,
   writeToTermRef,
   outputFilterRef,
   backgroundChecksRef,
-  mergedAliasesRef,
-  enableSpeedwalkRef,
   activeCharacterRef,
   triggerRunnerRef,
   globalScriptRef,
-  commandSeparatorRef,
 }: TimerEnginesDeps) {
   // Anti-idle timer — sends command at interval when connected + logged in + enabled
   const antiIdleEnabledRef = useLatestRef(antiIdleEnabled);
@@ -147,27 +156,63 @@ export function useTimerEngines({
   );
 
   // Shared held-equipment refresh: gag output via sync, then send `equip held`.
-  // Used by the Loadout panel's re-sync button AND the background timer, so
+  // Used by the Body panel's re-sync button AND the background timer, so
   // manual re-syncs are just as silent as automatic ones.
+  // (Asked for a moment after the hands changed: by then the player may have
+  // quit, and a login prompt would take it for a name)
+  const loggedInRef = useLatestRef(loggedIn);
   const refreshEquip = useCallback(() => {
+    if (!loggedInRef.current) return;
     backgroundChecksRef.current.request('equip held', () => {
       if (!sendCommandRef.current || !outputFilterRef.current) return;
       outputFilterRef.current.startEquipSync();
       sendCommandRef.current('equip held');
     });
-  }, [backgroundChecksRef, outputFilterRef, sendCommandRef]);
+  }, [loggedInRef, backgroundChecksRef, outputFilterRef, sendCommandRef]);
 
-  // Held-equipment auto-refresh — keeps the Loadout panel's hands verified
+  // Held-equipment auto-refresh — keeps the Body panel's hands verified
   const equipNextAt = usePollingTimer(
     connected && loggedIn && equipAutoRefreshEnabled,
     equipRefreshMinutes * 60_000,
     refreshEquip
   );
 
+  // Stats, for the Body panel: now and then, and soon after the game says that
+  // a spell on them began or ended (`statsSoon`). Quiet, like the button there.
+  const refreshStats = useCallback(() => {
+    if (!loggedInRef.current) return;
+    backgroundChecksRef.current.request('show stats', () => {
+      if (!sendCommandRef.current || !outputFilterRef.current) return;
+      outputFilterRef.current.startStatsSync();
+      sendCommandRef.current('show stats');
+    });
+  }, [loggedInRef, backgroundChecksRef, outputFilterRef, sendCommandRef]);
+
+  const statsNextAt = usePollingTimer(
+    connected && loggedIn && statsCheckEnabled,
+    statsCheckMinutes * 60_000,
+    refreshStats
+  );
+
+  const statsCheckEnabledRef = useLatestRef(statsCheckEnabled);
+  const statsSoonRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statsSoon = useCallback(() => {
+    if (!statsCheckEnabledRef.current) return;
+    if (statsSoonRef.current) clearTimeout(statsSoonRef.current);
+    statsSoonRef.current = setTimeout(refreshStats, STATS_SOON_MS);
+  }, [statsCheckEnabledRef, refreshStats]);
+  useEffect(
+    () => () => {
+      if (statsSoonRef.current) clearTimeout(statsSoonRef.current);
+    },
+    []
+  );
+
   // Babel language trainer — sends a random phrase in a target language at interval
   const babelEnabledRef = useLatestRef(babelEnabled);
   const babelLanguageRef = useLatestRef(babelLanguage);
   const babelPhrasesRef = useLatestRef(babelPhrases);
+  const blockedRef = useLatestRef(blocked);
   const [babelNextAt, setBabelNextAt] = useState<number | null>(null);
 
   useEffect(() => {
@@ -179,7 +224,8 @@ export function useTimerEngines({
       const custom = babelPhrasesRef.current;
       const phrases = custom.length > 0 ? custom : DEFAULT_BABEL_PHRASES;
       const lang = babelLanguageRef.current;
-      if (sendCommandRef.current && babelEnabledRef.current && lang) {
+      // (While commands are held back, lines would pile up and all be said at once)
+      if (sendCommandRef.current && babelEnabledRef.current && lang && !blockedRef.current()) {
         const phrase = phrases[Math.floor(Math.random() * phrases.length)];
         writeToTermRef.current?.(`\x1b[90m[babel: ${lang}] ${phrase}\x1b[0m\r\n`);
         sendCommandRef.current(`say (lang=${lang}) ${phrase}`);
@@ -237,7 +283,7 @@ export function useTimerEngines({
     // (Interval changes are re-added below with a fresh countdown, which is the desired behavior.)
     for (const [id, handle] of running) {
       const want = desired.get(id);
-      const newMs = want ? want.intervalSeconds * 1000 : undefined;
+      const newMs = want ? Math.min(want.intervalSeconds * 1000, MAX_INTERVAL_MS) : undefined;
       if (!want || newMs !== runningMs.get(id)) {
         clearInterval(handle);
         running.delete(id);
@@ -250,7 +296,7 @@ export function useTimerEngines({
     // Timers already running with an unchanged interval are left alone — their countdown continues.
     for (const [id, timer] of desired) {
       if (running.has(id)) continue;
-      const ms = timer.intervalSeconds * 1000;
+      const ms = Math.min(timer.intervalSeconds * 1000, MAX_INTERVAL_MS);
 
       const intervalId = setInterval(() => {
         if (!sendCommandRef.current) return;
@@ -258,25 +304,21 @@ export function useTimerEngines({
         const current = mergedTimersRef.current.find((t) => t.id === id);
         if (!current || !current.enabled) return;
 
-        if (current.bodyMode === 'script') {
-          // Execute JavaScript body via script engine
-          executeTimerScript(
-            current.body,
-            activeCharacterRef.current,
-            triggerRunnerRef.current,
-            globalScriptRef.current
-          );
-        } else {
-          // Expand body through alias engine, then execute via the shared runner
-          const result = expandInput(current.body, mergedAliasesRef.current, {
-            enableSpeedwalk: enableSpeedwalkRef.current,
-            activeCharacter: activeCharacterRef.current,
-            separator: commandSeparatorRef.current,
-          });
-          executeCommands(result.commands, triggerRunnerRef.current);
-        }
-
         setTimerNextFires((prev) => ({ ...prev, [id]: Date.now() + ms }));
+        if (automationRuns.paused) return;
+        automationRuns.went('timer', id);
+        const runner = automationRuns.stoppable(triggerRunnerRef.current);
+        const work =
+          current.bodyMode === 'script'
+            ? runScript(
+                { kind: 'timer', id, name: current.name },
+                current.body,
+                timerWords(activeCharacterRef.current),
+                runner,
+                globalScriptRef.current
+              )
+            : executeCommands(runner.expand(current.body), runner);
+        work.catch(() => {});
       }, ms);
 
       running.set(id, intervalId);
@@ -304,9 +346,6 @@ export function useTimerEngines({
     activeCharacterRef,
     triggerRunnerRef,
     globalScriptRef,
-    mergedAliasesRef,
-    enableSpeedwalkRef,
-    commandSeparatorRef,
   ]);
 
   // Tear everything down on unmount (the reconcile effect intentionally has no per-run cleanup).
@@ -324,10 +363,7 @@ export function useTimerEngines({
 
   // Toggle a timer on/off from the command input badge (double-click or stop button)
   const handleToggleTimer = useCallback(
-    (id: string) => {
-      const scope = id in timerState.characterTimers ? 'character' : 'global';
-      timerState.toggleTimer(id, scope);
-    },
+    (id: string) => timerState.change([id], (t) => switched(t, !t.enabled)),
     [timerState]
   );
 
@@ -336,10 +372,14 @@ export function useTimerEngines({
     alignmentNextAt,
     whoNextAt,
     equipNextAt,
+    statsNextAt,
     babelNextAt,
+    timerNextFires,
     activeTimerBadges,
     handleToggleTimer,
     refreshWho,
     refreshEquip,
+    refreshStats,
+    statsSoon,
   };
 }

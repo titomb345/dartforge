@@ -1,0 +1,178 @@
+/* The phone's page, on top of the app's own index.css */
+@import '../index.css';
+
+html,
+body,
+#root {
+  background: var(--color-bg-canvas);
+  overscroll-behavior: none;
+  position: fixed;
+  inset: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+button {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+input,
+textarea,
+select {
+  /* (Smaller, and an iPhone zooms in on what is typed) */
+  font-size: 16px;
+}
+
+/* (In a layer, so that a class on the element itself wins) */
+@layer components {
+  /* A key of the walking pad, a quick button */
+  .ph-key {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    background: #1a1a1a;
+    color: #cccccc;
+    transition: background 80ms;
+  }
+  .ph-key:active {
+    background: #333333;
+  }
+  .ph-key-off {
+    color: var(--color-text-dim);
+    background: #121212;
+  }
+  .ph-soft {
+    background: #141414;
+    color: #9a9a9a;
+  }
+  .ph-box {
+    background: var(--color-bg-primary);
+    border-radius: 8px;
+  }
+  @keyframes ph-shake {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    25% {
+      transform: translateX(-5px);
+    }
+    75% {
+      transform: translateX(5px);
+    }
+  }
+  .ph-shake {
+    animation: ph-shake 0.18s ease-in-out 2;
+  }
+}
+
+/* ── The game's text: the colors of the computer (Theme in App.tsx) ── */
+#output {
+  color: var(--out-fg);
+  background: #000;
+}
+.ansi-bold {
+  font-weight: bold;
+}
+.ansi-inv-bg {
+  background-color: var(--out-fg);
+}
+.ansi-inv-fg {
+  color: #000;
+}
+.ansi-black {
+  color: var(--ansi-black);
+}
+.ansi-bg-black {
+  background-color: var(--ansi-black);
+}
+.ansi-red {
+  color: var(--ansi-red);
+}
+.ansi-bg-red {
+  background-color: var(--ansi-red);
+}
+.ansi-green {
+  color: var(--ansi-green);
+}
+.ansi-bg-green {
+  background-color: var(--ansi-green);
+}
+.ansi-yellow {
+  color: var(--ansi-yellow);
+}
+.ansi-bg-yellow {
+  background-color: var(--ansi-yellow);
+}
+.ansi-blue {
+  color: var(--ansi-blue);
+}
+.ansi-bg-blue {
+  background-color: var(--ansi-blue);
+}
+.ansi-magenta {
+  color: var(--ansi-magenta);
+}
+.ansi-bg-magenta {
+  background-color: var(--ansi-magenta);
+}
+.ansi-cyan {
+  color: var(--ansi-cyan);
+}
+.ansi-bg-cyan {
+  background-color: var(--ansi-cyan);
+}
+.ansi-white {
+  color: var(--ansi-white);
+}
+.ansi-bg-white {
+  background-color: var(--ansi-white);
+}
+.ansi-bright-black {
+  color: var(--ansi-bright-black);
+}
+.ansi-bg-bright-black {
+  background-color: var(--ansi-bright-black);
+}
+.ansi-bright-red {
+  color: var(--ansi-bright-red);
+}
+.ansi-bg-bright-red {
+  background-color: var(--ansi-bright-red);
+}
+.ansi-bright-green {
+  color: var(--ansi-bright-green);
+}
+.ansi-bg-bright-green {
+  background-color: var(--ansi-bright-green);
+}
+.ansi-bright-yellow {
+  color: var(--ansi-bright-yellow);
+}
+.ansi-bg-bright-yellow {
+  background-color: var(--ansi-bright-yellow);
+}
+.ansi-bright-blue {
+  color: var(--ansi-bright-blue);
+}
+.ansi-bg-bright-blue {
+  background-color: var(--ansi-bright-blue);
+}
+.ansi-bright-magenta {
+  color: var(--ansi-bright-magenta);
+}
+.ansi-bg-bright-magenta {
+  background-color: var(--ansi-bright-magenta);
+}
+.ansi-bright-cyan {
+  color: var(--ansi-bright-cyan);
+}
+.ansi-bg-bright-cyan {
+  background-color: var(--ansi-bright-cyan);
+}
+.ansi-bright-white {
+  color: var(--ansi-bright-white);
+}
+.ansi-bg-bright-white {
+  background-color: var(--ansi-bright-white);
+}

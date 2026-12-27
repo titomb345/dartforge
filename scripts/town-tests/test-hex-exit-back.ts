@@ -370,6 +370,27 @@ const AROUND: Direction[] = [
   single.teleport(a.q, a.r);
   const res3 = single.look({ exitHexes: [pair[0]] }, 0);
   check(res3.kind === 'exited', `exit: one fit in a one-hex view is taken (${res3.kind})`);
+
+  // Into one town, through a portal, out of another: the hex the first was
+  // entered from is not where the player is (a night walk was drawn from it)
+  const portal = mapped(AROUND, 0);
+  portal.loc.onTownRoom(portal.tick());
+  portal.loc.onTransit();
+  portal.loc.onTownRoom(portal.tick());
+  portal.teleport(a.q, a.r);
+  const cells = () => portal.map.serialize().cells;
+  const before = show(cells());
+  const res4 = portal.look({}, 0);
+  check(res4.kind === 'lost' && show(cells()) === before, `portal: nothing drawn (${res4.kind})`);
+  portal.map.paint(0, a.q, a.r, terrainAt(a.q, a.r), portal.tick());
+  portal.loc.onTownRoom(portal.tick());
+  portal.loc.onTransit();
+  const res5 = portal.look({ exitHexes: [pair[0]] }, 0);
+  check(isAt(res5.pos, 0, a.q, a.r), `portal: the exit's own hex is taken (${show(res5)})`);
+  // The same town's next exit, no portal since: the position is trusted again
+  portal.loc.onTownRoom(portal.tick());
+  const res6 = portal.look({}, 0);
+  check(res6.kind !== 'lost', `portal: forgotten after a placement (${res6.kind})`);
 }
 
 // 3. A guess shown wrong forgets what it learned; a reconnect keeps it

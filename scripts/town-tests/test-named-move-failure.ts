@@ -2,8 +2,7 @@
  * Regression test: "What ?" replies and named-exit sanity (Oct 2026 deep
  * dive, duplicates/commands lenses).
  *
- * LIVE failure (Bill's map-mazorn.json, July 16 2026 — the day the town
- * mapper was switched off): his `port` alias sends "activate portal" +
+ * The failure: a `port` alias sends "activate portal" +
  * "enter portal". Outside a portal room both draw "What ?", which no
  * movement-failure pattern recognized, so the dead "enter portal" claimed
  * his next real step: the Forecourt got a named link "enter portal" to a
@@ -13,7 +12,7 @@
  * Replies arrive in command order but say nothing about WHICH command they
  * answer, and ordinary commands draw the same reply, so
  * TownLocalizer.onUnknownCommand attributes them in order:
- *  1. `port` (session_2026-07-16T18-04-45-303.log:518): the first "What ?"
+ *  1. `port`: the first "What ?"
  *     is "activate portal"'s, the second fails "enter portal".
  *  2. A failing ordinary command typed before a valid named move ("unlock
  *     door", then "enter shop") keeps the move.
@@ -23,9 +22,9 @@
  *     have credited both replies to them.
  *  4. "<Verb> what?" names its command: "Enter what?" fails the oldest
  *     queued "enter ..." even behind a direction typed later
- *     (session_2026-07-17T15-20-09-617.log:1083); "Leave what?" fails
+ *    ; "Leave what?" fails
  *     nothing — "leave" is the party command, not a move.
- *  5. Named-exit sanity (session_2026-07-18T01-32-16-462.log:15700): "out"
+ *  5. Named-exit sanity: "out"
  *     from the Armory, whose exits line lists no "out" — its "What ?" was
  *     credited to the "spp" (smoke pipe) sent just before it, so the queue
  *     repair must drop it when the `door s` arrival comes; it used to file

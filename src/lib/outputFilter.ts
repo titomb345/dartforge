@@ -1,11 +1,14 @@
 import { matchConcentrationLine, type ConcentrationMatch } from './concentrationPatterns';
-import { matchHealthLine, type HealthMatch } from './healthPatterns';
+import { isOnlyHealth, matchHealthLine, type HealthMatch } from './healthPatterns';
 import { matchNeedsLine, type NeedLevel } from './needsPatterns';
 import { matchAuraLine, type AuraMatch } from './auraPatterns';
 import { matchEncumbranceLine, type EncumbranceMatch } from './encumbrancePatterns';
 import { matchMovementLine, type MovementMatch } from './movementPatterns';
 import { matchAlignmentLine, type AlignmentMatch } from './alignmentPatterns';
-import { matchChatLine, isIncompleteChatLine } from './chatPatterns';
+import { statsLine } from './stats';
+import { goesOnAfter, isIncompleteChatLine, matchChatLine } from './chatPatterns';
+import { chatTwinKey, parseGmcpChat } from './gmcpChat';
+import { TwinFilter, type TwinSource } from './twinFilter';
 import { transformBoardDateLine } from './boardDatePatterns';
 import { isWhoHeaderLine, isWhoFinalLine, buildWhoSnapshot, type WhoSnapshot } from './whoPatterns';
 import { isEquipHeldLine, isEquipNotHoldingLine } from './loadout';
@@ -29,6 +32,7 @@ type SyncGagFlags = {
   combatAlloc: boolean;
   magicAlloc: boolean;
   alignment: boolean;
+  stats: boolean;
   who: boolean;
   equip: boolean;
 };
@@ -40,6 +44,7 @@ const SYNC_GAGS_CLEAR: SyncGagFlags = {
   combatAlloc: false,
   magicAlloc: false,
   alignment: false,
+  stats: false,
   who: false,
   equip: false,
 };
@@ -129,6 +134,7 @@ export interface OutputFilterCallbacks {
 
 /** Per-status filter flags — controls which status types get stripped from terminal. */
 export interface FilterFlags {
+  health: boolean;
   concentration: boolean;
   hunger: boolean;
   thirst: boolean;
@@ -139,6 +145,7 @@ export interface FilterFlags {
 }
 
 export const DEFAULT_FILTER_FLAGS: FilterFlags = {
+  health: false,
   concentration: false,
   hunger: false,
   thirst: false,
@@ -187,7 +194,8 @@ export class OutputFilter {
   /** Callback to write anti-spam flush output to the terminal asynchronously. */
   onAntiSpamFlush: ((text: string) => void) | null = null;
   /** Callback invoked when sync gagging completes (all login responses consumed). */
-  onSyncEnd: (() => void) | null = null;
+  onLoginSynced: (() => void) | null = null;
+  private loginSync = false;
 
   /* ---- Sync gag state (pattern-based, NOT blanket suppression) ---- */
   private syncActive = false;
@@ -198,6 +206,8 @@ export class OutputFilter {
   private syncAllocPending = false;
   /** True after at least one complete limb has been gagged. */
   private syncAllocHasData = false;
+  /** True inside the table `show stats` prints. */
+  private syncInStats = false;
   /** True after "elemental affinity:" header seen, waiting for values. */
   private syncMagicPending = false;
   /* ---- Equip response attribution (always on, independent of sync) ---- */
@@ -223,10 +233,17 @@ export class OutputFilter {
   /** Safety timer to auto-end sync. */
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
 
+  /** Chat comes as text and as GMCP: each message once */
+  private chatTwins = new TwinFilter();
+
   /* ---- Multi-line chat buffering ---- */
   private chatLineBuffer: string[] | null = null;
+  /** A message whose line may only have broken after an apostrophe */
+  private heldChat: ChatMessage | null = null;
   /** Max continuation lines before discarding an incomplete chat buffer. */
   private static readonly CHAT_BUFFER_MAX = 5;
+  /** Shorter lines than this are never broken by the game */
+  private static readonly HOLD_CHAT_FROM = 55;
 
   /* ---- Passive who tracking (captures manual `who` output without gagging) ---- */
   private passiveWhoActive = false;
@@ -433,19 +450,28 @@ export class OutputFilter {
    * All other MUD output passes through immediately.
    * `vitals: false`: hp and score were not sent (the GMCP vitals fill
    * the status bar instead), so their replies are not waited for.
+   * `stats`: `show stats` was sent too.
+   * `login`: `onLoginSynced` is called at its end.
    */
-  startSync({ vitals = true }: { vitals?: boolean } = {}): void {
+  startSync({
+    vitals = true,
+    stats = false,
+    login = false,
+  }: { vitals?: boolean; stats?: boolean; login?: boolean } = {}): void {
     this.syncActive = true;
+    this.loginSync = login;
     this.syncGags = {
       hp: vitals,
       score: vitals,
       combatAlloc: true,
       magicAlloc: true,
       alignment: true,
+      stats,
       who: true,
       equip: true,
     };
     this.syncInScoreBlock = false;
+    this.syncInStats = false;
     this.syncAllocPending = false;
     this.syncAllocHasData = false;
     this.syncMagicPending = false;
@@ -474,6 +500,14 @@ export class OutputFilter {
     this.startSyncTimer(5000);
   }
 
+  /** Begin sync gagging for just the table `show stats` prints. */
+  startStatsSync(): void {
+    this.syncActive = true;
+    this.syncGags.stats = true;
+    this.syncInStats = false;
+    this.startSyncTimer(5000);
+  }
+
   /** Begin sync gagging for just the `hp` response, and `score`'s if sent. */
   startVitalsSync({ score }: { score: boolean }): void {
     this.syncActive = true;
@@ -486,7 +520,7 @@ export class OutputFilter {
   }
 
   /**
-   * Begin a silent `equip held` re-sync — the Loadout panel's background
+   * Begin a silent `equip held` re-sync — the Body panel's background
    * timer, delta auto-verify, and re-sync button. The caller MUST send the
    * equip command immediately after (same tick): this arms a handshake
    * that tags the next observed equip send as app-initiated ('gag').
@@ -501,8 +535,9 @@ export class OutputFilter {
 
   /** End sync gagging. */
   endSync(): void {
-    const wasActive = this.syncActive;
+    const login = this.syncActive && this.loginSync;
     this.syncActive = false;
+    this.loginSync = false;
     this.syncGags = { ...SYNC_GAGS_CLEAR };
     this.syncInScoreBlock = false;
     this.syncAllocPending = false;
@@ -515,7 +550,7 @@ export class OutputFilter {
     this.equipQueue = this.equipQueue.filter((e) => e.vis === 'show');
     this.resetWhoState();
     this.clearSyncTimer();
-    if (wasActive) this.onSyncEnd?.();
+    if (login) this.onLoginSynced?.();
   }
 
   /** True while sync is active (some gags still pending). */
@@ -660,6 +695,20 @@ export class OutputFilter {
       return true;
     }
 
+    // Stats table — header, rule, a row for each stat
+    if (this.syncGags.stats) {
+      const part = statsLine(stripped);
+      if (part === 'header') this.syncInStats = true;
+      if (part && this.syncInStats) {
+        if (part === 'last') {
+          this.syncInStats = false;
+          this.syncGags.stats = false;
+          this.checkSyncDone();
+        }
+        return true;
+      }
+    }
+
     // Who list block — multi-line (header → player rows → footer)
     if (this.syncGags.who) {
       if (!this.syncInWhoBlock && isWhoHeaderLine(stripped)) {
@@ -795,15 +844,24 @@ export class OutputFilter {
           const chatMatch = matchChatLine(combined, this.activeCharacter);
           if (chatMatch) {
             chatMatch.raw = combined;
-            this.fireChatCallback(chatMatch);
+            this.receiveChat(chatMatch, 'text');
           }
           this.chatLineBuffer = null;
         }
       } else {
-        const chatMatch = matchChatLine(stripped, this.activeCharacter);
+        const held = this.heldChat;
+        this.heldChat = null;
+        const whole =
+          held && goesOnAfter(held.raw, stripped, this.activeCharacter)
+            ? matchChatLine(`${held.raw} ${stripped}`, this.activeCharacter)
+            : null;
+        if (held) this.receiveChat(whole ?? held, 'text');
+        const chatMatch = whole ? null : matchChatLine(stripped, this.activeCharacter);
         if (chatMatch) {
-          this.fireChatCallback(chatMatch);
-        } else if (isIncompleteChatLine(stripped)) {
+          // A full line may only have broken after an apostrophe: see the next one
+          if (stripped.length > OutputFilter.HOLD_CHAT_FROM) this.heldChat = chatMatch;
+          else this.receiveChat(chatMatch, 'text');
+        } else if (!whole && isIncompleteChatLine(stripped)) {
           this.chatLineBuffer = [stripped];
         }
       }
@@ -843,9 +901,13 @@ export class OutputFilter {
 
       if (
         !isScoreBlockLine(stripped) &&
-        ((this.filterFlags.concentration && concMatch) ||
-          (this.filterFlags.hunger && needsMatch?.hunger) ||
-          (this.filterFlags.thirst && needsMatch?.thirst) ||
+        // (A heal that ends in your health is shown, and so is your death)
+        ((this.filterFlags.health && healthMatch && isOnlyHealth(stripped)) ||
+          (this.filterFlags.concentration && concMatch) ||
+          // (One line can tell both: it goes when both are hidden)
+          (needsMatch &&
+            (!needsMatch.hunger || this.filterFlags.hunger) &&
+            (!needsMatch.thirst || this.filterFlags.thirst)) ||
           (this.filterFlags.aura && auraMatch) ||
           (this.filterFlags.encumbrance && encumbranceMatch) ||
           (this.filterFlags.movement && movementMatch) ||
@@ -954,11 +1016,28 @@ export class OutputFilter {
       }
     }
 
+    // No next line is on its way: what is held was all of it
+    const rest = this.buffer && stripAnsi(this.buffer).trim();
+    if (this.heldChat && (!rest || rest === '>')) {
+      this.receiveChat(this.heldChat, 'text');
+      this.heldChat = null;
+    }
+
     return output;
   }
 
-  /** Resolve anonymous sender and fire onChat callback. */
-  private fireChatCallback(chatMatch: ChatMessage): void {
+  /** Chat from the game's GMCP side channel (Comm.Channel.Text) */
+  gmcpChat(data: string): void {
+    const msg = parseGmcpChat(data, this.activeCharacter);
+    if (msg) this.receiveChat(msg, 'gmcp');
+  }
+
+  /**
+   * A chat message from the text or from GMCP: the first telling goes through,
+   * its anonymous sender resolved. Own messages only come from the text.
+   */
+  private receiveChat(chatMatch: ChatMessage, source: TwinSource): void {
+    if (!chatMatch.isOwn && this.chatTwins.isTwin(source, chatTwinKey(chatMatch))) return;
     if (chatMatch.sender === 'Unknown' && this.signatureResolver) {
       const resolved = this.signatureResolver(chatMatch.message);
       if (resolved) {
@@ -973,6 +1052,8 @@ export class OutputFilter {
   reset(): void {
     this.buffer = '';
     this.chatLineBuffer = null;
+    this.heldChat = null;
+    this.chatTwins.reset();
     this.equipQueue = [];
     this.equipExpectGaggedAt = 0;
     this.equipBlockLimbs = null;

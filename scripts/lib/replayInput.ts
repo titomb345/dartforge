@@ -10,23 +10,25 @@
  * commands an alias adds (`port` → "activate portal", "enter portal").
  */
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { expandInput } from '../../src/lib/aliasEngine';
 import { buildDoorSequence } from '../../src/lib/doorSequence';
 import { sanitizeRecordMap } from '../../src/lib/sanitizeRecords';
 import type { Alias } from '../../src/types/alias';
 
-export const ALIASES_FILE = 'C:/Users/titom/Dropbox/DM/Dartforge/aliases.json';
+export const ALIASES_FILE = path.join(os.homedir(), 'Dropbox/DM/Dartforge/aliases.json');
 /** settings.json doorKeys — only changes how many unlock/lock lines a door sends */
 export const DOOR_KEYS = 2;
 
 /** The user's aliases.json: --aliases, then DF_ALIASES, then the live Dropbox file.
- *  Measurements pin a frozen copy — the live file drifts as Bill edits aliases. */
+ *  Measurements pin a frozen copy — the live file drifts as aliases are edited. */
 export function resolveAliasesFile(flag?: string): string {
   return (flag ?? process.env.DF_ALIASES ?? ALIASES_FILE).replace(/\\/g, '/');
 }
 
 /** The alias maps of an aliases.json: "global", plus one per character keyed
- *  by the lower-case name ("mazorn": {...}), like useAliases.ts */
+ *  by the lower-case name ("tester": {...}), like useAliases.ts */
 export interface AliasSets {
   global: Alias[];
   byChar: Record<string, Alias[]>;
@@ -72,7 +74,7 @@ export function loadAliasSetsOrExit(file: string): AliasSets {
   }
 }
 
-/** "86 global, mazorn 27, trilok 4" */
+/** "86 global, tester 27, helper 4" */
 export function describeAliasSets(sets: AliasSets): string {
   return [
     `${sets.global.length} global`,
@@ -139,7 +141,7 @@ export function makeExpander(aliases: Alias[]): (raw: string) => string[] {
  * Raw logged input → live-sent commands for the character whose session it
  * is: live expands with that character's aliases FIRST, then the global
  * ones (useAliases mergedAliases); no character yet → global only. On the
- * frozen corpus Bill's character aliases (combat/equipment) change the
+ * frozen corpus the character aliases (combat/equipment) change the
  * expansion of 1,763 of 45,505 logged commands but not one tracked move.
  */
 export function makeCharExpander(sets: AliasSets): (raw: string, char: string | null) => string[] {

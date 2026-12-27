@@ -18,6 +18,8 @@ export interface CurrencySystem {
   name: string;
   altName: string;
   denominations: Denomination[]; // sorted largest → smallest
+  /** Coins the game has but never gives a price in */
+  others?: Denomination[];
 }
 
 // ---------------------------------------------------------------------------
@@ -31,7 +33,7 @@ export const FERDARCHIAN: CurrencySystem = {
   denominations: [
     { name: 'gold sun', plural: 'gold suns', abbr: 'Su', baseValue: 1500, metal: 'gold' },
     { name: 'silver groat', plural: 'silver groats', abbr: 'g', baseValue: 500, metal: 'silver' },
-    { name: 'silver penny', plural: 'silver pennies', abbr: 'p', baseValue: 100, metal: 'silver' },
+    { name: 'silver penny', plural: 'silver pence', abbr: 'p', baseValue: 100, metal: 'silver' },
     {
       name: 'silver farthing',
       plural: 'silver farthings',
@@ -76,7 +78,7 @@ export const EASTERLING: CurrencySystem = {
       baseValue: 600,
       metal: 'silver',
     },
-    { name: 'silver obol', plural: 'silver obols', abbr: 'ob', baseValue: 100, metal: 'silver' },
+    { name: 'silver obol', plural: 'silver oboli', abbr: 'ob', baseValue: 100, metal: 'silver' },
     {
       name: 'bronze chalkos',
       plural: 'bronze chalkoi',
@@ -98,6 +100,16 @@ export const ADACHIAN: CurrencySystem = {
     { name: 'silver shu', plural: 'silver shu', abbr: 'sh', baseValue: 250, metal: 'silver' },
     { name: 'bronze mon', plural: 'bronze mon', abbr: 'mo', baseValue: 1, metal: 'bronze' },
   ],
+  others: [
+    {
+      name: 'bronze hyakumon',
+      plural: 'bronze hyakumon',
+      abbr: 'hyakumon',
+      baseValue: 100,
+      metal: 'bronze',
+    },
+    { name: 'bronze jumon', plural: 'bronze jumon', abbr: 'jumon', baseValue: 10, metal: 'bronze' },
+  ],
 };
 
 export const ALL_SYSTEMS: CurrencySystem[] = [FERDARCHIAN, TIRACHIAN, EASTERLING, ADACHIAN];
@@ -113,7 +125,7 @@ const ABBR_MAP = new Map<string, { system: CurrencySystem; denom: Denomination }
 const NAME_MAP = new Map<string, { system: CurrencySystem; denom: Denomination }>();
 
 for (const sys of ALL_SYSTEMS) {
-  for (const d of sys.denominations) {
+  for (const d of [...sys.denominations, ...(sys.others ?? [])]) {
     ABBR_MAP.set(d.abbr.toLowerCase(), { system: sys, denom: d });
     NAME_MAP.set(d.name.toLowerCase(), { system: sys, denom: d });
     NAME_MAP.set(d.plural.toLowerCase(), { system: sys, denom: d });
@@ -128,6 +140,33 @@ for (const sys of ALL_SYSTEMS) {
     }
   }
 }
+
+// Plurals people type that the game does not use
+for (const [plural, name] of [
+  ['pennies', 'penny'],
+  ['obols', 'obol'],
+]) {
+  const coin = NAME_MAP.get(name)!;
+  NAME_MAP.set(plural, coin).set(`${coin.denom.metal} ${plural}`, coin);
+}
+
+// The start of a coin's word where only one coin has it: "3 gr", "2 dirh"
+const STARTS = new Map<string, { system: CurrencySystem; denom: Denomination } | null>();
+for (const [name, coin] of NAME_MAP) {
+  if (name.includes(' ')) continue;
+  for (let length = 2; length < name.length; length++) {
+    const start = name.slice(0, length);
+    const known = STARTS.get(start);
+    STARTS.set(start, known === undefined || known?.denom === coin.denom ? coin : null);
+  }
+}
+for (const [start, coin] of STARTS) {
+  if (coin && !NAME_MAP.has(start) && !ABBR_MAP.has(start)) NAME_MAP.set(start, coin);
+}
+
+/** The coin's word without its metal: "suns", "penny" */
+export const coinWord = (denom: Denomination, count: number): string =>
+  (count === 1 ? denom.name : denom.plural).slice(denom.metal.length + 1);
 
 // Also index system names for "to <system>" parsing
 const SYSTEM_NAME_MAP = new Map<string, CurrencySystem>();
@@ -175,7 +214,9 @@ export function toBase(amount: number, denom: Denomination): number {
  * Break a base-unit amount into the largest-first coin breakdown for a system.
  */
 export function fromBase(baseAmount: number, system: CurrencySystem): CoinBreakdown {
-  let remaining = Math.floor(baseAmount);
+  // (0.29 * 100 is a hair under 29)
+  const totalBase = Math.floor(baseAmount + 1e-6);
+  let remaining = totalBase;
   const coins: CoinBreakdown['coins'] = [];
 
   for (const denom of system.denominations) {
@@ -186,7 +227,7 @@ export function fromBase(baseAmount: number, system: CurrencySystem): CoinBreakd
     }
   }
 
-  return { system, coins, totalBase: Math.floor(baseAmount) };
+  return { system, coins, totalBase };
 }
 
 /**
@@ -227,6 +268,26 @@ export interface ParsedConvertCommand {
   targetSystem?: CurrencySystem;
 }
 
+// Every name and abbreviation, longest first so the longest one matches
+const COIN_WORDS = [...new Set([...NAME_MAP.keys(), ...ABBR_MAP.keys()])]
+  .sort((a, b) => b.length - a.length)
+  .join('|');
+
+/** A number, with commas only where thousands have them ("1,5 suns" is none),
+ *  and a coin that is not the start of a longer word */
+const COIN_RE = new RegExp(
+  `(?<![\\d.-]|\\d,)((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)\\s*(${COIN_WORDS})(?![a-z])`,
+  'gi'
+);
+
+/** What `parseCoins` passes over in the text: "3 rials 5 foo" gives "5 foo" */
+export const unknownCoins = (input: string): string =>
+  input
+    .replace(COIN_RE, ' ')
+    .replace(/\band\b|[;+&]|(?<!\d),|,(?!\d)/gi, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+
 /**
  * Parse a freeform coin string into individual coin entries.
  * Accepts formats like:
@@ -240,22 +301,7 @@ export interface ParsedConvertCommand {
  */
 export function parseCoins(input: string): CoinEntry[] | string {
   const entries: CoinEntry[] = [];
-
-  // Collect all known denomination identifiers (names + abbreviations),
-  // deduplicate, and sort longest-first so the regex is greedy.
-  const allKeys = [...new Set([...NAME_MAP.keys(), ...ABBR_MAP.keys()])].sort(
-    (a, b) => b.length - a.length
-  );
-  const denomPattern = allKeys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-
-  // Match: <number with optional commas> <optional whitespace> <denomination>
-  // Negative letter lookahead prevents partial word matches (e.g. "ri" inside "rial")
-  const regex = new RegExp(
-    `(\\d{1,3}(?:,\\d{3})*(?:\\.\\d+)?)\\s*(${denomPattern})(?![a-zA-Z])`,
-    'gi'
-  );
-  let match;
-  while ((match = regex.exec(input)) !== null) {
+  for (const match of input.matchAll(COIN_RE)) {
     const amount = parseFloat(match[1].replace(/,/g, ''));
     if (amount <= 0 || !isFinite(amount)) continue;
     const found = findDenomination(match[2]);

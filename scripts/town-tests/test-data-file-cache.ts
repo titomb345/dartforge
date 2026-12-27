@@ -55,14 +55,14 @@ interface Read {
 function fakeDisk() {
   const dirs: Record<string, Record<string, FileCache>> = {
     old: {
-      'map-mazorn.json': { mapData: 'OLD' },
-      'map-trilok.json': { mapData: 'OLD-TRILOK' },
+      'map-tester.json': { mapData: 'OLD' },
+      'map-helper.json': { mapData: 'OLD-HELPER' },
       'settings.json': { a: 1 },
       'chat.json': { a: 'old' },
     },
     new: {
-      'map-mazorn.json': { mapData: 'NEW' },
-      'map-trilok.json': { mapData: 'NEW-TRILOK' },
+      'map-tester.json': { mapData: 'NEW' },
+      'map-helper.json': { mapData: 'NEW-HELPER' },
       'settings.json': { a: 2 },
       'chat.json': { a: 'new' },
     },
@@ -104,8 +104,8 @@ function fakeDisk() {
   const disk = fakeDisk();
   const cache = new DataFileCache(disk.read);
   // useMapTracker's save: set(mapData) and set(townData) back to back
-  const first = cache.forChange('map-mazorn.json');
-  const second = cache.forChange('map-mazorn.json');
+  const first = cache.forChange('map-tester.json');
+  const second = cache.forChange('map-tester.json');
   check(disk.reads.length === 1, `A: concurrent first reads share one read (${disk.reads.length})`);
   await disk.answerAll();
   const [a, b] = await Promise.all([first, second]);
@@ -113,18 +113,18 @@ function fakeDisk() {
   a.mapData = 'hex';
   b.townData = 'towns';
   check(
-    JSON.stringify(cache.peek('map-mazorn.json')) === '{"mapData":"hex","townData":"towns"}',
-    `A: both keys reach the cached file (${JSON.stringify(cache.peek('map-mazorn.json'))})`
+    JSON.stringify(cache.peek('map-tester.json')) === '{"mapData":"hex","townData":"towns"}',
+    `A: both keys reach the cached file (${JSON.stringify(cache.peek('map-tester.json'))})`
   );
-  const got = cache.load('map-mazorn.json');
+  const got = cache.load('map-tester.json');
   const reads = disk.reads.length;
   await disk.answerAll();
   check(
-    reads === 1 && (await got) === cache.peek('map-mazorn.json'),
+    reads === 1 && (await got) === cache.peek('map-tester.json'),
     'B: a file read once is served from memory'
   );
   check(
-    JSON.stringify(cache.loadedFiles()) === '["map-mazorn.json"]',
+    JSON.stringify(cache.loadedFiles()) === '["map-tester.json"]',
     `B: it is a loaded file (${cache.loadedFiles()})`
   );
 }
@@ -164,7 +164,7 @@ function fakeDisk() {
   const disk = fakeDisk();
   const cache = new DataFileCache(disk.read);
   const asked = cache.load('settings.json');
-  const change = cache.forChange('map-mazorn.json');
+  const change = cache.forChange('map-tester.json');
   check(disk.reads.length === 2, 'C: two reads in flight from the old dir');
   // reloadFromDir: flush, drop every cached file, then the new dir is active
   cache.reset();
@@ -177,13 +177,13 @@ function fakeDisk() {
   );
   const reread = disk.reads.slice(2);
   check(
-    reread.length === 1 && reread[0].dir === 'new' && reread[0].file === 'map-mazorn.json',
+    reread.length === 1 && reread[0].dir === 'new' && reread[0].file === 'map-tester.json',
     `C: a change waiting on the old read reads the file again, from the new dir (${JSON.stringify(disk.reads.map((r) => `${r.dir}/${r.file}`))})`
   );
   await disk.answerAll();
   const target = await change;
   check(
-    target.mapData === 'NEW' && cache.peek('map-mazorn.json') === target,
+    target.mapData === 'NEW' && cache.peek('map-tester.json') === target,
     `C: ... and changes the new dir's file (${JSON.stringify(target)})`
   );
   const before = disk.reads.length;
@@ -199,8 +199,8 @@ function fakeDisk() {
   // A get and a change share the read the move strands
   const disk = fakeDisk();
   const cache = new DataFileCache(disk.read);
-  const asked = cache.load('map-mazorn.json');
-  const change = cache.forChange('map-mazorn.json');
+  const asked = cache.load('map-tester.json');
+  const change = cache.forChange('map-tester.json');
   check(disk.reads.length === 1, 'C: a get and a change share one read');
   cache.reset();
   disk.dir = 'new';
@@ -255,14 +255,14 @@ function fakeDisk() {
     // (the dir list being saved) a get, a map save whose read lands at
     // once, and one whose read is still out when the move lands
     during = cache.load('chat.json');
-    quick = cache.forChange('map-mazorn.json');
+    quick = cache.forChange('map-tester.json');
     await disk.answerAll();
     // set(): the change goes into the object it was handed, which goes back
     // into the cache, and a write is due
     const target = await quick;
     target.mapData = 'SAVED-IN-THE-WINDOW';
-    cache.set('map-mazorn.json', target);
-    slow = cache.forChange('map-trilok.json');
+    cache.set('map-tester.json', target);
+    slow = cache.forChange('map-helper.json');
     disk.dir = 'new'; // resolve_data_dir
     return 'C:/new';
   });
@@ -274,17 +274,17 @@ function fakeDisk() {
     'D: a file read during the move (the old dir) is not cached'
   );
   check(
-    cache.peek('map-mazorn.json') === undefined,
+    cache.peek('map-tester.json') === undefined,
     "D: a change made on the old dir's file during the move is dropped with it, not written over the new dir's"
   );
   await disk.answerAll();
   await disk.answerAll();
-  const trilok = await slow!;
+  const helper = await slow!;
   check(
-    trilok.mapData === 'NEW-TRILOK' && cache.peek('map-trilok.json') === trilok,
-    `D: a change whose read was still out when the move landed goes into the new dir's file (${JSON.stringify(trilok)})`
+    helper.mapData === 'NEW-HELPER' && cache.peek('map-helper.json') === helper,
+    `D: a change whose read was still out when the move landed goes into the new dir's file (${JSON.stringify(helper)})`
   );
-  const after = cache.load('map-mazorn.json');
+  const after = cache.load('map-tester.json');
   await disk.answerAll();
   check((await after).mapData === 'NEW', "D: the next get reads the new dir's file");
 }

@@ -7,11 +7,11 @@
  * fixed verbs, so `hole` out of Syphe's Gem Shop (after "move mat" uncovers
  * it) was never queued: Main Entrance became a "jumped" floater with no
  * route from the shop, and the way back up was a relocalization
- * (session_2026-07-05T15-39-35-835.log:2935-2960, 3176-3191).
+ *.
  *
  * A word is a move only where a room the command may run in offers it —
  * the current room, or any room the queued moves lead to over known links
- * (a walk sends its next step before the previous one is confirmed; Bill
+ * (a walk sends its next step before the previous one is confirmed; the player
  * types ahead; a queued move may fail). A room offers the words its latest
  * exits line lists and the ones it was walked through (the shop stops
  * listing "hole" once you come back up it). A word that then fails draws
@@ -100,8 +100,7 @@ ${ENTRANCE}`;
   const rooms = [...r.townMap.towns.values()].flatMap((t) => [...t.rooms.values()]);
   const shop = rooms.filter((x) => x.name === "Syphe's Gem Shop");
   const entrance = rooms.filter((x) => x.name === 'Main Entrance');
-  // The last trip down (a synthetic continuation: Bill always looked after
-  // "move mat", session_2026-07-25T20-28-24-529.log:2140-2149) leaves from
+  // The last trip down (a made-up continuation) leaves from
   // the shop as last printed, without "hole": the walked hole still counts —
   // the word is tracked and its block expected (it was "corrected"), as
   // when a walk routes through the hole

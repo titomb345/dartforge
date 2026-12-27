@@ -132,7 +132,8 @@ function redBar(cols: number): string {
   return bar + RESET;
 }
 
-export function getDisconnectSplash(cols: number): string {
+/** `onPurpose`: the player left, so there is nothing to alarm them about */
+export function getDisconnectSplash(cols: number, onPurpose = false): string {
   const barWidth = Math.min(cols - 4, 60);
   const logo = buildGradientWord('DROPPED', RED_GRADIENT);
   const bar = redBar(cols);
@@ -141,6 +142,17 @@ export function getDisconnectSplash(cols: number): string {
     minute: '2-digit',
     second: '2-digit',
   });
+  if (onPurpose) {
+    return [
+      '',
+      '',
+      ...centerUnderBar([`${DIM}Disconnected at ${time}${RESET}`], barWidth),
+      '',
+      ...centerUnderBar([`${GREEN}Press Enter to connect again.${RESET}`], barWidth),
+      '',
+      '',
+    ].join('\r\n');
+  }
   const lines = [
     '',
     '',
@@ -152,7 +164,7 @@ export function getDisconnectSplash(cols: number): string {
     '',
     ...centerUnderBar([`${DIM}Connection lost at ${time}${RESET}`], barWidth),
     '',
-    ...centerUnderBar([`${GREEN}Press enter to reconnect.${RESET}`], barWidth),
+    ...centerUnderBar([`${GREEN}Press Enter to reconnect.${RESET}`], barWidth),
     '',
     '',
   ];

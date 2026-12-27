@@ -7,7 +7,7 @@
  * Rift, ledges, rooftops, slides: 4,095 sightings) prints "There are no
  * obvious exits." — so its block vanished, the hex engine got no town-room
  * event, and the move into it stayed queued. In
- * session_2026-07-01T15-45-27-282.log:3460-3494 the dead "n" then claimed
+ * 3460-3494 the dead "n" then claimed
  * the Dressing Room the arena transports you to: a false Arena Armory
  * -n-> Dressing Room link that walks followed 10 times that session.
  *
@@ -64,7 +64,7 @@ function sessionLog(text: string): string {
   return f;
 }
 
-// session_2026-07-01T15-45-27-282.log:3456-3510 (the fight shortened)
+// 3456-3510 (the fight shortened)
 const ARMORY = `|Arena Armory
 |A small, square stone chamber where the challengers may prepare themselves for
 |battle.  On one wall is a rack holding many sorts of weapons and shields.  It is
@@ -96,14 +96,14 @@ ${ARENA}
 >> k felis
 |You attack Felis the Lynx Champion incarnate.
 |Felis died!
-|A disembodied voice snarls into your ear: "Victory is yours, Mazorn the Lynx Champion!"
+|A disembodied voice snarls into your ear: "Victory is yours, Tester the Lynx Champion!"
 >> l
 ${ARENA}
 |an iron war hammer, and a leather heater shield.
 |You drop an iron longsword.
 |You are transported back to the mortal plane.
 ${DRESSING}
-|a mysterious bag labeled 'Mazorn'.
+|a mysterious bag labeled 'Tester'.
 >> l
 ${DRESSING}
 >> ne

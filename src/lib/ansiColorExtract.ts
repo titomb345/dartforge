@@ -280,6 +280,9 @@ export function lineFgColors(rawLine: string): (ThemeColorKey | null)[] {
 
 const ANSI_RE = /\x1b\[([0-9;]*)m/g;
 
+/** The line without its color codes: what `styledText` counts its positions in */
+export const withoutColors = (rawLine: string): string => rawLine.replace(ANSI_RE, '');
+
 /**
  * Extract the ANSI color active at the position of `target` in the raw line.
  * Walks the raw line tracking visible character position and SGR state.
@@ -307,6 +310,61 @@ export function extractAnsiColor(rawLine: string, target: string): MudColor | nu
   }
 
   return resolveSgrFg(state);
+}
+
+/** A stretch of text as the game drew it; null: the theme's own text color, or no background */
+export interface AnsiStyledText {
+  text: string;
+  color: MudColor | null;
+  bg: MudColor | null;
+}
+
+/**
+ * The visible characters `start` to `end` of a raw line with the colors they
+ * were sent in, backgrounds and inverse video included (guild flags use both).
+ */
+export function styledText(rawLine: string, start: number, end: number): AnsiStyledText[] {
+  const parts: AnsiStyledText[] = [];
+  const fg = newSgrState();
+  const bg = newSgrState();
+  let inverse = false;
+  let pos = 0;
+  // Odd entries are the parameters of a color code, even ones the text between
+  rawLine.split(ANSI_RE).forEach((piece, i) => {
+    if (i % 2 === 1) {
+      applySgrParams(fg, piece);
+      const codes = piece === '' ? ['0'] : piece.split(';');
+      for (let c = 0; c < codes.length; c++) {
+        const code = Number(codes[c]);
+        if (code === 38 || code === 48) {
+          const count = codes[c + 1] === '5' ? 2 : codes[c + 1] === '2' ? 4 : 1;
+          // As the text color of a state of its own
+          if (code === 48)
+            applySgrParams(bg, ['38', ...codes.slice(c + 1, c + 1 + count)].join(';'));
+          c += count;
+        } else if (code === 0) {
+          resetSgr(bg);
+          inverse = false;
+        } else if (code === 7) inverse = true;
+        else if (code === 27) inverse = false;
+        else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107) || code === 49)
+          applySgrParams(bg, String(code - 10));
+      }
+      return;
+    }
+    const text = piece.slice(Math.max(0, start - pos), Math.max(0, end - pos));
+    pos += piece.length;
+    if (!text) return;
+    // Bold brightens the letters, whichever of the two colors they end up in
+    const front = resolveSgrFg({ ...fg, bold: fg.bold && !inverse });
+    const back = resolveSgrFg({ ...bg, bold: fg.bold && inverse });
+    const color = inverse ? (back ?? 'background') : front;
+    const behind = inverse ? (front ?? 'foreground') : back;
+    const last = parts[parts.length - 1];
+    if (last && last.color === color && last.bg === behind) last.text += text;
+    else parts.push({ text, color, bg: behind });
+  });
+  return parts;
 }
 
 /**
