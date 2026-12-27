@@ -10,7 +10,7 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
-## [Unreleased-major]
+## [2.0.0] - 2026-12-27
 
 DartForge 2.0. Nearly every panel is new, the map knows the way between towns, and the Mobile Companion has the map and chat. The highlights are in the [release notes](https://github.com/titomb345/dartforge/releases/tag/v2.0.0).
 
