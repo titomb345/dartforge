@@ -21,7 +21,7 @@ import { cn } from '../lib/cn';
 import { charDisplayName } from '../lib/panelUtils';
 import { soundTitle } from '../lib/sounds';
 import { link, useTold } from './link';
-import { Choice, IconTap, SearchField, TextButton } from './parts';
+import { Choice, IconTap, SearchField, TextButton, usePhoneBack } from './parts';
 import { sounds } from './sounds';
 
 const WORDS = {
@@ -69,26 +69,6 @@ const EMPTY: Omit<PhoneItem, 'kind'> = {
   gag: false,
   multiLine: false,
 };
-
-/** The phone's own Back does what the page's arrow does while this is open:
- *  it would leave the page, and what was half typed with it */
-function usePhoneBack(back: () => void) {
-  const now = useRef(back);
-  now.current = back;
-  useEffect(() => {
-    const step = () => history.pushState({ dfBack: true }, '');
-    const onPop = () => {
-      step();
-      now.current();
-    };
-    step();
-    window.addEventListener('popstate', onPop);
-    return () => {
-      window.removeEventListener('popstate', onPop);
-      if (history.state?.dfBack) history.back();
-    };
-  }, []);
-}
 
 export function AutomationView({
   kind,

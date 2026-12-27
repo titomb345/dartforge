@@ -64,11 +64,17 @@ export function SearchField({
   text,
   onText,
   onClose,
+  onEnter,
+  focused = true,
   placeholder,
 }: {
   text: string;
   onText: (text: string) => void;
   onClose: () => void;
+  /** Left out: Enter puts the keyboard away */
+  onEnter?: () => void;
+  /** Typed in right away */
+  focused?: boolean;
   placeholder: string;
 }) {
   return (
@@ -77,12 +83,12 @@ export function SearchField({
         <SearchIcon size={15} />
       </span>
       <input
-        autoFocus
+        autoFocus={focused}
         value={text}
         placeholder={placeholder}
         onChange={(e) => onText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Enter') (onEnter ?? (() => e.currentTarget.blur()))();
           else if (e.key === 'Escape') onClose();
         }}
         enterKeyHint="search"
@@ -180,4 +186,30 @@ export function useAtBottom(content: unknown, key: unknown) {
     };
   }, []);
   return ref;
+}
+
+/** The phone's own Back does what the page's own way out does while this is
+ *  open: it would leave the page, and what was half typed with it */
+export function usePhoneBack(back: () => void) {
+  const now = useRef(back);
+  now.current = back;
+  useEffect(() => {
+    const step = () => history.pushState({ dfBack: true }, '');
+    const onPop = () => {
+      step();
+      now.current();
+    };
+    step();
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      if (history.state?.dfBack) history.back();
+    };
+  }, []);
+}
+
+/** The same, for a part that is only there at times */
+export function PhoneBack({ onBack }: { onBack: () => void }) {
+  usePhoneBack(onBack);
+  return null;
 }

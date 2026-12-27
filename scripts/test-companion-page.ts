@@ -560,6 +560,23 @@ try {
   await until('the walk goes on', () => asked({ do: 'resumeWalk' }).length);
   send({ type: 'news', key: 'place', data: place });
 
+  // Over the whole page, and out of it with its button and the phone's Back
+  const covers = () =>
+    run<boolean>(
+      `(function() { var m = document.querySelector('[data-full]'); if (!m) return false; var r = m.getBoundingClientRect(); return r.left === 0 && r.top === 0 && r.width === innerWidth && r.height === innerHeight && m.contains(document.elementFromPoint(innerWidth / 2, innerHeight - 20)); })()`
+    );
+  await tapWords('Full screen map', '[data-panel=map]');
+  await until('the map over the page', covers);
+  await tapWords('Leave full screen', '[data-panel=map]');
+  await until('the page again', () => run('!document.querySelector("[data-full]")'));
+  await settle();
+  await tapWords('Full screen map', '[data-panel=map]');
+  await until('the map over the page again', covers);
+  await settle();
+  await run('history.back()');
+  await until('Back leaves it', () => run('!document.querySelector("[data-full]")'));
+  check('and not the page', await run('!!document.querySelector("[data-panel=map] canvas")'));
+
   // In a town: the hex beside its gate is tapped, looked at, and gone to
   const towns = new TownMapStore();
   const alder = towns.createTown('Alder');
@@ -803,6 +820,21 @@ try {
   await run('history.back()');
   await until('the lists to close', () => run('!document.querySelector("[role=switch]")'));
   check('the page is still here', await run('!!document.querySelector("#cmd-input")'));
+
+  // What was sent before, and finding it
+  send({ type: 'history', history: ['get bread', 'open east door', 'look', 'open west door'] });
+  await settle();
+  await tapWords('Commands sent before');
+  await until('the list', () => run('document.querySelectorAll("#history button").length > 4'));
+  check('no keyboard comes up', await run('document.activeElement.tagName !== "INPUT"'));
+  await tap('#history input');
+  await type('door op');
+  await until('what was found', async () => !(await text('#history'))!.includes('bread'));
+  check('every word, in any order', (await text('#history'))!.includes('open west door'));
+  await key('Enter', 13);
+  await until('the newest on the line', async () => (await line()) === 'open east door');
+  check('and the list is gone', await run('!document.querySelector("#history")'));
+  await run(`document.getElementById('cmd-input').value = ''`);
 
   // The connection
   await tap('#cmd-input');

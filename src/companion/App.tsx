@@ -1,6 +1,14 @@
 /** The Mobile Companion's page: the game, and the panels around it */
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   ArrowDownIcon,
   MoreVerticalIcon,
@@ -12,6 +20,7 @@ import { PopoverMenu } from '../components/PopoverMenu';
 import { TerminalThemeProvider } from '../contexts/TerminalThemeContext';
 import { concernsMe } from '../lib/chatView';
 import { cn } from '../lib/cn';
+import { findCommands } from '../lib/commandSearch';
 import type { PhoneKind } from '../lib/companion';
 import type { TerminalTheme } from '../lib/defaultTheme';
 import { AutomationView } from './AutomationView';
@@ -21,6 +30,7 @@ import { GameBox } from './GameBox';
 import { link, useTold, type Told } from './link';
 import { MapView } from './MapView';
 import { Pad } from './Pad';
+import { SearchField } from './parts';
 import { RunningList } from './Running';
 import { screen } from './screen';
 import { SOUND_WORDS, sounds } from './sounds';
@@ -117,7 +127,8 @@ export function App() {
   const tight = crowded && room.keyboard;
   /** One thing takes the whole page where it is narrow: the lists of triggers,
    *  and a panel that is typed in */
-  const alone = !wide && (automation !== null || (room.elsewhere && shown.length > 0));
+  const alone =
+    !wide && (automation !== null || (room.elsewhere && shown.length > 0 && !historyOpen));
   const panel = (name: Panel) => {
     const View = VIEWS[name];
     return (
@@ -212,6 +223,8 @@ export function App() {
   );
 }
 
+/** Earlier commands listed at once: older ones are found by the search */
+const HISTORY_SHOWN = 200;
 /** One beside the game on a laptop */
 const COLUMN = 'shrink-0 w-[clamp(290px,21vw,420px)]';
 
@@ -551,34 +564,63 @@ function Screen({ fontSize }: { fontSize: number }) {
 
 /** The commands sent before: a tap puts one on the line */
 function History({ told, onClose }: { told: Told; onClose: () => void }) {
+  const [text, setText] = useState('');
+  const room = useRoom();
+  const mouse = useMouse();
   const list = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  const found = useMemo(() => findCommands(told.history, text), [told.history, text]);
+  // Opened, and after each search: at the newest
+  useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, []);
+  }, [text, room.height]);
+  const pick = (command: string) => {
+    putOnLine(command);
+    onClose();
+  };
   return (
     <>
       <div data-stay className="fixed inset-0 z-10" onClick={onClose} />
       <div
-        ref={list}
         data-stay
         id="history"
-        className="absolute z-20 inset-x-0 bottom-full mb-1 max-h-[40vh] overflow-y-auto overscroll-contain rounded-lg bg-[#161616] border border-[#333] py-1"
+        className="absolute z-20 inset-x-0 bottom-full mb-1 flex flex-col rounded-lg bg-[#161616] border border-[#333]"
+        // (The keyboard leaves little of the page while something is searched)
+        style={{ maxHeight: Math.min(room.full * 0.45, room.height - 130) }}
       >
-        {told.history.length === 0 && (
-          <p className="p-3 text-text-dim">Nothing sent yet. What you send is listed here.</p>
+        <div ref={list} className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-1">
+          {found.length === 0 && (
+            <p className="p-3 text-text-dim">
+              {text.trim()
+                ? 'You sent nothing like that'
+                : 'Nothing sent yet. What you send is listed here.'}
+            </p>
+          )}
+          {found
+            .slice(0, HISTORY_SHOWN)
+            .reverse()
+            .map((command, i) => (
+              <button
+                key={i}
+                onClick={() => pick(command)}
+                className="block w-full min-h-10 px-3.5 text-left text-[13.5px] truncate active:bg-white/10 hover:bg-white/5"
+              >
+                {command}
+              </button>
+            ))}
+        </div>
+        {told.history.length > 0 && (
+          <div className="shrink-0 flex border-t border-[#333]">
+            <SearchField
+              text={text}
+              onText={setText}
+              onClose={onClose}
+              onEnter={() => found[0] !== undefined && pick(found[0])}
+              // (On a phone the keyboard would cover what one came to tap)
+              focused={mouse}
+              placeholder="Search your commands"
+            />
+          </div>
         )}
-        {[...told.history].reverse().map((command, i) => (
-          <button
-            key={i}
-            onClick={() => {
-              putOnLine(command);
-              onClose();
-            }}
-            className="block w-full min-h-10 px-3.5 text-left text-[13.5px] truncate active:bg-white/10"
-          >
-            {command}
-          </button>
-        ))}
       </div>
     </>
   );

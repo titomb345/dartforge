@@ -81,7 +81,7 @@ function Readout({ counter: c, at }: { counter: PhoneCounter; at: number }) {
           tone={running ? 'plain' : 'good'}
           onClick={() => link.ask({ do: 'counter', id: c.id, act: 'toggle' })}
         >
-          {running ? 'Pause' : c.status === 'paused' ? 'Go on' : 'Start'}
+          {running ? 'Pause' : c.status === 'paused' ? 'Resume' : 'Start'}
         </TextButton>
         {(c.totalImps > 0 || c.elapsedMs > 0) && (
           <TextButton

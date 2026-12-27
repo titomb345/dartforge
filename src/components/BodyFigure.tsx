@@ -38,6 +38,35 @@ export function fitWords(text: string, room: number, whole = false): string[] {
   return lines.map((l) => (l.length > room ? `${l.slice(0, Math.max(1, room - 1))}…` : l));
 }
 
+/** Where words stand: from `left` to `right`, `lines` of them from `top` down */
+interface WordBox {
+  left: number;
+  right: number;
+  top: number;
+  lines: number;
+}
+
+/** Words that would stand over others (two hands on one side, both full and
+ *  hurt) go below them. Gives the new tops, in the order they came */
+export function clearTops(boxes: readonly WordBox[], line: number): number[] {
+  const tops = boxes.map((b) => b.top);
+  const placed: number[] = [];
+  for (const i of boxes.map((_, k) => k).sort((a, b) => boxes[a].top - boxes[b].top)) {
+    const box = boxes[i];
+    if (box.lines === 0) continue;
+    // (Those above are placed, from the top down)
+    for (const k of placed) {
+      const other = boxes[k];
+      const beside = box.right <= other.left || other.right <= box.left;
+      const end = tops[k] + other.lines * line;
+      if (!beside && tops[i] < end && tops[k] < tops[i] + box.lines * line) tops[i] = end;
+    }
+    placed.push(i);
+    placed.sort((a, b) => tops[a] - tops[b]);
+  }
+  return tops;
+}
+
 interface FigureProps {
   body: BodyState;
   hits: Readonly<Record<string, PartHits>>;
@@ -89,7 +118,7 @@ export const BodyFigure = memo(function BodyFigure({
       ? UNKNOWN
       : WELL;
   };
-  const words = ({ name, shape, part, hit, held }: (typeof drawn)[number]) => {
+  const wordsOf = ({ name, shape, part, hit, held }: (typeof drawn)[number]) => {
     const [x, y] = shape.at;
     const free = shape.end === 'middle' ? 130 : shape.end === 'end' ? x - left : left + canvas - x;
     const room = Math.max(4, Math.floor((free - 2) / (font * LETTER)));
@@ -117,6 +146,23 @@ export const BodyFigure = memo(function BodyFigure({
     const inward = shape.end === 'end' ? x + over : x - over;
     // The head's words stand above it, so they grow upwards
     const top = y - (name === 'head' ? (lines.length - 1) * line : 0) + font * 0.35;
+    const [from, to] = { end: [1, 0], middle: [0.5, 0.5], start: [0, 1] }[shape.end];
+    return {
+      ...{ name, shape, hit, count, lines, x, inward, top },
+      left: inward - longest * from,
+      right: inward + longest * to,
+    };
+  };
+  const wordy = drawn.map(wordsOf);
+  const tops = clearTops(
+    wordy.map((w) => ({ ...w, lines: w.lines.length })),
+    line
+  );
+  const words = (
+    { name, shape, hit, count, lines, x, inward }: (typeof wordy)[number],
+    n: number
+  ) => {
+    const top = tops[n];
     return (
       <g key={name} textAnchor={shape.end}>
         {hit && hit.id > seen && (
@@ -206,7 +252,7 @@ export const BodyFigure = memo(function BodyFigure({
           ) : null
         )}
         <g fontSize={font} stroke="#0f0e0d" strokeWidth={3 / scale} paintOrder="stroke">
-          {drawn.map(words)}
+          {wordy.map(words)}
         </g>
       </g>
     </svg>

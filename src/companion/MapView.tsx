@@ -3,7 +3,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapCanvas, type LookAt } from '../components/MapCanvas';
 import { TownMapCanvas } from '../components/TownMapCanvas';
-import { ChevronDownIcon, ChevronUpIcon, FocusIcon, SearchIcon, XIcon } from '../components/icons';
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CollapseIcon,
+  ExpandIcon,
+  FocusIcon,
+  SearchIcon,
+  XIcon,
+} from '../components/icons';
 import { MapProvider, type MapContextValue } from '../contexts/MapContext';
 import { cn } from '../lib/cn';
 import { describeDistance } from '../lib/journey';
@@ -15,8 +23,8 @@ import { MIN_QUERY, type RoomHit, type RoomSearchResult } from '../lib/roomSearc
 import { roomTitle } from '../lib/townMap';
 import { useFingers } from './fingers';
 import { link, useTold } from './link';
-import { IconTap, SearchField, TextButton } from './parts';
-import { buzz, refuse } from './typing';
+import { IconTap, PhoneBack, SearchField, TextButton } from './parts';
+import { buzz, refuse, useRoom } from './typing';
 
 /** What was tapped: a hex or a room, and what can be done with it */
 interface Picked {
@@ -80,6 +88,9 @@ function Maps({ version }: { version: number }) {
   /** The hex outside a town that was asked for */
   const [lookAt, setLookAt] = useState<LookAt | null>(null);
   const [centerVersion, setCenterVersion] = useState(0);
+  /** Over the whole page */
+  const [full, setFull] = useState(false);
+  const page = useRoom();
   const cover = useRef<HTMLDivElement>(null);
   useFingers(cover);
 
@@ -191,7 +202,26 @@ function Maps({ version }: { version: number }) {
   useEffect(() => setPicked(null), [town?.id]);
 
   return (
-    <div data-stay className="h-full flex flex-col relative">
+    <div
+      data-stay
+      data-full={full || undefined}
+      onKeyDown={(e) => e.key === 'Escape' && !e.defaultPrevented && setFull(false)}
+      className={cn(
+        'flex flex-col',
+        full ? 'fixed inset-x-0 top-0 z-30 bg-bg-primary' : 'h-full relative'
+      )}
+      // (The page's height, not the screen's: the keyboard may be open)
+      style={
+        full
+          ? {
+              height: page.height,
+              paddingTop: 'env(safe-area-inset-top)',
+              paddingBottom: page.keyboard ? 0 : 'env(safe-area-inset-bottom)',
+            }
+          : undefined
+      }
+    >
+      {full && <PhoneBack onBack={() => setFull(false)} />}
       <div ref={frame} className="flex-1 min-h-0 relative overflow-hidden select-none">
         <MapProvider value={context}>
           {size.width > 0 &&
@@ -255,6 +285,16 @@ function Maps({ version }: { version: number }) {
                 </button>
               );
             })}
+            <IconTap
+              label={full ? 'Leave full screen' : 'Full screen map'}
+              onClick={() => {
+                buzz();
+                setFull(!full);
+              }}
+              className="h-10"
+            >
+              {full ? <CollapseIcon size={16} /> : <ExpandIcon size={16} />}
+            </IconTap>
           </div>
         </div>
 

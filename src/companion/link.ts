@@ -165,7 +165,7 @@ class Link {
     this.ws?.send(text);
     if (!text.trim() || this.told.password || this.told.atPrompt || this.told.history[0] === text)
       return;
-    this.set({ history: [text, ...this.told.history].slice(0, 100) });
+    this.set({ history: [text, ...this.told.history] });
   }
 
   /** What was tapped can't be done now: the banner says why */

@@ -35,11 +35,11 @@ DartForge 2.0. Nearly every panel is new, the map knows the way between towns, a
 #### Mobile Companion
 
 - The page is new from top to bottom, with Chat and the Map beside Who and Counters. Tap a name at the top to open it above the game. An unfolded phone or a tablet shows two of them beside the game
-- The map on your phone: drag it, zoom with two fingers, search any town, and tap a place to walk there
+- The map on your phone: drag it, zoom with two fingers, search any town, and tap a place to walk there. It can fill the whole screen
 - A layout for laptops, with all four open around the game. Your macro keys work there, and the browser tab counts the tells you have not seen
 - Triggers and aliases can be switched, changed and made on the phone. Scripts are still changed on the computer
 - A list of what runs by itself, with a Stop button for each
-- A tap on the `>` lists the commands you sent before
+- A tap on the `>` lists the commands you sent before, with a search
 
 #### Counters, skills and allocations
 

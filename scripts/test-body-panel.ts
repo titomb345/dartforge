@@ -448,5 +448,18 @@ same(
   'a color too dark to read gets lighter, the others stay'
 );
 
+const { clearTops } = await import('../src/components/BodyFigure');
+const box = (left: number, right: number, top: number, lines = 1) => ({ left, right, top, lines });
+same(
+  clearTops([box(0, 50, 20), box(10, 60, 22), box(0, 60, 25, 2)], 10),
+  [20, 30, 40],
+  'the words of two hands on one side are both to be read'
+);
+same(
+  clearTops([box(0, 50, 20), box(60, 90, 22), box(0, 50, 31), box(0, 50, 20, 0)], 10),
+  [20, 22, 31, 20],
+  'words with room for all stay where they are'
+);
+
 console.log(`${checks - failures}/${checks} body panel checks passed`);
 process.exit(failures ? 1 : 0);
