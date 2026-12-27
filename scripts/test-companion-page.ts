@@ -283,11 +283,23 @@ try {
     });
   const line = () => run<string>(`document.getElementById('cmd-input').value`);
 
-  for (const width of [320, 360, 411]) {
+  // (Phones have a wider letter than Windows)
+  const letters = (font: string) =>
+    run(
+      `(document.getElementById('wide') || document.head.appendChild(Object.assign(document.createElement('style'), { id: 'wide' }))).textContent = ${JSON.stringify(font && `#bar * { font-family: ${font} !important; }`)}`
+    );
+  for (const [width, font] of [
+    [320, "'Courier New', monospace"],
+    [360, "'Courier New', monospace"],
+    [320, ''],
+    [360, ''],
+    [411, ''],
+  ] as const) {
+    await letters(font);
     await size(width, 740);
     await settle();
     check(
-      `everything on the bar can be reached at ${width}`,
+      `everything on the bar can be reached at ${width}${font && ' with wide letters'}`,
       await run<boolean>(
         `document.documentElement.scrollWidth <= innerWidth && Array.from(document.querySelectorAll('#bar button')).every(function(b) { var r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.width >= 32 && r.height >= 40; })`
       )

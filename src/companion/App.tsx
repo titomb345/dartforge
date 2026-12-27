@@ -353,13 +353,16 @@ function Bar({
         aria-pressed={on}
         onClick={() => onToggle(panel)}
         className={cn(
-          'relative h-11 px-[9px] flex items-center gap-1.5 text-[13px] shrink-0',
+          'relative h-11 min-w-8 px-[9px] flex items-center justify-center gap-1.5 text-[13px] shrink-0',
+          'max-[374px]:px-[5px] max-[374px]:gap-1 max-[374px]:text-[12px]',
           on ? 'text-white font-semibold' : 'text-text-label'
         )}
       >
         {name}
         {beside}
-        {on && <span className="absolute inset-x-[9px] bottom-2 h-[1.5px] bg-[#ddd]" />}
+        {on && (
+          <span className="absolute inset-x-[9px] max-[374px]:inset-x-[5px] bottom-2 h-[1.5px] bg-[#ddd]" />
+        )}
       </button>
     );
   };
