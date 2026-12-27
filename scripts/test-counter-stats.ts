@@ -42,6 +42,10 @@ same(spans(stretchesOf(day)), [[1, 9], [15, 16]], 'an hour without an improve en
 same(stretchesOf(day)[0].minutes, 80, 'its pauses count');
 same(spans(stretchesOf(day, { from: 2, to: 9 })), [[2, 9]], 'only in the part looked at');
 same(stretchesOf(row(0, 0)), [], 'none');
+const at = (...minutes: number[]) =>
+  row(...minutes.map(() => 1)).map((p, i) => ({ ...p, endsAt: minutes[i] * 60_000 }));
+same(spans(stretchesOf(at(10, 20, 700, 710))), [[0, 2], [2, 4]], 'paused for the night'); // prettier-ignore
+same(spans(stretchesOf(at(10, 20, 89, 99))), [[0, 4]], 'paused for a meal');
 
 // ── Skills ───────────────────────────────────────────────────────
 const mixed = row({ parry: 2, control: 1 }, { parry: 1 }, {}, { parry: 1 }, ...quiet(9), { control: 1 }); // prettier-ignore

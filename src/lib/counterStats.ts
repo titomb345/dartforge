@@ -71,6 +71,13 @@ export function totalsOf(periods: readonly Period[], { from, to }: Span): SpanTo
   return all;
 }
 
+/** Did the counter stand still for a rest before this period (paused for the night, say)? */
+export function restBefore(periods: readonly Period[], i: number): boolean {
+  const [before, at] = [periods[i - 1]?.endsAt, periods[i]?.endsAt];
+  if (!before || !at) return false;
+  return at - before >= (periods[i].minutes + REST_MINUTES) * 60_000;
+}
+
 /** The parts in which `is` holds, a pause shorter than a rest included */
 export function partsWhere(
   periods: readonly Period[],
@@ -80,6 +87,7 @@ export function partsWhere(
   const parts: Span[] = [];
   let pause = 0;
   for (let i = within.from; i < within.to; i++) {
+    if (i > within.from && restBefore(periods, i)) pause = REST_MINUTES;
     if (is(periods[i])) {
       const last = parts[parts.length - 1];
       if (last && pause < REST_MINUTES) last.to = i + 1;
