@@ -73,7 +73,7 @@ async function show(who: string | null, max = 1000) {
   await settle();
 }
 /** The app started anew with these files */
-async function start(files: Files, who = 'Mazorn', max = 1000) {
+async function start(files: Files, who = 'Tester', max = 1000) {
   if (root) await act(async () => root!.unmount());
   disk = copy(files);
   states = [];
