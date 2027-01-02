@@ -22,7 +22,14 @@
  */
 
 import { buildDoorSequence, doorCommandNoun } from './doorSequence';
-import { cellKey, type HexMapStore, type HexPos, type HexReach, type HexRoute } from './hexMap';
+import {
+  cellKey,
+  crossable,
+  type HexMapStore,
+  type HexPos,
+  type HexReach,
+  type HexRoute,
+} from './hexMap';
 import type { HexWalkExecutor } from './hexWalk';
 import type { Direction } from './hexUtils';
 import { portalCommands, type PortalLink } from './portals';
@@ -69,6 +76,12 @@ export interface JourneyPlan {
 // Planning
 // ---------------------------------------------------------------------------
 
+/** A way out that ends in the water (a boat shed's) is none on foot */
+function dry(door: Doorway, hexes: HexMapStore): boolean {
+  const cell = hexes.get(door.hex.island, door.hex.q, door.hex.r);
+  return !cell || crossable(cell);
+}
+
 /** The next leg on foot (see planJourney) */
 function planOnFoot(
   from: JourneyPlace,
@@ -109,7 +122,9 @@ function planOnFoot(
     from.kind === 'hex'
       ? [{ hex: from.hex, rooms: 0 }]
       : ends(here!, (d) =>
-          d.out === null ? undefined : towns.findPath(here!, from.pos.roomId, d.roomId)?.length
+          d.out === null || !dry(d, hexes)
+            ? undefined
+            : towns.findPath(here!, from.pos.roomId, d.roomId)?.length
         );
   if (starts.length === 0) {
     return {
@@ -140,7 +155,7 @@ function planOnFoot(
       if (!best || cost < best.cost) best = { start, goal: end, route, cost };
     }
   }
-  if (!best) return { error: 'No known route there over the world map.' };
+  if (!best) return { error: 'No known way there over land.' };
 
   const { start, goal: end, route } = best;
   let leg: JourneyLeg;
@@ -334,7 +349,8 @@ function reachOnFoot(from: JourneyPlace, towns: TownMapStore, hexes: HexMapStore
   else if (here) {
     for (const door of townDoorways(here, towns, hexes)) {
       const rooms = inside.get(door.roomId);
-      if (door.out !== null && rooms !== undefined) starts.push({ hex: door.hex, cost: rooms });
+      if (door.out !== null && rooms !== undefined && dry(door, hexes))
+        starts.push({ hex: door.hex, cost: rooms });
     }
   }
   const reach = hexes.reachFrom(starts);

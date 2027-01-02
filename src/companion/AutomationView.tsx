@@ -79,7 +79,7 @@ export function AutomationView({
   onKind: (kind: PhoneKind) => void;
   onClose: () => void;
 }) {
-  const { automation } = useTold();
+  const { automation } = useTold('automation');
   useEffect(() => {
     link.show('automation', true);
     return () => link.show('automation', false);

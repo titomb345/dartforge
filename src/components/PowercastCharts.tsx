@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { usePowercastJournal } from '../contexts/PowercastContext';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { formatModifier } from '../lib/autoPowercast';
@@ -7,7 +7,7 @@ import { shortTime } from '../lib/panelUtils';
 import {
   bestModifier,
   byModifier,
-  chanceOfBest,
+  chancesOfBest,
   ENOUGH_CASTS,
   likelyChance,
   modifierOf,
@@ -41,8 +41,9 @@ const stamp = (at: number) =>
     hour: 'numeric',
     minute: '2-digit',
   });
-const day = (at: number) =>
-  new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+// (One for all: making it anew for each cast is slow)
+const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+const day = (at: number) => DAY.format(at);
 const count = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
@@ -201,18 +202,8 @@ function Modifiers({
   const chanceX = (p: number) => (p / end) * CHANCES;
   const room = Math.max(100, width - GUTTER - CHANCES - GAP - RIGHT);
   const each = room / casts.length;
-  const rowOf = useMemo(() => new Map(shown.map((r, i) => [r.modifier, i])), [shown]);
   const plot = rowHeight * shown.length;
-
-  // A mark for each new day, as far as there is room
-  const days: { x: number; text: string }[] = [];
-  casts.forEach((c, i) => {
-    const text = day(c.at);
-    const before = days[days.length - 1];
-    if (before?.text === text || (before && i * each - before.x < 48)) return;
-    if (i * each > room - 40) return;
-    days.push({ x: i * each, text });
-  });
+  const days = useMemo(() => dayMarks(casts, each, room - 40), [casts, each, room]);
   const at = over === null ? null : casts[over];
 
   return (
@@ -364,26 +355,7 @@ function Modifiers({
               stroke="#4a4a4a"
             />
           )}
-          {[false, true].map((improved) =>
-            casts.map((c, i) => {
-              const row = rowOf.get(modifierOf(c));
-              if (row === undefined || c.improved !== improved) return null;
-              const tall = improved ? rowHeight * 0.72 : rowHeight * 0.26;
-              const wide = improved ? Math.max(3, each - 1) : Math.max(1, each - 0.6);
-              return (
-                <rect
-                  key={c.at}
-                  data-cast-mark={improved ? 'success' : 'fail'}
-                  x={(i + 0.5) * each - wide / 2}
-                  y={(row + 0.5) * rowHeight - tall / 2}
-                  width={wide}
-                  height={tall}
-                  rx={improved ? 1.5 : 0}
-                  fill={improved ? SUCCESS : FAIL}
-                />
-              );
-            })
-          )}
+          <CastMarks casts={casts} rows={shown} each={each} rowHeight={rowHeight} />
           <line x1={0} x2={room} y1={plot} y2={plot} stroke="#474747" />
           {days.map(({ x, text }) => (
             <g key={x}>
@@ -404,11 +376,65 @@ function Modifiers({
   );
 }
 
+/** A mark for each new day, as far as there is room */
+function dayMarks(casts: readonly Powercast[], each: number, end: number) {
+  const days: { x: number; text: string }[] = [];
+  for (let i = 0; i < casts.length && i * each <= end; i++) {
+    const before = days[days.length - 1];
+    if (before && i * each - before.x < 48) continue;
+    const text = day(casts[i].at);
+    if (before?.text !== text) days.push({ x: i * each, text });
+  }
+  return days;
+}
+
+/** Every cast in its row. One shape for all fails and one for all successes: there may be thousands */
+const CastMarks = memo(function CastMarks({
+  casts,
+  rows,
+  each,
+  rowHeight,
+}: {
+  casts: readonly Powercast[];
+  rows: readonly ModifierRow[];
+  each: number;
+  rowHeight: number;
+}) {
+  const rowOf = new Map(rows.map((r, i) => [r.modifier, i]));
+  const shape = (improved: boolean) => {
+    const tall = improved ? rowHeight * 0.72 : rowHeight * 0.26;
+    const wide = improved ? Math.max(3, each - 1) : Math.max(1, each - 0.6);
+    // Rounded corners for a success
+    const r = improved ? 1.5 : 0;
+    const corner = (x: number, y: number) => (r ? `a${r} ${r} 0 0 1 ${x} ${y}` : '');
+    const across = wide - 2 * r;
+    const down = tall - 2 * r;
+    const mark = `h${across}${corner(r, r)}v${down}${corner(-r, r)}h${-across}${corner(-r, -r)}v${-down}${corner(r, -r)}z`;
+    let d = '';
+    casts.forEach((c, i) => {
+      if (c.improved !== improved) return;
+      const row = rowOf.get(modifierOf(c));
+      if (row === undefined) return;
+      const x = (i + 0.5) * each - wide / 2;
+      const y = (row + 0.5) * rowHeight - tall / 2;
+      d += `M${(x + r).toFixed(2)} ${y.toFixed(2)}${mark}`;
+    });
+    return d;
+  };
+  return (
+    <>
+      <path data-cast-marks="fail" d={shape(false)} fill={FAIL} />
+      <path data-cast-marks="success" d={shape(true)} fill={SUCCESS} />
+    </>
+  );
+});
+
 /** How likely each modifier is the best of all, going by the casts so far */
 function Likeliest({ rows }: { rows: readonly ModifierRow[] }) {
   const tried = rows.filter((r) => r.casts >= ENOUGH_CASTS);
+  const all = chancesOfBest(tried);
   const chances = tried
-    .map((r) => ({ modifier: r.modifier, chance: chanceOfBest(r, tried) }))
+    .map((r, i) => ({ modifier: r.modifier, chance: all[i] }))
     .sort((a, b) => b.chance - a.chance)
     .slice(0, 6);
   const top = Math.max(0.01, ...chances.map((c) => c.chance));

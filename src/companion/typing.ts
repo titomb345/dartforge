@@ -15,34 +15,42 @@ export function buzz(ms: number | number[] = 10): void {
   }
 }
 
-/** The field itself. Not held by React: a line that is being typed must not
- *  wait for anything, nor be touched by it */
+/** The field that is typed into. Not held by React: a line that is being typed must
+ *  not wait for anything, nor be touched by it */
 let field: HTMLInputElement | null = null;
-let wasPassword = false;
-export const setField = (input: HTMLInputElement | null) => {
-  field = input;
+/** The command line, and a field of its own for passwords. Never one that changes its
+ *  type: browsers tell a phone's keyboard "password" ever after (Firefox and Chrome
+ *  both do), and it swipes, suggests and corrects no more until the page is reloaded */
+let line: HTMLInputElement | null = null;
+let secret: HTMLInputElement | null = null;
+export const setLine = (input: HTMLInputElement | null) => {
+  line = input;
+  showField();
 };
-/** What is left of a password must not turn readable, nor be sent as a command */
-link.subscribe(() => {
-  const { password } = link.get();
-  if (wasPassword && !password && field) field.value = '';
-  wasPassword = password;
-});
-/** Right after the field turned into a password field: Chrome can leave the
- *  cursor stuck in front, and a password would go in backwards, unseen. Its
- *  text put in anew cures that (setting only the cursor does not) */
-export function freshCursor(): void {
-  if (!field) return;
-  const text = field.value;
-  field.value = `${text} `;
-  field.value = text;
+export const setSecret = (input: HTMLInputElement | null) => {
+  secret = input;
+  showField();
+};
+function showField(): void {
+  const next = link.get().password ? secret : line;
+  const before = field;
+  if (next === before) return;
+  field = next;
+  if (!next || !before) {
+    if (line) line.hidden = next === secret;
+    if (secret) secret.hidden = next !== secret;
+    return;
+  }
+  // (A password may be begun before the game asked for it. What is left of one
+  // must not turn readable, nor be sent as a command)
+  next.value = next === secret ? before.value : '';
+  before.value = '';
+  next.hidden = false;
+  // (From one to the other while both are there, or the phone's keyboard closes)
+  if (document.activeElement === before) next.focus({ preventScroll: true });
+  before.hidden = true;
 }
-/** The same with several letters put in at once (pasted, say): now and then
- *  Chrome leaves the cursor in front of them, where nothing typed ever does */
-export function cursorBehind(): void {
-  if (!wasPassword || !field?.value || field.selectionStart !== 0) return;
-  if (field.selectionEnd === 0) field.setSelectionRange(field.value.length, field.value.length);
-}
+link.subscribe(showField);
 export const focusLine = () => field?.focus({ preventScroll: true });
 
 let historyIndex = -1;
@@ -66,7 +74,9 @@ export function refuse(): void {
 /** Sends this, or without it what is on the line */
 export function send(command?: string): boolean {
   const typed = command === undefined;
-  const text = typed ? (field?.value ?? '') : command;
+  // (A picked or swiped word comes with a space behind it, or in front)
+  const line = field?.value ?? '';
+  const text = !typed ? command : link.get().password ? line : line.trim();
   if (!link.canSend()) {
     refuse();
     return false;

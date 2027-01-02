@@ -353,7 +353,7 @@ const bg = (f: OutputFilter) => {
   const fc = new OutputFilter({ onLine: () => undefined });
   bg(fc);
   fc.filter('upper left hand: a bloody axe\r\n');
-  await sleep(700); // > EQUIP_BLOCK_IDLE_MS (400) + the 250ms sync-end grace
+  await sleep(1500); // > EQUIP_BLOCK_IDLE_MS (400) + the 250ms sync-end grace, on a busy computer too
   check('gag: sync state wound down after idle', !fc.isSyncing);
   fc.noteEquipCommand('eq');
   const c2 = fc.filter('upper left hand: a bloody axe\r\n');

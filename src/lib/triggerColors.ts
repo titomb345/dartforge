@@ -1,5 +1,7 @@
 /** A trigger's highlight: ANSI codes, a part for the text and one for what is behind it */
 
+/** Saved as `code`, but shown as `hex` everywhere: what is picked is what the line gets,
+ *  whatever the theme makes of that code */
 export const TEXT_COLORS = [
   { label: 'Yellow', code: '33', hex: '#ffff55' },
   { label: 'Red', code: '31', hex: '#ff5555' },
@@ -18,6 +20,7 @@ export interface Highlight {
 
 const BEHIND = /(?:^|;)48;2;(\d+);(\d+);(\d+)/;
 const TEXT = /^38;2;(\d+);(\d+);(\d+)$/;
+const SGR = /\x1b\[[\d;]*m/g;
 
 const toHex = (rgb: string[]) =>
   `#${rgb.map((n) => Math.min(255, Number(n)).toString(16).padStart(2, '0')).join('')}`;
@@ -43,4 +46,14 @@ export function textHex(text: string | null): string | null {
   if (known) return known.hex;
   const own = TEXT.exec(text);
   return own && toHex(own.slice(1));
+}
+
+/** A line for the game window. The game's own colors in it would end the highlight halfway */
+export function paintLine(line: string, highlight: string): string {
+  const { text, behind } = readHighlight(highlight);
+  const hex = textHex(text);
+  const on = `\x1b[${writeHighlight({ text: hex ? textCode(hex) : text, behind })}m`;
+  // (With only something behind it, the letters keep the game's colors)
+  const own = (codes: string) => (text || !behind ? '' : codes + on);
+  return `${on}${line.replace(SGR, own)}\x1b[0m`;
 }

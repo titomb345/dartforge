@@ -6,13 +6,14 @@ import { useWhoTitleContext } from '../contexts/WhoTitleContext';
 import { useNameColor } from '../hooks/useNameColor';
 import { cn } from '../lib/cn';
 import {
-  castleOf,
-  guildOf,
+  belongsTo,
+  houseOf,
   HOUSES,
   postIn,
+  PUT_BACK,
+  putIn,
   typedName,
   type Belonging,
-  type HouseKind,
 } from '../lib/social';
 import { GuildFlag } from './GuildFlag';
 import { MenuDeleteItem, menuClass, menuItemClass, menuLineClass } from './MenuButton';
@@ -98,66 +99,9 @@ export function PersonCard({
     : person?.seen
       ? `last seen ${new Date(person.seen).toLocaleDateString([], { month: 'long', day: 'numeric' })}`
       : 'not seen yet';
-  const houseRow = (kind: HouseKind) => {
-    const at = (kind === 'castle' ? castleOf : guildOf)(book, name);
-    const mine = person?.[kind] !== undefined;
-    const field = kind === 'castle' ? 'title' : 'post';
-    return (
-      <div className="px-2 pt-1 pb-1.5">
-        <div className="flex items-center justify-between text-text-dim text-[9.5px]">
-          <span>
-            {kind === 'castle' ? 'Castle' : 'Guild'}
-            {at ? `: ${FROM[at.from]}` : mine ? ': none, set by you' : ''}
-          </span>
-          {mine && (
-            <button
-              onClick={() => change(name, { [kind]: undefined, [field]: undefined })}
-              className="hover:text-text-primary cursor-pointer"
-              title="Back to what the game shows"
-            >
-              Undo
-            </button>
-          )}
-        </div>
-        <div className="flex items-center gap-1 mt-0.5 mb-0.5 -mx-1">
-          {HOUSES.filter((h) => h.kind === kind).map((h) => (
-            <button
-              key={h.tag}
-              // (A title typed for the old one says nothing of this one)
-              onClick={() =>
-                change(name, { [kind]: at?.tag === h.tag ? null : h.tag, [field]: undefined })
-              }
-              aria-pressed={at?.tag === h.tag}
-              title={at?.tag === h.tag ? `Not in ${h.name}` : `In ${h.name}`}
-              className={cn(
-                'px-1 py-0.5 rounded cursor-pointer transition-opacity',
-                at?.tag === h.tag ? 'bg-text-primary/15' : 'opacity-65 hover:opacity-100'
-              )}
-            >
-              <GuildFlag tag={h.tag} size={10} />
-            </button>
-          ))}
-        </div>
-        {at && (
-          <TextRow
-            // Another one after a click on a flag or Undo, so it shows what holds now
-            key={`${at.tag}-${undone}`}
-            label={kind === 'castle' ? 'Title' : 'Office'}
-            value={postIn(book, at.tag, name)}
-            onSave={(text) => change(name, { [field]: text })}
-            onUndo={
-              person?.[field] !== undefined
-                ? () => {
-                    change(name, { [field]: undefined });
-                    setUndone((n) => n + 1);
-                  }
-                : undefined
-            }
-          />
-        )}
-      </div>
-    );
-  };
+  const at = belongsTo(book, name);
+  const isMine = person?.castle !== undefined || person?.guild !== undefined;
+  const field = houseOf(at?.tag)?.kind === 'castle' ? 'title' : 'post';
 
   return (
     <PopoverMenu
@@ -213,8 +157,58 @@ export function PersonCard({
         />
       </div>
       <NameColorPicker name={name} current={colorOf(name)} />
-      {houseRow('castle')}
-      {houseRow('guild')}
+      <div className="px-2 pt-1 pb-1.5">
+        <div className="flex items-center justify-between text-text-dim text-[9.5px]">
+          <span>
+            Castle or guild
+            {at ? `: ${FROM[at.from]}` : isMine ? ': none, set by you' : ''}
+          </span>
+          {isMine && (
+            <button
+              onClick={() => change(name, PUT_BACK)}
+              className="hover:text-text-primary cursor-pointer"
+              title="Back to what the game shows"
+            >
+              Undo
+            </button>
+          )}
+        </div>
+        {(['castle', 'guild'] as const).map((kind) => (
+          <div key={kind} className="flex items-center gap-1 mt-0.5 mb-0.5 -mx-1">
+            {HOUSES.filter((h) => h.kind === kind).map((h) => (
+              <button
+                key={h.tag}
+                onClick={() => change(name, putIn(at?.tag === h.tag ? null : h.tag))}
+                aria-pressed={at?.tag === h.tag}
+                title={at?.tag === h.tag ? `Not in ${h.name}` : `In ${h.name}`}
+                className={cn(
+                  'px-1 py-0.5 rounded cursor-pointer transition-opacity',
+                  at?.tag === h.tag ? 'bg-text-primary/15' : 'opacity-65 hover:opacity-100'
+                )}
+              >
+                <GuildFlag tag={h.tag} size={10} />
+              </button>
+            ))}
+          </div>
+        ))}
+        {at && (
+          <TextRow
+            // Another one after a click on a flag or Undo, so it shows what holds now
+            key={`${at.tag}-${undone}`}
+            label={field === 'title' ? 'Title' : 'Office'}
+            value={postIn(book, at.tag, name)}
+            onSave={(text) => change(name, { [field]: text })}
+            onUndo={
+              person?.[field] !== undefined
+                ? () => {
+                    change(name, { [field]: undefined });
+                    setUndone((n) => n + 1);
+                  }
+                : undefined
+            }
+          />
+        )}
+      </div>
       {person && !state && (
         <>
           <div className={menuLineClass} />

@@ -1,6 +1,8 @@
 /** The Mobile Companion's page: the game, and the panels around it */
 
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -23,14 +25,12 @@ import { cn } from '../lib/cn';
 import { findCommands } from '../lib/commandSearch';
 import type { PhoneKind } from '../lib/companion';
 import type { TerminalTheme } from '../lib/defaultTheme';
-import { AutomationView } from './AutomationView';
 import { ChatView, shownChat } from './ChatView';
 import { CountersView } from './CountersView';
 import { GameBox } from './GameBox';
-import { link, useTold, type Told } from './link';
-import { MapView } from './MapView';
+import { link, useTold } from './link';
 import { Pad } from './Pad';
-import { SearchField } from './parts';
+import { MapOnItsWay, SearchField } from './parts';
 import { RunningList } from './Running';
 import { screen } from './screen';
 import { SOUND_WORDS, sounds } from './sounds';
@@ -52,7 +52,36 @@ type Panel = 'map' | 'who' | 'counters' | 'chat';
 const ORDER: Panel[] = ['map', 'who', 'counters', 'chat'];
 const LEFT: Panel[] = ['map', 'who'];
 const RIGHT: Panel[] = ['chat', 'counters'];
-const VIEWS: Record<Panel, () => React.ReactNode> = {
+
+/** The app on the computer is another one by now, or out of reach */
+const NotLoaded = () => (
+  <button
+    onClick={() => location.reload()}
+    className="w-full p-4 text-[12px] text-text-dim text-center"
+  >
+    This could not be loaded. Tap to load the page again.
+  </button>
+);
+// The maps and the lists are nearly half of the page's code, and rarely what
+// one opens it for: they come once the game's text is there
+const loadMap = () =>
+  import('./MapView').then(
+    (m) => ({ default: m.MapView }),
+    () => ({ default: NotLoaded })
+  );
+const loadLists = () =>
+  import('./AutomationView').then(
+    (m) => ({ default: m.AutomationView }),
+    () => ({ default: NotLoaded })
+  );
+const MapView = lazy(loadMap);
+const AutomationView = lazy(loadLists);
+setTimeout(() => {
+  void loadMap();
+  void loadLists();
+}, 2000);
+
+const VIEWS: Record<Panel, React.ComponentType> = {
   map: MapView,
   who: WhoView,
   counters: CountersView,
@@ -60,7 +89,7 @@ const VIEWS: Record<Panel, () => React.ReactNode> = {
 };
 
 export function App() {
-  const told = useTold();
+  const { theme, walkMode } = useTold('theme', 'walkMode');
   const room = useRoom();
   const wide = room.width >= WIDE;
   const large = room.width >= LARGE && room.full >= TWO_PANELS;
@@ -121,7 +150,7 @@ export function App() {
   };
 
   const pad = padOut && !room.keyboard && !(automation && (!wide || room.full < TWO_PANELS)) && (
-    <Pad key="pad" low={room.full < 640 || crowded} mode={told.walkMode} />
+    <Pad key="pad" low={room.full < 640 || crowded} mode={walkMode} />
   );
   /** Typing below an open panel: the buttons make room for the panel */
   const tight = crowded && room.keyboard;
@@ -133,17 +162,21 @@ export function App() {
     const View = VIEWS[name];
     return (
       <div key={name} data-stay data-panel={name} className="ph-box flex-1 min-h-0 overflow-hidden">
-        <View />
+        <Suspense fallback={name === 'map' && <MapOnItsWay />}>
+          <View />
+        </Suspense>
       </div>
     );
   };
   const panels = automation ? (
     <div key="automation" data-stay className="ph-box flex-1 min-h-0 overflow-hidden">
-      <AutomationView
-        kind={automation}
-        onKind={setAutomation}
-        onClose={() => setAutomation(null)}
-      />
+      <Suspense>
+        <AutomationView
+          kind={automation}
+          onKind={setAutomation}
+          onClose={() => setAutomation(null)}
+        />
+      </Suspense>
     </div>
   ) : (
     (large ? RIGHT : ORDER).filter((p) => shown.includes(p)).map(panel)
@@ -152,8 +185,8 @@ export function App() {
   const anyPanel = automation !== null || shown.length > left.length;
 
   return (
-    <TerminalThemeProvider value={told.theme}>
-      <ThemeColors theme={told.theme} />
+    <TerminalThemeProvider value={theme}>
+      <ThemeColors theme={theme} />
       <div
         className="relative flex flex-col gap-1 p-1 text-[12px]"
         style={{
@@ -163,14 +196,13 @@ export function App() {
         }}
       >
         <Bar
-          told={told}
           shown={automation ? [] : shown}
           onToggle={toggle}
           fontSize={fontSize}
           onFont={changeFont}
           onAutomation={setAutomation}
         />
-        <Banner told={told} />
+        <Banner />
         {/* The same parts in the same place of the tree, folded or not: what is
             typed and shown must live through unfolding the phone */}
         <div className={cn('flex-1 min-h-0 flex gap-1', wide ? 'flex-row' : 'flex-col')}>
@@ -197,12 +229,11 @@ export function App() {
           >
             <Screen fontSize={fontSize} />
             <div className="relative shrink-0">
-              {historyOpen && <History told={told} onClose={() => setHistoryOpen(false)} />}
-              {runningOpen && <RunningList told={told} onClose={closeRunning} />}
+              {historyOpen && <History onClose={() => setHistoryOpen(false)} />}
+              {runningOpen && <RunningList onClose={closeRunning} />}
               <GameBox
-                told={told}
                 wide={wide}
-                wrap={wide && room.full >= TWO_PANELS}
+                wrap={large}
                 buttons={!tight}
                 pad={padOut}
                 onPad={() => {
@@ -318,7 +349,8 @@ function Side({
 }
 
 /** Tells the player has not had on the page yet */
-function useUnread({ chat, chatRules }: Told, open: boolean): number {
+function useUnread(open: boolean): number {
+  const { chat, chatRules } = useTold('chat', 'chatRules');
   const [seen, setSeen] = useState(() => Number(stored('df-chat-seen')) || Date.now());
   const newest = chat?.[chat.length - 1]?.timestamp.getTime() ?? 0;
   const unread = useMemo(() => {
@@ -337,22 +369,21 @@ function useUnread({ chat, chatRules }: Told, open: boolean): number {
 }
 
 function Bar({
-  told,
   shown,
   onToggle,
   fontSize,
   onFont,
   onAutomation,
 }: {
-  told: Told;
   shown: Panel[];
   onToggle: (panel: Panel) => void;
   fontSize: number;
   onFont: (by: number) => void;
   onAutomation: (kind: PhoneKind) => void;
 }) {
+  const told = useTold('linked', 'inGame', 'who');
   const watched = useWatched();
-  const unread = useUnread(told, shown.includes('chat') && watched);
+  const unread = useUnread(shown.includes('chat') && watched);
   // (For who is in another tab)
   useEffect(() => {
     document.title = unread > 0 ? `(${unread}) DartForge` : 'DartForge';
@@ -495,7 +526,13 @@ function Speaker() {
 }
 
 /** Says what is wrong with the connection, and mends it when tapped */
-function Banner({ told: { linked, turnedOff, refused, inGame } }: { told: Told }) {
+function Banner() {
+  const { linked, turnedOff, refused, inGame } = useTold(
+    'linked',
+    'turnedOff',
+    'refused',
+    'inGame'
+  );
   const [flash, setFlash] = useState(0);
   useEffect(() => {
     if (!refused) return;
@@ -563,12 +600,13 @@ function Screen({ fontSize }: { fontSize: number }) {
 }
 
 /** The commands sent before: a tap puts one on the line */
-function History({ told, onClose }: { told: Told; onClose: () => void }) {
+function History({ onClose }: { onClose: () => void }) {
+  const { history } = useTold('history');
   const [text, setText] = useState('');
   const room = useRoom();
   const mouse = useMouse();
   const list = useRef<HTMLDivElement>(null);
-  const found = useMemo(() => findCommands(told.history, text), [told.history, text]);
+  const found = useMemo(() => findCommands(history, text), [history, text]);
   // Opened, and after each search: at the newest
   useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
@@ -608,7 +646,7 @@ function History({ told, onClose }: { told: Told; onClose: () => void }) {
               </button>
             ))}
         </div>
-        {told.history.length > 0 && (
+        {history.length > 0 && (
           <div className="shrink-0 flex border-t border-[#333]">
             <SearchField
               text={text}

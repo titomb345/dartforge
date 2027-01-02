@@ -32,7 +32,13 @@ import { DOOR_LOCKED_RE, type DoorAhead } from '../lib/doorSequence';
 import type { PortalEnd } from '../lib/mapReaders';
 import type { HexTerrainType } from '../lib/hexTerrainPatterns';
 import { HexWalkExecutor } from '../lib/hexWalk';
-import { JourneyExecutor, travelDistances, type JourneyPlace, type Trip } from '../lib/journey';
+import {
+  JourneyExecutor,
+  planJourney,
+  travelDistances,
+  type JourneyPlace,
+  type Trip,
+} from '../lib/journey';
 import { PortalUse, type PortalLink } from '../lib/portals';
 import { BoxWatcher } from '../lib/demonBoxes';
 import { claimSharedMap } from '../lib/platform';
@@ -299,6 +305,8 @@ export function useMapTracker(
   const journeyRef = useRef<JourneyExecutor | null>(null);
   const stoppedRef = useRef(new StoppedWalk());
   const onWalkStopped = useCallback((reason: string) => stoppedRef.current.onStopped(reason), []);
+  /** How far everything is, for the search: null once anything came in or went out */
+  const distancesRef = useRef<ReturnType<typeof travelDistances> | null>(null);
   /** Indoors, after the map of that town was deleted: the hex it is on */
   const keptHexRef = useRef<HexPos | null>(null);
   const sessionRef = useRef<MapStoreSession<SharedMap> | null>(null);
@@ -337,6 +345,7 @@ export function useMapTracker(
 
   // Sync summary state from refs to React state
   const syncState = useCallback(() => {
+    distancesRef.current = null;
     const map = mapRef.current;
     const walk = hexWalkRef.current?.progress ?? null;
     let hexWalkPath: { q: number; r: number }[] = [];
@@ -622,6 +631,7 @@ export function useMapTracker(
   /** One output line through the live pipeline — the replay engine's order */
   const processLine = useCallback(
     (line: string, raw?: string) => {
+      distancesRef.current = null;
       if (townEnabledRef.current) {
         const who = sessionRef.current?.owner;
         if (portalUseRef.current.onLine(line, now()) && who) {
@@ -665,6 +675,7 @@ export function useMapTracker(
   /** One sent command through both localizers */
   const processCommand = useCallback(
     (command: string) => {
+      distancesRef.current = null;
       const t = now();
       // A move the walks did not send is the player taking over
       hexWalk().onCommand(command);
@@ -688,6 +699,7 @@ export function useMapTracker(
     (data: string) => {
       const info = parseRoomInfo(data);
       if (!info) return;
+      distancesRef.current = null;
       // The text before the message is complete: a survey waiting for its
       // end, or a wrapped exits line, is resolved first
       clearIdleFlush();
@@ -954,15 +966,23 @@ export function useMapTracker(
         echoRef.current('[Map] Still moving...');
         return;
       }
-      const path = map.findPath(map.pos, { island: map.pos.island, q, r });
-      if (!path || path.length === 0) {
-        echoRef.current('[Map] No known route there.');
+      const target = { kind: 'hex', hex: { island: map.pos.island, q, r } } as const;
+      const from = { kind: 'hex', hex: map.pos } as const;
+      const trip = planJourney(from, target, townMapRef.current, map, portals());
+      if (!('error' in trip) && trip.portals > 0) {
+        stoppedRef.current.asked(target, label);
+        journey().start(target, label);
         return;
       }
-      stoppedRef.current.asked({ kind: 'hex', hex: { island: map.pos.island, q, r } }, label);
+      const path = map.findPath(map.pos, target.hex);
+      if (!path || path.length === 0) {
+        echoRef.current('[Map] No known way there over land.');
+        return;
+      }
+      stoppedRef.current.asked(target, label);
       hexWalk().start(path, { q, r });
     },
-    [homeIsland, hexWalk, journey, getHexTowns, now]
+    [homeIsland, hexWalk, journey, getHexTowns, now, portals]
   );
 
   const setCellNotes = useCallback(
@@ -1104,11 +1124,9 @@ export function useMapTracker(
     (text: string): RoomSearchResult => {
       const towns = townMapRef.current;
       const from = playerPlace();
-      return findRooms(
-        text,
-        towns,
-        from && travelDistances(from, towns, mapRef.current, portals())
-      );
+      // (Kept from one letter to the next: on a large map this takes long)
+      if (from) distancesRef.current ??= travelDistances(from, towns, mapRef.current, portals());
+      return findRooms(text, towns, from && distancesRef.current);
     },
     [playerPlace, portals]
   );

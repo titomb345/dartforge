@@ -546,7 +546,7 @@ for (const strict of [false, true]) {
   let p = await open(strict);
   same(p.bar(L), 'Speed 128, Aim 132', 'live numbers, zeros left out');
   same(await p.ticked(), ['SODAs'], 'the setup in use is ticked');
-  same(p.has('Set all'), false, 'no bottom line without changes');
+  same(p.has('Set + save'), false, 'no bottom line without changes');
   await p.row(R);
   await p.step('Bonus up', 2);
   same(p.bar(R), 'Bonus 137 → 139, Speed 128', 'old and new');
@@ -555,17 +555,17 @@ for (const strict of [false, true]) {
   same(p.state().data.liveAllocations[R].bonus, 137, 'live still says what the game holds');
   same(await p.ticked(), ['SODAs'], 'the game still holds SODAs');
   await p.click('Undo');
-  same([p.bar(R), p.has('Set all')], ['Bonus 137, Speed 128', false], 'undone');
+  same([p.bar(R), p.has('Set + save')], ['Bonus 137, Speed 128', false], 'undone');
 
   // Back to the old number is no change; Shift is 5; the limb's 300 hold
   await p.step('Bonus up', 1, true);
   same(p.bar(R), 'Bonus 137 → 142, Speed 128', 'Shift steps by 5');
   await p.type('Bonus', '137');
-  same(p.has('Set all'), false, 'typed back to what it was: no change');
+  same(p.has('Set + save'), false, 'typed back to what it was: no change');
   await p.type('Bonus', '999');
   same(p.bar(R), 'Bonus 137 → 300, Speed 128', 'kept as typed');
   same(p.text().includes('128 too many'), true, 'and it says that it does not fit');
-  await p.click('Set all');
+  await p.click('Set + save');
   same(p.sent, [], 'which is not sent');
   await p.type('Bonus', '+5');
   await p.type('Bonus', '137');
@@ -574,18 +574,23 @@ for (const strict of [false, true]) {
   await p.type('Bonus', '139');
 
   // Sending
-  await p.click('Set all');
+  await p.click('Set + save');
   same(p.sent, [CMD.sodasR139], 'only the changed limb is sent');
-  same([p.bar(R), p.has('Set all')], ['Bonus 139, Speed 128', false], 'sent: no longer a change');
-  same(await p.ticked(), [], 'SODAs no longer matches');
-  same(p.state().data.profiles[1].limbs[R].bonus, 137, 'the setup keeps its numbers');
+  same(
+    [p.bar(R), p.has('Set + save')],
+    ['Bonus 139, Speed 128', false],
+    'sent: no longer a change'
+  );
+  same(p.state().data.profiles[1].limbs[R].bonus, 139, 'always saved too');
+  same(await p.ticked(), ['SODAs'], 'so SODAs still matches');
+  same([p.has('Set all'), p.has('Set')], [false, false], 'and no button sets without saving');
   await p.close();
 
   // The mouse wheel on a number, without opening its limb
   p = await open(strict);
   const on = (limb: string, slot: string) => `[data-limb="${limb}"] [data-slot="${slot}"]`;
   same(await p.wheel(on(L, 'speed'), -100), false, 'a turn on a number does not scroll');
-  same([p.bar(L), p.has('Set all')], ['Speed 128 → 129, Aim 132', true], 'the wheel: up by 1');
+  same([p.bar(L), p.has('Set + save')], ['Speed 128 → 129, Aim 132', true], 'the wheel: up by 1');
   await p.wheel(on(L, 'speed'), 300);
   await p.wheel(on(R, 'speed'), -100, { shift: true });
   same([p.bar(L), p.bar(R)], ['Speed 128 → 126, Aim 132', 'Bonus 137, Speed 128 → 133'], 'down, 5');
@@ -596,7 +601,7 @@ for (const strict of [false, true]) {
   same(p.bar(L), 'Speed 128 → 127, Aim 132', 'a touch does nothing yet');
   await p.wheel(on(L, 'speed'), -30, { move: false });
   await p.wheel(on(L, 'speed'), -41, { move: false });
-  same(p.has('Set all'), false, 'back at the old number: no change');
+  same(p.has('Set + save'), false, 'back at the old number: no change');
   await p.wheel(on(L, 'speed'), 13_000);
   same(p.bar(L), 'Aim 132', 'down to nothing');
   await p.wheel(on(L, 'aiming'), -100, { move: false });
@@ -614,7 +619,7 @@ for (const strict of [false, true]) {
   await p.click('All limbs');
   await p.wheel(on(L, 'speed'), -100);
   same([p.state().draft[L].speed, p.state().draft[R].speed], [129, 129], 'All limbs: on each');
-  await p.click('Set all');
+  await p.click('Set + save');
   same(p.sent.length, 2, 'and set');
   await p.setup('k');
   same(await p.wheel(on(L, 'speed'), -100), true, 'on a saved profile it scrolls');
@@ -630,7 +635,7 @@ for (const strict of [false, true]) {
     'the slots at zero show'
   );
   same(await p.wheel(on(L, 'parry'), 100), false, 'down from 0 does not scroll');
-  same(p.has('Set all'), false, 'nor change anything');
+  same(p.has('Set + save'), false, 'nor change anything');
   await p.wheel(on(L, 'parry'), -100, { shift: true });
   await p.wheel(on(L, 'speed'), 13_000);
   same(
@@ -638,7 +643,7 @@ for (const strict of [false, true]) {
     'Bonus 0, Daring 0, Speed 128 → 0, Aim 132, Parry 0 → 5, Control 0',
     'one gets points, one loses them and stays'
   );
-  await p.click('Set all');
+  await p.click('Set + save');
   same(p.sent, ['set combat allocation = left hand,a,132,p,5,n,300'], 'set like any other');
   same(p.saved.panelZeros, true, 'remembered');
   await p.setup('k');
@@ -712,15 +717,20 @@ for (const strict of [false, true]) {
   await p.click('All limbs');
   await p.step('Speed down', 1);
   same([p.bar(L), p.bar(R)], ['Speed 128 → 127, Aim 132', 'Bonus 137, Speed 128 → 127'], 'both');
-  same(p.has('Set limb'), false, 'all limbs are changed, so all are set');
+  same(p.has('Set + save limb'), false, 'all limbs are changed, so all are set');
   await p.click('All limbs');
-  await p.click('Set limb');
+  await p.click('Set + save limb');
   same(p.sent, ['set combat allocation = left hand,s,127,a,132,n,300'], 'just one');
+  same(
+    [L, R].map((l) => p.state().data.profiles[1].limbs[l].speed),
+    [127, 128],
+    'and only that one is saved'
+  );
   same(p.bar(R), 'Bonus 137, Speed 128 → 127', 'the other one still waits');
   await p.game([[R, limb({ bonus: 100, speed: 125 })]]);
   same(p.bar(R), 'Bonus 100, Speed 125 → 127', 'the game moved: only what was changed here waits');
   await p.game([[R, limb({ bonus: 137, speed: 127 })]]);
-  same(p.has('Set all'), false, 'the game holds it already: nothing left to send');
+  same(p.has('Set + save'), false, 'the game holds it already: nothing left to send');
   await p.close();
 
   // Editing a setup changes the setup alone
@@ -750,7 +760,7 @@ for (const strict of [false, true]) {
   same([p.bar(L), p.sent], ['', []], 'cleared, nothing sent');
   same(p.bar(R), 'Bonus 137, Speed 128', 'the other limb is left alone');
   await p.type('Parry', '280');
-  await p.click('Set limb'); // there with one changed limb too
+  await p.click('Set + save limb'); // there with one changed limb too
   same(p.sent, ['set combat allocation = left hand,p,280,n,300'], 'the old slots are emptied');
   await p.setup('k');
   await p.click('All limbs');
@@ -771,7 +781,7 @@ for (const strict of [false, true]) {
   same(p.state().data.profiles[0].limbs, kill, 'two cleared one by one, both put back');
   await p.setup('s');
   same(p.has('Undo'), false, "another profile has nothing of Kill's to put back");
-  same(p.bar(L), 'Speed 128, Aim 132', 'nor lost anything');
+  same(p.bar(L), 'Parry 280', 'and holds what was set and saved');
 
   // Opened and shut again, the numbers are gone from the page
   await p.row(L);
@@ -806,7 +816,7 @@ for (const strict of [false, true]) {
   p = await open(strict);
   await p.setup('k');
   await p.click('To Live');
-  await p.click('Set all');
+  await p.click('Set + save');
   let into: string | null = null;
   await act(async () => {
     into = await p.state().setLimbAllocation(L, limb({ bonus: 140, speed: 150 }));
@@ -814,11 +824,9 @@ for (const strict of [false, true]) {
   same(into, 'Kill', '/alloc saves into the one set last');
   await p.close();
 
-  // Changed since: it keeps its name, and can be saved there
+  // Changed since by a typed command: it keeps its name, and can be saved there
   p = await open(strict);
-  await p.row(R);
-  await p.step('Bonus up', 2);
-  await p.click('Set limb');
+  await act(async () => p.state().followCommand(CMD.sodasR139));
   same(p.text().includes('SODAs, changed'), true, 'the profile being tuned stays named');
   await p.click('Save');
   same(p.state().data.profiles[1].limbs[R].bonus, 137, 'one click overwrites nothing');
@@ -834,8 +842,12 @@ for (const strict of [false, true]) {
   await act(async () => p.state().followCommand(CMD.killR));
   await p.row(R);
   await p.step('Parry down');
-  await p.click('Set limb');
-  same(p.text().includes('Kill, changed'), true, 'Kill is what was changed');
+  await p.click('Set + save limb');
+  same(
+    p.state().data.profiles.map((x) => x.limbs[R].parry),
+    [219, 0],
+    'Kill is what was changed, and saved'
+  );
   await p.close();
 
   // Not connected, or waiting for an action to end: not set
@@ -854,10 +866,10 @@ for (const strict of [false, true]) {
   same(p.state().data.liveAllocations, sodas, 'nor a whole profile');
   await p.click('Live');
   p.link.how = 'queued';
-  await p.click('Set all');
+  await p.click('Set + save');
   same(p.bar(R), 'Bonus 137 → 139, Speed 128', 'waiting: still a change');
   await act(async () => p.state().followCommand(p.sent[0]));
-  same([p.bar(R), p.has('Set all')], ['Bonus 139, Speed 128', false], 'gone out: set');
+  same([p.bar(R), p.has('Set + save')], ['Bonus 139, Speed 128', false], 'gone out: set');
   await p.use('k');
   same(p.bar(R), 'Parry 0 → 220, Control 0 → 80', 'a profile that waits shows as changes');
   await p.close();
@@ -958,7 +970,7 @@ for (const strict of [false, true]) {
   p = await open(strict, { panelTab: 'magic' });
   same(p.bar('elemental'), 'Air 25, Fire 25, Water 25, Earth 25', 'magic');
   await p.step('Air down', 1, true);
-  await p.click('Set');
+  await p.click('Set'); // no profile is in use to save it in
   same(p.sent.length, 1, 'magic sent once');
   same(
     p.state().magicData.liveAllocation,
@@ -971,6 +983,13 @@ for (const strict of [false, true]) {
   await p.setup('f');
   await p.click('Set');
   same([p.sent.length, await p.ticked()], [2, ['Fire']], 'magic setup used');
+  await p.wheel('[data-slot="fire"]', 100);
+  await p.click('Set + save');
+  same(
+    p.state().magicData.profiles[0].alloc.fire,
+    99,
+    'and what is changed from it is saved in it'
+  );
   await p.close();
 }
 

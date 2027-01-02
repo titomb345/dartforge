@@ -202,10 +202,7 @@ export const AutomationRow = memo(function AutomationRow({
         <Found text={does} search={search} />
       </span>
       {broken !== null ? (
-        <span
-          className={cn('shrink-0', TONE.bad)}
-          title={`The pattern is not a valid regex: ${broken}`}
-        >
+        <span className={cn('shrink-0', TONE.bad)} title={broken}>
           bad regex
         </span>
       ) : wrong ? (

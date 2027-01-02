@@ -109,7 +109,8 @@ class Sounds {
       this.ready.set(name, { buffer, gain: fullVolume(buffer) });
       waiting.forEach((then) => then());
     };
-    fetch(`/sound/${encodeURIComponent(name)}`)
+    // (Told which one it is of, the browser may keep it for the next time)
+    fetch(`/sound/${encodeURIComponent(name)}?rev=${rev}`)
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.arrayBuffer();

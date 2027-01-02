@@ -27,11 +27,12 @@ export interface Person {
   honor?: { text: string; day: number };
   /** The flag last seen on the who list, and when */
   flag?: { tag: string; day: number };
-  /** The last one of the other kind: who is in both flies either */
-  otherFlag?: { tag: string; day: number };
   /** The day they were last on */
   seen?: number;
-  /** Said by the player: a castle or guild, or null for none. Left out: worked out */
+  /**
+   * Said by the player (`putIn`): one of the two at most, and null for the
+   * other, or for both. Left out: worked out
+   */
   castle?: HouseTag | null;
   guild?: HouseTag | null;
   /** Title in the castle and office in the guild; '' for none */
@@ -69,10 +70,6 @@ export const EMPTY_BOOK: SocialBook = { people: {}, rosters: {}, plaque: null };
 
 const DAY = 86_400_000;
 const dayStart = (at: number) => new Date(at).setHours(0, 0, 0, 0);
-
-/** The flag of a castle or of a guild they flew last */
-const flownOf = (person: Person | undefined, kind: HouseKind) =>
-  [person?.flag, person?.otherFlag].find((f) => houseOf(f?.tag)?.kind === kind);
 
 const REAL_NAME_RE = /^((?:[A-Z][\w'-]* )*)([A-Z][\w'-]+) the (\w+)$/;
 
@@ -137,8 +134,6 @@ export function learnFromWho(
     }
     const key = real.name.toLowerCase();
     const before = next.people[key];
-    const kind = houseOf(player.guild)?.kind;
-    const last = before?.flag;
     next = changePerson(next, real.name, {
       race: real.race,
       seen: day,
@@ -147,9 +142,6 @@ export function learnFromWho(
         honor: { text: real.honor, day },
       }),
       ...(player.guild && { flag: { tag: player.guild, day } }),
-      ...(kind && last && houseOf(last.tag) && houseOf(last.tag)!.kind !== kind
-        ? { otherFlag: last }
-        : {}),
     });
   }
   return next;
@@ -173,44 +165,54 @@ export interface Belonging {
   from: 'you' | 'who' | 'plaque' | 'list';
 }
 
-export function castleOf(book: SocialBook, name: string): Belonging | null {
-  const person = book.people[name.toLowerCase()];
-  if (person?.castle !== undefined) return person.castle && { tag: person.castle, from: 'you' };
-  return seenCastle(book, name);
+/** The one castle or guild somebody is in: nobody is in two */
+export function belongsTo(book: SocialBook, name: string): Belonging | null {
+  const { castle, guild } = book.people[name.toLowerCase()] ?? {};
+  const mine = castle ?? guild;
+  if (mine) return { tag: mine, from: 'you' };
+  if (castle === null && guild === null) return null;
+  const seen = seenIn(book, name);
+  // (Taken out of a castle alone, or of a guild)
+  const isOut = seen && (houseOf(seen.tag)!.kind === 'castle' ? castle : guild) === null;
+  return isOut ? null : seen;
 }
 
-/** The castle the game shows them in, whatever the player says */
-function seenCastle(book: SocialBook, name: string): Belonging | null {
-  const key = name.toLowerCase();
-  const flag = flownOf(book.people[key], 'castle');
-  const who = houseOf(flag?.tag)?.tag;
-  const plaque = HOUSES.find((h) =>
-    book.plaque?.castles[h.tag]?.some((n) => n.name.toLowerCase() === key)
-  )?.tag;
-  if (who && plaque && who !== plaque) {
-    return flag!.day >= dayStart(book.plaque!.at)
-      ? { tag: who, from: 'who' }
-      : { tag: plaque, from: 'plaque' };
-  }
-  if (plaque) return { tag: plaque, from: 'plaque' };
-  return who ? { tag: who, from: 'who' } : null;
+/** What puts somebody there and nowhere else; null for nowhere */
+export function putIn(tag: HouseTag | null): Pick<Person, 'castle' | 'guild' | 'title' | 'post'> {
+  const kind = houseOf(tag)?.kind;
+  return {
+    castle: kind === 'castle' ? tag : null,
+    guild: kind === 'guild' ? tag : null,
+    // (A title typed for the old one says nothing of this one)
+    title: undefined,
+    post: undefined,
+  };
 }
+/** Back to what the game shows */
+export const PUT_BACK = { castle: undefined, guild: undefined, title: undefined, post: undefined };
 
-export function guildOf(book: SocialBook, name: string): Belonging | null {
+/** Where the game shows them, whatever the player says: the newest sign counts */
+function seenIn(book: SocialBook, name: string): Belonging | null {
   const key = name.toLowerCase();
-  const person = book.people[key];
-  if (person?.guild !== undefined) return person.guild && { tag: person.guild, from: 'you' };
-  const listed = HOUSES.filter((h) => h.kind === 'guild' && onRoster(book, h.tag, key));
-  const flag = flownOf(person, 'guild');
-  const flown = houseOf(flag?.tag);
+  const signs: (Belonging & { day: number })[] = [];
+  const flag = book.people[key]?.flag;
+  const flown = houseOf(flag?.tag)?.tag;
   if (flag && flown) {
     // A list read since then that leaves them out: they are no longer in it
-    const list = book.rosters[flown.tag];
-    const current = !list || flag.day + DAY > list.at;
-    if (listed.some((h) => h.tag === flown.tag)) return { tag: flown.tag, from: 'list' };
-    if (current) return { tag: flown.tag, from: 'who' };
+    const list = book.rosters[flown];
+    if (!list || flag.day + DAY > list.at) signs.push({ tag: flown, from: 'who', day: flag.day });
   }
-  return listed.length > 0 ? { tag: listed[0].tag, from: 'list' } : null;
+  for (const { tag, kind } of HOUSES) {
+    if (kind === 'guild') {
+      if (onRoster(book, tag, key))
+        signs.push({ tag, from: 'list', day: dayStart(book.rosters[tag]!.at) });
+    } else if (book.plaque?.castles[tag]?.some((n) => n.name.toLowerCase() === key)) {
+      signs.push({ tag, from: 'plaque', day: dayStart(book.plaque.at) });
+    }
+  }
+  // (Of the same day the flag, which comes first)
+  const [newest] = signs.sort((x, y) => y.day - x.day);
+  return newest ? { tag: newest.tag, from: newest.from } : null;
 }
 
 /**
@@ -219,12 +221,8 @@ export function guildOf(book: SocialBook, name: string): Belonging | null {
  * lists its trial members too, who may not fly its flag yet.
  */
 export function likelyFlag(book: SocialBook, name: string): HouseTag | null {
-  const person = book.people[name.toLowerCase()];
-  const holds = [castleOf(book, name)?.tag, guildOf(book, name)?.tag];
-  const flag = [person?.flag, person?.otherFlag].find((f) =>
-    holds.some((tag) => tag !== undefined && tag === f?.tag)
-  );
-  return houseOf(flag?.tag)?.tag ?? null;
+  const tag = belongsTo(book, name)?.tag;
+  return tag && tag === book.people[name.toLowerCase()]?.flag?.tag ? tag : null;
 }
 
 /**
@@ -274,7 +272,7 @@ function castleTitles(book: SocialBook, tag: HouseTag, names: Iterable<string>) 
       continue;
     }
     // Put in another castle by the player: the title was the old one's
-    if (book.people[key]?.castle && (seenCastle(book, key)?.tag ?? tag) !== tag) continue;
+    if (book.people[key]?.castle && (seenIn(book, key)?.tag ?? tag) !== tag) continue;
     const noble = nobles.find((n) => n.name.toLowerCase() === key);
     const newer = honor !== undefined && honor.day >= readOn;
     const title = newer ? honor.text : noble?.honor;
@@ -309,7 +307,6 @@ export interface HouseView {
 /** A castle's or guild's people, as the panel shows them */
 export function houseView(book: SocialBook, tag: HouseTag): HouseView {
   const house = houseOf(tag)!;
-  const belongs = house.kind === 'castle' ? castleOf : guildOf;
   const line = (name: string, post?: string): MemberLine => ({
     name,
     post: post || null,
@@ -323,7 +320,7 @@ export function houseView(book: SocialBook, tag: HouseTag): HouseView {
     const names = new Map<string, string>();
     for (const n of book.plaque?.castles[tag] ?? []) names.set(n.name.toLowerCase(), n.name);
     for (const [key, p] of Object.entries(book.people)) if (!names.has(key)) names.set(key, p.name);
-    for (const [key, name] of names) if (castleOf(book, name)?.tag !== tag) names.delete(key);
+    for (const [key, name] of names) if (belongsTo(book, name)?.tag !== tag) names.delete(key);
     const titles = castleTitles(book, tag, names.keys());
     const members = [...names].map(([key, name]) => line(name, titles.get(key)));
     const titled = members
@@ -347,14 +344,14 @@ export function houseView(book: SocialBook, tag: HouseTag): HouseView {
   const listed = new Set<string>();
   for (const { rank, members } of roster?.groups ?? []) {
     const past = isPastGroup(rank);
-    const here = members.filter((m) => past || belongs(book, m.name)?.tag === tag);
+    const here = members.filter((m) => past || belongsTo(book, m.name)?.tag === tag);
     if (!past) for (const m of here) listed.add(m.name.toLowerCase());
     if (here.length > 0) {
       groups.push({ label: rank, members: here.map((m) => office(m.name, m.post)), past });
     }
   }
   const rest = Object.entries(book.people)
-    .filter(([key, p]) => !listed.has(key) && belongs(book, p.name)?.tag === tag)
+    .filter(([key, p]) => !listed.has(key) && belongsTo(book, p.name)?.tag === tag)
     .map(([, p]) => office(p.name))
     .sort(newest);
   if (rest.length > 0) {

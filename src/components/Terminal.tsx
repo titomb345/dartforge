@@ -5,7 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
 import { getStartupSplash } from '../lib/splash';
-import { rawWrite, screenTextWidth } from '../lib/terminalUtils';
+import { rawWrite, screenTextWidth, watchScrolledUp } from '../lib/terminalUtils';
 import { formatLineTime, lineTimeWidth, visibleLineTimes } from '../lib/lineTimes';
 import type { DisplaySettings } from '../hooks/useThemeColors';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
@@ -442,12 +442,7 @@ export const Terminal = memo(function Terminal({
     innerRef.current.addEventListener('contextmenu', handleContextMenu);
 
     // Track whether user has scrolled up from the bottom
-    const checkScrollPosition = () => {
-      const buffer = term.buffer.active;
-      setIsScrolledUp(buffer.baseY - buffer.viewportY > 0);
-    };
-    const scrollDisposable = term.onScroll(checkScrollPosition);
-    const writeDisposable = term.onWriteParsed(checkScrollPosition);
+    const stopWatching = watchScrolledUp(term, setIsScrolledUp);
 
     const innerEl = innerRef.current;
     return () => {
@@ -456,8 +451,7 @@ export const Terminal = memo(function Terminal({
       observer.disconnect();
       clearTimeout(rest);
       selDisposable.dispose();
-      scrollDisposable.dispose();
-      writeDisposable.dispose();
+      stopWatching();
       term.dispose();
       terminalRef.current = null;
     };

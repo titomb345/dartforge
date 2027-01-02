@@ -2801,36 +2801,7 @@ export class TownMapStore {
       // (A town that was nothing but a boat: a login aboard used to start one)
       if (cutBoatRooms(town) > 0 && town.rooms.size === 0) store.towns.delete(town.id);
     }
-    const validPos = (p: TownPos | null | undefined): TownPos | null =>
-      p &&
-      typeof p.townId === 'number' &&
-      typeof p.roomId === 'number' &&
-      store.towns.get(p.townId)?.rooms.has(p.roomId)
-        ? p
-        : null;
-    store.pos = validPos((d as { pos?: TownPos | null }).pos);
-    store.teleportReturn = validPos((d as { teleportReturn?: TownPos | null }).teleportReturn);
-    const places = (d as { places?: Record<string, Partial<TownPlace> | null> }).places;
-    for (const [character, p] of Object.entries(places ?? {})) {
-      store.places.set(character, {
-        pos: validPos(p?.pos),
-        teleportReturn: validPos(p?.teleportReturn),
-      });
-    }
-    const vol = (d as { volatileSentences?: unknown }).volatileSentences;
-    if (Array.isArray(vol)) {
-      for (const s of vol.slice(0, VOLATILE_MAX)) {
-        if (typeof s === 'string') store.volatileSentences.add(s);
-      }
-    }
-    const pending = (d as { volatilePending?: Record<string, unknown> }).volatilePending;
-    if (pending && typeof pending === 'object') {
-      for (const [k, ids] of Object.entries(pending).slice(0, VOLATILE_PENDING_MAX)) {
-        if (Array.isArray(ids)) {
-          store.volatilePending.set(k, new Set(ids.filter((n) => typeof n === 'number')));
-        }
-      }
-    }
+    store.readRest(d);
     // Identity headlines can never be world-state prose — drop any learned
     // (or pending) volatile sentence matching a room's first sentence.
     // Heals saves poisoned before learnVolatileDesc gained its headline
@@ -2850,23 +2821,6 @@ export class TownMapStore {
     }
     for (const k of [...store.volatilePending.keys()]) {
       if (k.split('\0').some((s) => headlines.has(s))) store.volatilePending.delete(k);
-    }
-    const { portalUsers } = d as { portalUsers?: unknown };
-    if (Array.isArray(portalUsers)) {
-      for (const name of portalUsers) if (typeof name === 'string') store.portalUsers.add(name);
-    }
-    const portalDests = (d as { portalDests?: Record<string, TownPos> }).portalDests;
-    if (portalDests && typeof portalDests === 'object') {
-      for (const [key, dest] of Object.entries(portalDests)) {
-        if (
-          dest &&
-          typeof dest.townId === 'number' &&
-          typeof dest.roomId === 'number' &&
-          store.towns.get(dest.townId)?.rooms.has(dest.roomId)
-        ) {
-          store.portalDests.set(key, { townId: dest.townId, roomId: dest.roomId });
-        }
-      }
     }
     // Ground-truth link invariant: a lateral move can never change floors,
     // and stairs move exactly one. Every placement path preserves that
@@ -2931,5 +2885,74 @@ export class TownMapStore {
       for (const town of store.towns.values()) store.relayoutTown(town);
     }
     return store;
+  }
+
+  /** What is saved beside the towns, whose rooms it names: those are here already */
+  private readRest(data: object): void {
+    const d = data as {
+      pos?: TownPos | null;
+      teleportReturn?: TownPos | null;
+      places?: Record<string, Partial<TownPlace> | null> | null;
+      volatileSentences?: unknown;
+      volatilePending?: Record<string, unknown> | null;
+      portalUsers?: unknown;
+      portalDests?: Record<string, TownPos> | null;
+    };
+    const validPos = (p: TownPos | null | undefined): TownPos | null =>
+      p &&
+      typeof p.townId === 'number' &&
+      typeof p.roomId === 'number' &&
+      this.towns.get(p.townId)?.rooms.has(p.roomId)
+        ? p
+        : null;
+    this.pos = validPos(d.pos);
+    this.teleportReturn = validPos(d.teleportReturn);
+    for (const [character, p] of Object.entries(d.places ?? {})) {
+      this.places.set(character, {
+        pos: validPos(p?.pos),
+        teleportReturn: validPos(p?.teleportReturn),
+      });
+    }
+    if (Array.isArray(d.volatileSentences)) {
+      for (const s of d.volatileSentences.slice(0, VOLATILE_MAX)) {
+        if (typeof s === 'string') this.volatileSentences.add(s);
+      }
+    }
+    const pending = d.volatilePending;
+    if (pending && typeof pending === 'object') {
+      for (const [k, ids] of Object.entries(pending).slice(0, VOLATILE_PENDING_MAX)) {
+        if (Array.isArray(ids)) {
+          this.volatilePending.set(k, new Set(ids.filter((n) => typeof n === 'number')));
+        }
+      }
+    }
+    if (Array.isArray(d.portalUsers)) {
+      for (const name of d.portalUsers) if (typeof name === 'string') this.portalUsers.add(name);
+    }
+    if (d.portalDests && typeof d.portalDests === 'object') {
+      for (const [key, dest] of Object.entries(d.portalDests)) {
+        if (validPos(dest)) {
+          this.portalDests.set(key, { townId: dest.townId, roomId: dest.roomId });
+        }
+      }
+    }
+  }
+
+  /**
+   * For a copy of another map (mapNews.ts): `changed` holds the towns that are
+   * new or different there now, each with all of its rooms; `gone`, those it
+   * does not have any more; `rest`, all that is saved beside the towns.
+   */
+  takeOver(changed: TownMapStore, gone: readonly number[], rest: object): void {
+    for (const id of gone) this.towns.delete(id);
+    for (const [id, town] of changed.towns) this.towns.set(id, town);
+    this.nextTownId = changed.nextTownId;
+    this.renumbered = changed.renumbered;
+    this.places.clear();
+    this.volatileSentences.clear();
+    this.volatilePending.clear();
+    this.portalUsers.clear();
+    this.portalDests.clear();
+    this.readRest(rest);
   }
 }

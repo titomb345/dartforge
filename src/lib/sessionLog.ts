@@ -204,6 +204,12 @@ export class SessionLogWriter {
     this.write();
   }
 
+  /** What waits is written now. (A line still waiting for its end goes on waiting) */
+  writeNow(): void {
+    this.cancelWrite();
+    this.write();
+  }
+
   /** A chunk of server output as it arrived, color codes and all */
   output(raw: string): void {
     if (!this.filename) return;

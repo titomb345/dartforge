@@ -1,15 +1,17 @@
 /** Castles and guilds: the game's lists as it printed them, and who belongs where */
 import {
   applyList,
-  castleOf,
+  belongsTo,
   changePerson,
   EMPTY_BOOK,
-  guildOf,
+  HOUSES,
   houseView,
   learnFromWho,
   likelyFlag,
   ListReader,
   postIn,
+  PUT_BACK,
+  putIn,
   sanitizeBook,
   typedName,
   type ListRead,
@@ -184,9 +186,9 @@ book = learn(
   '[DG] Mistress Delphie the gnome',
   'Lady Zeke the braman'
 );
-same([castleOf(book, 'Jane')?.tag, likelyFlag(book, 'jane')], ['SR', 'SR'], 'Jane keeps her flag');
+same([belongsTo(book, 'Jane')?.tag, likelyFlag(book, 'jane')], ['SR', 'SR'], 'Jane keeps her flag');
 same(
-  [guildOf(book, 'Ned')?.tag, likelyFlag(book, 'Ned')],
+  [belongsTo(book, 'Ned')?.tag, likelyFlag(book, 'Ned')],
   ['MG', null],
   'on the list, but never seen with the flag: none (trial members may not fly it)'
 );
@@ -198,7 +200,7 @@ same(
 same(book.people.jane.seen, new Date(at('2026-12-24')).setHours(0, 0, 0, 0), 'seen behind a title');
 same(Object.keys(book.people).includes('a crafty hatchling'), false, 'an unknown title is nobody');
 same(likelyFlag(book, 'Gorlam'), null, 'none for one nothing is known of');
-same(castleOf(book, 'Delphie'), { tag: 'DG', from: 'who' }, 'the newest flag counts');
+same(belongsTo(book, 'Delphie'), { tag: 'DG', from: 'who' }, 'the newest flag counts');
 same(learn(book, '2026-12-24', 'Gorlam the braman') === book, true, 'nothing new, the same book');
 
 const sr = houseView(book, 'SR');
@@ -223,10 +225,10 @@ same(
 
 // Left the guild: on who with the flag, then a newer list without them
 let left = learn(EMPTY_BOOK, '2026-10-01', '[MG] Sable the elf');
-same(guildOf(left, 'Sable')?.tag, 'MG', 'in it by the flag');
+same(belongsTo(left, 'Sable')?.tag, 'MG', 'in it by the flag');
 if (mages?.kind === 'guild')
   left = applyList(left, { ...mages, roster: { ...mages.roster, at: at('2026-12-07') } });
-same(guildOf(left, 'Sable'), null, 'out of it by a newer list');
+same(belongsTo(left, 'Sable'), null, 'out of it by a newer list');
 left = learn(left, '2026-12-20', '[MG] Sable the elf');
 same(
   houseView(left, 'MG')
@@ -235,17 +237,17 @@ same(
   ['Not on the list', 'Emeritus'],
   'joined since: shown apart, before those who left'
 );
-same(guildOf(left, 'Quint'), null, 'an emeritus gets no flag');
+same(belongsTo(left, 'Quint'), null, 'an emeritus gets no flag');
 
 // The player's word
 const titled = (b: SocialBook, tag: 'BH' | 'DK') =>
   houseView(b, tag).groups.flatMap((g) => g.members.map((m) => `${m.post ?? '-'} ${m.name}`));
 let mine = changePerson(book, 'Vera', { castle: 'BH', title: 'Castellan' });
 same(titled(mine, 'BH').slice(-2), ['Castellan Vera', '- Reeve'], 'added by hand');
-mine = changePerson(mine, 'Jane', { castle: null });
-same([castleOf(mine, 'Jane'), likelyFlag(mine, 'Jane')], [null, null], 'taken out by hand');
-same(castleOf(changePerson(mine, 'Jane', { castle: undefined }), 'Jane')?.tag, 'SR', 'and undone');
-mine = changePerson(mine, 'Ned', { guild: null });
+mine = changePerson(mine, 'Jane', putIn(null));
+same([belongsTo(mine, 'Jane'), likelyFlag(mine, 'Jane')], [null, null], 'taken out by hand');
+same(belongsTo(changePerson(mine, 'Jane', PUT_BACK), 'Jane')?.tag, 'SR', 'and undone');
+mine = changePerson(mine, 'Ned', putIn(null));
 same(
   houseView(mine, 'MG').groups.some((g) => g.members.some((m) => m.name === 'Ned')),
   false,
@@ -258,14 +260,48 @@ same(applyList(book, read(cut)!) === book, true, 'but is not put over the whole 
 const oneCastle = read(PLAQUE.split('\n').slice(0, 6).join('\n'))!;
 same(applyList(book, oneCastle) === book, true, 'nor a plaque with only its first castle');
 
-// Titles that went, and flags of both kinds
+/** Every castle and guild that shows them */
+const inside = (b: SocialBook, name: string) =>
+  HOUSES.filter((h) =>
+    houseView(b, h.tag).groups.some((g) => !g.past && g.members.some((m) => m.name === name))
+  ).map((h) => h.tag);
+// Titles that went, and a new flag
 const later2 = learn(book, '2026-12-25', '[BH] Krust the spyder', '[HG] Jane the human');
 same(titled(later2, 'BH')[2], 'Master Rothgar', 'Krust is on without his "Sir": it is gone');
 same(
-  [castleOf(later2, 'Jane')?.tag, guildOf(later2, 'Jane')?.tag, likelyFlag(later2, 'Jane')],
-  ['SR', 'HG', 'HG'],
-  "a guild's flag flown later leaves her in the castle"
+  [belongsTo(later2, 'Jane')?.tag, likelyFlag(later2, 'Jane'), inside(later2, 'Jane')],
+  ['HG', 'HG', ['HG']],
+  "a guild's flag flown later: out of the castle"
 );
+
+// One place each, a castle or a guild, whoever says so
+const moved = changePerson(book, 'Ned', { ...putIn('BH'), title: 'Castellan' });
+same(inside(book, 'Ned'), ['MG'], 'in a guild by its list');
+same(
+  [inside(moved, 'Ned'), belongsTo(moved, 'Ned')],
+  [['BH'], { tag: 'BH', from: 'you' }],
+  'moved'
+);
+same(
+  (({ name, castle, guild, title }) => [name, castle, guild, title])(
+    changePerson(moved, 'Ned', putIn('HG')).people.ned
+  ),
+  ['Ned', null, 'HG', undefined],
+  'and moved on: the title stays behind'
+);
+const twoSet = changePerson(book, 'Ned', { castle: 'DK', guild: 'HG' });
+same(inside(twoSet, 'Ned'), ['DK'], 'two set by an older version: one of them');
+same(
+  inside(changePerson(book, 'Ned', { castle: null }), 'Ned'),
+  ['MG'],
+  'out of any castle, set by an older version, says nothing of a guild'
+);
+if (mages?.kind === 'guild') {
+  const knight = learn(book, '2026-12-20', '[SR] Ned the human');
+  same(inside(knight, 'Ned'), ['SR'], 'a flag newer than the list');
+  const later = { ...mages, roster: { ...mages.roster, at: at('2026-12-26') } };
+  same(inside(applyList(knight, later), 'Ned'), ['MG'], 'a list newer than the flag');
+}
 same(
   titled(changePerson(book, 'Merrin', { castle: 'DK' }), 'DK').at(-1),
   '- Merrin',

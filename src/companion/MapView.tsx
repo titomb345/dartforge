@@ -14,8 +14,10 @@ import {
 } from '../components/icons';
 import { MapProvider, type MapContextValue } from '../contexts/MapContext';
 import { cn } from '../lib/cn';
+import type { PhoneMapState } from '../lib/companion';
 import { describeDistance } from '../lib/journey';
 import type { HexPos } from '../lib/hexMap';
+import { MapCopy } from '../lib/mapNews';
 import { mapReaders, type MapReaders } from '../lib/mapReaders';
 import { nearestPlace, TERRAIN_NAMES } from '../lib/mapWhere';
 import { mapViews } from '../lib/mapViews';
@@ -23,8 +25,10 @@ import { MIN_QUERY, type RoomHit, type RoomSearchResult } from '../lib/roomSearc
 import { roomTitle } from '../lib/townMap';
 import { useFingers } from './fingers';
 import { link, useTold } from './link';
-import { IconTap, PhoneBack, SearchField, TextButton } from './parts';
+import { IconTap, MapOnItsWay, PhoneBack, SearchField, TextButton } from './parts';
 import { buzz, refuse, useRoom } from './typing';
+
+link.maps = new MapCopy();
 
 /** What was tapped: a hex or a room, and what can be done with it */
 interface Picked {
@@ -60,20 +64,18 @@ function describeHex(readers: MapReaders, q: number, r: number, island: number):
 }
 
 export function MapView() {
-  const { maps, mapVersion, place } = useTold();
+  const { maps, mapVersion, place } = useTold('maps', 'mapVersion', 'place');
   useEffect(() => {
     link.show('map', true);
     return () => link.show('map', false);
   }, []);
-  if (!maps || !place)
-    return <p className="p-4 text-[12px] text-text-dim text-center">Getting the map…</p>;
-  return <Maps key="maps" version={mapVersion} />;
+  if (!maps || !place) return <MapOnItsWay />;
+  return <Maps key="maps" version={mapVersion} place={place} />;
 }
 
-function Maps({ version }: { version: number }) {
-  const { place } = useTold();
-  const { town, currentPos, indoors, townActive, walking, townWalking, traveling } = place!;
-  const { stoppedWalk, lost, townLost, look } = place!;
+function Maps({ version, place }: { version: number; place: PhoneMapState }) {
+  const { town, currentPos, indoors, townActive, walking, townWalking, traveling } = place;
+  const { stoppedWalk, lost, townLost, look } = place;
   const [readers] = useState(() => mapReaders(() => link.get().maps!));
   const [view, setView] = useState<View>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -136,7 +138,13 @@ function Maps({ version }: { version: number }) {
 
   const towns = readers.getTowns();
   const townName = towns.find((t) => t.id === shownTown)?.name;
-  const hex = currentPos && describeHex(readers, currentPos.q, currentPos.r, currentPos.island);
+  // (It goes through all the towns: only where it is shown, and once for each step)
+  const onWorld = shownTown === null;
+  const hex = useMemo(() => {
+    void version; // the map changed
+    if (!onWorld || !currentPos) return null;
+    return describeHex(readers, currentPos.q, currentPos.r, currentPos.island);
+  }, [version, onWorld, currentPos, readers]);
   const heading =
     shownTown !== null
       ? {
@@ -424,7 +432,7 @@ function Search({
   const [text, setText] = useState('');
   const [result, setResult] = useState<RoomSearchResult | null>(null);
   const typed = text.trim().length >= MIN_QUERY ? text : '';
-  const { inGame } = useTold();
+  const { inGame } = useTold('inGame');
   useEffect(() => {
     let old = false;
     const timer = setTimeout(

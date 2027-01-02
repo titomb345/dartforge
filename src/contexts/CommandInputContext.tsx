@@ -62,6 +62,8 @@ export interface CommandInputState {
   // Auto-inscriber
   inscriberActive: boolean;
   inscriberSpell: string | null;
+  /** The aura it waits for, in words, while it does */
+  inscriberAwaits: string | null;
   inscriberCycleCount: number;
   onStopInscriber: () => void;
   // Auto-caster

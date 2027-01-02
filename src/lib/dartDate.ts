@@ -411,3 +411,6 @@ export function convertDartmudDate(dateString: string): string | null {
   const da = String(d.getDate()).padStart(2, '0');
   return `${mo} ${da}, ${d.getFullYear()}`;
 }
+
+/** "3pm" */
+export const sayHour = (hour: number): string => `${hour % 12 || 12}${hour < 12 ? 'am' : 'pm'}`;

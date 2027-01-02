@@ -1,12 +1,13 @@
 use std::collections::{HashMap, VecDeque};
+use std::io::{Cursor, Read, Write};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{Path as UrlPath, State, WebSocketUpgrade};
+use axum::extract::{Path as UrlPath, RawQuery, State, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
@@ -65,6 +66,8 @@ const SHUTDOWN_DRAIN: Duration = Duration::from_secs(1);
 pub enum CompanionMessage {
     MudOutput {
         data: String,
+        /// `ReplayBuffer::end` with it: what a page has when it comes back
+        end: u64,
     },
     ConnectionStatus {
         connected: bool,
@@ -72,6 +75,13 @@ pub enum CompanionMessage {
     },
     CommandHistory {
         history: Vec<String>,
+    },
+    /// One more command: it comes first, any earlier one like it goes, and the
+    /// `kept` newest stay. The whole history is far larger, and would go out
+    /// with every command.
+    CommandSent {
+        command: String,
+        kept: usize,
     },
     /// Parsed character status readouts (health, hunger, alignment, …) already
     /// resolved to display label + color on the desktop side. Sent as an opaque
@@ -110,9 +120,10 @@ impl CompanionMessage {
     /// replay burst and the live stream can never drift apart.
     fn to_json(&self) -> String {
         let value = match self {
-            CompanionMessage::MudOutput { data } => serde_json::json!({
+            CompanionMessage::MudOutput { data, end } => serde_json::json!({
                 "type": "output",
-                "data": data
+                "data": data,
+                "end": end
             }),
             CompanionMessage::ConnectionStatus { connected, message } => serde_json::json!({
                 "type": "status",
@@ -122,6 +133,11 @@ impl CompanionMessage {
             CompanionMessage::CommandHistory { history } => serde_json::json!({
                 "type": "history",
                 "history": history
+            }),
+            CompanionMessage::CommandSent { command, kept } => serde_json::json!({
+                "type": "sent",
+                "command": command,
+                "kept": kept
             }),
             CompanionMessage::Vitals { readouts } => serde_json::json!({
                 "type": "vitals",
@@ -154,12 +170,20 @@ impl CompanionMessage {
     }
 }
 
-fn replay_marker(phase: &str) -> String {
+/// `run`: whose `end`s those of the text are. `goes_on`: the text is what came
+/// after the text the page has.
+fn replay_start(run: &str, goes_on: bool) -> String {
     serde_json::json!({
         "type": "replay",
-        "phase": phase
+        "phase": "start",
+        "run": run,
+        "goesOn": goes_on
     })
     .to_string()
+}
+
+fn replay_end() -> String {
+    serde_json::json!({ "type": "replay", "phase": "end" }).to_string()
 }
 
 fn ping_json() -> String {
@@ -168,31 +192,93 @@ fn ping_json() -> String {
 
 // ── Replay buffer ───────────────────────────────────────────────────
 
-/// Ring buffer of recent output chunks so new/reconnecting clients
-/// get scrollback instead of a blank screen.
-const REPLAY_CAPACITY: usize = 500;
+/// The game's last text, so that a page that connects (again) can scroll back
+/// instead of starting on a blank screen. It is counted in lines: counted in
+/// pieces as they came, what a hidden line leaves behind (a color reset) pushed
+/// the text out during a long fight with its lines hidden.
+const REPLAY_LINES: usize = 1500;
+const REPLAY_BYTES: usize = 400_000;
+/// Small pieces are kept, and sent, as one of up to this size
+const REPLAY_PIECE: usize = 8_000;
+const COLOR_RESET: &str = "\x1b[0m";
 
+#[derive(Default)]
 pub struct ReplayBuffer {
-    chunks: VecDeque<String>,
+    pieces: VecDeque<String>,
+    lines: usize,
+    bytes: usize,
+    /// All that ever went in, in bytes
+    end: u64,
+    /// Another one each time the app starts: `end` begins again then
+    run: String,
 }
 
 impl ReplayBuffer {
     pub fn new() -> Self {
+        let started = SystemTime::now().duration_since(UNIX_EPOCH);
         Self {
-            chunks: VecDeque::with_capacity(REPLAY_CAPACITY),
+            run: started.unwrap_or_default().as_nanos().to_string(),
+            ..Self::default()
         }
     }
 
-    fn push(&mut self, data: &str) {
-        if self.chunks.len() >= REPLAY_CAPACITY {
-            self.chunks.pop_front();
+    /// False when it changes nothing on a page: a color reset after another
+    fn push(&mut self, data: &str) -> bool {
+        let only_resets = data.split(COLOR_RESET).all(str::is_empty);
+        let last = self.pieces.back_mut();
+        if only_resets && last.as_ref().is_none_or(|l| l.ends_with(COLOR_RESET)) {
+            return false;
         }
-        self.chunks.push_back(data.to_string());
+        match last {
+            Some(last) if last.len() + data.len() <= REPLAY_PIECE => last.push_str(data),
+            _ => self.pieces.push_back(data.to_string()),
+        }
+        self.lines += line_ends(data);
+        self.bytes += data.len();
+        self.end += data.len() as u64;
+        while self.pieces.len() > 1 && (self.lines > REPLAY_LINES || self.bytes > REPLAY_BYTES) {
+            if let Some(oldest) = self.pieces.pop_front() {
+                self.lines -= line_ends(&oldest);
+                self.bytes -= oldest.len();
+            }
+        }
+        true
     }
 
-    fn snapshot(&self) -> Vec<String> {
-        self.chunks.iter().cloned().collect()
+    /// Each with its `end`
+    fn snapshot(&self) -> Vec<(String, u64)> {
+        let mut end = self.end - self.bytes as u64;
+        self.pieces
+            .iter()
+            .map(|piece| {
+                end += piece.len() as u64;
+                (piece.clone(), end)
+            })
+            .collect()
     }
+
+    /// What came after the text a page has: it was away for a moment (a phone
+    /// that slept), and need not get all of it again. `had` is "run-end" as the
+    /// page says it; None when that is another run, or too long ago.
+    fn since(&self, had: &str) -> Option<Vec<(String, u64)>> {
+        let (run, had) = had.split_once('-')?;
+        let had: u64 = had.parse().ok()?;
+        if run != self.run || had > self.end || had < self.end - self.bytes as u64 {
+            return None;
+        }
+        self.snapshot()
+            .into_iter()
+            .filter(|(_, end)| *end > had)
+            .map(|(piece, end)| {
+                let missing = usize::try_from(end - had).ok()?.min(piece.len());
+                Some((piece.get(piece.len() - missing..)?.to_string(), end))
+            })
+            .collect()
+    }
+}
+
+fn line_ends(text: &str) -> usize {
+    text.bytes().filter(|&b| b == b'\n').count()
 }
 
 // ── Shared state ────────────────────────────────────────────────────
@@ -343,10 +429,12 @@ pub async fn broadcast_companion_output(
     data: String,
 ) -> Result<(), String> {
     let mut replay = state.replay.lock().await;
-    replay.push(&data);
-    let _ = state
-        .broadcast_tx
-        .send(CompanionMessage::MudOutput { data });
+    if replay.push(&data) {
+        let _ = state.broadcast_tx.send(CompanionMessage::MudOutput {
+            data,
+            end: replay.end,
+        });
+    }
     Ok(())
 }
 
@@ -356,11 +444,30 @@ pub async fn broadcast_companion_history(
     state: tauri::State<'_, CompanionState>,
     history: Vec<String>,
 ) -> Result<(), String> {
-    *state.last_history.lock().await = history.clone();
-    let _ = state
-        .broadcast_tx
-        .send(CompanionMessage::CommandHistory { history });
+    // (Sent under the lock: what is told as a change must come in order)
+    let mut last = state.last_history.lock().await;
+    if *last == history {
+        return Ok(());
+    }
+    let _ = state.broadcast_tx.send(history_news(&last, &history));
+    *last = history;
     Ok(())
+}
+
+/// What tells a page that has `last` of the history as it is now
+fn history_news(last: &[String], now: &[String]) -> CompanionMessage {
+    if let Some(command) = now.first() {
+        let rest = last.iter().filter(|c| *c != command);
+        if std::iter::once(command).chain(rest).take(now.len()).eq(now) {
+            return CompanionMessage::CommandSent {
+                command: command.clone(),
+                kept: now.len(),
+            };
+        }
+    }
+    CompanionMessage::CommandHistory {
+        history: now.to_vec(),
+    }
 }
 
 /// Called by the frontend to push parsed character status readouts to companion
@@ -598,24 +705,56 @@ async fn serve_page(State(state): State<Arc<AxumState>>) -> Response {
 
 async fn serve_asset(
     UrlPath(path): UrlPath<String>,
+    headers: HeaderMap,
     State(state): State<Arc<AxumState>>,
 ) -> Response {
-    match state
+    let Some(asset) = state
         .app_handle
         .asset_resolver()
         .get(format!("assets/{path}"))
-    {
-        Some(asset) => (
-            // (Their names change with what they hold)
-            [
-                (header::CONTENT_TYPE, asset.mime_type),
-                (header::CACHE_CONTROL, "max-age=31536000, immutable".into()),
-            ],
-            asset.bytes,
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let head = [
+        (header::CONTENT_TYPE, asset.mime_type),
+        // (Their names change with what they hold)
+        (header::CACHE_CONTROL, KEEP.into()),
+        (header::VARY, "accept-encoding".into()),
+    ];
+    let packed = takes_gzip(&headers).then(|| gzip(&asset.bytes)).flatten();
+    match packed {
+        Some(small) => (head, [(header::CONTENT_ENCODING, "gzip")], small).into_response(),
+        None => (head, asset.bytes).into_response(),
     }
+}
+
+/// For what never changes under its address
+const KEEP: &str = "max-age=31536000, immutable";
+
+fn takes_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("gzip"))
+}
+
+/// Packed for the way to the phone: code is a third as large then. Done by the
+/// crate that writes the backups: what a zip holds of a file is what a gzip
+/// holds, between another head and tail.
+fn gzip(bytes: &[u8]) -> Option<Vec<u8>> {
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("page", options).ok()?;
+    zip.write_all(bytes).ok()?;
+    let mut zip = zip::ZipArchive::new(zip.finish().ok()?).ok()?;
+    let mut packed = zip.by_index_raw(0).ok()?;
+    // Deflated, with no name, time or comment, by no system in particular
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+    packed.read_to_end(&mut out).ok()?;
+    out.extend(packed.crc32().to_le_bytes());
+    out.extend((bytes.len() as u32).to_le_bytes());
+    Some(out)
 }
 
 /// Web app manifest so Android's "Add to Home screen" installs the companion
@@ -667,6 +806,7 @@ fn load_sound(sounds_dir: &Path, name: &str) -> Option<(Vec<u8>, &'static str)> 
 
 async fn serve_sound(
     UrlPath(name): UrlPath<String>,
+    RawQuery(query): RawQuery,
     State(state): State<Arc<AxumState>>,
 ) -> impl IntoResponse {
     let sounds_dir = state
@@ -674,14 +814,16 @@ async fn serve_sound(
         .state::<StorageState>()
         .get_dir()
         .join("sounds");
-    // The page asks again whenever the desktop's sounds change
+    // The page asks for the sounds as of a `rev`, which is another one whenever
+    // the desktop's sounds change
+    let cache = match query {
+        Some(q) if q.starts_with("rev=") => KEEP,
+        _ => "no-store",
+    };
     load_sound(&sounds_dir, &name)
         .map(|(bytes, mime)| {
             (
-                [
-                    (header::CONTENT_TYPE, mime),
-                    (header::CACHE_CONTROL, "no-store"),
-                ],
+                [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache)],
                 bytes,
             )
         })
@@ -726,6 +868,7 @@ const HOME_NAMES: [&str; 9] = [
 async fn ws_upgrade(
     ws: WebSocketUpgrade,
     headers: HeaderMap,
+    RawQuery(query): RawQuery,
     State(state): State<Arc<AxumState>>,
 ) -> Response {
     let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
@@ -736,10 +879,12 @@ async fn ws_upgrade(
         warn!("Companion: refused a page from elsewhere ({origin:?})");
         return StatusCode::FORBIDDEN.into_response();
     }
-    ws.on_upgrade(move |socket| handle_ws(socket, state))
+    // (A page that comes back says how much of the text it has)
+    let had = query.and_then(|q| q.strip_prefix("had=").map(String::from));
+    ws.on_upgrade(move |socket| handle_ws(socket, state, had))
 }
 
-async fn handle_ws(socket: WebSocket, state: Arc<AxumState>) {
+async fn handle_ws(socket: WebSocket, state: Arc<AxumState>, had: Option<String>) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
     // Counted for the desktop until this function returns, whichever way it
@@ -751,9 +896,14 @@ async fn handle_ws(socket: WebSocket, state: Arc<AxumState>) {
     // lands in exactly one of the two. Then let go of the lock: nothing is
     // ever sent while a lock is held, or one slow phone would stall every
     // broadcast for everyone.
-    let (mut broadcast_rx, chunks) = {
+    let (mut broadcast_rx, start, chunks) = {
         let buffer = state.replay.lock().await;
-        (state.broadcast_tx.subscribe(), buffer.snapshot())
+        let since = had.and_then(|had| buffer.since(&had));
+        (
+            state.broadcast_tx.subscribe(),
+            replay_start(&buffer.run, since.is_some()),
+            since.unwrap_or_else(|| buffer.snapshot()),
+        )
     };
     let status = state.last_status.lock().await.clone();
     let history = state.last_history.lock().await.clone();
@@ -768,13 +918,13 @@ async fn handle_ws(socket: WebSocket, state: Arc<AxumState>) {
         .collect();
 
     // The whole catch-up burst, wrapped in markers: the page wipes its stale
-    // scrollback on "start" and knows it is current on "end".
+    // scrollback on "start" (unless it goes on) and knows it is current on "end".
     let mut replay: Vec<String> = Vec::with_capacity(chunks.len() + states.len() + 6);
-    replay.push(replay_marker("start"));
+    replay.push(start);
     replay.extend(
         chunks
             .into_iter()
-            .map(|data| CompanionMessage::MudOutput { data }.to_json()),
+            .map(|(data, end)| CompanionMessage::MudOutput { data, end }.to_json()),
     );
     if let Some((connected, message)) = status {
         replay.push(CompanionMessage::ConnectionStatus { connected, message }.to_json());
@@ -793,7 +943,7 @@ async fn handle_ws(socket: WebSocket, state: Arc<AxumState>) {
             .into_iter()
             .map(|(key, data)| CompanionMessage::State { key, data }.to_json()),
     );
-    replay.push(replay_marker("end"));
+    replay.push(replay_end());
 
     for json in replay {
         if ws_tx.send(Message::Text(json)).await.is_err() {
@@ -940,6 +1090,108 @@ async fn handle_ws(socket: WebSocket, state: Arc<AxumState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn all_of(pieces: &[(String, u64)]) -> String {
+        pieces.iter().map(|(text, _)| text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_page_that_comes_back_gets_what_it_missed() {
+        let mut replay = ReplayBuffer::new();
+        let mut ends = Vec::new();
+        for n in 0..3000 {
+            replay.push(&format!("line {n} \u{e9}\r\n"));
+            ends.push(replay.end);
+        }
+        let run = replay.run.clone();
+        let since = |had: String| replay.since(&had).map(|pieces| all_of(&pieces));
+        let whole = all_of(&replay.snapshot());
+        for n in [2200, 2500, 2998] {
+            let missed = since(format!("{run}-{}", ends[n])).unwrap();
+            assert!(missed.starts_with(&format!("line {} \u{e9}\r\n", n + 1)));
+            assert!(whole.ends_with(&missed));
+        }
+        assert_eq!(since(format!("{run}-{}", ends[2999])).unwrap(), "");
+        assert_eq!(replay.snapshot().last().unwrap().1, replay.end);
+        // Away for too long, from before the app started, or nonsense: all of it
+        for had in [
+            format!("{run}-{}", ends[10]),
+            format!("{run}-{}", replay.end + 1),
+            format!("7-{}", ends[2500]),
+            format!("{run}-{}", ends[2500] - 3), // (within a letter)
+            format!("{run}-x"),
+            String::new(),
+        ] {
+            assert_eq!(since(had.clone()), None, "{had}");
+        }
+    }
+
+    #[test]
+    fn hidden_lines_take_no_room_in_the_scrollback() {
+        let mut replay = ReplayBuffer::new();
+        assert!(!replay.push(COLOR_RESET), "nothing to reset yet");
+        for n in 0..1000 {
+            assert!(replay.push(&format!("line {n}\r\n")));
+            assert!(replay.push("\x1b[0m\x1b[0m"), "it may end a color");
+            for _ in 0..50 {
+                assert!(!replay.push("\x1b[0m\x1b[0m"));
+            }
+        }
+        let text = all_of(&replay.snapshot());
+        assert_eq!(line_ends(&text), 1000);
+        assert!(text.starts_with("line 0\r\n") && text.contains("line 999\r\n"));
+        assert!(replay.snapshot().len() < 10, "few and large pieces");
+    }
+
+    #[test]
+    fn the_scrollback_drops_its_oldest_lines() {
+        let mut replay = ReplayBuffer::new();
+        for n in 0..5000 {
+            replay.push(&format!("line {n}\r\n"));
+        }
+        let text = all_of(&replay.snapshot());
+        assert_eq!(replay.lines, line_ends(&text));
+        assert_eq!(replay.bytes, text.len());
+        assert!(replay.lines <= REPLAY_LINES && replay.lines > REPLAY_LINES / 2);
+        assert!(text.ends_with("line 4999\r\n"));
+        // One large piece stays, whatever its size
+        replay.push(&"x".repeat(REPLAY_BYTES + 1));
+        assert_eq!(replay.snapshot().len(), 1);
+    }
+
+    #[test]
+    fn a_command_is_told_alone() {
+        let list = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        let told = |last: &str, now: &str| history_news(&list(last), &list(now)).to_json();
+        let sent = r#"{"command":"look","kept":4,"type":"sent"}"#;
+        assert_eq!(told("n s e", "look n s e"), sent);
+        assert_eq!(
+            told("n look s e", "look n s e"),
+            sent,
+            "an earlier one goes"
+        );
+        assert_eq!(told("n s e w", "look n s e"), sent, "the oldest falls off");
+        // Anything else is told whole: another character's, or one shortened
+        assert!(told("n s e", "look w").contains(r#""history":["look","w"]"#));
+        assert!(told("look n s e", "n s e").contains(r#""type":"history""#));
+        assert!(history_news(&list("n"), &[])
+            .to_json()
+            .contains(r#""history":[]"#));
+    }
+
+    #[test]
+    fn what_goes_out_packed_can_be_read() {
+        let page = "let a = 'the same again';\n".repeat(5000);
+        let packed = gzip(page.as_bytes()).unwrap();
+        assert!(packed.len() * 10 < page.len());
+        assert_eq!(packed[..3], [0x1f, 0x8b, 8]);
+        let tail = &packed[packed.len() - 4..];
+        assert_eq!(tail, (page.len() as u32).to_le_bytes());
+        let mut headers = HeaderMap::new();
+        assert!(!takes_gzip(&headers));
+        headers.insert(header::ACCEPT_ENCODING, "gzip, deflate".parse().unwrap());
+        assert!(takes_gzip(&headers));
+    }
 
     #[test]
     fn only_our_page_gets_a_socket() {

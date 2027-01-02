@@ -30,7 +30,15 @@ function isFontAvailable(fontFamily: string): boolean {
   return serifWidth !== testWidth;
 }
 
-export const FONT_OPTIONS = ALL_FONTS.filter(isFontAvailable);
+const isOffered = (fontFamily: string) =>
+  (ALL_FONTS as readonly string[]).includes(fontFamily) && isFontAvailable(fontFamily);
+
+let offered: string[] | null = null;
+/** The fonts to choose from. Looked for when they are first shown: finding all
+ *  of them takes longer than anything else before the screen is there */
+export function fontOptions(): string[] {
+  return (offered ??= ALL_FONTS.filter(isFontAvailable));
+}
 
 export const DEFAULT_DISPLAY = {
   fontSize: 14,
@@ -70,10 +78,7 @@ export function useThemeColors() {
         if (cancelled) return;
         if (savedDisplay) {
           // If saved font is no longer available, fall back to default
-          if (
-            savedDisplay.fontFamily &&
-            !(FONT_OPTIONS as readonly string[]).includes(savedDisplay.fontFamily)
-          ) {
+          if (savedDisplay.fontFamily && !isOffered(savedDisplay.fontFamily)) {
             savedDisplay.fontFamily = DEFAULT_DISPLAY.fontFamily;
           }
           setDisplay({ ...DEFAULT_DISPLAY, ...savedDisplay });

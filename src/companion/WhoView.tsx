@@ -41,7 +41,7 @@ function Player({ player: p }: { player: PhonePlayer }) {
 }
 
 export function WhoView() {
-  const { who } = useTold();
+  const { who } = useTold('who');
   const players = who?.players ?? [];
   return (
     <div className="h-full flex flex-col">

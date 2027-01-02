@@ -1,6 +1,7 @@
 import type { Trigger, TriggerMatchMode, TriggerMatch } from '../types/trigger';
 import type { ExpandedCommand } from '../types/alias';
 import { splitCommands, parseDirective } from './commandUtils';
+import { safeRegex } from './regexGuard';
 
 /** Specificity order: exact > substring > regex */
 const MATCH_MODE_PRIORITY: Record<TriggerMatchMode, number> = {
@@ -21,7 +22,7 @@ interface PreparedTrigger {
   trigger: Trigger;
   /** Lower-cased pattern (substring mode) */
   lower: string;
-  /** Compiled on first use; null: not a valid regex */
+  /** Compiled on first use; null: not valid, or it could freeze the app */
   re?: RegExp | null;
   endRe?: RegExp | null;
 }
@@ -59,15 +60,6 @@ function prepare(triggers: Trigger[]): PreparedTriggers {
     preparedLists.set(triggers, prepared);
   }
   return prepared;
-}
-
-function compile(pattern: string): RegExp | null {
-  try {
-    return new RegExp(pattern, 'i');
-  } catch (e) {
-    console.warn(`[Trigger] Invalid regex pattern "${pattern}":`, e);
-    return null;
-  }
 }
 
 /** Active multi-line buffers: triggerId → accumulated lines */
@@ -243,7 +235,7 @@ export function previewBlock(
 
 /** Test an end pattern (regex) against a stripped line */
 function testEndPattern(prepared: PreparedTrigger, strippedLine: string): boolean {
-  if (prepared.endRe === undefined) prepared.endRe = compile(prepared.trigger.endPattern!);
+  if (prepared.endRe === undefined) prepared.endRe = safeRegex(prepared.trigger.endPattern!);
   return prepared.endRe?.test(strippedLine) ?? false;
 }
 
@@ -257,7 +249,7 @@ function fireMultiLineBuffer(
   const joinedRaw = buf.raw.join(' ');
 
   // Run trigger's pattern as regex against joined text for captures
-  if (prepared.re === undefined) prepared.re = compile(trigger.pattern);
+  if (prepared.re === undefined) prepared.re = safeRegex(trigger.pattern);
   const match = prepared.re?.exec(joinedStripped);
   if (match) {
     const captures = match.slice(0).map((g) => g ?? '');
@@ -293,7 +285,7 @@ function matchSingle(
     }
 
     case 'regex': {
-      if (prepared.re === undefined) prepared.re = compile(trigger.pattern);
+      if (prepared.re === undefined) prepared.re = safeRegex(trigger.pattern);
       const match = prepared.re?.exec(stripped);
       if (match) {
         const captures = match.slice(0).map((g) => g ?? '');

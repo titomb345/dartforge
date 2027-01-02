@@ -35,6 +35,8 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
 
   const loadedRef = useRef(false);
   const charLoadedRef = useRef(false);
+  /** Whose variables are here; null while they are not read yet */
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const dataStoreRef = useRef(dataStore);
   dataStoreRef.current = dataStore;
   const activeCharRef = useRef(activeCharacter);
@@ -60,6 +62,7 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
     if (!dataStore.ready || !activeCharacter) {
       change('character', () => ({}));
       charLoadedRef.current = false;
+      setLoadedFor(null);
       return;
     }
     const ds = dataStoreRef.current; // via the ref: a data-dir switch does not reload
@@ -74,6 +77,7 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
         change('character', () => ({}));
       }
       charLoadedRef.current = true;
+      setLoadedFor(activeCharRef.current);
     })();
   }, [dataStore.ready, activeCharacter, change]);
 
@@ -235,6 +239,7 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
       toggleVariable,
       setVariable,
       deleteVariableByName,
+      loadedFor,
     }),
     [
       characterVariables,
@@ -246,6 +251,7 @@ export function useVariables(dataStore: DataStore, activeCharacter: string | nul
       toggleVariable,
       setVariable,
       deleteVariableByName,
+      loadedFor,
     ]
   );
 }

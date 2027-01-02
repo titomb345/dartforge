@@ -40,8 +40,9 @@ export interface PhoneItemFields {
 export type Ask =
   /** A page has just connected */
   | { do: 'hello' }
-  /** The map or the automation lists are on the page, or no longer */
-  | { do: 'show'; what: 'map' | 'automation'; on: boolean }
+  /** The map or the automation lists are on the page, or no longer. `have`: how
+   *  new the map is that the page still has (MapNews.n) */
+  | { do: 'show'; what: 'map' | 'automation'; on: boolean; have?: number }
   /** Something of the map was missed */
   | { do: 'wholeMap' }
   | { do: 'walkToHex'; q: number; r: number; island: number }
@@ -162,6 +163,8 @@ export interface PhoneVital {
   belief: Belief | null;
   /** Shown as its icon alone on the computer */
   small: boolean;
+  /** The game's lines about it are hidden: its icon is an outline */
+  hidden: boolean;
   /** 0: as good as it gets */
   severity: number;
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDataStore } from '../contexts/DataStoreContext';
 import { useNotesContext } from '../contexts/NotesContext';
+import { whenAsked } from '../lib/unsaved';
 import {
   deleteNote,
   freeNote,
@@ -52,8 +53,13 @@ export function useNotes(character: string | null) {
     unsaved.current = null;
     // (Another data folder has notes of its own)
     if (!waiting || waiting.dir !== storeRef.current.activeDataDir) return;
-    writeNote(storeRef.current, waiting.character, waiting.note, waiting.text).catch(console.error);
+    return writeNote(storeRef.current, waiting.character, waiting.note, waiting.text).catch(
+      console.error
+    );
   }, []);
+
+  // (When the window closes, the data folder changes or a backup is restored)
+  useEffect(() => whenAsked(flush), [flush]);
 
   // (Closing the panel or switching characters writes what is unsaved)
   const dir = store.activeDataDir;

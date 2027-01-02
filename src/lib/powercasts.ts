@@ -167,23 +167,32 @@ export function bestModifier(rows: readonly ModifierRow[]): BestModifier | null 
     (a, b) => b.improved / b.casts - a.improved / a.casts || b.casts - a.casts
   );
   if (best.improved === 0) return null;
-  return { ...best, sure: chanceOfBest(best, tried) >= 0.9 };
+  return { ...best, sure: chanceOfBest(tried)(tried.indexOf(best)) >= 0.9 };
 }
 
 /**
- * How likely `best` really has the highest chance of all: what each one's
- * chance may be, given its casts (a beta distribution that starts from the
- * average of all), compared over a fine grid.
+ * How likely a modifier (its place in `rows`) really has the highest chance of
+ * all: what each one's chance may be, given its casts (a beta distribution that
+ * starts from the average of all), compared over a fine grid. What all of them
+ * share is worked out once, here; each one asked for costs as much again.
  */
-export function chanceOfBest(best: ModifierRow, rows: readonly ModifierRow[]): number {
-  const shape = shapeFrom(rows);
-  const below = rows
-    .filter((r) => r.modifier !== best.modifier)
-    .map((r) => {
-      let sum = 0;
-      return shape(r).map((p) => (sum += p) - p / 2);
-    });
-  return shape(best).reduce((s, p, i) => s + p * below.reduce((all, b) => all * b[i], 1), 0);
+function chanceOfBest(rows: readonly ModifierRow[]): (own: number) => number {
+  const shapes = rows.map(shapeFrom(rows));
+  const below = shapes.map((shape) => {
+    let sum = 0;
+    return shape.map((p) => (sum += p) - p / 2);
+  });
+  return (own) =>
+    shapes[own].reduce(
+      (s, p, i) => s + p * below.reduce((all, b, n) => (n === own ? all : all * b[i]), 1),
+      0
+    );
+}
+
+/** The same for every modifier, in the order of `rows` */
+export function chancesOfBest(rows: readonly ModifierRow[]): number[] {
+  const chance = chanceOfBest(rows);
+  return rows.map((_, own) => chance(own));
 }
 
 /** What each one's chance may be, over a fine grid from 0 to 1 */

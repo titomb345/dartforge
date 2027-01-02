@@ -12,7 +12,8 @@
  *
  * Instantiate once via useRef (same pattern as AutoCaster). Not a React hook.
  */
-import { findAuraLevel, type AuraLevel } from './auraPatterns';
+import type { AuraLevel } from './auraPatterns';
+import { sanitizeAuraTarget, targetLevel } from './maxAura';
 import {
   CHANNEL_LOST,
   CHANNEL_NO_AURA,
@@ -73,8 +74,7 @@ export function sanitizeChannelConfig(
     item: typeof raw?.item === 'string' ? raw.item.trim() : d.item,
     power: num(raw?.power, d.power, 1),
     delaySec: num(raw?.delaySec, d.delaySec, 0),
-    auraTarget:
-      typeof raw?.auraTarget === 'string' ? (findAuraLevel(raw.auraTarget)?.key ?? null) : null,
+    auraTarget: sanitizeAuraTarget(raw?.auraTarget),
     goal: num(raw?.goal, d.goal, 0),
     stored: num(raw?.stored, d.stored, 0),
   };
@@ -263,7 +263,7 @@ export class AutoChannel {
   }
 
   private _auraFits(): boolean {
-    const target = this._config.auraTarget ? findAuraLevel(this._config.auraTarget) : null;
+    const target = targetLevel(this._config.auraTarget);
     if (!target) return true;
     const now = this.aura();
     return now !== null && now.severity <= target.severity;

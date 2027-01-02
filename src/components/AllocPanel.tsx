@@ -595,7 +595,7 @@ interface BoardProps {
   onUndo: () => void;
   /** Set again what was set before the last change (left out: there is none) */
   onPutBack?: () => void;
-  /** Send the changes, of one row or all; `saveTo`: into that setup too */
+  /** Send the changes, of one row or all; `saveTo`: the setup they are saved in */
   onSend: (row?: string, saveTo?: string) => void;
   /** `row`: only that one of it */
   onUse: (id: string, row?: string) => void;
@@ -651,10 +651,6 @@ function Board(p: BoardProps) {
   useWheelSteps(box, !viewed && rows.length > 0, (row, slot, by) =>
     onEdit(targets(row), slot, { by })
   );
-  const send = (row?: string, saveTo?: string) => {
-    setEveryRow(false);
-    p.onSend(row, saveTo);
-  };
 
   const inUse = useMemo(() => setupInUse(keys, rows, live, setups), [keys, rows, live, setups]);
   const changes = countChanges(keys, rows, live, draft);
@@ -663,6 +659,11 @@ function Board(p: BoardProps) {
   // The setup being changed: one loaded into Live, the one in use, or else the
   // one set last, whose numbers were changed since
   const base = loaded ?? inUse ?? applied;
+  // Always saved too: numbers set and not saved are lost with the next profile
+  const send = (row?: string) => {
+    setEveryRow(false);
+    p.onSend(row, base?.id);
+  };
   const named = viewed ?? base;
   const note =
     named?.id === inUse?.id ? '' : viewed || (named && named === loaded) ? 'not set' : 'changed';
@@ -854,7 +855,7 @@ function Board(p: BoardProps) {
                         />
                       ))}
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       {rows.length > 1 && (
                         <button
                           aria-pressed={everyRow}
@@ -901,10 +902,10 @@ function Board(p: BoardProps) {
                           title={
                             viewed
                               ? `Set only ${row} from ${viewed.name}, and leave the others`
-                              : `Set only ${row}, and leave the other changes`
+                              : `Set only ${row}${base ? ` and save it in ${base.name}` : ''}, and leave the other changes`
                           }
                         >
-                          Set limb
+                          {!viewed && base ? 'Set + save limb' : 'Set limb'}
                         </WordButton>
                       )}
                     </div>
@@ -986,16 +987,6 @@ function Board(p: BoardProps) {
             >
               {rows.length > 1 ? 'Undo all' : 'Undo'}
             </WordButton>
-            {base && (
-              <WordButton
-                className="border border-border enabled:hover:border-text-muted font-semibold"
-                disabled={tooMany}
-                onClick={() => send(undefined, base.id)}
-                title={`Set them in the game, and save them in ${base.name}`}
-              >
-                Set + save
-              </WordButton>
-            )}
             <MudButton
               data-set-all
               accent="green"
@@ -1003,9 +994,13 @@ function Board(p: BoardProps) {
               className="ml-0.5"
               disabled={tooMany}
               onClick={() => send()}
-              title="Set them in the game"
+              title={
+                base
+                  ? `Set them in the game, and save them in ${base.name}`
+                  : 'Set them in the game. No profile is in use to save them in'
+              }
             >
-              {setText}
+              {base ? 'Set + save' : setText}
             </MudButton>
           </div>
         )

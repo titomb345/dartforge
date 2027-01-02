@@ -10,6 +10,51 @@ The `[Unreleased]` header controls automatic version bumping on merge:
 - `[Unreleased-minor]` → 0.1.0 → 0.2.0
 - `[Unreleased-major]` → 0.1.0 → 1.0.0
 
+## [Unreleased-minor]
+
+### Added
+
+- `/movemode lead` goes straight to a movement mode; the others are `walk`, `row` and `sneak`
+- A toggle button with those commands as its steps always shows how you are moving, also when you changed it with the number pad or on your phone
+- A toggle button that starts and stops an `/auto` command follows it: when `/autochannel` is done, or you stop it another way, the button goes back to off by itself
+- `/maxaura violet` says once which aura you have when it is full. `aura max` in `/autoinscribe`, `/autopowercast` and `/autochannel` waits for it, and commands that wait for that same aura already follow it
+- `/autoinscribe aura violet` waits until your aura is back at violet before it writes the next scroll, for spells that take too much aura to write without a break. It is remembered for each character, and `/autoinscribe aura off` ends it
+
+### Changed
+
+- The `/auto` commands go on after a lost connection, and when you close DartForge and come back, as long as your character never quit. Each carries on where it was. Typing `quit` ends them
+- Allocations: numbers you change are always saved. The one green button is "Set + save", which sets them in the game and saves them in the profile you are using; the button that only set them is gone. "Set limb" saves too
+- Social: everyone is in one place, a castle or a guild. Putting someone in another moves them, and when the who list, the plaque and the guild lists disagree, the newest one counts
+- DartForge is on the screen sooner after you start it, and a search through your session logs for a word is quicker
+- Mobile Companion: much lighter on the phone. Long text no longer slows it down, the map takes in only what changed, it opens faster on a slow connection, and after a short absence it only fetches what it missed
+- The map search, and the large windows of the powercast journal and the counters, stay quick with years of play in them
+- Hot and cold skills in the counters use less of the processor
+- The command history opens at once, also with thousands of commands in it
+- The clock at the bottom shows the hour in the game beside its sun or moon, folded too
+- Mobile Companion: tap your vitals to see all of them with their words. Before, a phone only had room for the words of one. An outlined icon means the lines about it are hidden, as on the computer
+- Mobile Companion: on a phone the command line is above your vitals, so that a tap that misses it no longer lands on a browser's address bar at the bottom
+- Mobile Companion: your phone's keyboard suggests and corrects words on the command line, as in any other app. If it changes a command, Backspace right after it takes that back on most keyboards
+- Logging in no longer writes your whole chat history to disk again
+- Mobile Companion: on a tablet or an unfolded phone the quick buttons stay on one line too, and the rest are behind the `+`
+- The note with a skill's new count stands under the game's line about the improvement, not above it
+
+### Fixed
+
+- Two commands sent at the same moment now and then reached the game in the wrong order, such as `discharge pearl` before `take pearl from pouch`, and `/autopowercast` stood still. They always go out in order now
+- Mobile Companion: swiping, suggestions and corrections stopped working on the command line once the game had asked for a password while the page was open, every reconnect included, until the page was reloaded. The password now has a field of its own
+- Mobile Companion: coming back to the page after a while could leave only the last few lines to scroll back through. This happened when the lines of a fight were hidden
+- Map: walks and trips were led through water you had once swum or rowed over, where the game stops you. They never go into water any more: they take a portal your character can light, or say that there is no way over land
+- Map: right-clicking a hex while you are outdoors now takes portals too, like a trip to a town does
+- "Throw away" in the editor of triggers, aliases and timers, on the way out of the panel, pulled the whole window to the left
+- Mobile Companion: what your commands wait for no longer runs off the end of the command line. It says "Casting", and "Casting +2" with two commands waiting
+- Triggers: the colors to choose from were not the ones the line then had in the game. The line now gets exactly the color you pick, all of it, also where the game had colored a part of it
+- `/autoinscribe` waited for up to a minute before invoking the scroll of a long spell, since you had your concentration back before it was written. It now checks your concentration after each scroll and goes on at once
+- DartForge slowly took more and more memory when it was left open for days
+- A new chat message took longer the more chat history there was
+- A dark color in the status bar could freeze the whole window with the newest browser engine
+- A trigger or alias whose regex never comes to an end, like `(.*)*word`, froze DartForge for good, and again after every start. Such a regex can't be saved any more, and one that was saved before is left out, with a note on the screen
+- Closing DartForge lost what was not saved yet: up to the last ten seconds of mapping, the last second of the session log, and what you had just typed in a note. It is saved first now
+
 ## [2.0.0] - 2026-12-27
 
 DartForge 2.0. Nearly every panel is new, the map knows the way between towns, and the Mobile Companion has the map and chat. The highlights are in the [release notes](https://github.com/titomb345/dartforge/releases/tag/v2.0.0).

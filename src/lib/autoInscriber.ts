@@ -7,9 +7,14 @@
  * scroll is enough.
  *
  * It listens for the game's own concentration lines and only asks ("conc") when
- * nothing came for a while. What is in hand is not known at the start, nor after
- * something went wrong: a step the game refuses is followed by the other one,
- * and two refusals in a row mean there is no scroll to go on with.
+ * nothing came for a while, and after each writing: a long spell is still being
+ * written when concentration is back, and the game says so only once. What is in
+ * hand is not known at the start, nor after something went wrong: a step the game
+ * refuses is followed by the other one, and two refusals in a row mean there is no
+ * scroll to go on with.
+ *
+ * With an aura set, each writing also waits until your aura is back there: that is
+ * what takes it, at the start. Invoking takes none, so it never waits for it.
  *
  * Holds the ActionBlocker while writing and invoking, since typing a command
  * then breaks concentration, and an invoked scroll is lost with it.
@@ -17,7 +22,9 @@
  * Instantiate once via useRef (same pattern as ActionBlocker). Not a React hook.
  */
 
+import type { AuraLevel } from './auraPatterns';
 import { matchConcentrationLine } from './concentrationPatterns';
+import { sanitizeAuraTarget, targetLevel, targetWords } from './maxAura';
 
 /** `waiting-*`: for concentration, before that step */
 export type InscriberPhase =
@@ -27,13 +34,26 @@ export type InscriberPhase =
   | 'waiting-invoke'
   | 'invoking';
 
-export interface AutoInscriberState {
+/** Per character: outlives a stop and a restart of the program */
+export interface AutoInscriberConfig {
+  /** Aura to wait for before each writing: a level's key or MAX. Null = don't */
+  auraTarget: string | null;
+}
+
+/** Turn whatever was saved (or nothing) into a valid config. */
+export const sanitizeInscriberConfig = (
+  raw: Partial<AutoInscriberConfig> | null | undefined
+): AutoInscriberConfig => ({ auraTarget: sanitizeAuraTarget(raw?.auraTarget) });
+
+export interface AutoInscriberState extends AutoInscriberConfig {
   active: boolean;
   spell: string | null;
   power: number | null;
   /** What the scrolls are written in; null leaves it to the game (magic) */
   language: string | null;
   phase: InscriberPhase;
+  /** Concentration is there, the aura is not */
+  waitingForAura: boolean;
   cycleCount: number;
 }
 
@@ -49,6 +69,7 @@ const NO_SCROLL = /^(What \?|You don't (have|see) )/;
 const CRITICAL_FAILURE = 'The spell critically fails!';
 const UNCONSCIOUS = 'You fall unconscious!';
 const CONCENTRATION_BROKEN = 'Your concentration is broken';
+const TOO_WEAK = 'Your aura is too weak';
 
 /** The worst concentration each step may begin at (`severity`) */
 const ENOUGH = { 'waiting-inscribe': 0, 'waiting-invoke': 1 };
@@ -75,6 +96,11 @@ export class AutoInscriber {
   private _hitDue = false;
   /** Something else was going on when concentration was back */
   private _held = false;
+  private _config: AutoInscriberConfig = { auraTarget: null };
+  /** Ready to write but for the aura */
+  private _auraShort = false;
+  /** Said so once for this scroll */
+  private _auraSaid = false;
   private _busyFn: (() => boolean) | null = null;
   private _quietTimer: ReturnType<typeof setTimeout> | null = null;
   private _sendFn: ((cmd: string) => Promise<void>) | null = null;
@@ -83,6 +109,10 @@ export class AutoInscriber {
 
   /** Callback invoked whenever state changes — wire to React setState. */
   onChange: (() => void) | null = null;
+  /** Callback invoked when the config is edited: wire to persistence. */
+  onConfigChange: ((config: AutoInscriberConfig) => void) | null = null;
+  /** What it reads: the live aura */
+  aura: () => AuraLevel | null = () => null;
 
   get active(): boolean {
     return this._active;
@@ -107,8 +137,41 @@ export class AutoInscriber {
       power: this._power,
       language: this._language,
       phase: this._phase,
+      waitingForAura: this._auraShort,
+      auraTarget: this._config.auraTarget,
       cycleCount: this._cycleCount,
     };
+  }
+
+  /** Apply a character's config silently (loading from disk / swapping characters). */
+  configure(config: AutoInscriberConfig): void {
+    this._config = { ...config };
+    this._onChange();
+    this.vitalsChanged();
+  }
+
+  updateConfig(patch: Partial<AutoInscriberConfig>): void {
+    this._config = { ...this._config, ...patch };
+    this.onConfigChange?.(this._config);
+    this._onChange();
+    this.vitalsChanged();
+  }
+
+  /** The aura changed, maybe without a line from the game (it came by GMCP). */
+  vitalsChanged(): void {
+    if (this._active && this._auraShort && this._auraFits()) this._step('inscribing');
+  }
+
+  /** The aura each writing waits for, in words */
+  get auraWords(): string | null {
+    return targetWords(this._config.auraTarget);
+  }
+
+  private _auraFits(): boolean {
+    const target = targetLevel(this._config.auraTarget);
+    if (!target) return true;
+    const now = this.aura();
+    return now !== null && now.severity <= target.severity;
   }
 
   /** Start the loop. `spell` goes into the commands, `label` into the messages. */
@@ -138,7 +201,10 @@ export class AutoInscriber {
     this._blockFn = block;
     this._busyFn = busy;
 
-    echo(`[Autoinscribe: ${label} ${power}${this._inLanguage()}, inscribe and invoke in turn]`);
+    const waits = this.auraWords ? `, waits for ${this.auraWords} before each scroll` : '';
+    echo(
+      `[Autoinscribe: ${label} ${power}${this._inLanguage()}, inscribe and invoke in turn${waits}]`
+    );
     if (underWay && this._onScroll && this._onScroll !== spell) {
       echo(`[Autoinscribe: the scroll of ${this._onScroll} first]`);
     }
@@ -193,6 +259,7 @@ export class AutoInscriber {
       if (stripped.includes(CRITICAL_FAILURE)) {
         return this._finish('the spell critically failed');
       }
+      if (writing && stripped.includes(TOO_WEAK)) return this._finish('your aura was too weak');
       const unknown = NO_LANGUAGE.exec(stripped);
       if (unknown) return this._finish(`you don't know ${unknown[1]} well enough`);
       if (STILL_AT_IT.test(stripped)) return this._listen();
@@ -213,6 +280,9 @@ export class AutoInscriber {
       if (writing && stripped.startsWith(INSCRIPTION_COMPLETE)) {
         this._refusals = 0;
         this._wait('waiting-invoke');
+        // (Something typed meanwhile may be under way by now: then after that)
+        if (this._busyFn?.()) this._held = true;
+        else this._sendFn?.('conc');
       } else if (!writing && stripped.includes(INVOCATION_COMPLETE)) {
         this._refusals = 0;
         this._onScroll = null;
@@ -230,11 +300,13 @@ export class AutoInscriber {
       return;
     }
     const match = matchConcentrationLine(stripped);
-    if (!match) return;
+    if (!match) return this.vitalsChanged();
     const next = this._phase === 'waiting-invoke' ? 'waiting-invoke' : 'waiting-inscribe';
     if (match.level.severity > ENOUGH[next]) {
       this._hitDue = false;
+      this._auraShort = false;
       this._listen();
+      this._onChange();
     } else if (this._hitDue) this._listen(HIT_WAIT);
     else this._step(next === 'waiting-invoke' ? 'invoking' : 'inscribing');
   }
@@ -247,6 +319,7 @@ export class AutoInscriber {
 
   private _wait(phase: 'waiting-inscribe' | 'waiting-invoke'): void {
     this._phase = phase;
+    this._auraShort = false;
     this._listen();
     this._onChange();
   }
@@ -256,6 +329,16 @@ export class AutoInscriber {
       this._held = true;
       return this._wait(phase === 'inscribing' ? 'waiting-inscribe' : 'waiting-invoke');
     }
+    if (phase === 'inscribing' && !this._auraFits()) {
+      this._wait('waiting-inscribe');
+      this._auraShort = true;
+      this._onChange();
+      if (!this._auraSaid) this._echoFn?.(`[Autoinscribe: waiting for ${this.auraWords}]`);
+      this._auraSaid = true;
+      return;
+    }
+    this._auraShort = false;
+    this._auraSaid = false;
     this._phase = phase;
     if (phase === 'inscribing') this._writing = this._spell;
     this._listen();
@@ -276,6 +359,12 @@ export class AutoInscriber {
       this._quietTimer = null;
       if (!this._active) return;
       this._hitDue = false;
+      if (this._auraShort) {
+        // (The score shows both, in case the aura came back without a word)
+        this._listen();
+        this._sendFn?.('score');
+        return;
+      }
       // (A step whose end was missed: a refusal of the next one sets it right)
       if (this._phase === 'inscribing') this._phase = 'waiting-invoke';
       else if (this._phase === 'invoking') this._phase = 'waiting-inscribe';
@@ -305,6 +394,8 @@ export class AutoInscriber {
     this._refusals = 0;
     this._hitDue = false;
     this._held = false;
+    this._auraShort = false;
+    this._auraSaid = false;
     this._phase = 'idle';
     this._cycleCount = 0;
     this._sendFn = null;

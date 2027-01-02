@@ -131,6 +131,16 @@ const MIN_POWER = 50;
  */
 const OUTCOME_WAIT = 300;
 
+/** How far a run has come, for one that goes on after a reconnect (autoKeep.ts) */
+export interface AutoCasterProgress {
+  cycleCount: number;
+  successCount: number;
+  failCount: number;
+  /** Weight taken out for it, to be put back in the end */
+  weightMode: boolean;
+  carriedWeight: number;
+}
+
 export class AutoCaster {
   private _active = false;
   private _spell: string | null = null;
@@ -181,6 +191,18 @@ export class AutoCaster {
   onChange: (() => void) | null = null;
   /** Callback invoked when the per-character config is edited — wire to persistence. */
   onConfigChange: ((config: AutoCasterConfig) => void) | null = null;
+  /** For the next start only: go on from here */
+  startFrom: AutoCasterProgress | null = null;
+
+  progress(): AutoCasterProgress {
+    return {
+      cycleCount: this._cycleCount,
+      successCount: this._successCount,
+      failCount: this._failCount,
+      weightMode: this._weightMode,
+      carriedWeight: this._carriedWeight,
+    };
+  }
 
   get active(): boolean {
     return this._active;
@@ -280,6 +302,14 @@ export class AutoCaster {
     this._cycleCount = 0;
     this._successCount = 0;
     this._failCount = 0;
+    if (this.startFrom) {
+      this._cycleCount = this.startFrom.cycleCount;
+      this._successCount = this.startFrom.successCount;
+      this._failCount = this.startFrom.failCount;
+      this._weightMode = this.startFrom.weightMode;
+      this._carriedWeight = this.startFrom.carriedWeight;
+      this.startFrom = null;
+    }
     this._resetBatch();
     this._isCasting = false;
     this._sendFn = send;

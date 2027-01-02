@@ -15,6 +15,7 @@
 import type { Direction, HexCoord } from './hexUtils';
 import { applyDirection, oppositeDirection, COMPASS_DIRECTIONS } from './hexUtils';
 import type { HexTerrainType } from './hexTerrainPatterns';
+import { MinHeap } from './minHeap';
 import { EDGE_KINDS, describedEdges, type EdgeKind } from './hexEdges';
 import {
   classifyLandmark,
@@ -118,7 +119,7 @@ const MAX_LANDMARKS_PER_CELL = 4;
 /**
  * Movement is binary in DartMUD: a step either costs concentration or it
  * doesn't, and every concentration event (any rough hex, any river
- * crossing, any water swim) hurts the same. Routing therefore minimizes
+ * crossing) hurts the same. Routing therefore minimizes
  * the NUMBER of concentration events first — one event costs as much as
  * 1000 free steps, so no realistic detour length ever trades against an
  * extra hit — and uses free-step count only as a tiebreaker among routes
@@ -139,8 +140,8 @@ const TERRAIN_COST: Record<HexTerrainType, number> = {
   swamp: CONC_HIT,
   mountains: CONC_HIT,
   river: CONC_HIT, // crossable (auto-swim) but a concentration event
-  water: CONC_HIT, // swimming through — only reachable when visited
-  ocean: CONC_HIT,
+  water: Infinity, // never on a route (see crossable)
+  ocean: Infinity,
   unknown: 2,
 };
 
@@ -149,9 +150,11 @@ const RIVER_CROSSING_COST = CONC_HIT;
 /** A hex with a river through it likely means crossing it — same event */
 const RIVER_INTERIOR_COST = CONC_HIT;
 
-/** Can a route lead over the hex? Water only when visited (proven crossable) */
+/** Can a route lead over the hex, or end there? Never when it is water, however
+ *  often the player was on it: a step into it is refused ("You must swim to
+ *  enter a body of water."), and boats have ways of their own */
 export function crossable(cell: HexCell): boolean {
-  return cell.visited || (cell.terrain !== 'water' && cell.terrain !== 'ocean');
+  return cell.terrain !== 'water' && cell.terrain !== 'ocean';
 }
 
 /** What the step `dir` from one hex into the next costs a route */
@@ -909,7 +912,7 @@ export class HexMapStore {
 
   /**
    * Find a path from `from` to `to` (same island) through known cells.
-   * Water/ocean cells are only passable if previously visited.
+   * Water is never stepped into; a route may begin there (a swimmer's).
    * Blocked edges are respected. Returns null if unreachable.
    *
    * Step costs are terrain-aware: swamp/hills/mountains/wasteland carry
@@ -941,6 +944,8 @@ export class HexMapStore {
       r: number;
       g: number;
       f: number;
+      /** When it was first found: of hexes as good as each other the first goes on */
+      turn: number;
       /** Steps up to here that cost concentration */
       rough: number;
       parent: string | null;
@@ -949,11 +954,20 @@ export class HexMapStore {
 
     const open = new Map<string, Node>();
     const closed = new Map<string, Node>();
-    open.set(startKey, {
+    // (A hex found again by a better way is in here twice: its better entry
+    // comes first, and the other finds the hex done)
+    const next = new MinHeap<string>();
+    let found = 0;
+    const put = (key: string, node: Node) => {
+      open.set(key, node);
+      next.push(node.f, node.turn, key);
+    };
+    put(startKey, {
       q: from.q,
       r: from.r,
       g: 0,
       f: dist(from, to),
+      turn: found++,
       rough: 0,
       parent: null,
       dir: null,
@@ -961,16 +975,9 @@ export class HexMapStore {
 
     let explored = 0;
     while (open.size > 0 && explored < maxNodes) {
-      // Extract min-f node (linear scan; open sets stay small in practice)
-      let bestKey = '';
-      let best: Node | null = null;
-      for (const [k, n] of open) {
-        if (!best || n.f < best.f) {
-          best = n;
-          bestKey = k;
-        }
-      }
-      if (!best) break;
+      const bestKey = next.pop()!;
+      const best = open.get(bestKey);
+      if (!best) continue;
       open.delete(bestKey);
       closed.set(bestKey, best);
       explored++;
@@ -994,17 +1001,18 @@ export class HexMapStore {
         if (closed.has(nKey)) continue;
         const nCell = this.get(island, n.q, n.r);
         if (!nCell) continue;
-        if (nKey !== goalKey && !crossable(nCell)) continue;
+        if (!crossable(nCell)) continue;
         const step = stepInto(cell, nCell, dir);
         const rough = best.rough + (step.rough ? 1 : 0);
         const g = best.g + step.cost;
         const existing = open.get(nKey);
         if (!existing || g < existing.g) {
-          open.set(nKey, {
+          put(nKey, {
             q: n.q,
             r: n.r,
             g,
             f: g + dist(n, to),
+            turn: existing?.turn ?? found++,
             rough,
             parent: bestKey,
             dir,
@@ -1022,47 +1030,49 @@ export class HexMapStore {
    * best start, for all goals at once.
    */
   reachFrom(starts: readonly { hex: HexPos; cost: number }[]): Map<string, HexReach> {
-    const open = new Map<string, HexReach & { start: boolean }>();
+    type Open = HexReach & { turn: number };
+    const open = new Map<string, Open>();
     const done = new Map<string, HexReach>();
+    // (As in findRoute)
+    const next = new MinHeap<string>();
+    let found = 0;
+    const put = (key: string, at: Open) => {
+      open.set(key, at);
+      next.push(at.cost, at.turn, key);
+    };
     for (const { hex, cost } of starts) {
       const key = cellKey(hex.island, hex.q, hex.r);
       const same = open.get(key);
       if (same && same.cost <= cost) continue;
-      open.set(key, { hex, first: cost, cost, steps: 0, rough: 0, start: true });
+      const turn = same?.turn ?? found++;
+      put(key, { hex, first: cost, cost, steps: 0, rough: 0, turn });
     }
     while (open.size > 0) {
-      // (Linear scan, as in findRoute)
-      let key = '';
-      let cost = Infinity;
-      for (const [k, n] of open) {
-        if (n.cost < cost) {
-          cost = n.cost;
-          key = k;
-        }
-      }
-      const { start, ...at } = open.get(key)!;
+      const key = next.pop()!;
+      const best = open.get(key);
+      if (!best) continue;
+      const { turn: _turn, ...at } = best;
+      const { cost } = at;
       open.delete(key);
       done.set(key, at);
       const { island } = at.hex;
       const cell = this.cells.get(key);
-      // Water nobody swam can be a goal, never on the way
-      if (!start && cell && !crossable(cell)) continue;
       for (const dir of COMPASS_DIRECTIONS) {
         if (cell?.blocked.includes(dir)) continue;
         const n = applyDirection(at.hex, dir);
         const nKey = cellKey(island, n.q, n.r);
         const nCell = this.cells.get(nKey);
-        if (!nCell || done.has(nKey)) continue;
+        if (!nCell || done.has(nKey) || !crossable(nCell)) continue;
         const step = stepInto(cell, nCell, dir);
         const known = open.get(nKey);
         if (known && known.cost <= cost + step.cost) continue;
-        open.set(nKey, {
+        put(nKey, {
           hex: { island, q: n.q, r: n.r },
           first: at.first,
           cost: cost + step.cost,
           steps: at.steps + 1,
           rough: at.rough + (step.rough ? 1 : 0),
-          start: false,
+          turn: known?.turn ?? found++,
         });
       }
     }
@@ -1152,6 +1162,39 @@ export class HexMapStore {
     }
     store.nextIsland = d.nextIsland ?? 1;
     return store;
+  }
+
+  /**
+   * For a copy of another map (mapNews.ts): `changed` holds the cells that are
+   * new or different there now, and all else that is saved with a map. `gone`:
+   * the keys of cells it does not have any more.
+   */
+  takeOver(changed: HexMapStore, gone: readonly string[]): void {
+    const forget = (key: string) => {
+      const cell = this.cells.get(key);
+      if (!cell) return;
+      this.deindexTerrain(key, cell.terrain);
+      if (cell.addr && this.addrIndex.get(cell.addr) === key) this.addrIndex.delete(cell.addr);
+    };
+    for (const key of gone) {
+      forget(key);
+      this.cells.delete(key);
+    }
+    // (All of the old ones first: an address may have moved to another cell)
+    for (const key of changed.cells.keys()) forget(key);
+    for (const [key, cell] of changed.cells) {
+      this.cells.set(key, cell);
+      this.indexTerrain(key, cell.terrain);
+      if (cell.addr) this.addrIndex.set(cell.addr, key);
+    }
+    this.islandCounts = null;
+    this.visited = null;
+    this.pos = changed.pos;
+    this.lastStep = changed.lastStep;
+    this.nextIsland = changed.nextIsland;
+    this.places = changed.places;
+    this.byHand = changed.byHand;
+    this.handCells.clear();
   }
 
   // -------------------------------------------------------------------------

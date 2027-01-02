@@ -1,10 +1,10 @@
 /**
  * The connection to the app on the computer, and all it has told this page.
- * What the page shows is read from `useTold()`; the game's text goes to the
+ * What the page shows is read with `useTold`; the game's text goes to the
  * screen and the sounds to the speaker as they come.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import type {
   Ask,
   News,
@@ -21,7 +21,7 @@ import type {
 } from '../lib/companion';
 import { PHONE_CHAT_MAX } from '../lib/companion';
 import { DEFAULT_THEME, type TerminalTheme } from '../lib/defaultTheme';
-import { MapCopy, type MapNews } from '../lib/mapNews';
+import type { MapCopy, MapNews } from '../lib/mapNews';
 import type { MovementMode } from '../lib/movementMode';
 import type { ChatMessage } from '../types/chat';
 import { screen } from './screen';
@@ -95,6 +95,10 @@ const NOTHING: Told = {
   automation: null,
 };
 
+/** One more command, as the computer puts it to those before (companion.rs) */
+const withCommand = (history: string[], command: string, kept: number) =>
+  [command, ...history.filter((c) => c !== command)].slice(0, kept);
+
 /** The server pings every 20 s: this long without a word, the line is dead */
 const SILENCE_LIMIT_MS = 45_000;
 /** A socket that takes longer to connect is stuck */
@@ -143,7 +147,13 @@ class Link {
   private wakeLock: WakeLockSentinel | null = null;
   private wakeLockPending = false;
   private shown = new Set<Shown>();
-  private maps = new MapCopy();
+  /** How much of the game's text is here, as the computer counts it */
+  private textRun: unknown;
+  private textEnd: unknown;
+  /** The commands as the computer has them: `told` may already hold one more */
+  private history: string[] = [];
+  /** Where the news of the maps goes in (MapView.tsx, which is loaded later) */
+  maps: MapCopy | null = null;
   /** Who waits for an answer, by the number of the question */
   private answers = new Map<number, (answer: never) => void>();
   private asked = 0;
@@ -191,8 +201,10 @@ class Link {
   show(what: Shown, on: boolean) {
     if (on) this.shown.add(what);
     else this.shown.delete(what);
-    this.ask({ do: 'show', what, on });
+    this.askToShow(what, on);
   }
+  private askToShow = (what: Shown, on = true) =>
+    this.ask({ do: 'show', what, on, ...(on && what === 'map' && { have: this.maps?.last }) });
 
   /** A question with an answer; null when none comes */
   private question<K extends 'search' | 'saved'>(
@@ -220,18 +232,24 @@ class Link {
     switch (msg.type) {
       case 'output':
         screen.write(String(msg.data));
+        this.textEnd = msg.end;
         return;
       case 'ping':
         this.tell({ type: 'pong' });
         return;
       case 'replay':
-        // All of the last text comes again: begin with an empty screen, so that
-        // a new connection never shows it twice
-        if (msg.phase === 'start') screen.clear();
-        else if (msg.phase === 'end') {
+        if (msg.phase === 'start') {
+          this.textRun = msg.run;
+          // All of the last text comes again, unless only what was missed does:
+          // begin with an empty screen, so that none of it is there twice
+          if (!msg.goesOn) {
+            screen.clear();
+            this.textEnd = undefined;
+          }
+        } else if (msg.phase === 'end') {
           screen.toEnd();
           this.ask({ do: 'hello' });
-          for (const what of this.shown) this.ask({ do: 'show', what, on: true });
+          for (const what of this.shown) this.askToShow(what);
         }
         return;
       case 'server':
@@ -243,7 +261,10 @@ class Link {
         this.set({ inGame: !!msg.connected });
         return;
       case 'history':
-        if (Array.isArray(msg.history)) this.set({ history: msg.history as string[] });
+        if (Array.isArray(msg.history)) this.setHistory(msg.history as string[]);
+        return;
+      case 'sent':
+        this.setHistory(withCommand(this.history, String(msg.command), Number(msg.kept)));
         return;
       case 'vitals':
         this.set({ vitals: Array.isArray(msg.readouts) ? (msg.readouts as PhoneVital[]) : [] });
@@ -265,6 +286,11 @@ class Link {
       case 'news':
         this.heardNews(String(msg.key), msg.data);
     }
+  }
+
+  private setHistory(history: string[]) {
+    this.history = history;
+    this.set({ history });
   }
 
   private heardState(key: string, data: unknown) {
@@ -296,7 +322,7 @@ class Link {
         chatRules: rules,
       });
     } else if (key === 'map') {
-      if (!this.shown.has('map')) return;
+      if (!this.shown.has('map') || !this.maps) return;
       if (this.maps.take(data as MapNews))
         this.set({ maps: this.maps, mapVersion: this.told.mapVersion + 1 });
       else this.ask({ do: 'wholeMap' });
@@ -304,7 +330,7 @@ class Link {
     else if (key === 'automation') this.set({ automation: data as PhoneAutomation });
     else if (key === 'hidden') {
       // Another phone is done with it, this one is not
-      if (this.shown.has(data as Shown)) this.ask({ do: 'show', what: data as Shown, on: true });
+      if (this.shown.has(data as Shown)) this.askToShow(data as Shown);
     } else if (key === 'search' || key === 'saved') {
       const { n } = data as { n: number };
       this.answers.get(n)?.(data as never);
@@ -352,7 +378,8 @@ class Link {
     let sock: WebSocket;
     try {
       const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      sock = new WebSocket(`${scheme}//${location.host}/ws`);
+      const had = this.textEnd === undefined ? '' : `?had=${this.textRun}-${this.textEnd}`;
+      sock = new WebSocket(`${scheme}//${location.host}/ws${had}`);
     } catch {
       this.ws = null;
       this.set({ linked: false });
@@ -453,4 +480,13 @@ class Link {
 }
 
 export const link = new Link();
-export const useTold = (): Told => useSyncExternalStore(link.subscribe, link.get);
+/** Those parts of what was told. Something is told all the time, and a phone is
+ *  slow: only what shows one of them is drawn anew when it changes */
+export function useTold<K extends keyof Told>(...parts: K[]): Pick<Told, K> {
+  const last = useRef(link.get());
+  return useSyncExternalStore(link.subscribe, () => {
+    const now = link.get();
+    if (parts.some((part) => now[part] !== last.current[part])) last.current = now;
+    return last.current;
+  });
+}

@@ -36,7 +36,7 @@ export function shownChat(
 }
 
 export function ChatView() {
-  const { chat, chatRules } = useTold();
+  const { chat, chatRules } = useTold('chat', 'chatRules');
   const [view, setView] = useState(0);
   const [person, setPerson] = useState<string | null>(null);
   /** Null while the field is closed */

@@ -61,15 +61,15 @@ export function whyNot(
   if (kind === 'alias') {
     const { pattern, matchMode, body } = item as Alias;
     if (!pattern.trim()) return 'Say what you type first';
-    if (matchMode === 'regex' && regexError(pattern)) return 'The regex is not valid';
+    if (matchMode === 'regex' && regexError(pattern)) return 'The regex cannot be used as it is';
     return body.trim() ? null : 'Say what it does first';
   }
   const { pattern, matchMode, multiLine, endPattern } = item as Trigger;
   if (!pattern.trim()) return 'Say which line first';
-  if (matchMode === 'regex' && regexError(pattern)) return 'The regex is not valid';
+  if (matchMode === 'regex' && regexError(pattern)) return 'The regex cannot be used as it is';
   if (!multiLine) return null;
   if (!endPattern?.trim()) return 'Say which line is the last one';
-  return regexError(endPattern) ? 'The regex of the last line is not valid' : null;
+  return regexError(endPattern) ? 'The regex of the last line cannot be used as it is' : null;
 }
 
 /** What is put in the list. `live`: how it stands there now, for its switch */

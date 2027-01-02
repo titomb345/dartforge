@@ -760,6 +760,41 @@ const inRoom = (g: ReturnType<typeof setup>, room: TownRoom) =>
   await h.g.run();
   check(inRoom(h.g, h.deep) && !h.g.stopped().length, `G: a look (${h.echoes} ${h.sent})`);
 
+  // Water in between, though the player was on it before (swum, or in a boat)
+  const sea = () => {
+    const t = setupPortals();
+    t.hexes.paint(0, 2, 0, 'water', 0);
+    const cell = t.hexes.get(0, 2, 0)!;
+    cell.visited = true;
+    cell.visitCount = 9;
+    t.g.put({ town: t.alder, room: t.street });
+    return t;
+  };
+  for (const far of ['room', 'hex'] as const) {
+    const t = sea();
+    t.trip.start(far === 'room' ? goal(t.g) : toHex(5), 'x');
+    await t.g.run(200);
+    const there = far === 'room' ? inRoom(t.g, t.deep) : !t.loc.active && t.hexes.pos?.q === 5;
+    check(
+      there && t.sent.includes('enter west portal') && !t.g.stopped().length,
+      `G: a portal over the water to a ${far} (${JSON.stringify(t.echoes)} ${t.sent})`
+    );
+    const foot = sea();
+    foot.g.knight = false;
+    const went = foot.trip.start(far === 'room' ? goal(foot.g) : toHex(5), 'x');
+    check(
+      !went && foot.sent.length === 0 && foot.echoes[0] === '[Map] No known way there over land.',
+      `G: no way without portals to a ${far} (${foot.echoes} ${foot.sent})`
+    );
+  }
+  const wet = sea();
+  const at = (q: number) => ({ island: 0, q, r: 0 });
+  check(wet.hexes.findRoute(at(1), at(2)) === null, 'G: no route ends in the water');
+  check(wet.hexes.findRoute(at(2), at(4))?.dirs.length === 2, 'G: one may begin there');
+  const reach = wet.hexes.reachFrom([{ hex: at(2), cost: 0 }]);
+  check(reach.has('0:3,0') && reach.has('0:1,0'), 'G: also for all goals at once');
+  check(!wet.hexes.reachFrom([{ hex: at(1), cost: 0 }]).has('0:2,0'), 'G: nor lead into it');
+
   // Who can: their own touch, and the fire after it
   const seen = (...lines: string[]) => {
     const use = new PortalUse();

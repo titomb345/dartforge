@@ -69,6 +69,12 @@ export class AutoStudy {
 
   /** Callback invoked whenever state changes — wire to React setState. */
   onChange: (() => void) | null = null;
+  /** For the next start only: studies done already, of those asked for (autoKeep.ts) */
+  startFrom: number | null = null;
+
+  progress(): number {
+    return this._cycleCount;
+  }
 
   get active(): boolean {
     return this._active;
@@ -108,7 +114,8 @@ export class AutoStudy {
     this._label = label;
     this._delaySeconds = Math.max(0, delaySeconds);
     this._times = times;
-    this._cycleCount = 0;
+    this._cycleCount = this.startFrom ?? 0;
+    this.startFrom = null;
     this._sendFn = send;
     this._echoFn = echo;
     this._busyFn = busy;

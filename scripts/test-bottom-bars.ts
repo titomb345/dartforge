@@ -197,6 +197,11 @@ const lineBox = () =>
     onKeyDown: (e: unknown) => void;
     placeholder: string;
   };
+const propsOf = (el: Element) =>
+  Object.entries(el).find(([k]) => k.startsWith('__reactProps'))![1] as unknown as Record<
+    string,
+    (e: unknown) => void
+  >;
 const typeLine = (value: string) => act(async () => lineBox().onChange({ target: { value } }));
 const key = (k: string, code = k) =>
   act(async () => lineBox().onKeyDown({ key: k, code, preventDefault: () => {} }));
@@ -315,6 +320,39 @@ same(
   [['history slow\nwho|look|cast heal @100'], ['cast heal @100', 'look', 'slow ↵ who']],
   'removed'
 );
+
+// Thousands of commands: only those near the ones in sight are on the page
+await click(one('[data-panel-dropdown]'));
+await show({ initialHistory: Array.from({ length: 3000 }, (_, i) => `command ${3000 - i}`) });
+await open();
+const near = () => rows().slice(1);
+same(
+  [near().at(-1), near().length > 40, near().length < 200],
+  ['command 3000', true, true],
+  'a long history opens at its end'
+);
+const list = all('[data-command]').at(-1)!.parentElement!;
+const room = () =>
+  [...list.children]
+    .filter((r) => !r.hasAttribute('data-command'))
+    .map((r) => (parseInt((r as HTMLElement).style.height) || 0) / 22);
+same(room(), [3000 - near().length, 0], 'the others keep their room');
+await act(async () => propsOf(list).onScroll({ currentTarget: { scrollTop: 22 * 1500 } }));
+same(
+  [near().includes('command 1501'), near().includes('command 1513'), near().length < 200],
+  [true, true, true],
+  'scrolled: the rows of that place'
+);
+same(room()[0] + near().length + room()[1], 3000, 'with room for the others on both sides');
+const search = () => propsOf(one('input[placeholder="Search your commands"]'));
+await act(async () => search().onChange({ target: { value: '299' } }));
+same(near().at(-1), 'command 2999', 'a search shows its newest find');
+await act(async () => search().onChange({ target: { value: '' } }));
+for (const k of ['PageUp', 'Enter'])
+  await act(async () =>
+    search().onKeyDown({ key: k, preventDefault: () => {}, stopPropagation: () => {} })
+  );
+same(line(), 'command 2990', 'and the keys go through all of it');
 
 // ── The vitals ──────────────────────────────────────────────
 const { SortableStatusBar } = await import('../src/components/SortableStatusBar');

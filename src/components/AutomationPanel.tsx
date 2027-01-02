@@ -315,10 +315,10 @@ function Panel() {
   }, [listShown, kind]);
   // The one just edited, or walked to with the arrow keys, is in sight
   useEffect(() => {
-    if (!listShown || !cursor) return;
+    if (!listShown || !cursor || !isOpen) return;
     const rows = listRef.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [];
     [...rows].find((r) => r.dataset.row === cursor)?.scrollIntoView({ block: 'nearest' });
-  }, [listShown, cursor]);
+  }, [listShown, cursor, isOpen]);
   // Escape and the rest are heard here also when what had the focus is gone
   const place = `${kind} ${draft?.item.id} ${draft?.isNew} ${page && JSON.stringify(page)}`;
   useEffect(() => {

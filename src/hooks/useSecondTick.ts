@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const SECOND_MS = 1_000;
 const listeners = new Set<() => void>();
@@ -35,4 +35,22 @@ export function useSecondTick(active = true): void {
   useEffect(() => {
     if (active) return subscribe(() => setTick((t) => t + 1));
   }, [active]);
+}
+
+/**
+ * What `read` gives, looked at once a second while `active`: the component
+ * renders again only when it gives something else (a count of minutes, say).
+ */
+export function useEachSecond<T extends string | number>(read: () => T, active = true): T {
+  const [, setTick] = useState(0);
+  const value = read();
+  const shown = useRef({ read, value });
+  shown.current = { read, value };
+  useEffect(() => {
+    if (!active) return;
+    return subscribe(() => {
+      if (shown.current.read() !== shown.current.value) setTick((t) => t + 1);
+    });
+  }, [active]);
+  return value;
 }

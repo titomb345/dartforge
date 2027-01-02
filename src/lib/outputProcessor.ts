@@ -3,6 +3,9 @@ import { stripAnsi } from './ansiUtils';
 
 export type LineMatcher = (line: string) => SkillMatchResult | null;
 
+/** What a line said, and the line (trimmed) */
+export type LineMatch = SkillMatchResult & { line: string };
+
 interface TempMatcher {
   matcher: LineMatcher;
   expiresAt: number;
@@ -34,8 +37,8 @@ export class OutputProcessor {
    * Feed a chunk of data. Returns match results for any complete lines
    * that matched a registered pattern.
    */
-  processChunk(data: string): SkillMatchResult[] {
-    const results: SkillMatchResult[] = [];
+  processChunk(data: string): LineMatch[] {
+    const results: LineMatch[] = [];
     const now = Date.now();
 
     // Prune expired temp matchers
@@ -56,7 +59,7 @@ export class OutputProcessor {
       for (const matcher of this.matchers) {
         const result = matcher(trimmed);
         if (result) {
-          results.push(result);
+          results.push({ ...result, line: trimmed });
           break; // Only one match per line
         }
       }
@@ -68,7 +71,7 @@ export class OutputProcessor {
         if (tm.expiresAt <= now) continue;
         const result = tm.matcher(trimmed);
         if (result) {
-          results.push(result);
+          results.push({ ...result, line: trimmed });
           // Remove this temp matcher after it fires
           this.tempMatchers.splice(i, 1);
           break;

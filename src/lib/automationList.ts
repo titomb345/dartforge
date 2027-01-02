@@ -3,6 +3,7 @@
  * what the search finds, and aliases that get in each other's way.
  */
 
+import { canFreeze } from './regexGuard';
 import { soundTitle } from './sounds';
 import type { Alias } from '../types/alias';
 import type { Timer } from '../types/timer';
@@ -125,18 +126,40 @@ export function patternError(kind: AutoKind, item: AutoItem): string | null {
   return said ?? (multiLine && endPattern ? regexError(endPattern) : null);
 }
 
+/** The enabled ones that are left out because their regex could freeze the app */
+export function leftOut<T extends Alias | Trigger>(items: readonly T[]): T[] {
+  const freezes = (pattern?: string) => {
+    try {
+      return !!pattern && !!new RegExp(pattern) && canFreeze(pattern);
+    } catch {
+      return false;
+    }
+  };
+  return items.filter((item) => {
+    const { enabled, matchMode, pattern, multiLine, endPattern } = item as Trigger;
+    return (
+      enabled &&
+      ((matchMode === 'regex' && freezes(pattern)) || (!!multiLine && freezes(endPattern)))
+    );
+  });
+}
+
 /** Written like a regex, by someone who left the match on plain words */
 export function looksRegex(pattern: string): boolean {
   return /\\[wdsbWDSB.()[\]]|\.[*+]|\]\s?[*+]|\([^()\s]*\|[^()]*\)|^\^|\(\?/.test(pattern);
 }
 
+/** What is wrong with a regex, as a sentence; null when it can be used */
 export function regexError(pattern: string): string | null {
   try {
     new RegExp(pattern, 'i');
-    return null;
+    return canFreeze(pattern)
+      ? 'This regex could freeze DartForge for good: it has a repeat inside a repeat, like (.*)*, or too many in a row. Take one of them out'
+      : null;
   } catch (e) {
     // "Invalid regular expression: /(/i: Unterminated group"
-    return (e instanceof Error ? e.message : String(e)).replace(/^.*: /, '');
+    const why = (e instanceof Error ? e.message : String(e)).replace(/^.*: /, '');
+    return `This regex is not valid: ${why}`;
   }
 }
 

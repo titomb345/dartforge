@@ -51,6 +51,14 @@ interface Joinable {
   stores: MapStores;
 }
 
+/** Does a map file's text name a sighting newer than `seen`? Told without
+ *  building the map, which takes far longer. (It may be one that the map would
+ *  leave out: a yes only means that it has to be read) */
+export function mayHoldNewer(text: string, seen: number): boolean {
+  for (const [, at] of text.matchAll(/"lastSeen":\s*([\d.eE+-]+)/g)) if (+at > seen) return true;
+  return false;
+}
+
 /** When a map's newest hex or room was last seen (0: an empty map) */
 export function lastSighting({ hex, town }: MapStores): number {
   let last = 0;
@@ -159,9 +167,10 @@ export class SharedMapFile {
     const news = async (names: Iterable<string>, file: typeof ownMapFile, key: typeof sideKey) => {
       const found: Joinable[] = [];
       for (const name of names) {
-        const stores = await this.readMap(store, file(name));
+        const known = map.joined[key(name)] ?? 0;
+        const stores = await this.readMap(store, file(name), known);
         const seen = stores ? lastSighting(stores) : 0;
-        if (stores && seen > (map.joined[key(name)] ?? 0)) {
+        if (stores && seen > known) {
           found.push({ name, key: key(name), seen, stores });
         }
       }
@@ -209,10 +218,10 @@ export class SharedMapFile {
     return map;
   }
 
-  /** A map to join (null: none, or it can't be read now). Not through the
-   *  store's cache, which would keep it in memory for good, except for the
-   *  one this window saves. */
-  private async readMap(store: Store, file: string): Promise<MapStores | null> {
+  /** A map to join (null: none, or it can't be read now, or it has nothing
+   *  seen after `known`). Not through the store's cache, which would keep it
+   *  in memory for good, except for the one this window saves. */
+  private async readMap(store: Store, file: string, known: number): Promise<MapStores | null> {
     try {
       let data: { mapData?: unknown; townData?: unknown };
       if (this.sidesWritten.has(file)) {
@@ -222,7 +231,7 @@ export class SharedMapFile {
         };
       } else {
         const text = await store.readText(file);
-        if (!text) return null;
+        if (!text || !mayHoldNewer(text, known)) return null;
         data = JSON.parse(text) as typeof data;
       }
       return {

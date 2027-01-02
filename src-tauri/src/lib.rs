@@ -7,7 +7,8 @@ mod web;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
+use std::time::Duration;
+use tauri::{Emitter, Manager};
 use tokio::sync::{broadcast, mpsc};
 
 use companion::CompanionState;
@@ -35,6 +36,41 @@ impl ConnectionState {
         {
             h.abort();
         }
+    }
+}
+
+/// How long the page may take to save what it still holds when the window is
+/// closed. A page that hangs must not keep the window open.
+const LAST_SAVES: Duration = Duration::from_secs(2);
+
+/// The window was asked to close, and the page was told
+#[derive(Default)]
+struct Closing(AtomicBool);
+
+/// Give the page a moment to save, then close. Asked a second time, the window
+/// closes at once.
+fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    let tauri::WindowEvent::CloseRequested { api, .. } = event else {
+        return;
+    };
+    if window.state::<Closing>().0.swap(true, Ordering::SeqCst)
+        || window.emit(events::APP_CLOSING_EVENT, ()).is_err()
+    {
+        return;
+    }
+    api.prevent_close();
+    let window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(LAST_SAVES).await;
+        let _ = window.destroy();
+    });
+}
+
+/// The page has saved everything: the window can go
+#[tauri::command]
+fn saved_for_closing(window: tauri::Window, closing: tauri::State<'_, Closing>) {
+    if closing.0.load(Ordering::SeqCst) {
+        let _ = window.destroy();
     }
 }
 
@@ -228,6 +264,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .on_window_event(on_window_event)
+        .manage(Closing::default())
         .manage(ConnectionState::default())
         .manage(CompanionState::new(broadcast_tx))
         .invoke_handler(tauri::generate_handler![
@@ -239,6 +277,7 @@ pub fn run() {
             reconnect,
             disconnect,
             get_connection_status,
+            saved_for_closing,
             companion::start_companion,
             companion::stop_companion,
             companion::get_companion_info,

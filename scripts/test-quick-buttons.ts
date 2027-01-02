@@ -3,6 +3,7 @@
  * the real bar and editor clicked through in a linkedom page.
  */
 import { parseHTML } from 'linkedom';
+import { MODE_WORDS, movementModeNamed, type MovementMode } from '../src/lib/movementMode';
 import type { QuickButton, QuickButtonToggle } from '../src/types';
 import {
   currentStep,
@@ -13,6 +14,7 @@ import {
   sharedName,
   stepSaidBy,
   stepThatDoes,
+  stepThatRuns,
   stepThatSwitches,
   toggleFromSteps,
   toggleSteps,
@@ -312,6 +314,31 @@ same(
   [0, 1, null, null, null],
   'a toggle follows its command when something else gave it'
 );
+const move = toggleFromSteps('m', [
+  { label: 'Move: walk', color: '#fff', body: '/movemode walk', bodyMode: 'commands' },
+  { label: 'Move: lead', color: '#fff', body: '/movemode lead', bodyMode: 'commands' },
+  { label: 'Move: row', color: '#fff', body: '/movemode rowing', bodyMode: 'commands' },
+]);
+const follows = (mode: MovementMode, value: string) =>
+  MODE_WORDS[mode]
+    .map((w) => stepThatDoes(move, `/movemode ${w}`, value))
+    .filter((s) => s !== null);
+same(
+  [
+    follows('leading', '0'),
+    follows('rowing', '1'),
+    follows('normal', '2'),
+    follows('leading', '1'),
+    follows('sneaking', '1'),
+  ],
+  [[1], [2], [0], [], []],
+  'a toggle follows the movement mode, whichever of its words it has'
+);
+same(
+  ['lead', ' Leading ', 'WALK', 'off', 'normal', 'row', 'sneak', 'fly', ''].map(movementModeNamed),
+  ['leading', 'leading', 'normal', 'normal', 'normal', 'rowing', 'sneaking', null, null],
+  'what the modes are called'
+);
 const pearl = toggleFromSteps('p', [
   { label: 'Pearl: off', color: '#fff', body: "disableTimer('Fill pearl');", bodyMode: 'script' },
   { label: 'Pearl: on', color: '#fff', body: 'enableTimer( "fill pearl" )', bodyMode: 'script' },
@@ -326,6 +353,27 @@ same(
   ],
   [1, 0, null, null, null],
   'and its timer, when that was switched elsewhere'
+);
+const fill = toggleFromSteps('f', [
+  { label: 'Fill: off', color: '#fff', body: '/autochannel off', bodyMode: 'commands' },
+  {
+    label: 'Fill: on',
+    color: '#fff',
+    body: '/autochannel power 33\n/autochannel delay 60\n/autochannel pearl',
+    bodyMode: 'commands',
+  },
+]);
+same(
+  [
+    stepThatRuns(fill, '/autochannel', true, '0'),
+    stepThatRuns(fill, '/autochannel', false, '1'),
+    stepThatRuns(fill, '/autochannel', true, '1'),
+    stepThatRuns(fill, '/autochannel', false, ''),
+    stepThatRuns(fill, '/autocast', true, '0'),
+    stepThatRuns(announce, '/autochannel', false, '1'),
+  ],
+  [1, 0, null, null, null, null],
+  'a toggle follows an /auto command that something else started, or that ended'
 );
 const held = (from: string, to: string, ...commands: string[]) => ({
   variable: 'x',

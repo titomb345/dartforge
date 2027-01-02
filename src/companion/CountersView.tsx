@@ -102,7 +102,7 @@ function Readout({ counter: c, at }: { counter: PhoneCounter; at: number }) {
 }
 
 export function CountersView() {
-  const { counters, countersAt } = useTold();
+  const { counters, countersAt } = useTold('counters', 'countersAt');
   const [picked, setPicked] = useState<string | null>(null);
   const shown =
     counters.find((c) => c.id === picked) ?? counters.find((c) => c.active) ?? counters[0];

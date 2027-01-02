@@ -208,6 +208,10 @@ export function usePhoneBack(back: () => void) {
   }, []);
 }
 
+export const MapOnItsWay = () => (
+  <p className="p-4 text-[12px] text-text-dim text-center">Getting the map…</p>
+);
+
 /** The same, for a part that is only there at times */
 export function PhoneBack({ onBack }: { onBack: () => void }) {
   usePhoneBack(onBack);

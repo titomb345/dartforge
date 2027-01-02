@@ -215,15 +215,22 @@ await type('Office', 'Porter');
 same(book.people.gorlam?.post, 'Porter', 'given an office');
 await type('Office', '');
 same(book.people.gorlam?.post, '', 'which is cleared');
-await click('Not in Healers Guild');
-same(book.people.gorlam?.guild, null, 'and taken out');
+await click('In Blackhold');
+same(
+  [book.people.gorlam?.castle, book.people.gorlam?.guild],
+  ['BH', null],
+  'or in a castle: moved'
+);
+same(all('[role="menu"] [aria-pressed="true"], [title^="Not in "]').length, 1, 'never in two');
+await click('Not in Blackhold');
+same([book.people.gorlam?.castle, book.people.gorlam?.guild], [null, null], 'and taken out');
 
 await click('Social');
 same(words(all('[aria-pressed="true"]').at(-1)!).startsWith('[BH]'), true, 'a castle is open');
 same(roster().length, 1, 'those with its flag');
 await click('Add someone');
 await type('Add someone to Blackhold', 'vera the elf', 'Enter');
-same(book.people.vera, { name: 'Vera', castle: 'BH' }, 'added by hand, only the name');
+same(book.people.vera, { name: 'Vera', castle: 'BH', guild: null }, 'added by hand, only the name');
 same(roster().includes('Vera'), true, 'and on the roster');
 await member('Vera');
 await click('Forget Vera');

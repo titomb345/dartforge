@@ -2,6 +2,7 @@ import type { Alias, AliasMatchMode, ExpandedCommand, ExpansionResult } from '..
 import { DIRECTIONS, OPPOSITE_DIRECTIONS } from './constants';
 import type { Direction } from './constants';
 import { splitCommands, parseDirective } from './commandUtils';
+import { safeRegex } from './regexGuard';
 
 /** Maximum nesting depth to prevent infinite alias recursion */
 const MAX_EXPANSION_DEPTH = 10;
@@ -165,14 +166,7 @@ export function matchAlias(
         break;
       }
       case 'regex': {
-        if (prepared.re === undefined) {
-          try {
-            prepared.re = new RegExp(alias.pattern, 'i');
-          } catch (e) {
-            console.warn(`[Alias] Invalid regex pattern "${alias.pattern}":`, e);
-            prepared.re = null;
-          }
-        }
+        if (prepared.re === undefined) prepared.re = safeRegex(alias.pattern);
         const match = prepared.re?.exec(trimmed);
         if (match) {
           const args =
