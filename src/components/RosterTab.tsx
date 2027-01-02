@@ -6,6 +6,7 @@ import {
   houseOf,
   HOUSES,
   houseView,
+  putIn,
   typedName,
   type HouseTag,
   type MemberLine,
@@ -63,7 +64,7 @@ export function RosterTab({
 
   const add = () => {
     const name = adding && typedName(adding);
-    if (name) change(name, { [house.kind]: tag });
+    if (name) change(name, putIn(tag));
     setAdding(null);
   };
 

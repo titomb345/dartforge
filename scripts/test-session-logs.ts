@@ -4,6 +4,14 @@
  */
 import { parseHTML } from 'linkedom';
 
+// (The list names days as seen from today)
+const RealDate = Date;
+globalThis.Date = class extends RealDate {
+  constructor(...args: unknown[]) {
+    super(...((args.length ? args : ['2026-12-29T12:00:00']) as [string]));
+  }
+} as DateConstructor;
+
 const { window } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');
 const g = globalThis as unknown as Record<string, unknown>;
 class Observer {

@@ -42,6 +42,7 @@ import { runningThings, type RunningThing } from './lib/runningThings';
 import { useStopped } from './hooks/useAutomationRuns';
 import { useAliases } from './hooks/useAliases';
 import { useVariables } from './hooks/useVariables';
+import { variableReader } from './lib/variableEngine';
 import { useConcentration } from './hooks/useConcentration';
 import { useHealth } from './hooks/useHealth';
 import {
@@ -106,7 +107,16 @@ import { matchTriggers, resetTriggerCooldowns } from './lib/triggerEngine';
 import { applyTriggerMatches } from './lib/applyTriggers';
 import { cn } from './lib/cn';
 import { aliasWords, runAliasScript, runScript, stampUserInput } from './lib/scriptEngine';
-import { newId, newTrigger, switchByName, switchGroupByName } from './lib/automationItems';
+import {
+  newId,
+  newTrigger,
+  switchByName,
+  switchGroupByName,
+  type AutoKind,
+} from './lib/automationItems';
+import { itemTitle, leftOut } from './lib/automationList';
+import type { Alias } from './types/alias';
+import type { Trigger } from './types/trigger';
 import { automationRuns } from './lib/automationRuns';
 import { useGlobalScript } from './hooks/useGlobalScript';
 import { smartWrite } from './lib/terminalUtils';
@@ -114,7 +124,8 @@ import { setWrapColumn } from './lib/wordWrap';
 import { captureTerminalScreenshot } from './lib/screenshotCapture';
 import { ActionBlocker } from './lib/actionBlocker';
 import { BackgroundChecks } from './lib/backgroundChecks';
-import { AutoInscriber } from './lib/autoInscriber';
+import { AutoInscriber, sanitizeInscriberConfig } from './lib/autoInscriber';
+import { maxAura, sanitizeMaxAura } from './lib/maxAura';
 import { lookUpSkill } from './lib/skillLookup';
 import { AutoCaster } from './lib/autoCaster';
 import { useAutoCasterConfig } from './hooks/useAutoCasterConfig';
@@ -132,11 +143,14 @@ import { AutoChannel, sanitizeChannelConfig } from './lib/autoChannel';
 import { AutoPowercast, sanitizePowercastConfig } from './lib/autoPowercast';
 import { useEngineConfig } from './hooks/useEngineConfig';
 import { useEngineRef } from './hooks/useEngineRef';
+import { useAutoKeep } from './hooks/useAutoKeep';
 import {
   type MovementMode,
   getNextMode,
   applyMovementMode,
   movementModeLabel,
+  movementModeNamed,
+  MODE_WORDS,
 } from './lib/movementMode';
 import { queryHour, getTimeOfDay, formatDate, getHoliday, Reckoning } from './lib/dartDate';
 import { shouldGagLine, NpcGagTracker } from './lib/gagPatterns';
@@ -212,6 +226,7 @@ import {
   nextStep,
   stepSaidBy,
   stepThatDoes,
+  stepThatRuns,
   stepThatSwitches,
   toggleSteps,
   type HeldToggle,
@@ -240,6 +255,94 @@ if (getPlatform() === 'tauri') {
   ]).then(() => {});
 }
 
+/*
+ * What is made anew whenever a reading, a variable or a counter changes is made
+ * out here, not inside AppMain: a function made in there keeps everything of
+ * that render (the chat, the maps, the skills), also the functions other
+ * renders left it. Two that change by turns would keep each other's renders
+ * from then on, more of them with every change.
+ */
+
+/** Each reading of the status bar, but for what it reads */
+const READOUTS = {
+  health: {
+    id: 'health',
+    tooltip: (d) => d.message ?? '',
+    filterKey: 'health',
+    dangerThreshold: HEALTH_DANGER_SEVERITY,
+  },
+  // Only there while a part is hurt
+  body: {
+    id: 'body',
+    tooltip: (d) => d.message ?? '',
+    dangerThreshold: BODY_DANGER_SEVERITY,
+  },
+  concentration: {
+    id: 'concentration',
+    tooltip: (d) => d.message ?? '',
+    filterKey: 'concentration',
+    dangerThreshold: 6,
+  },
+  aura: {
+    id: 'aura',
+    tooltip: (d) =>
+      d.key === 'none' ? 'You have no aura.' : `Your aura appears to be ${d.descriptor}.`,
+    filterKey: 'aura',
+    dangerThreshold: 99,
+  },
+  hunger: {
+    id: 'hunger',
+    tooltip: (d) => `You are ${d.descriptor}.`,
+    filterKey: 'hunger',
+    dangerThreshold: 7,
+  },
+  thirst: {
+    id: 'thirst',
+    tooltip: (d) => `You are ${d.descriptor}.`,
+    filterKey: 'thirst',
+    dangerThreshold: 7,
+  },
+  encumbrance: {
+    id: 'encumbrance',
+    tooltip: (d) => d.descriptor ?? '',
+    filterKey: 'encumbrance',
+    dangerThreshold: 5,
+  },
+  movement: {
+    id: 'movement',
+    tooltip: (d) => d.descriptor ?? '',
+    filterKey: 'movement',
+    dangerThreshold: 6,
+  },
+  alignment: {
+    id: 'alignment',
+    tooltip: (d) => (d.key === 'none' ? "You don't feel strongly about anything." : `${d.label}`),
+    filterKey: 'alignment',
+    dangerThreshold: 99,
+  },
+} satisfies Record<StatusReadoutKey, Omit<ReadoutConfig, 'data' | 'belief'>>;
+
+/** The counters, whose buttons also say on the game screen what they did */
+function tellingCounters(
+  counters: ReturnType<typeof useImproveCounters>,
+  write: (text: string) => void
+) {
+  const telling = (action: string, act: (id: string) => void) => (id: string) => {
+    const c = counters.counters.find((c) => c.id === id);
+    if (c) write(`\x1b[36m[Counter "${c.name}" ${action}]\x1b[0m\r\n`);
+    act(id);
+  };
+  return {
+    ...counters,
+    startCounter: telling('started', counters.startCounter),
+    pauseCounter: telling('paused', counters.pauseCounter),
+    resumeCounter: telling('resumed', counters.resumeCounter),
+    stopCounter: telling('stopped', counters.stopCounter),
+    clearCounter: telling('cleared', counters.clearCounter),
+    undoClearCounter: telling('restored', counters.undoClearCounter),
+  };
+}
+
 /** Login commands that only read vitals. The GMCP Char.Vitals message the
  *  game sends at login gives every one of these readings. */
 /** One slide-out for the three */
@@ -265,6 +368,10 @@ const LOGIN_COMMANDS = [
   'who',
   'equip held',
 ];
+
+/** One and the same element at every render, or the quick button bar around it
+ *  would be drawn anew with each of them */
+const RUNNING_CHIPS = <RunningChips />;
 
 /** Max recent output lines kept for tab completion */
 const MAX_RECENT_LINES = 500;
@@ -380,6 +487,10 @@ function AppMain() {
   ]);
   const [loggedIn, setLoggedIn] = useState(false);
   const loggedInRef = useLatestRef(loggedIn);
+  /** The login, or the game after it, said who is in */
+  const [named, setNamed] = useState(false);
+  /** The character never left the game: a login that resumed, or a reload */
+  const stillInRef = useRef(false);
   const statusBarRef = useRef<HTMLDivElement | null>(null);
   const [autoCompact, setAutoCompact] = useState(false);
   const appSettings = useAppSettings();
@@ -1038,6 +1149,13 @@ function AppMain() {
   const [movementMode, setMovementMode] = useState<MovementMode>('normal');
   const movementModeRef = useLatestRef(movementMode);
 
+  /** The line of the game whose improvement is counted now: its note goes under it */
+  const improveLineRef = useRef<string | null>(null);
+  const writeSkillNoteRef = useRef((text: string) => {
+    if (improveLineRef.current === null) writeToTermRef.current(text);
+    else outputFilterRef.current?.noteUnder(improveLineRef.current, text);
+  });
+
   // Skill tracker — needs sendCommand ref (set after useMudConnection)
   const sendCommandRef = useRef<((cmd: string) => Promise<void>) | null>(null);
   /** The same, and it says what became of the command */
@@ -1056,7 +1174,7 @@ function AppMain() {
     deleteSkill,
     announceModeRef,
     announcePetModeRef,
-  } = useSkillTracker(sendCommandRef, processorRef, terminalRef, dataStore, writeToTermRef);
+  } = useSkillTracker(sendCommandRef, processorRef, terminalRef, dataStore, writeSkillNoteRef);
   const skillDataRef = useLatestRef(skillData);
 
   // Chat messages — scoped to the active character (see refs declared above)
@@ -1100,6 +1218,15 @@ function AppMain() {
 
   // Auto-caster tuning (power steps, weight item/container/steps) — per character
   useAutoCasterConfig(dataStore, activeCharacter, autoCasterRef.current);
+  useEngineConfig(dataStore, activeCharacter, maxAura, 'maxaura.json', sanitizeMaxAura);
+  useEngineConfig(
+    dataStore,
+    activeCharacter,
+    autoInscriberRef.current,
+    'autoinscribe.json',
+    sanitizeInscriberConfig
+  );
+  autoInscriberRef.current.aura = () => auraRef.current;
   useEngineConfig(
     dataStore,
     activeCharacter,
@@ -1155,12 +1282,19 @@ function AppMain() {
   announceModeRef.current = appSettings.announceMode;
   announcePetModeRef.current = appSettings.announcePetMode;
 
+  const chooseMovementMode = useCallback(
+    (mode: MovementMode) => {
+      // At once: a button's next line may be a direction
+      movementModeRef.current = mode;
+      setMovementMode(mode);
+      writeToTerm(`\x1b[36m[Movement mode: ${movementModeLabel(mode)}]\x1b[0m\r\n`);
+    },
+    [movementModeRef, writeToTerm]
+  );
   const cycleMovementMode = useCallback(() => {
     const hasSneaking = !!skillDataRef.current.skills['sneaking'];
-    const next = getNextMode(movementModeRef.current, hasSneaking);
-    setMovementMode(next);
-    writeToTerm(`\x1b[36m[Movement mode: ${movementModeLabel(next)}]\x1b[0m\r\n`);
-  }, [skillDataRef, movementModeRef, writeToTerm]);
+    chooseMovementMode(getNextMode(movementModeRef.current, hasSneaking));
+  }, [skillDataRef, movementModeRef, chooseMovementMode]);
 
   // Improve counter hook
   const onCounterAutoToggle = useCallback<CounterAutoToggle>(
@@ -1223,6 +1357,7 @@ function AppMain() {
     newestRef: mergedVariablesRef,
     setVariable: setVar,
     deleteVariableByName,
+    loadedFor: variablesLoadedFor,
   } = variableState;
   const setVarRef = useLatestRef(setVar);
   // Toggle buttons show the step the game says they are on
@@ -1240,18 +1375,51 @@ function AppMain() {
       if (toggle && step != null) setVar(toggle.variable, String(step), 'character');
     }
   });
+  // The movement mode changes in many ways (a key, the phone, a lost connection)
+  // and starts at walking, whatever a button showed when the program was closed
+  useEffect(() => {
+    if (!variablesLoadedFor) return;
+    for (const word of MODE_WORDS[movementMode]) doneByRef.current(`/movemode ${word}`);
+  }, [movementMode, variablesLoadedFor, quickButtonsCRUD.items, doneByRef]);
+  // So do the /auto commands, which also end by themselves
+  const followAutosRef = useLatestRef(() => {
+    const autos: [string, boolean][] = [
+      ['/autoinscribe', autoInscriberRef.current.getState().active],
+      ['/autocast', autoCasterRef.current.getState().active],
+      ['/autoconc', autoConcRef.current.getState().active],
+      ['/autostudy', autoStudyRef.current.getState().active],
+      ['/autorefresh', autoRefreshRef.current.getState().active],
+      ['/autopowercast', autoPowercastRef.current.getState().active],
+      ['/autochannel', autoChannelRef.current.getState().active],
+    ];
+    for (const { toggle } of quickButtonsCRUD.items) {
+      if (!toggle) continue;
+      for (const [command, on] of autos) {
+        const now = mergedVariablesRef.current.find(
+          (v) => v.name.toLowerCase() === toggle.variable.toLowerCase() && v.enabled
+        );
+        const step = stepThatRuns(toggle, command, on, now?.value ?? '');
+        if (step !== null) setVar(toggle.variable, String(step), 'character');
+      }
+    }
+  });
+  useEffect(() => {
+    if (variablesLoadedFor) followAutosRef.current();
+  }, [
+    inscriberState.active,
+    casterState.active,
+    concState.active,
+    studyState.active,
+    refreshState.active,
+    powercastState.active,
+    channelState.active,
+    variablesLoadedFor,
+    quickButtonsCRUD.items,
+    followAutosRef,
+  ]);
   const deleteVariableByNameRef = useLatestRef(deleteVariableByName);
 
-  /** Look up a variable value by name (returns '' if not found or disabled). */
-  const getVariableByName = useCallback(
-    (name: string): string => {
-      const found = mergedVariables.find(
-        (v) => v.name.toLowerCase() === name.toLowerCase() && v.enabled
-      );
-      return found?.value ?? '';
-    },
-    [mergedVariables]
-  );
+  const getVariableByName = useMemo(() => variableReader(mergedVariables), [mergedVariables]);
 
   // Trigger system
   const triggerState = useTriggers(dataStore, activeCharacter);
@@ -1322,6 +1490,24 @@ function AppMain() {
   }, [mergedTimers, quickButtonsRef, getVariableByNameRef, setVarRef]);
   const triggerStateRef = useLatestRef(triggerState);
   const aliasStateRef = useLatestRef(aliasState);
+
+  /** Saved ones the engines leave out, told once each */
+  const leftOutToldRef = useRef(new Set<string>());
+  useEffect(() => {
+    const told = leftOutToldRef.current;
+    const tell = (kind: AutoKind, items: (Alias | Trigger)[]) => {
+      for (const item of leftOut(items)) {
+        const key = `${item.id} ${item.pattern}`;
+        if (told.has(key)) continue;
+        told.add(key);
+        writeToTerm(
+          `\x1b[31m[The ${kind} "${itemTitle(kind, item)}" is not used: its regex could freeze DartForge]\x1b[0m\r\n`
+        );
+      }
+    };
+    tell('trigger', mergedTriggers);
+    tell('alias', mergedAliases);
+  }, [mergedTriggers, mergedAliases, writeToTerm]);
 
   /** Over the engine's limit, at most every ten seconds */
   const skippedToldAtRef = useRef(0);
@@ -1622,6 +1808,7 @@ function AppMain() {
         if (v?.health) applyGmcpHealth(v.health);
         if (v?.aura) {
           updateAuraRef.current(v.aura);
+          autoInscriberRef.current.vitalsChanged();
           autoPowercastRef.current.vitalsChanged();
           autoChannelRef.current.vitalsChanged();
         }
@@ -1632,6 +1819,7 @@ function AppMain() {
       applyGmcpVitals,
       applyGmcpHealth,
       updateAuraRef,
+      autoInscriberRef,
       autoPowercastRef,
       autoChannelRef,
       loggedInRef,
@@ -1669,7 +1857,9 @@ function AppMain() {
           continue;
         }
         if (match.type === 'self-improve') babelRunRef.current?.improved(match.skill);
+        improveLineRef.current = match.line;
         handleSkillMatch(match);
+        improveLineRef.current = null;
         handleCounterMatchRef.current(match);
       }
 
@@ -1694,6 +1884,7 @@ function AppMain() {
       // setActiveCharacter (a settings write, then a render, then the map
       // read) let the login burst's first room block land in the previous
       // character's map.
+      setNamed(true);
       if (late && name.toLowerCase() === activeCharacterRef.current?.toLowerCase()) return;
       mapBeginCharacterRef.current(name);
       setActiveCharacter(name);
@@ -1710,6 +1901,8 @@ function AppMain() {
       // A new server session: the town map's localizer starts over (a webview
       // reload that picked the live session back up is no new session)
       if (!restored) mapNoteLoginRef.current(resumed ?? false);
+      else setNamed(true);
+      stillInRef.current = restored || !!resumed;
       const sendLoginCommands = (gmcpVitals: boolean) => {
         const stats = statsCheckEnabledRef.current;
         outputFilterRef.current?.startSync({ vitals: !gmcpVitals, stats, login: !restored });
@@ -1806,6 +1999,22 @@ function AppMain() {
   /** Another number after every connect and disconnect (CommandRunner.connection) */
   const connectionRef = useRef(0);
 
+  const noteAutoKeepSent = useAutoKeep({
+    character: connected && loggedIn && named ? activeCharacter : null,
+    engines: {
+      '/autoinscribe': autoInscriberRef.current,
+      '/autocast': autoCasterRef.current,
+      '/autoconc': autoConcRef.current,
+      '/autostudy': autoStudyRef.current,
+      '/autorefresh': autoRefreshRef.current,
+      '/autopowercast': autoPowercastRef.current,
+      '/autochannel': autoChannelRef.current,
+    },
+    stillIn: stillInRef,
+    run: (command) => dispatchBuiltinCommand(command, builtinCtxRef.current),
+    say: (text) => writeToTerm(`\x1b[36m[${text}]\x1b[0m\r\n`),
+  });
+
   sendReleasedRef.current = async (asSaid: string) => {
     // "open w door" where it is a gate
     const command = withDoorWordRef.current(asSaid);
@@ -1819,6 +2028,7 @@ function AppMain() {
     outputFilterRef.current?.noteEquipCommand(command);
     // Session log: the command as sent (the typed line shows only the input)
     logSentRef.current?.(command);
+    noteAutoKeepSent(command);
     autoChannelRef.current.noteSent(command);
     notePowercast(command, skillDataRef.current.skills['spell casting']?.count ?? 0);
     const sent = await sendCommand(command);
@@ -1957,13 +2167,8 @@ function AppMain() {
       );
     },
     setMovementMode: (mode: string) => {
-      const valid: MovementMode[] = ['normal', 'leading', 'rowing', 'sneaking'];
-      if (valid.includes(mode as MovementMode)) {
-        setMovementMode(mode as MovementMode);
-        writeToTerm(
-          `\x1b[36m[Movement mode: ${movementModeLabel(mode as MovementMode)}]\x1b[0m\r\n`
-        );
-      }
+      const named = movementModeNamed(mode);
+      if (named) chooseMovementMode(named);
     },
   };
 
@@ -2046,6 +2251,7 @@ function AppMain() {
     powercasts: () => powercastJournalRef.current,
     autoLast: autoLastRef.current,
     cycleMovementMode,
+    setMovementMode: chooseMovementMode,
     movementMode: () => movementModeRef.current,
     doorAhead: (dir) => doorAheadRef.current(dir),
     appSettings: {
@@ -2188,6 +2394,7 @@ function AppMain() {
   useEffect(() => {
     if (!connected) {
       setLoggedIn(false);
+      setNamed(false);
       dropRankChecks();
       resetTriggerCooldowns();
       sayNotSent(actionBlockerRef.current.getState().queue);
@@ -2365,6 +2572,8 @@ function AppMain() {
           if (trimmed) await handleSend(trimmed);
         }
       }
+      // (One that could not start leaves its button off)
+      if (toggleBtn?.toggle) followAutosRef.current();
       if (held) {
         held.commands = blocker.getState().queue.slice(waiting);
         if (held.commands.length > 0) heldTogglesRef.current.push(held);
@@ -2379,6 +2588,7 @@ function AppMain() {
       globalScriptRef,
       mergedVariablesRef,
       setVarRef,
+      followAutosRef,
     ]
   );
 
@@ -2652,71 +2862,21 @@ function AppMain() {
 
   const readoutConfigs: ReadoutConfig[] = useMemo(
     () => [
+      { ...READOUTS.health, data: health },
+      { ...READOUTS.body, data: bodyReading(body) },
+      { ...READOUTS.concentration, data: concentration },
       {
-        id: 'health',
-        data: health,
-        tooltip: (d) => d.message ?? '',
-        filterKey: 'health',
-        dangerThreshold: HEALTH_DANGER_SEVERITY,
-      },
-      {
-        // Only there while a part is hurt
-        id: 'body',
-        data: bodyReading(body),
-        tooltip: (d) => d.message ?? '',
-        dangerThreshold: BODY_DANGER_SEVERITY,
-      },
-      {
-        id: 'concentration',
-        data: concentration,
-        tooltip: (d) => d.message ?? '',
-        filterKey: 'concentration',
-        dangerThreshold: 6,
-      },
-      {
-        id: 'aura',
+        ...READOUTS.aura,
         data: aura ? { ...aura, mudColor: auraMudColor, mudColors: auraMudColors } : null,
-        tooltip: (d) =>
-          d.key === 'none' ? 'You have no aura.' : `Your aura appears to be ${d.descriptor}.`,
-        filterKey: 'aura',
-        dangerThreshold: 99,
       },
+      { ...READOUTS.hunger, data: hunger },
+      { ...READOUTS.thirst, data: thirst },
+      { ...READOUTS.encumbrance, data: encumbrance },
+      { ...READOUTS.movement, data: movement },
       {
-        id: 'hunger',
-        data: hunger,
-        tooltip: (d) => `You are ${d.descriptor}.`,
-        filterKey: 'hunger',
-        dangerThreshold: 7,
-      },
-      {
-        id: 'thirst',
-        data: thirst,
-        tooltip: (d) => `You are ${d.descriptor}.`,
-        filterKey: 'thirst',
-        dangerThreshold: 7,
-      },
-      {
-        id: 'encumbrance',
-        data: encumbrance,
-        tooltip: (d) => d.descriptor ?? '',
-        filterKey: 'encumbrance',
-        dangerThreshold: 5,
-      },
-      {
-        id: 'movement',
-        data: movement,
-        tooltip: (d) => d.descriptor ?? '',
-        filterKey: 'movement',
-        dangerThreshold: 6,
-      },
-      {
-        id: 'alignment',
+        ...READOUTS.alignment,
         data: alignment,
         belief: alignment && beliefOf(alignment.alignment),
-        tooltip: (d) =>
-          d.key === 'none' ? "You don't feel strongly about anything." : `${d.label}`,
-        filterKey: 'alignment',
-        dangerThreshold: 99,
       },
     ],
     [
@@ -2764,10 +2924,11 @@ function AppMain() {
           danger: d.severity >= c.dangerThreshold,
           belief: c.belief ?? null,
           small: !!compactReadouts[c.id],
+          hidden: !!c.filterKey && filterFlags[c.filterKey],
         };
       });
     tauriInvoke?.('broadcast_companion_vitals', { readouts });
-  }, [readoutConfigs, statusBarOrder, theme, compactReadouts]);
+  }, [readoutConfigs, statusBarOrder, theme, compactReadouts, filterFlags]);
 
   // How the phone's walking pad walks
   useEffect(() => {
@@ -2828,48 +2989,14 @@ function AppMain() {
     companionGameClock.reckoningLabel,
   ]);
 
-  const counterEcho = useCallback(
-    (id: string, action: string) => {
-      const c = improveCounters.counters.find((c) => c.id === id);
-      if (c) writeToTerm(`\x1b[36m[Counter "${c.name}" ${action}]\x1b[0m\r\n`);
-    },
-    [improveCounters.counters, writeToTerm]
-  );
-
   const counterValue = useMemo(
-    () => ({
-      ...improveCounters,
-      startCounter: (id: string) => {
-        counterEcho(id, 'started');
-        improveCounters.startCounter(id);
-      },
-      pauseCounter: (id: string) => {
-        counterEcho(id, 'paused');
-        improveCounters.pauseCounter(id);
-      },
-      resumeCounter: (id: string) => {
-        counterEcho(id, 'resumed');
-        improveCounters.resumeCounter(id);
-      },
-      stopCounter: (id: string) => {
-        counterEcho(id, 'stopped');
-        improveCounters.stopCounter(id);
-      },
-      clearCounter: (id: string) => {
-        counterEcho(id, 'cleared');
-        improveCounters.clearCounter(id);
-      },
-      undoClearCounter: (id: string) => {
-        counterEcho(id, 'restored');
-        improveCounters.undoClearCounter(id);
-      },
-    }),
+    () => tellingCounters(improveCounters, writeToTerm),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- callbacks are stable (useCallback), only state values change
     [
       improveCounters.counters,
       improveCounters.activeCounterId,
       improveCounters.periodLengthMinutes,
-      counterEcho,
+      writeToTerm,
     ]
   );
   const counterValueRef = useLatestRef(counterValue);
@@ -3109,14 +3236,15 @@ function AppMain() {
 
   // Toggle active counter: stopped→running, running→paused, paused→running
   const toggleActiveCounter = useCallback(() => {
-    const { activeCounterId, counters } = improveCounters;
+    const now = counterValueRef.current;
+    const { activeCounterId, counters } = now;
     if (!activeCounterId) return;
     const counter = counters.find((c) => c.id === activeCounterId);
     if (!counter) return;
-    if (counter.status === 'running') counterValue.pauseCounter(activeCounterId);
-    else if (counter.status === 'paused') counterValue.resumeCounter(activeCounterId);
-    else counterValue.startCounter(activeCounterId);
-  }, [improveCounters, counterValue]);
+    if (counter.status === 'running') now.pauseCounter(activeCounterId);
+    else if (counter.status === 'paused') now.resumeCounter(activeCounterId);
+    else now.startCounter(activeCounterId);
+  }, [counterValueRef]);
 
   // Who list context value
   const whoValue = useMemo(
@@ -3206,6 +3334,7 @@ function AppMain() {
       onToggleBabel: () => appSettings.updateBabelEnabled(false),
       inscriberActive: inscriberState.active,
       inscriberSpell: inscriberState.spell,
+      inscriberAwaits: inscriberState.waitingForAura ? autoInscriberRef.current.auraWords : null,
       inscriberCycleCount: inscriberState.cycleCount,
       onStopInscriber: () =>
         autoInscriberRef.current.stop((msg) => writeToTerm(`\x1b[36m${msg}\x1b[0m\r\n`)),
@@ -3446,7 +3575,7 @@ function AppMain() {
                                                   portrait={portrait}
                                                 >
                                                   <SpotlightProvider>
-                                                    <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-hidden">
+                                                    <div className="flex flex-col h-dvh bg-bg-canvas text-text-primary relative p-1 gap-1 overflow-clip">
                                                       <Toolbar
                                                         connected={connected}
                                                         character={
@@ -3458,9 +3587,11 @@ function AppMain() {
                                                         onDisconnect={handleDisconnect}
                                                         onScreenshot={handleScreenshot}
                                                       />
+                                                      {/* clip, not hidden: closed slide-outs lie off its edge, and
+                                                      something in one that is scrolled to would pull all of it over */}
                                                       <div
                                                         className={cn(
-                                                          'flex-1 overflow-hidden flex gap-1 relative',
+                                                          'flex-1 min-w-0 min-h-0 overflow-clip flex gap-1 relative',
                                                           portrait ? 'flex-col' : 'flex-row'
                                                         )}
                                                       >
@@ -3557,7 +3688,7 @@ function AppMain() {
                                                                 getVariable={getVariableByName}
                                                                 onSetVariable={setCharacterVariable}
                                                               >
-                                                                <RunningChips />
+                                                                {RUNNING_CHIPS}
                                                               </QuickButtonBar>
                                                               <div
                                                                 ref={statusBarRef}

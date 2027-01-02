@@ -1,6 +1,11 @@
 import type { ActionBlocker } from './actionBlocker';
 import { buildDoorSequence, type DoorAhead } from './doorSequence';
-import { applyMovementMode, type MovementMode } from './movementMode';
+import {
+  applyMovementMode,
+  movementModeLabel,
+  movementModeNamed,
+  type MovementMode,
+} from './movementMode';
 import type { AutoInscriber } from './autoInscriber';
 import type { AutoLast } from './autoLast';
 import {
@@ -16,8 +21,9 @@ import type { PowercastJournal } from '../contexts/PowercastContext';
 import { byModifier, castTable, percentText, sayBest } from './powercasts';
 import { channelPace, type AutoChannel } from './autoChannel';
 import { sayStored, SCINT } from './storedAura';
-import { auraPhrase, formatModifier, type AutoPowercast, type Vitals } from './autoPowercast';
+import { formatModifier, type AutoPowercast, type Vitals } from './autoPowercast';
 import { AURA_LEVELS, findAuraLevel } from './auraPatterns';
+import { MAX, maxAura, targetWords } from './maxAura';
 import { parseConvertCommand, formatMultiConversion } from './currency';
 import { lookUpSkill, splitSkillArg } from './skillLookup';
 import { getSpellByAbbr, findSpellFuzzy } from './spellData';
@@ -54,6 +60,7 @@ export interface BuiltinContext {
   /** What /autocast, /autoinscribe and /autostudy were last started with */
   autoLast: AutoLast;
   cycleMovementMode: () => void;
+  setMovementMode: (mode: MovementMode) => void;
   /** The door this way, as the town map knows it */
   doorAhead: (dir: string) => DoorAhead | null;
   /** The live movement mode (lead / row / sneak prefix for bare moves) */
@@ -203,9 +210,28 @@ const handleUnblock: Handler = async (trimmed, ctx) => {
   return true;
 };
 
+/** "/movemode" goes to the next one, "/movemode lead" to that one */
 const handleMovemode: Handler = async (trimmed, ctx) => {
-  if (!/^\/movemode\b/i.test(trimmed)) return false;
-  ctx.cycleMovementMode();
+  const m = /^\/movemode(?:\s+(.*))?$/i.exec(trimmed);
+  if (!m) return false;
+  const word = m[1]?.trim();
+  if (!word) {
+    ctx.cycleMovementMode();
+    return true;
+  }
+  const mode = movementModeNamed(word);
+  if (mode) ctx.setMovementMode(mode);
+  else {
+    if (!asksHow(word)) error(ctx, `/movemode: "${word}" is no way to move`);
+    echo(ctx, `[Movement mode: ${movementModeLabel(ctx.movementMode())}]`);
+    examples(ctx, [
+      ['/movemode', 'Go to the next one'],
+      ['/movemode walk', 'Just walk'],
+      ['/movemode lead', 'Lead your party: "e" becomes "lead e"'],
+      ['/movemode row', 'Row a boat'],
+      ['/movemode sneak', 'Sneak'],
+    ]);
+  }
   return true;
 };
 
@@ -220,6 +246,8 @@ const handleAutoinscribe: Handler = async (trimmed, ctx) => {
       ['/autoinscribe yb 250 in spyder', 'The same, with the scrolls written in spyder'],
       ['/autoinscribe power 300', 'Change the power'],
       ['/autoinscribe language spyder', 'Change the language (none: magic, as usual)'],
+      ['/autoinscribe aura violet', 'Wait for this aura before each scroll (off: do not)'],
+      ['/autoinscribe aura max', 'The same, for the one you set with /maxaura'],
       ['/autoinscribe off', 'Stop'],
       ['/autoinscribe on', last ? `Start again: ${last}` : 'Start the last one again'],
     ]);
@@ -231,12 +259,15 @@ const handleAutoinscribe: Handler = async (trimmed, ctx) => {
 
   if (asksHow(args) || (isOn(args) && inscriber.active)) {
     const s = inscriber.getState();
+    const aura = inscriber.auraWords;
     if (!s.active) {
-      echo(ctx, '[Autoinscribe: OFF]');
+      echo(ctx, `[Autoinscribe: OFF${aura ? `, waits for ${aura} before each scroll` : ''}]`);
     } else {
       const doing = {
         idle: '',
-        'waiting-inscribe': 'waiting for concentration to inscribe',
+        'waiting-inscribe': s.waitingForAura
+          ? `waiting for ${aura} to inscribe`
+          : 'waiting for concentration to inscribe',
         inscribing: 'inscribing',
         'waiting-invoke': 'waiting for concentration to invoke',
         invoking: 'invoking',
@@ -274,6 +305,22 @@ const handleAutoinscribe: Handler = async (trimmed, ctx) => {
     if (inscriber.active) inscriber.setLanguage(language, echoFn(ctx));
     else if (last) keep(last.replace(/ in .*$/, '') + (language ? ` in ${language}` : ''));
     else error(ctx, '[Autoinscribe] Not running. Start it like this: /autoinscribe yb 250');
+    return true;
+  }
+
+  const toAura = /^aura(?:\s+(.+))?$/i.exec(args);
+  if (toAura) {
+    const auraTarget = auraToWaitFor(ctx, 'Autoinscribe', toAura[1] ?? '');
+    if (auraTarget === undefined) return true;
+    // (Said first: with the aura there already, it goes on at once)
+    const words = targetWords(auraTarget);
+    echo(
+      ctx,
+      words
+        ? `[Autoinscribe: waits for ${words} before each scroll]`
+        : '[Autoinscribe: does not wait for an aura]'
+    );
+    inscriber.updateConfig({ auraTarget });
     return true;
   }
 
@@ -777,6 +824,80 @@ function describeAuraLevels(): string[] {
   return lines;
 }
 
+/**
+ * What "aura <value>" of an /auto command names: a level's key, MAX, or null for
+ * none. Undefined when it is no aura, which the player has been told.
+ */
+function auraToWaitFor(ctx: BuiltinContext, tag: string, value: string): string | null | undefined {
+  if (value && isClearingWord(value)) return null;
+  if (value.toLowerCase() === MAX) {
+    if (maxAura.level) return MAX;
+    error(ctx, `[${tag}] Say first which aura that is. Like this: /maxaura violet`);
+    return undefined;
+  }
+  const level = findAuraLevel(value);
+  if (level && level.key !== 'none') return level.key;
+  const which = value ? `"${value}" is not an aura level.` : 'Which aura?';
+  error(ctx, `[${tag}] ${which} Pick one of:`);
+  for (const line of describeAuraLevels()) echo(ctx, `  ${line}`);
+  return undefined;
+}
+
+/** Your aura when it is full, for the /auto commands that wait for it */
+const handleMaxaura: Handler = async (trimmed, ctx) => {
+  const m = /^\/maxaura(?:\s+(.*))?$/i.exec(trimmed);
+  if (!m) return false;
+  const value = m[1]?.trim() ?? '';
+  const waiting = [
+    ['/autoinscribe', ctx.autoInscriber],
+    ['/autopowercast', ctx.autoPowercast],
+    ['/autochannel', ctx.autoChannel],
+  ] as const;
+  const following = () =>
+    waiting.filter(([, engine]) => engine.getState().auraTarget === MAX).map(([name]) => name);
+  const showWho = () => {
+    const names = following();
+    if (names.length) echo(ctx, `  Waiting for it: ${names.join(', ')}`);
+  };
+
+  if (asksHow(value)) {
+    const level = maxAura.level;
+    echo(ctx, `[Max aura: ${level ? level.label.toLowerCase() : 'not set'}]`);
+    if (level) showWho();
+    examples(ctx, [
+      ['/maxaura violet', 'Say which aura you have when it is full'],
+      ['/maxaura off', 'Forget it'],
+      ['/autoinscribe aura max', 'Wait for it before each scroll'],
+      ['/autopowercast aura max', 'Wait for it before each round of channels'],
+      ['/autochannel aura max', 'Wait for it before each channel'],
+    ]);
+    return true;
+  }
+  if (isClearingWord(value)) {
+    const names = following();
+    maxAura.set(null);
+    for (const [, engine] of waiting)
+      if (engine.getState().auraTarget === MAX) engine.updateConfig({ auraTarget: null });
+    const rest = names.length ? `, and ${names.join(', ')} no longer waits for an aura` : '';
+    echo(ctx, `[Max aura: not set${rest}]`);
+    return true;
+  }
+  const level = findAuraLevel(value);
+  if (!level || level.key === 'none') {
+    error(ctx, `[Max aura] "${value}" is not an aura level. Pick one of:`);
+    for (const line of describeAuraLevels()) echo(ctx, `  ${line}`);
+    return true;
+  }
+  maxAura.set(level);
+  // One that waited for this very aura follows it from now on
+  for (const [, engine] of waiting)
+    if (engine.getState().auraTarget === level.key) engine.updateConfig({ auraTarget: MAX });
+  echo(ctx, `[Max aura: ${level.label.toLowerCase()}]`);
+  showWho();
+  for (const [, engine] of waiting) engine.vitalsChanged();
+  return true;
+};
+
 const handleAutopowercast: Handler = async (trimmed, ctx) => {
   if (!/^\/autopowercast\b/i.test(trimmed)) return false;
   const args = autoArgs(trimmed, '/autopowercast');
@@ -789,7 +910,10 @@ const handleAutopowercast: Handler = async (trimmed, ctx) => {
       ['/autopowercast power 100', 'Power of each channel'],
       ['/autopowercast delay 3', 'Seconds between channels'],
       ['/autopowercast modifier -5', 'Passed on to /powercast'],
-      ['/autopowercast aura intense violet', 'Wait for this aura too (off: do not)'],
+      [
+        '/autopowercast aura intense violet',
+        'Wait for this aura too (max: the one of /maxaura, off: do not)',
+      ],
       ['/autopowercast student jane', 'Stop teaching to powercast, then teach again (off: nobody)'],
       ['/autopowercast on', 'Start'],
       ['/autopowercast pause', 'Hold on, keeping what is stored'],
@@ -835,16 +959,13 @@ const handleAutopowercast: Handler = async (trimmed, ctx) => {
 
   if (asksHow(args) || isOn(args)) {
     const s = pc.getState();
-    const auraLevel = pc.auraLevel;
+    const aura = targetWords(s.auraTarget);
     echo(ctx, `[Autopowercast: ${s.active ? 'ON' : 'OFF'}]`);
     echo(ctx, `  Item:      ${s.item || '(not set)'}`);
     echo(ctx, `  Container: ${s.container || '(none, you keep it in hand)'}`);
     echo(ctx, `  Channels:  ${s.channelCount} x ${s.channelPower} power, ${s.delaySec}s apart`);
     echo(ctx, `  Modifier:  /powercast ${formatModifier(s.modifier)}`);
-    echo(
-      ctx,
-      `  Waits for: full concentration${auraLevel ? ` and ${auraPhrase(auraLevel.label)}` : ''}`
-    );
+    echo(ctx, `  Waits for: full concentration${aura ? ` and ${aura}` : ''}`);
     echo(ctx, `  Student:   ${s.student || '(none)'}`);
     if (s.active) {
       let doing: string;
@@ -886,19 +1007,16 @@ const handleAutopowercast: Handler = async (trimmed, ctx) => {
       return true;
     }
     if (key === 'aura') {
-      if (isClearingWord(value)) {
-        pc.updateConfig({ auraTarget: null });
-        echo(ctx, '[Autopowercast: aura check off, only concentration is waited for]');
-        return true;
-      }
-      const level = findAuraLevel(value);
-      if (!level || level.key === 'none') {
-        error(ctx, `[Autopowercast] "${value}" is not an aura level. Pick one of:`);
-        for (const line of describeAuraLevels()) echo(ctx, `  ${line}`);
-        return true;
-      }
-      pc.updateConfig({ auraTarget: level.key });
-      echo(ctx, `[Autopowercast: waits for ${auraPhrase(level.label)} before channelling]`);
+      const auraTarget = auraToWaitFor(ctx, 'Autopowercast', value || 'off');
+      if (auraTarget === undefined) return true;
+      pc.updateConfig({ auraTarget });
+      const words = targetWords(auraTarget);
+      echo(
+        ctx,
+        words
+          ? `[Autopowercast: waits for ${words} before channelling]`
+          : '[Autopowercast: aura check off, only concentration is waited for]'
+      );
       return true;
     }
     if (key === 'student') {
@@ -951,7 +1069,10 @@ const handleAutochannel: Handler = async (trimmed, ctx) => {
       ['/autochannel pearl 5', 'Until it holds enough for 5 powercasts'],
       ['/autochannel power 17', 'Percent of your aura with each channel'],
       ['/autochannel delay 30', 'Seconds between channels'],
-      ['/autochannel aura dim violet', 'Wait for this aura before each one (off: do not)'],
+      [
+        '/autochannel aura dim violet',
+        'Wait for this aura before each one (max: the one of /maxaura, off: do not)',
+      ],
       ['/autochannel casts 5', 'Stop at this many powercasts (off: go on)'],
       ['/autochannel stored 2.5', 'It holds this many scints: correct the count (0: empty)'],
       ['/autochannel on', 'Start again'],
@@ -980,12 +1101,11 @@ const handleAutochannel: Handler = async (trimmed, ctx) => {
   if (isOn(args) && !ch.getState().active) return start();
   if (asksHow(args) || isOn(args)) {
     const s = ch.getState();
-    const level = s.auraTarget ? findAuraLevel(s.auraTarget) : null;
     echo(ctx, `[Autochannel: ${s.active ? 'ON' : 'OFF'}]`);
     echo(ctx, `  Item:      ${s.item || '(not set)'}`);
     echo(ctx, `  Holds:     ${holds()}`);
     echo(ctx, `  Channels:  ${s.power}% of your aura every ${s.delaySec}s`);
-    echo(ctx, `  Waits for: ${level ? auraPhrase(level.label) : 'nothing'}`);
+    echo(ctx, `  Waits for: ${targetWords(s.auraTarget) ?? 'nothing'}`);
     echo(ctx, `  Stops at:  ${s.goal ? `${s.goal} powercasts` : '(only when you stop it)'}`);
     const pace = channelPace(s, ch.castCost());
     if (pace) echo(ctx, `  Pace:      ${pace}`);
@@ -1013,17 +1133,12 @@ const handleAutochannel: Handler = async (trimmed, ctx) => {
       return done({ goal: 0 }, () => 'goes on until you stop it');
     if (key === 'casts' && n > 0) return done({ goal: n }, () => `stops at ${n} powercasts`);
     if (key === 'aura' && value) {
-      if (isClearingWord(value))
-        return done({ auraTarget: null }, () => 'does not wait for an aura');
-      const level = findAuraLevel(value);
-      if (level && level.key !== 'none')
-        return done(
-          { auraTarget: level.key },
-          () => `waits for ${auraPhrase(level.label)} before each channel`
-        );
-      error(ctx, `[Autochannel] "${value}" is not an aura level. Pick one of:`);
-      for (const line of describeAuraLevels()) echo(ctx, `  ${line}`);
-      return true;
+      const auraTarget = auraToWaitFor(ctx, 'Autochannel', value);
+      if (auraTarget === undefined) return true;
+      const words = targetWords(auraTarget);
+      return done({ auraTarget }, () =>
+        words ? `waits for ${words} before each channel` : 'does not wait for an aura'
+      );
     }
   } else {
     // "pearl", "pearl 5" or just "5"
@@ -1764,6 +1879,7 @@ const BUILTIN_HANDLERS: Handler[] = [
   handleBlock,
   handleUnblock,
   handleMovemode,
+  handleMaxaura,
   handleAutoinscribe,
   handleAutocast,
   handleAutoconc,

@@ -92,7 +92,8 @@ export async function standIn(options: {
   head?: string;
   port?: number;
   sound: (name: string) => Buffer | null;
-  onConnect?: () => void;
+  /** With the address the page asked for */
+  onConnect?: (address: string) => void;
   onText?: (text: string) => void;
 }): Promise<StandIn> {
   const pages = new Set<Duplex>();
@@ -127,7 +128,7 @@ export async function standIn(options: {
       texts.forEach((text) => options.onText?.(text));
     });
     pages.add(socket);
-    options.onConnect?.();
+    options.onConnect?.(req.url ?? '');
   });
   await new Promise<void>((done) => server.listen(options.port ?? 0, '127.0.0.1', done));
   const cut = () => pages.forEach((page) => page.destroy());

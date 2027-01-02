@@ -13,6 +13,19 @@ const MODE_PREFIX: Record<MovementMode, string> = {
   sneaking: 'sneak',
 };
 
+/** What "/movemode" and a script may call each mode */
+export const MODE_WORDS: Record<MovementMode, readonly string[]> = {
+  normal: ['walk', 'walking', 'normal', 'off'],
+  leading: ['lead', 'leading'],
+  rowing: ['row', 'rowing'],
+  sneaking: ['sneak', 'sneaking'],
+};
+
+export function movementModeNamed(word: string): MovementMode | null {
+  const lower = word.trim().toLowerCase();
+  return ALL_MODES.find((m) => MODE_WORDS[m].includes(lower)) ?? null;
+}
+
 /** Set of bare direction commands that get the mode prefix. */
 const MOVEMENT_DIRECTIONS = new Set([
   // Short cardinal / diagonal

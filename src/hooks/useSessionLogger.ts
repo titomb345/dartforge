@@ -1,6 +1,7 @@
 import { useRef, useCallback, useEffect } from 'react';
 import { getPlatform } from '../lib/platform';
 import { SessionLogWriter } from '../lib/sessionLog';
+import { whenAsked } from '../lib/unsaved';
 import type { TimestampFormat } from './useAppSettings';
 import type { GmcpPayload } from '../types';
 
@@ -20,10 +21,15 @@ function generateLogFilename(): string {
   return `session_${ts}.log`;
 }
 
+/** The last write that was sent off */
+let lastWrite: Promise<unknown> = Promise.resolve();
+
 /** Writes to <data dir>/sessions/<filename> once the Tauri API has loaded */
 function appendToLog(filename: string, content: string): boolean {
   if (!invoke) return false;
-  invoke('append_to_log', { subdir: 'sessions', filename, content }).catch(console.error);
+  lastWrite = invoke('append_to_log', { subdir: 'sessions', filename, content }).catch(
+    console.error
+  );
   return true;
 }
 
@@ -65,6 +71,16 @@ export function useSessionLogger(
   useEffect(() => {
     if (!connected) writer.connectionLost();
   }, [writer, connected]);
+
+  // The last second of play, when the window closes
+  useEffect(
+    () =>
+      whenAsked(() => {
+        writer.writeNow();
+        return lastWrite;
+      }),
+    [writer]
+  );
 
   // Write everything on unmount
   useEffect(() => () => writer.close(), [writer]);

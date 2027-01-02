@@ -447,6 +447,20 @@ same(
   [true, '#50fa7b', 'gold'],
   'a color too dark to read gets lighter, the others stay'
 );
+same(
+  ['#8b0000', '#008000', '#000000', '#0000ff', '#00ff00'].map((c) => [
+    readable(c),
+    readable(c, '#341919'),
+  ]),
+  [
+    ['#f90000', '#ff4040'],
+    ['#009300', '#00a000'],
+    ['#808080', '#8c8c8c'],
+    ['#6666ff', '#8080ff'],
+    ['#00ff00', '#00ff00'],
+  ],
+  'how much brighter, on a panel and on the red of a vital in danger'
+);
 
 const { clearTops } = await import('../src/components/BodyFigure');
 const box = (left: number, right: number, top: number, lines = 1) => ({ left, right, top, lines });

@@ -1437,7 +1437,7 @@ function CellTooltip({
       </div>
       {!isCurrent && (
         <div className="text-[9px] mt-0.5 italic text-[#8f8f8f]">
-          {/* (No route crosses water that was never crossed) */}
+          {/* (No route leads into water) */}
           {crossable(cell) && 'Right-click to go here · '}Shift+click to set its icon
         </div>
       )}

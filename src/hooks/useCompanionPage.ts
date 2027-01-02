@@ -137,20 +137,21 @@ export function useCompanionPage(app: CompanionPageApp): number {
   ]);
 
   // ── Map ───────────────────────────────────────────────────────────
-  const tellerRef = useRef(new MapTeller());
-  /** 0: they have none of it yet */
+  const [teller] = useState(() => new MapTeller());
+  /** 0: a page waits for it */
   const mapToldAt = useRef(0);
-  const [wholeMaps, setWholeMaps] = useState(0);
-  useEffect(() => {
-    mapToldAt.current = 0;
-  }, [hellos, wholeMaps, shows.map]);
+  /** One of them has none of it, or missed something */
+  const wholeMapRef = useRef(true);
+  /** Goes up when a page wants what is shown to be told now */
+  const [asks, setAsks] = useState(0);
   const { version } = map;
   useEffect(() => {
     if (!anyone || !shows.map || !invoke) return;
     const tell = () => {
       const { getStores } = appRef.current.map;
       const { hexes, towns } = getStores();
-      const data = tellerRef.current.tell(hexes, towns, mapToldAt.current === 0);
+      const data = teller.tell(hexes, towns, wholeMapRef.current);
+      wholeMapRef.current = false;
       mapToldAt.current = Date.now();
       if (data) void invoke('broadcast_companion_news', { key: 'map', data });
     };
@@ -161,7 +162,7 @@ export function useCompanionPage(app: CompanionPageApp): number {
     }
     const timer = setTimeout(tell, wait);
     return () => clearTimeout(timer);
-  }, [anyone, shows.map, version, hellos, wholeMaps, invoke, appRef]);
+  }, [anyone, shows.map, version, asks, teller, invoke, appRef]);
 
   // Where the player is, and the walk under way: small, and at once
   const place: PhoneMapState = {
@@ -185,7 +186,7 @@ export function useCompanionPage(app: CompanionPageApp): number {
   useEffect(() => {
     if (!placeText) return;
     void invoke?.('broadcast_companion_news', { key: 'place', data: JSON.parse(placeText) });
-  }, [placeText, hellos, wholeMaps, invoke]);
+  }, [placeText, asks, invoke]);
 
   // ── Aliases and triggers ──────────────────────────────────────────
   const { aliases, triggers, separator } = app;
@@ -207,8 +208,7 @@ export function useCompanionPage(app: CompanionPageApp): number {
   }, [
     anyone,
     shows.automation,
-    hellos,
-    wholeMaps,
+    asks,
     aliasList,
     ownAliases,
     triggerList,
@@ -224,6 +224,11 @@ export function useCompanionPage(app: CompanionPageApp): number {
   // ── What the page asks ────────────────────────────────────────────
   useEffect(() => {
     if (!listen) return;
+    const tellNow = (wholeMap: boolean) => {
+      if (wholeMap) wholeMapRef.current = true;
+      mapToldAt.current = 0;
+      setAsks((n) => n + 1);
+    };
     const answer = (ask: Ask) => {
       const now = appRef.current;
       const store = (kind: PhoneKind) =>
@@ -236,12 +241,12 @@ export function useCompanionPage(app: CompanionPageApp): number {
           if (ask.what === 'map' || ask.what === 'automation')
             setShows((s) => ({ ...s, [ask.what]: ask.on === true }));
           // (Another page may show it already: this one has nothing of it)
-          if (ask.on === true) setWholeMaps((n) => n + 1);
+          if (ask.on === true) tellNow(ask.what === 'map' && ask.have !== teller.last);
           // (Another phone may still show it, and asks again then)
           if (ask.on !== true) news('hidden', ask.what);
           return;
         case 'wholeMap':
-          setWholeMaps((n) => n + 1);
+          tellNow(true);
           return;
         case 'walkToHex':
           now.map.walkTo(Number(ask.q), Number(ask.r), Number(ask.island));
@@ -323,7 +328,7 @@ export function useCompanionPage(app: CompanionPageApp): number {
       gone = true;
       unlisten?.();
     };
-  }, [listen, appRef, news]);
+  }, [listen, appRef, news, teller]);
 
   return hellos;
 }

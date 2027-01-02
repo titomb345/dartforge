@@ -7,7 +7,7 @@ import { useSecondTick } from '../hooks/useSecondTick';
 import type { PhoneRunning } from '../lib/companion';
 import { cn } from '../lib/cn';
 import { formatCountdown } from '../lib/panelUtils';
-import { link, type Told } from './link';
+import { link, useTold } from './link';
 import { buzz } from './typing';
 
 /** More dots than this say no more */
@@ -126,8 +126,8 @@ function Row({ thing: r, at }: { thing: PhoneRunning; at: number }) {
   );
 }
 
-export function RunningList({ told, onClose }: { told: Told; onClose: () => void }) {
-  const { running, runningAt } = told;
+export function RunningList({ onClose }: { onClose: () => void }) {
+  const { running, runningAt } = useTold('running', 'runningAt');
   // What you started comes first here: that is what one is in a hurry to stop
   const list = [...running.filter((r) => !r.scheduled), ...running.filter((r) => r.scheduled)];
   const none = list.length === 0;

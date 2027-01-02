@@ -23,7 +23,12 @@
 import { HexMapStore } from '../../src/lib/hexMap';
 import type { HexTerrainType } from '../../src/lib/hexTerrainPatterns';
 import { joinMaps, type MapStores } from '../../src/lib/mapJoin';
-import { SHARED_MAP_FILE, SharedMapFile, lastSighting } from '../../src/lib/sharedMap';
+import {
+  SHARED_MAP_FILE,
+  SharedMapFile,
+  lastSighting,
+  mayHoldNewer,
+} from '../../src/lib/sharedMap';
 import { learnWay } from '../../src/lib/townDoorways';
 import { TownMapStore, type Town, type TownRoom } from '../../src/lib/townMap';
 import { parseTownExits, type TownDir, type TownRoomBlock } from '../../src/lib/townParser';
@@ -500,6 +505,25 @@ const copy = (m: MapStores): MapStores => ({
       end.town.room(end.town.pos)?.name === 'Pier',
     `E: and it writes the shared file (${places(end)})`
   );
+}
+
+// Whether an old file has anything new is told from its text
+{
+  const map = { hex: hexes(0, 2), town: new TownMapStore() };
+  map.hex.setNotes(0, 0, 0, 'he wrote "lastSeen":9999999');
+  const cell = [...map.hex.allCells()][5];
+  cell.lastSeen = 123456;
+  const said = {
+    mapData: map.hex.serialize(),
+    townData: { towns: [{ rooms: [{ lastSeen: 9 }] }] },
+  };
+  const newest = lastSighting(map);
+  check(newest === 123456 && JSON.stringify(said).includes('9999999'), 'the newest hex counts');
+  for (const text of [JSON.stringify(said), JSON.stringify(said, null, 2)]) {
+    check(mayHoldNewer(text, newest - 1) && mayHoldNewer(text, 0), 'something newer is found');
+    check(!mayHoldNewer(text, newest), 'nothing newer, whatever a note says');
+  }
+  check(!mayHoldNewer('{"mapData":{"cells":{}}}', 0), 'an empty map has nothing');
 }
 
 if (failures > 0) process.exit(1);

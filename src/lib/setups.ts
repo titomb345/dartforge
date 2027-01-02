@@ -165,11 +165,18 @@ export interface SetupUse {
 
 /** The setup each period had; -1 where it changed, or was not known */
 export function setupsAlong(periods: readonly Period[], eras: readonly Era[]): number[] {
-  return periods.map((p) => {
-    if (p.endsAt === null) return -1;
-    const begins = p.endsAt - p.minutes * 60_000;
-    const era = eras.find((e) => e.at <= begins + 60_000 && e.until >= p.endsAt! - 60_000);
-    return era?.setup ?? -1;
+  // Both are in the order of time, so the eras that were over before one
+  // period need no look for the next
+  let first = 0;
+  let last = -Infinity;
+  return periods.map(({ endsAt, minutes }) => {
+    if (endsAt === null) return -1;
+    const begins = endsAt - minutes * 60_000;
+    if (endsAt < last) first = 0;
+    last = endsAt;
+    while (first < eras.length && eras[first].until < endsAt - 60_000) first++;
+    const era = eras[first];
+    return era && era.at <= begins + 60_000 ? era.setup : -1;
   });
 }
 

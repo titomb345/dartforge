@@ -44,3 +44,22 @@ export function rawWrite(term: Terminal, data: string) {
 export function smartWrite(term: Terminal, data: string) {
   writeWithTime(term, wrapFor(term, data, true));
 }
+
+/**
+ * Whether the player has scrolled up from the newest line: `tell` is called when
+ * that changes, and only then. xterm speaks up at every line, and React keeps
+ * each update of a state (also one to the value it has) until the component
+ * is next drawn, which for the game screen can be days away.
+ */
+export function watchScrolledUp(term: Terminal, tell: (up: boolean) => void): () => void {
+  let was = false;
+  const look = () => {
+    const { baseY, viewportY } = term.buffer.active;
+    const up = baseY > viewportY;
+    if (up === was) return;
+    was = up;
+    tell(up);
+  };
+  const watches = [term.onScroll(look), term.onWriteParsed(look)];
+  return () => watches.forEach((w) => w.dispose());
+}

@@ -7,7 +7,8 @@
  *     first render already has the current data. A pop-up it opened, a guide
  *     spotlight on something inside it, and `alwaysLive` each keep it live.
  *  2. useSecondTick: one timer for all callers, none left behind, quiet while
- *     the window is hidden and caught up when it shows.
+ *     the window is hidden and caught up when it shows. useEachSecond renders
+ *     only when the number it reads is another.
  *  3. useImproveCounters: the beat of a running counter re-renders nothing,
  *     yet the elapsed time is right when asked for and the period still rolls
  *     over; a suspension is still not counted.
@@ -54,7 +55,7 @@ const { SpotlightProvider, useSpotlight } = await import('../src/contexts/Spotli
 const { useKeepPanelLive } = await import('../src/contexts/PanelLiveContext');
 const { WhoProvider, useWhoContext } = await import('../src/contexts/WhoContext');
 const { DataStoreContext } = await import('../src/contexts/DataStoreContext');
-const { useSecondTick } = await import('../src/hooks/useSecondTick');
+const { useEachSecond, useSecondTick } = await import('../src/hooks/useSecondTick');
 const { useImproveCounters } = await import('../src/hooks/useImproveCounters');
 const { useGameClock } = await import('../src/hooks/useGameClock');
 const { useAura } = await import('../src/hooks/useAura');
@@ -250,6 +251,20 @@ console.log('2. useSecondTick');
   check('caught up as soon as it shows', renders === 3, renders);
   await m.render(three(false));
   check('no timer when none is active', timers.size === 0, timers.size);
+  // What is only a new number once a minute renders once a minute
+  const from = now;
+  let shown = -1;
+  const Minutes = () => {
+    shown = useEachSecond(() => Math.floor((now - from) / 60_000));
+    renders++;
+    return null;
+  };
+  await m.render(h(Minutes));
+  renders = 0;
+  await pass(59_000);
+  check('the same number renders nothing', renders === 0 && shown === 0, renders);
+  await pass(2000);
+  check('another one does', renders === 1 && shown === 1, [renders, shown]);
   await m.unmount();
 }
 

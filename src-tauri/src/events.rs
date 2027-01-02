@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 pub const MUD_OUTPUT_EVENT: &str = "mud:output";
 pub const CONNECTION_STATUS_EVENT: &str = "mud:connection-status";
+/// The window is about to close: what is not saved yet has to be
+pub const APP_CLOSING_EVENT: &str = "app:closing";
 /// GMCP messages
 pub const GMCP_EVENT: &str = "mud:gmcp";
 

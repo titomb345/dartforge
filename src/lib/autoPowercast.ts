@@ -53,7 +53,8 @@
  */
 
 import type { ConcentrationLevel } from './concentrationPatterns';
-import { findAuraLevel, type AuraLevel } from './auraPatterns';
+import type { AuraLevel } from './auraPatterns';
+import { sanitizeAuraTarget, targetLevel, targetWords } from './maxAura';
 import {
   CHANNEL_LOST,
   CHANNEL_NO_AURA,
@@ -97,7 +98,7 @@ export interface AutoPowercastConfig {
   channelPower: number;
   /** Channels to store before discharging and casting. */
   channelCount: number;
-  /** Aura level key to wait for before channelling. Null = don't check aura. */
+  /** Aura to wait for before channelling: a level's key or MAX. Null = don't check aura. */
   auraTarget: string | null;
   /** Who is taught between powercasts. Empty = nobody, teaching is left alone. */
   student: string;
@@ -141,8 +142,7 @@ export function sanitizePowercastConfig(
     delaySec: num(raw?.delaySec, d.delaySec, 0),
     channelPower: num(raw?.channelPower, d.channelPower, 1),
     channelCount: num(raw?.channelCount, d.channelCount, 1),
-    auraTarget:
-      typeof raw?.auraTarget === 'string' ? (findAuraLevel(raw.auraTarget)?.key ?? null) : null,
+    auraTarget: sanitizeAuraTarget(raw?.auraTarget),
     student: typeof raw?.student === 'string' ? raw.student.trim() : d.student,
   };
 }
@@ -200,6 +200,15 @@ const REPLY_TIMEOUT = 60_000;
 /** Safety net so a powercast that never answers can't stall the loop (ms). */
 const CAST_TIMEOUT = 120_000;
 
+/** Where a run is, for one that goes on after a reconnect (autoKeep.ts) */
+export interface AutoPowercastProgress {
+  next: 'channel' | 'continue' | 'discharge' | 'cast';
+  channelsDone: number;
+  cycleCount: number;
+  paused: boolean;
+  teachingPaused: boolean;
+}
+
 export class AutoPowercast {
   private _active = false;
   private _paused = false;
@@ -241,6 +250,23 @@ export class AutoPowercast {
   onChange: (() => void) | null = null;
   /** Callback invoked when the per-character config is edited — wire to persistence. */
   onConfigChange: ((config: AutoPowercastConfig) => void) | null = null;
+  /** For the next start only: go on from here */
+  startFrom: AutoPowercastProgress | null = null;
+
+  progress(): AutoPowercastProgress {
+    let next: AutoPowercastProgress['next'] = 'channel';
+    if (this._phase === 'channelling') next = 'continue';
+    // (One that did go out finds the focus empty, and a new round begins)
+    else if (this._awaitingDischarge) next = 'discharge';
+    else if (this._waitingFor) next = this._waitingFor === 'resume' ? 'continue' : this._waitingFor;
+    return {
+      next,
+      channelsDone: next === 'channel' ? 0 : this._channelsDone,
+      cycleCount: this._cycleCount,
+      paused: this._paused,
+      teachingPaused: this._teachingPaused,
+    };
+  }
 
   get active(): boolean {
     return this._active;
@@ -264,7 +290,7 @@ export class AutoPowercast {
 
   /** The aura level being waited for, if any. */
   get auraLevel(): AuraLevel | null {
-    return this._config.auraTarget ? findAuraLevel(this._config.auraTarget) : null;
+    return targetLevel(this._config.auraTarget);
   }
 
   /** Apply a character's config silently (loading from disk / swapping characters). */
@@ -297,6 +323,19 @@ export class AutoPowercast {
     this._executeFn = execute;
     this._echoFn = echo;
     this._vitalsFn = vitals;
+
+    const from = this.startFrom;
+    this.startFrom = null;
+    if (from) {
+      this._cycleCount = from.cycleCount;
+      this._channelsDone = from.channelsDone;
+      this._paused = from.paused;
+      this._teachingPaused = from.teachingPaused;
+      this._beginWait(from.next, from.next === 'channel');
+      if (from.next === 'channel') this._teachAgain();
+      echo(`[Autopowercast: ${from.paused ? 'still paused' : 'going on'} with ${this._stored()}]`);
+      return;
+    }
 
     const c = this._config;
     const held = c.container ? `, out of ${c.container} to discharge` : '';
@@ -508,8 +547,9 @@ export class AutoPowercast {
   private _announceWait(next: AutoPowercastNext): void {
     // Running out of aura is echoed as it happens, not here.
     if (next === 'resume') return;
-    const level = next === 'channel' || next === 'continue' ? this.auraLevel : null;
-    const what = level ? `full concentration and ${auraPhrase(level.label)}` : 'full concentration';
+    const aura =
+      next === 'channel' || next === 'continue' ? targetWords(this._config.auraTarget) : null;
+    const what = aura ? `full concentration and ${aura}` : 'full concentration';
     const then = {
       channel: 'channelling',
       continue: 'channelling',
@@ -789,12 +829,6 @@ export class AutoPowercast {
   private _onChange(): void {
     this.onChange?.();
   }
-}
-
-/** "a violet aura" / "an intense violet aura", lowercased, for echoes and tooltips. */
-export function auraPhrase(label: string): string {
-  const name = label.toLowerCase();
-  return `${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name} aura`;
 }
 
 /** "+3" / "-5" / "0" — how the modifier reads in echoes. */

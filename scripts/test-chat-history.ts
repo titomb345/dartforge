@@ -120,6 +120,21 @@ same(writes['chat-history.json'] ?? 0, 0, 'a message leaves the large file alone
 const all = ['old1', 'old2', 'old3', 'a', 'b'];
 const quit = disk;
 
+// A session after another, few words in each: they gather in the small file
+await start(quit);
+for (const said of ['s1', 's2', 's3']) {
+  await hear(said);
+  await settle();
+  same(writes['chat-history.json'] ?? 0, 0, 'nor does a login write the large file');
+  await start(disk);
+}
+same([texts(), unique()], [[...all, 's1', 's2', 's3'], true], 'and nothing is lost by that');
+for (let i = 0; i < 300; i++) await hear(`m${i}`);
+await settle();
+same(writes['chat-history.json'], 1, 'until they are many');
+await start(disk);
+same([texts().length, texts().at(-1), unique()], [308, 'm299', true], 'folded in, once each');
+
 // Every state the files were in, from the next login on
 await start(quit);
 same(texts(), all, 'all there after a restart');
@@ -210,7 +225,10 @@ same(texts(), ['old1', 'old2', 'meanwhile'], 'and saved');
 const lately = (n: number, message: string) => ({ ...old(n), message, raw: message });
 const both: Files = {
   'chat-history.json': { 'messages:tester': [lately(1, 'old1'), lately(2, 'old2')] },
-  'chat-recent.json': { 'messages:tester': [lately(3, 'a'), lately(4, 'b')] },
+  // (Stopped while folding: one is in both)
+  'chat-recent.json': {
+    'messages:tester': [2, 3, 4].map((n) => lately(n, ['old2', 'a', 'b'][n - 2])),
+  },
 };
 onDisk = both;
 held.add('chat-history.json');

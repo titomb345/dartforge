@@ -10,7 +10,7 @@
  * test is skipped, except on CI, where that is a failure.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PhoneButton, PhoneChatMessage, PhoneItem, PhoneRunning } from '../src/lib/companion';
@@ -73,6 +73,9 @@ const chimes: Record<string, Buffer> = {
 };
 const fetched: string[] = [];
 let connections = 0;
+let address = '';
+/** What a page is told of the text when it connects */
+let replay: { run?: string; goesOn?: boolean; text?: object[] } = {};
 /** What the page sent: commands as text, the rest as objects */
 const commands: string[] = [];
 const told: Record<string, unknown>[] = [];
@@ -84,9 +87,12 @@ const { url, send, drop, close } = await standIn({
     fetched.push(name);
     return chimes[name] ?? null;
   },
-  onConnect: () => {
+  onConnect: (asked) => {
     connections++;
-    send({ type: 'replay', phase: 'start' });
+    address = asked;
+    const { text = [], ...start } = replay;
+    send({ type: 'replay', phase: 'start', ...start });
+    for (const m of text) send({ type: 'output', ...m });
     send({ type: 'replay', phase: 'end' });
   },
   onText: (text) => {
@@ -162,8 +168,10 @@ try {
       cdp.send(JSON.stringify({ id: nextId, method, params }));
     });
   const run = async <T>(expression: string) =>
-    ((await call('Runtime.evaluate', { expression, returnByValue: true })).result as { value: T })
-      ?.value;
+    (
+      (await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))
+        .result as { value: T }
+    )?.value;
   /** A real touch (Chrome adds the click), which is what lets a page make sound */
   const tap = async (selector: string) => {
     const at = await run<{ x: number; y: number }>(
@@ -182,6 +190,10 @@ try {
     send({ type: 'output', data: `${text}\r\n` });
     await until('the page', () =>
       run<boolean>(`document.getElementById('output').textContent.includes('${text}')`)
+    );
+    // (And what fits itself to a new size has done so)
+    await run(
+      `new Promise(function(done) { requestAnimationFrame(function() { setTimeout(done); }); })`
     );
   };
   const sound = async (name: string) => {
@@ -311,6 +323,30 @@ try {
   await key('Enter', 13);
   await until('a typed command', () => commands.includes('look'));
   check('the line is empty after sending', (await line()) === '');
+  const helps = () =>
+    run<string>(
+      `['autocomplete', 'autocorrect'].map(function(a) { return document.getElementById('cmd-input').getAttribute(a); }).join()`
+    );
+  check('the phone may suggest and correct words', (await helps()) === 'on,on', await helps());
+  // With suggestions a word stays open until it is picked or sent
+  const compose = (text: string) =>
+    call('Input.imeSetComposition', {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    });
+  await compose('smile');
+  await tap('#send-btn');
+  await until('a word sent while still open', () => commands.includes('smile'));
+  check('nothing of it stays', (await line()) === '', await line());
+  await type(' bow ');
+  await tap('#send-btn');
+  await until('a picked word without its spaces', () => commands.includes('bow'));
+  await compose('no');
+  await compose('nod');
+  await key('Enter', 13);
+  await until('the next one', () => commands.includes('nod'));
+  check('nor of that one', (await line()) === '', await line());
   await tapWords('NE', '#pad');
   await until('a step from the pad', () => commands.includes('ne'));
 
@@ -381,6 +417,18 @@ try {
   await tap('#quick-rest button:last-child');
   await until('the last of them', () => asked({ type: 'quickbutton', id: 'm11' }).length === 1);
   await until('the rest to close', async () => !(await isThere('#quick-rest')));
+  await size(851, 790);
+  await settle();
+  await until('one line of them on a tablet', () =>
+    run<boolean>(
+      `Array.from(document.querySelectorAll('#quickbtns > button')).filter(function(b) { return b.offsetWidth > 0; }).every(function(b, i, all) { return b.offsetTop === all[0].offsetTop; })`
+    )
+  );
+  check(
+    'and there too the rest are counted',
+    (await seen()) < 12 && (await text('#quick-more')) === `+${12 - (await seen())}`,
+    `${await seen()} ${await text('#quick-more')}`
+  );
   await size(1536, 730);
   await settle();
   await until('all of them on a laptop', async () => (await seen()) === 12);
@@ -443,7 +491,16 @@ try {
   // The game asks for a password, and the connection drops halfway through it
   const input = (passwordMode: boolean, atPrompt = passwordMode) =>
     send({ type: 'state', key: 'input', data: { passwordMode, atPrompt } });
-  const kind = () => run<string>(`document.getElementById('cmd-input').type`);
+  // (The command line itself may never turn into one: phone keyboards would take it for
+  // a password until the page is reloaded, without swiping or corrections)
+  const kind = () =>
+    run<string>(
+      `Array.from(document.querySelectorAll('#cmd-input, #cmd-password')).filter(function(f) { return f.offsetWidth > 0; }).map(function(f) { return f.type; }).join()`
+    );
+  const secret = () => run<string>(`document.getElementById('cmd-password').value`);
+  const focused = () => run<string>('document.activeElement.id');
+  await run(`document.getElementById('cmd-input').focus()`);
+  await type('hu');
   const pad = async (code: string, digit: string) => {
     const press = { key: digit, code, text: digit, windowsVirtualKeyCode: 96 + Number(digit) };
     await call('Input.dispatchKeyEvent', { type: 'keyDown', ...press });
@@ -451,19 +508,20 @@ try {
   };
   input(true);
   await until('a password field', async () => (await kind()) === 'password');
-  await run(`document.getElementById('cmd-input').focus()`);
-  // (Chrome left the cursor stuck in front here, most often after a moment:
-  // `freshCursor` and `cursorBehind` in typing.ts)
+  check('the cursor is in it', (await focused()) === 'cmd-password', await focused());
+  check('the line stays a line', await run(`document.getElementById('cmd-input').type === 'text'`));
   await run(
     `new Promise(function(done) { requestAnimationFrame(function() { setTimeout(function() { done(1); }, 100); }); })`
   );
-  await type('hunt');
+  await type('nt');
   await pad('Numpad8', '8');
-  check('the number pad types digits there', (await line()) === 'hunt8', await line());
+  check('the number pad types digits there', (await secret()) === 'hunt8', await secret());
+  check('nothing of it is on the line', (await line()) === '');
   check('and walks nowhere', !commands.includes('n'));
   input(false);
   await until('a plain field', async () => (await kind()) === 'text');
-  check('half a password does not turn readable', (await line()) === '');
+  check('half a password does not turn readable', (await line()) === '' && !(await secret()));
+  check('and the cursor is back on the line', (await focused()) === 'cmd-input', await focused());
   await pad('Numpad8', '8');
   await until('the number pad to walk again', () => commands.includes('n'));
 
@@ -480,6 +538,75 @@ try {
     (await colorOf('red two')) === (await colorOf('red one')) && !(await colorOf('plain')),
     [await colorOf('red one'), await colorOf('red two'), await colorOf('plain')]
   );
+
+  // The text is laid out in blocks of a few lines: nobody may see where they meet
+  const added = Array.from({ length: 200 }, (_, i) => (i % 7 === 3 ? '' : `line ${i} of it`));
+  const whole = `${added.join('\r\n')}\r\n`;
+  for (let from = 0; from < whole.length; from += 137)
+    // (In pieces that end anywhere but between the two characters of a line's end)
+    send({ type: 'output', data: whole.slice(from, from + 137).replace(/\r/g, '') });
+  await settle();
+  check(
+    'every line is there once and in its place',
+    (await text('#output'))!.includes(`\n${added.join('\n')}\nsettled`)
+  );
+  const blocks = await run<number[]>(
+    `Array.from(document.getElementById('output').children).map(function(b) { return b.textContent.split('\\n').length - 1; })`
+  );
+  check('no block grows long', blocks.length > 6 && Math.max(...blocks) <= 30, blocks);
+  check(
+    'a line is as high as any other wherever a block ends',
+    await run<boolean>(`(function() {
+      var tall = Array.from(document.getElementById('output').children).slice(1, -1).map(function(b) { return b.offsetHeight / (b.textContent.split('\\n').length - 1); });
+      return tall.length > 4 && tall.every(function(h) { return Math.abs(h - tall[0]) < 0.6; });
+    })()`)
+  );
+  check(
+    'copied, it has no other lines than the game sent',
+    await run<boolean>(
+      `(function() { var s = getSelection(); s.selectAllChildren(document.getElementById('output')); var t = String(s); s.removeAllRanges(); return t.indexOf(${JSON.stringify(added.slice(4).join('\n'))}) > 0; })()`
+    )
+  );
+
+  // The quick buttons are measured when they are drawn: not for a change elsewhere
+  send({ type: 'state', key: 'quickbuttons', data: many });
+  await running(who);
+  await run(`(function() {
+    window.measured = 0;
+    new MutationObserver(function(all) { measured += all.length; }).observe(document.getElementById('quickbtns'), { attributes: true, subtree: true });
+  })()`);
+  for (const label of ['steady', 'winded'])
+    send({
+      type: 'vitals',
+      readouts: [{ key: 'movement', label, color: '#fff', danger: false, severity: 1 }],
+    });
+  await settle();
+  check('a vital leaves the quick buttons alone', (await run('measured')) === 0);
+  check('and is shown', await isThere('[aria-label="movement: winded"]'));
+  // A phone has no room for the words of all: a tap opens them, another closes them
+  send({
+    type: 'vitals',
+    readouts: ['health', 'concentration', 'hunger', 'thirst', 'encumbrance'].map((name, i) => ({
+      ...{ key: name, label: `somewhat bad ${name}`, color: '#fff', danger: false },
+      ...{ severity: i, small: true, hidden: name === 'hunger' },
+    })),
+  });
+  await settle();
+  const worded = () =>
+    run<number>(
+      `Array.from(document.querySelectorAll('[data-words]')).filter(function(w) { var r = w.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth; }).length`
+    );
+  check('not all have their words', (await worded()) < 5, await worded());
+  await tap('#vitals button');
+  check('a tap shows the words of all', (await worded()) === 5, await worded());
+  check(
+    'an outline for the one whose lines are hidden',
+    (await run('document.querySelectorAll("#vitals [data-filled=false]").length')) === 1
+  );
+  await tap('#vitals-open');
+  check('and back', (await worded()) < 5, await worded());
+  send({ type: 'state', key: 'quickbuttons', data: [quickButton] });
+  await running();
 
   // Chat
   const said = (id: number, sender: string, message: string): PhoneChatMessage => ({
@@ -517,6 +644,17 @@ try {
   send({ type: 'news', key: 'map', data: teller.tell(hexes, new TownMapStore(), true) });
   send({ type: 'news', key: 'place', data: place });
   await until('the map', () => run('!!document.querySelector("[data-panel=map] canvas")'));
+  await settle();
+  // Closed and opened again: it has the map still, and says how new it is
+  await tapWords('Map', '#bar');
+  await until('the map to close', () => run('!document.querySelector("[data-panel=map]")'));
+  const showsBefore = asked({ do: 'show', what: 'map', on: true }).length;
+  await tapWords('Map', '#bar');
+  await until('the map at once', () => run('!!document.querySelector("[data-panel=map] canvas")'));
+  const again = await until('the ask for what is new', () =>
+    asked({ do: 'show', what: 'map', on: true }).at(showsBefore)
+  );
+  check('it asks only for what changed since', again.have === teller.last, again);
   await settle();
   // It is drawn as the computer's map is set to be
   const drawing = () =>
@@ -830,9 +968,9 @@ try {
   };
   await waits({ label: 'Casting', next: [], count: 0 });
   check('an amber line while a cast lasts', await amber());
-  check('and why', (await word()) === 'Casting, commands wait', await word());
+  check('and why', (await word()) === 'Casting', await word());
   await waits({ label: 'Casting', next: ['look', 'n'], count: 3 });
-  check('how many wait', (await word()) === 'Casting, 3 waiting', await word());
+  check('how many wait', (await word()) === 'Casting +3', await word());
   await waits(null);
   check('over: as it was', !(await amber()) && (await word()) === 'Command');
 
@@ -849,6 +987,22 @@ try {
   await key('Enter', 13);
   await until('the newest on the line', async () => (await line()) === 'open east door');
   check('and the list is gone', await run('!document.querySelector("#history")'));
+  await run(`document.getElementById('cmd-input').value = ''`);
+  // One more is told alone: an earlier one like it goes, and the oldest falls off
+  send({ type: 'sent', command: 'look', kept: 4 });
+  send({ type: 'sent', command: 'wave', kept: 4 });
+  await settle();
+  await tapWords('Commands sent before');
+  await until('the list', () => isThere('#history'));
+  const listed = await run<string[]>(
+    `Array.from(document.querySelectorAll('#history .overflow-y-auto button')).map(function(b) { return b.textContent; })`
+  );
+  check(
+    'one more command joins the list',
+    listed.join() === 'open east door,get bread,look,wave',
+    listed
+  );
+  await tapWords('wave', '#history');
   await run(`document.getElementById('cmd-input').value = ''`);
 
   // The connection
@@ -869,7 +1023,52 @@ try {
   await sound('Impsound');
   check('sounds go on after that', (await run<number[]>('played')).at(-1) === lengths[1]);
 
+  // Away for a moment: it says what it has of the text, and gets only the rest
+  const comesBack = async (next: typeof replay) => {
+    replay = next;
+    // (It says hello once it has read all of that)
+    const hellos = () => asked({ do: 'hello' }).length;
+    const had = hellos();
+    drop();
+    await until('it to come back', () => hellos() > had);
+    return run<string>(`document.getElementById('output').textContent`);
+  };
+  await comesBack({ run: 'a', text: [{ data: 'first\r\n', end: 7 }] });
+  send({ type: 'output', data: 'second\r\n', end: 15 });
+  await shows('the second line', '#output', 'second');
+  const more = await comesBack({ run: 'a', goesOn: true, text: [{ data: 'third\r\n', end: 22 }] });
+  check('it says what it has of the text', address === '/ws?had=a-15', address);
+  check('what it missed comes below the rest', more === 'first\nsecond\nthird\n', more);
+  const same = await comesBack({ run: 'a', goesOn: true });
+  check('nothing missed, nothing changed', same === more && address === '/ws?had=a-22', address);
+  const anew = await comesBack({ run: 'b', text: [{ data: 'all of it\r\n', end: 11 }] });
+  check('all of the text takes the place of the old', anew === 'all of it\n', anew);
+  replay = {};
+
+  // Nobody looks at the page: it need not follow the text until somebody does
+  const away = (hidden: boolean) =>
+    run(
+      `Object.defineProperty(document, 'hidden', { value: ${hidden}, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`
+    );
+  const fromEnd = () =>
+    run<number>(
+      `(function() { var o = document.getElementById('output'); return o.scrollHeight - o.scrollTop - o.clientHeight; })()`
+    );
+  await away(true);
+  send({ type: 'output', data: 'a line\r\n'.repeat(300) });
+  await settle();
+  await away(false);
+  check('it is at the newest line when looked at again', (await fromEnd()) < 2, await fromEnd());
+
   check('no script errors', (await run<string[]>('errors')).length === 0, await run('errors'));
+
+  // The app was updated while the page was open: its map can't be had any more
+  const map = readdirSync(join(built.dir, 'assets')).find((f) => f.startsWith('MapView'));
+  rmSync(join(built.dir, 'assets', map!));
+  await run(`localStorage.setItem('df-panels', '["map"]')`);
+  await call('Page.reload', { ignoreCache: true });
+  await shows('that the map is missing', '[data-panel=map]', 'Tap to load the page again');
+  check('the game goes on', await isThere('#output'));
 
   if (process.env.SCREENSHOT) {
     const shot = await call('Page.captureScreenshot');

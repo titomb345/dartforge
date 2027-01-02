@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useImproveCounterContext } from '../contexts/ImproveCounterContext';
 import { useElementWidth } from '../hooks/useElementWidth';
-import { useSecondTick } from '../hooks/useSecondTick';
+import { useEachSecond } from '../hooks/useSecondTick';
 import { cn } from '../lib/cn';
 import {
   barMinutes,
@@ -57,10 +57,11 @@ const GROUP_GAP = 9;
 const time = (minutes: number) => shortTime(minutes * 60_000).replace(' 0m', '');
 const rate = (n: number) => (n >= 99.5 ? n.toFixed(0) : n.toFixed(1));
 const imps = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'imp' : 'imps'}`;
-const day = (ms: number) =>
-  new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-const hour = (ms: number) =>
-  new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+// (One of each for all: making it anew for every bar is slow)
+const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+const HOUR = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const day = (ms: number) => DAY.format(ms);
+const hour = (ms: number) => HOUR.format(ms);
 
 /** When a part of the counter began: "Dec 24, 9:40 PM", or how much was counted before it */
 function whenOf(periods: readonly Period[], span: Span): string {
@@ -123,9 +124,10 @@ export function CounterCharts({ counterId, onClose }: { counterId: string; onClo
 
 function Charts({ counter, periodMinutes }: { counter: ImproveCounter; periodMinutes: number }) {
   const ctx = useImproveCounterContext();
-  useSecondTick(counter.status === 'running');
-  const progress = ctx.getPeriodProgress(counter);
-  const openMinutes = progress.active ? Math.floor(progress.elapsedMs / 60_000) : 0;
+  const openMinutes = useEachSecond(() => {
+    const progress = ctx.getPeriodProgress(counter);
+    return progress.active ? Math.floor(progress.elapsedMs / 60_000) : 0;
+  }, counter.status === 'running');
   const minutes = barMinutes(counter, periodMinutes);
   // (By the minute, or when an improve comes)
   const periods = useMemo(
@@ -167,7 +169,11 @@ function Charts({ counter, periodMinutes }: { counter: ImproveCounter; periodMin
 
   const stretches = useMemo(() => stretchesOf(periods, span), [periods, span]);
   const skills = useMemo(() => skillTotals(periods, span), [periods, span]);
-  const everSkills = useMemo(() => skillTotals(periods, all), [periods, all]);
+  const everSkills = useMemo(
+    () => (zoom ? skillTotals(periods, all) : skills),
+    [zoom, skills, periods, all]
+  );
+  const hours = useMemo(() => hoursOfStretches(periods, stretches), [periods, stretches]);
   const trends = useMemo(
     () => skillTrends(counter, minutes, openMinutes),
     [counter, minutes, openMinutes]
@@ -321,7 +327,7 @@ function Charts({ counter, periodMinutes }: { counter: ImproveCounter; periodMin
       {!compared && (
         <div className="grid grid-cols-[1.25fr_1fr_1.35fr] border-t border-border-subtle h-[164px] shrink-0">
           <BestStretches periods={periods} stretches={stretches} colors={colors} onOpen={setZoom} />
-          <HourByHour hours={hoursOfStretches(periods, stretches)} />
+          <HourByHour hours={hours} />
           <WorthKnowing
             periods={periods}
             stretches={stretches}
@@ -887,7 +893,7 @@ function Growth({
 }
 
 /** The days under the bars, or how much was counted since, as far as there is room */
-function Dates({
+const Dates = memo(function Dates({
   periods,
   bars,
   width,
@@ -897,21 +903,18 @@ function Dates({
   width: number;
 }) {
   const marks: { x: number; text: string }[] = [];
-  let last = '';
-  for (const bar of bars) {
+  bars.forEach((bar, i) => {
+    const before = marks[marks.length - 1];
+    if (before && bar.x - before.x < before.text.length * 6 + 12) return;
     const first = periods[bar.from];
     let text: string;
     if (first.endsAt !== null) text = day(first.endsAt - first.minutes * 60_000);
-    else if (bar === bars[0] || bar.group !== bars[bars.indexOf(bar) - 1].group)
+    else if (bar.group !== bars[i - 1]?.group)
       text = `${time(periods.slice(bar.from).reduce((sum, p) => sum + p.minutes, 0))} ago`;
-    else continue;
-    if (text === last) continue;
-    const before = marks[marks.length - 1];
-    if (before && bar.x - before.x < before.text.length * 6 + 12) continue;
-    if (bar.x > width - text.length * 6) continue;
+    else return;
+    if (text === before?.text || bar.x > width - text.length * 6) return;
     marks.push({ x: bar.x, text });
-    last = text;
-  }
+  });
   return (
     <svg width={width} height={AXIS_HEIGHT} className="block">
       {marks.map(({ x, text }) => (
@@ -924,12 +927,12 @@ function Dates({
       ))}
     </svg>
   );
-}
+});
 
 /** A stretch says something about the pace from this length on */
 const RANKED_MINUTES = 60;
 
-function BestStretches({
+const BestStretches = memo(function BestStretches({
   periods,
   stretches,
   colors,
@@ -983,7 +986,7 @@ function BestStretches({
       ))}
     </WindowCard>
   );
-}
+});
 
 const HOURS_SHOWN = 8;
 const HOUR_BAR = 74;

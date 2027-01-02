@@ -5,11 +5,25 @@
 
 import { ansiToHtml, newPen } from './ansi';
 
-/** Pieces of text kept, as they came */
-const MAX_PIECES = 2000;
+/** Pieces kept, a few to a line with colors: at least what the desktop sends again */
+const MAX_PIECES = 8000;
+/** Lines to a block. Whatever is added to a block has the browser lay out all
+ *  of it again: with the whole text in a single one, a line cost more the more
+ *  text there was above it */
+const BLOCK_LINES = 30;
+
+/** Some lines of the text, below those of the block before */
+interface Block {
+  el: HTMLElement;
+  lines: number;
+  pieces: number;
+}
 
 class Screen {
   private box: HTMLElement | null = null;
+  /** Oldest first. New text goes into the last one */
+  private blocks: Block[] = [];
+  private pieces = 0;
   private waiting: string[] = [];
   /** A color can begin in one piece and end in the next */
   private pen = newPen();
@@ -29,10 +43,54 @@ class Screen {
       box.addEventListener(event, this.byUser, { passive: true });
     box.addEventListener('scroll', this.scrolled);
     new ResizeObserver(this.keepUp).observe(box);
-    box.innerHTML = this.waiting.map((text) => ansiToHtml(text, this.pen)).join('');
+    document.addEventListener('visibilitychange', this.keepUp);
+    this.empty();
+    for (const text of this.waiting) this.add(text);
     this.waiting = [];
     this.keepUp();
   };
+
+  private empty() {
+    this.box?.replaceChildren();
+    this.blocks = [];
+    this.pieces = 0;
+  }
+
+  /** The block that has room for another line */
+  private open(): Block {
+    const last = this.blocks[this.blocks.length - 1];
+    if (last && last.lines < BLOCK_LINES) return last;
+    const block: Block = { el: document.createElement('div'), lines: 0, pieces: 0 };
+    this.box!.append(block.el);
+    this.blocks.push(block);
+    return block;
+  }
+
+  private add(text: string) {
+    for (let from = 0; from < text.length; ) {
+      const block = this.open();
+      // (A block ends where a line does, never within one)
+      let to = from;
+      while (block.lines < BLOCK_LINES) {
+        const end = text.indexOf('\n', to);
+        if (end < 0) {
+          to = text.length;
+          break;
+        }
+        to = end + 1;
+        block.lines++;
+      }
+      block.el.insertAdjacentHTML('beforeend', ansiToHtml(text.slice(from, to), this.pen));
+      this.pieces += block.el.childNodes.length - block.pieces;
+      block.pieces = block.el.childNodes.length;
+      from = to;
+    }
+    while (this.blocks.length > 1 && this.pieces - this.blocks[0].pieces >= MAX_PIECES) {
+      const oldest = this.blocks.shift()!;
+      this.pieces -= oldest.pieces;
+      oldest.el.remove();
+    }
+  }
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -58,9 +116,10 @@ class Screen {
     if (was !== this.follow) this.changed();
   };
 
-  /** Something changed size: stay at the newest line */
+  /** Something changed size: stay at the newest line. (Not while nobody sees
+   *  it: the browser would lay out all that comes for this alone) */
   keepUp = () => {
-    if (this.box && this.follow) this.box.scrollTop = this.box.scrollHeight;
+    if (this.box && this.follow && !document.hidden) this.box.scrollTop = this.box.scrollHeight;
   };
 
   toEnd = () => {
@@ -74,8 +133,7 @@ class Screen {
     const first = !this.something;
     this.something = true;
     if (this.box) {
-      this.box.insertAdjacentHTML('beforeend', ansiToHtml(text, this.pen));
-      while (this.box.childNodes.length > MAX_PIECES) this.box.firstChild!.remove();
+      this.add(text);
       this.keepUp();
     } else this.waiting.push(text);
     if (first) this.changed();
@@ -84,7 +142,7 @@ class Screen {
   clear = () => {
     this.waiting = [];
     this.pen = newPen();
-    if (this.box) this.box.innerHTML = '';
+    this.empty();
     this.something = false;
     this.follow = true;
     this.changed();

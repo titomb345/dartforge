@@ -40,11 +40,19 @@ export function spokenTo(msg: ChatMessage): string | null {
   return msg.raw.match(SPOKEN_TO_RE)?.[1] ?? (msg.directed ? 'you' : null);
 }
 
+/** Finds the last name asked for: a view of the whole history asks at every message */
+let nameRe: { name: string; re: RegExp } | null = null;
+function names(text: string, name: string): boolean {
+  if (nameRe?.name !== name)
+    nameRe = { name, re: new RegExp(`\\b${name.replace(/[^\w'-]/g, '')}\\b`, 'i') };
+  return nameRe.re.test(text);
+}
+
 /** Said to the player, or with their name in it */
 export function concernsMe(msg: ChatMessage, me: string | null): boolean {
   if (msg.isOwn) return false;
   if (msg.type === 'tell' || msg.type === 'sz' || msg.directed) return true;
-  return me != null && new RegExp(`\\b${me.replace(/[^\w'-]/g, '')}\\b`, 'i').test(msg.message);
+  return me != null && names(msg.message, me);
 }
 
 /** One kind of chat, what concerns the player, or what goes on with one person */
@@ -107,9 +115,9 @@ export function visibleChat(messages: ChatMessage[], rules: ChatViewRules): Chat
   // "jane bug": each word, in the name or in what was said
   const words = rules.search.toLowerCase().split(/\s+/).filter(Boolean);
   const talk = focus?.kind === 'person' ? talkWith(messages, focus.name.toLowerCase()) : null;
+  // (This runs over the whole history at every new message: what needs a word
+  // in lower case is only asked where it can matter)
   return messages.filter((msg) => {
-    if (isHiddenLanguage(msg, hiddenLanguages)) return false;
-    const sender = msg.sender.toLowerCase();
     if (talk) {
       // Whoever is muted and whatever is hidden: it was asked for
       if (!talk.has(msg)) return false;
@@ -118,10 +126,11 @@ export function visibleChat(messages: ChatMessage[], rules: ChatViewRules): Chat
         return false;
       if (focus?.kind === 'me' && !concernsMe(msg, me)) return false;
       if (hideOwn && msg.isOwn) return false;
-      if (muted.has(sender)) return false;
+      if (muted.size > 0 && muted.has(msg.sender.toLowerCase())) return false;
     }
+    if (hiddenLanguages.length > 0 && isHiddenLanguage(msg, hiddenLanguages)) return false;
     if (words.length === 0) return true;
-    const text = `${sender} ${(msg.isOwn && msg.to) || ''} ${msg.message}`.toLowerCase();
+    const text = `${msg.sender} ${(msg.isOwn && msg.to) || ''} ${msg.message}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
 }
@@ -181,11 +190,16 @@ export class SpeakerColors {
   private fixed: ReadonlyMap<string, string> = new Map();
   /** Latest speakers, newest last */
   private recent: string[] = [];
+  /** The messages of the last time */
+  private learned: readonly ChatMessage[] = [];
 
   /** Call with the messages oldest first; seen speakers keep their color */
   learn(messages: readonly ChatMessage[], fixed = this.fixed): void {
+    const from = sameColors(fixed, this.fixed) ? firstNew(messages, this.learned) : 0;
     this.fixed = fixed;
-    for (const msg of messages) {
+    this.learned = messages;
+    for (let i = from; i < messages.length; i++) {
+      const msg = messages[i];
       const name = msg.sender.toLowerCase();
       if (msg.isOwn || name === this.recent[this.recent.length - 1]) continue;
       this.recent = this.recent.filter((n) => n !== name);
@@ -212,6 +226,26 @@ export class SpeakerColors {
       order[0]
     );
   }
+}
+
+const sameColors = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>) =>
+  a === b || (a.size === b.size && [...a].every(([name, color]) => b.get(name) === color));
+
+/**
+ * Where in `messages` those begin that came after the ones in `before`, of which
+ * some may have been dropped since (the history is full, one was deleted). 0
+ * when they are not simply more of the same: one was changed (a changed
+ * message is a new object), or this is another history.
+ */
+export function firstNew(messages: readonly ChatMessage[], before: readonly ChatMessage[]): number {
+  let at = 0;
+  for (let i = 0; i < messages.length; i++) {
+    if (at === before.length) return i;
+    while (at < before.length && before[at] !== messages[i]) at++;
+    if (at === before.length) return 0;
+    at++;
+  }
+  return at === before.length ? messages.length : 0;
 }
 
 /** Which name has which color, for as long as the app runs */

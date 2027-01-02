@@ -68,10 +68,134 @@ const wire = (news: MapNews | null) => JSON.parse(JSON.stringify(news)) as MapNe
   check('news after a gap is refused', !copy.take(wire(teller.tell(hexes, towns, false))));
   check('the whole of it mends that', copy.take(wire(teller.tell(hexes, towns, true))) && equal());
 
-  copy.hexes.paint(0, 20, 20, 'hills', 5);
-  hexes.paint(0, 12, 9, 'hills', 5);
-  copy.take(wire(teller.tell(hexes, towns, false)));
-  check('what is done to a copy does not stay in it', equal());
+  towns.touchRoom(bank, block('Bank', ['s']), 9);
+  hexes.pos = { island: 0, q: 1, r: 1 };
+  news = wire(teller.tell(hexes, towns, false));
+  const [town] = news.towns;
+  check(
+    'a visit tells of that room alone',
+    news.towns.length === 1 &&
+      !town.town &&
+      same(
+        town.rooms.map((r) => r.id),
+        [bank.id]
+      ),
+    news.towns
+  );
+  check('and of the position, not all else', same(Object.keys(news.hexRest), ['pos']), news);
+  check('which the copy takes in', copy.take(news) && equal());
+  check('a number tells how new it is', copy.last === teller.last && copy.last === news.n);
+  const later = new MapTeller();
+  check(
+    'one told by another teller never fits',
+    !copy.take(wire(later.tell(hexes, towns, false))),
+    [later.last, copy.last]
+  );
+}
+
+// ── The copy after a thousand changes of every kind ─────────────────
+{
+  let seed = 7;
+  const random = (n: number) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor((seed / 2147483648) * n);
+  };
+  const hexes = new HexMapStore();
+  const towns = new TownMapStore();
+  const teller = new MapTeller();
+  const copy = new MapCopy();
+  copy.take(wire(teller.tell(hexes, towns, true)));
+  const LAND = ['farmland', 'woods', 'hills', 'swamp', 'unknown'] as const;
+  const STEPS: TownDir[] = ['n', 'e', 's', 'w', 'u', 'd'];
+  const someTown = () => [...towns.towns.values()][random(towns.towns.size)];
+  const someRoom = () => {
+    const rooms = [...(someTown()?.rooms.values() ?? [])];
+    return rooms[random(rooms.length)];
+  };
+  const hex = () => [random(3), random(6), random(6)] as const;
+  const changes: ((now: number) => void)[] = [
+    (now) => hexes.paint(...hex(), LAND[random(LAND.length)], now),
+    (now) => hexes.setAddr(...hex(), `a${random(30)}`, now),
+    () => hexes.forgetAddr(`a${random(30)}`),
+    (now) => hexes.markVisited(...hex(), 'A field.', now),
+    () => hexes.setByHand(random(3), [{ q: random(9), r: random(9) }], 'woods'),
+    () => {
+      const [island, q, r] = hex();
+      hexes.pos = random(4) ? { island, q, r } : null;
+      hexes.lastStep = hexes.pos && random(2) ? 'n' : null;
+    },
+    () => hexes.keepPlace(`c${random(3)}`),
+    () => random(40) === 0 && hexes.mergeIslands(2, 1, random(3), random(3)),
+    () => towns.towns.size < 5 && towns.createTown('Town'),
+    (now) => {
+      const town = someTown();
+      if (!town) return;
+      const from = [...town.rooms.values()][random(town.rooms.size)];
+      const dir = STEPS[random(STEPS.length)];
+      const exits = { dirs: STEPS, doorDirs: [], openDoorDirs: [], doorNouns: {}, named: [] };
+      const name = `Room ${random(9)}`;
+      const text = { name, descFirst: `${name}.`, desc: `${name}.`, exits: { ...exits, raw: '' } };
+      const at = from ? towns.placementTarget(from, dir) : { x: 0, y: 0, z: 0 };
+      const room = towns.addRoom(town, text, at.x, at.y, at.z, now, from && dir);
+      if (from) towns.link(town, from, dir, room);
+    },
+    () => {
+      const room = someRoom();
+      if (room) room.visits++;
+    },
+    () => {
+      const town = someTown();
+      const [first] = town?.rooms.keys() ?? [];
+      if (town && first !== undefined && random(4) === 0) towns.deleteRooms(town, [first]);
+    },
+    () => towns.towns.size > 3 && random(8) === 0 && towns.deleteTown(someTown().id),
+    () => {
+      const town = someTown();
+      if (town) towns.renameTown(town.id, `Name ${random(5)}`);
+    },
+    () => {
+      const town = someTown();
+      const [first] = town?.rooms.keys() ?? [];
+      if (first === undefined) return;
+      towns.pos = { townId: town.id, roomId: first };
+      if (random(2)) towns.setAnchor(town, `0:${random(5)},1`, first);
+      if (random(2)) towns.setLayout(town.id, new Map([[first, { x: random(9), y: random(9) }]]));
+      towns.setPortalDest(towns.pos, null, towns.pos);
+      towns.portalUsers.add(`c${random(3)}`);
+    },
+  ];
+  /** Another order says nothing: a room that came back stands last */
+  const sorted = (store: TownMapStore) =>
+    JSON.parse(JSON.stringify(store.serialize()), (key, value) =>
+      key === 'rooms' || key === 'towns' || key === 'layout'
+        ? [...value].sort((a, b) => (a.id ?? a[0]) - (b.id ?? b[0]))
+        : value
+    );
+  let unlike = '';
+  let told = 0;
+  for (let now = 1; now <= 3000 && !unlike; now++) {
+    changes[random(changes.length)](now);
+    if (random(3)) continue;
+    const news = teller.tell(hexes, towns, false);
+    if (news && !copy.take(wire(news))) unlike = 'refused';
+    if (news) told++;
+    const fresh = new MapCopy();
+    fresh.take(wire(new MapTeller().tell(hexes, towns, true)));
+    if (!same(wire(copy.hexes.serialize() as never), wire(fresh.hexes.serialize() as never)))
+      unlike = `hexes after ${now}`;
+    if (!same(sorted(copy.towns), sorted(fresh.towns))) unlike = `towns after ${now}`;
+    // (And what a map looks up its hexes and rooms by)
+    const found = (store: HexMapStore) => [
+      ...LAND.map((land) => [...(store.keysWithTerrain(land) ?? [])].sort()),
+      ...Array.from({ length: 30 }, (_, i) => store.cellByAddr(`a${i}`)),
+      ...[store.islandCount, store.visitedCount, store.size, store.cellsByHand(1)],
+    ];
+    if (!same(found(copy.hexes), found(fresh.hexes))) unlike = `the hexes' lists after ${now}`;
+    const cells = (store: TownMapStore) =>
+      [...store.towns.values()].map((t) => [t.id, [...t.grid].sort()]).sort();
+    if (!same(cells(copy.towns), cells(fresh.towns))) unlike = `the rooms' cells after ${now}`;
+  }
+  check('the copy follows every kind of change', !unlike && told > 500, unlike || told);
 }
 
 // ── What runs by itself ─────────────────────────────────────────────

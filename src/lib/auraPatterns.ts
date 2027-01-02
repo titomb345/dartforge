@@ -326,3 +326,9 @@ export function findAuraLevel(input: string): AuraLevel | null {
     ) ?? null
   );
 }
+
+/** "a violet aura" / "an intense violet aura", lowercased, for echoes and tooltips. */
+export function auraPhrase(label: string): string {
+  const name = label.toLowerCase();
+  return `${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name} aura`;
+}

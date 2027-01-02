@@ -116,6 +116,44 @@ export function stepThatSwitches(
   return step < 0 ? null : step;
 }
 
+/**
+ * The step that starts (or stops) an /auto command, once something else did, or
+ * it ended by itself. What a step does is what its last line with that command
+ * says; settings and pauses are neither. Null when none does, or the toggle is
+ * on such a step already.
+ */
+export function stepThatRuns(
+  t: QuickButtonToggle,
+  command: string,
+  on: boolean,
+  value: string
+): number | null {
+  const does = (s: QuickButtonStep) => {
+    if (s.bodyMode !== 'commands') return false;
+    const said = s.body
+      .split('\n')
+      .map((line) => line.trim().toLowerCase().split(/\s+/))
+      .filter(
+        ([first, next]) =>
+          first === command && next && (first === '/autoconc' || !NOT_A_START.has(next))
+      )
+      .pop();
+    return said !== undefined && (said[1] !== 'off' && said[1] !== 'stop') === on;
+  };
+  const steps = toggleSteps(t);
+  if (does(steps[currentStep(t, value)])) return null;
+  const step = steps.findIndex(does);
+  return step < 0 ? null : step;
+}
+
+/** Words after an /auto command that neither start nor stop it (after /autoconc comes any command) */
+const NOT_A_START = new Set(
+  (
+    'status help ? pause resume set adjust item power delay aura casts stored channels ' +
+    'modifier steps container student weight add remove clear'
+  ).split(' ')
+);
+
 /** "Announce: off" as its name and what it is set to; null without the two */
 export function splitLabel(label: string): [name: string, value: string] | null {
   const m = /^\s*(\S[^:]*?)\s*:\s*(\S.*)$/.exec(label);

@@ -8,7 +8,7 @@ import type { CommandInputState } from '../contexts/CommandInputContext';
 import type { TimerBadgeKind } from '../hooks/useAppSettings';
 import { CHIP_ACCENT } from './accents';
 import { channelWords } from './autoChannel';
-import { auraPhrase } from './autoPowercast';
+import { auraPhrase } from './auraPatterns';
 import { formatDelay } from './autoStudy';
 import { automationRuns } from './automationRuns';
 
@@ -201,7 +201,7 @@ export function runningThings(
       color: CHIP_ACCENT.inscriber,
       name: 'Autoinscribe',
       count: s.inscriberCycleCount,
-      about: `Autoinscribe: ${s.inscriberSpell ?? '?'}`,
+      about: `Autoinscribe: ${s.inscriberSpell ?? '?'}${s.inscriberAwaits ? `, waiting for ${s.inscriberAwaits}` : ''}`,
       actWords: 'Stop autoinscribe',
       run: s.onStopInscriber,
     });

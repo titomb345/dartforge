@@ -1,8 +1,10 @@
 import { useRef, useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { load } from '@tauri-apps/plugin-store';
 import { message } from '@tauri-apps/plugin-dialog';
 import { DataFileCache, encodeDataFileWrite } from '../lib/dataFileCache';
+import { APP_CLOSING_EVENT } from '../lib/tauriEvents';
 import { writeHeldBack } from '../lib/unsaved';
 import { DataStoreContext, type DataStore } from './DataStoreContext';
 
@@ -47,6 +49,15 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
   // While a backup is being restored every write waits for this: it settles
   // when the restore failed, and never when it worked (the app reloads)
   const restoringRef = useRef<Promise<void> | null>(null);
+  // While the backup at the start is being made (it must hold the files as
+  // they were) every write waits for this. Reading needs no waiting.
+  const backingUpRef = useRef<Promise<void> | null>(null);
+
+  /** Resolves once files may be written */
+  const mayWrite = useCallback(async (): Promise<void> => {
+    if (backingUpRef.current) await backingUpRef.current;
+    if (restoringRef.current) await restoringRef.current;
+  }, []);
 
   const markUnreadable = useCallback((filename: string, e: unknown) => {
     console.error(`[DartForge] Could not read ${filename}; not saving it this session:`, e);
@@ -109,17 +120,29 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     ).catch(() => null);
     const backupsEnabled = settings?.autoBackupEnabled !== false; // default true
 
-    if (backupsEnabled) {
-      // (A file that Dropbox holds for a moment is no reason not to start)
-      try {
-        await invoke('create_backup', { tag: 'session-start' });
-        await invoke('prune_backups', { keep: 30 });
-      } catch (e) {
-        console.error('The backup at the start failed:', e);
-      }
-    }
-
+    if (backupsEnabled) backingUpRef.current = backUpAtStart();
     setReady(true);
+  }
+
+  /** Settles when the backup is on disk, or failed. (A file that another program holds
+   *  for a moment is no reason not to save anything.) */
+  async function backUpAtStart(): Promise<void> {
+    const slow = setTimeout(() => {
+      message(
+        'DartForge is still making the backup it starts with, and saves nothing until that is done.\n\n' +
+          'Your data folder may be very slow to read just now.',
+        { title: 'DartForge is not saving yet', kind: 'warning' }
+      ).catch(() => {});
+    }, TELL_AFTER_MS);
+    try {
+      await invoke('create_backup', { tag: 'session-start' });
+      invoke('prune_backups', { keep: 30 }).catch(console.error);
+    } catch (e) {
+      console.error('The backup at the start failed:', e);
+    } finally {
+      clearTimeout(slow);
+      backingUpRef.current = null;
+    }
   }
 
   // Complete first-run setup
@@ -196,7 +219,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
   const writeFile = useCallback(
     (filename: string): Promise<boolean> => {
       const write = async (): Promise<boolean> => {
-        if (restoringRef.current) await restoringRef.current;
+        await mayWrite();
         const files = cacheRef.current;
         try {
           for (let tries = 0; tries < MERGE_TRIES; tries++) {
@@ -230,7 +253,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
       });
       return turn;
     },
-    [tryAgain]
+    [tryAgain, mayWrite]
   );
   writeFileRef.current = writeFile;
 
@@ -370,7 +393,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
       if (writeBlocked(filename)) return;
       const turn = (textTurnRef.current.get(filename) ?? 0) + 1;
       textTurnRef.current.set(filename, turn);
-      if (restoringRef.current) await restoringRef.current;
+      await mayWrite();
       for (let failed = 0; ; failed++) {
         if (failed > 0 && textTurnRef.current.get(filename) !== turn) return;
         try {
@@ -390,20 +413,20 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [writeBlocked]
+    [writeBlocked, mayWrite]
   );
 
   const deleteText = useCallback(
     async (filename: string): Promise<void> => {
       if (writeBlocked(filename)) return;
-      if (restoringRef.current) await restoringRef.current;
+      await mayWrite();
       try {
         await invoke('delete_text_file', { filename });
       } catch (e) {
         console.error(`Failed to delete text file ${filename}:`, e);
       }
     },
-    [writeBlocked]
+    [writeBlocked, mayWrite]
   );
 
   const flushAll = useCallback(async (): Promise<void> => {
@@ -421,6 +444,16 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
       .filter((filename) => !unreadableRef.current.has(filename));
     await Promise.all(toFlush.map(writeFile));
   }, [writeFile]);
+
+  // The window waits a moment with closing, until this has saved everything
+  useEffect(() => {
+    const listening = listen(APP_CLOSING_EVENT, () => {
+      void flushAll()
+        .catch(console.error)
+        .then(() => invoke('saved_for_closing'));
+    });
+    return () => void listening.then((stop) => stop());
+  }, [flushAll]);
 
   /**
    * Put a backup's files back, then reload the app from them. Everything in

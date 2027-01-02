@@ -1,5 +1,5 @@
 /** The sums behind the powercast journal's large window (lib/powercastStats.ts) */
-import { byModifier, chanceOfBest, likelyChance, type Powercast } from '../src/lib/powercasts';
+import { byModifier, chancesOfBest, likelyChance, type Powercast } from '../src/lib/powercasts';
 import { castingMs, castsToTell, rowsShown, runGroups, runsOf, sayCasts } from '../src/lib/powercastStats'; // prettier-ignore
 
 let checks = 0;
@@ -46,7 +46,7 @@ same(low < 0.1 && high > 0.1 && low > 0.05 && high < 0.16, true, 'around what it
 const [, few] = likelyChance(rows[0], rows);
 const [, many] = likelyChance(rows[3], rows);
 same(few > many, true, 'fewer casts leave more open');
-const sum = rows.reduce((s, r) => s + chanceOfBest(r, rows), 0);
+const sum = chancesOfBest(rows).reduce((s, c) => s + c, 0);
 same(Math.abs(sum - 1) < 0.02, true, 'one of them is the best');
 same(castsToTell(rows[1], rows[1]), null, 'equal ones can never be told apart');
 same(castsToTell(rows[1], rows[3])! < 100, true, 'a clear difference soon is');

@@ -23,6 +23,14 @@ export function variableNameError(name: string): string | null {
   return null;
 }
 
+/** Reads a variable's value by its name: '' when there is none, or it is off */
+export function variableReader(variables: readonly Variable[]): (name: string) => string {
+  return (name) => {
+    const wanted = name.toLowerCase();
+    return variables.find((v) => v.name.toLowerCase() === wanted && v.enabled)?.value ?? '';
+  };
+}
+
 /** Cache compiled regex patterns keyed by the sorted variable name list */
 let cachedPatternKey = '';
 let cachedPattern: RegExp | null = null;

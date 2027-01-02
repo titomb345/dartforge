@@ -557,7 +557,7 @@ export function KeepPage() {
     <Page id="keep">
       <Setting
         label="Lines of the game to scroll back"
-        note="More takes more memory: about 200 MB for 100,000 lines on a wide screen."
+        note="More takes more memory: about 325 MB for 100,000 lines on a wide screen."
         also="scrollback buffer size limit memory terminal"
       >
         <NumberField

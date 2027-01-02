@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { HexColorPicker } from 'react-colorful';
 import { useAppSettingsContext } from '../contexts/AppSettingsContext';
-import { DEFAULT_DISPLAY, FONT_OPTIONS, type DisplaySettings } from '../hooks/useThemeColors';
+import { DEFAULT_DISPLAY, fontOptions, type DisplaySettings } from '../hooks/useThemeColors';
 import { cn } from '../lib/cn';
 import {
   DEFAULT_THEME,
@@ -220,7 +220,7 @@ export function LookPage({ look }: { look: Look }) {
             onChange={(e) => onDisplay('fontFamily', e.target.value)}
             className={cn(selectClass, 'w-[150px]')}
           >
-            {FONT_OPTIONS.map((f) => (
+            {fontOptions().map((f) => (
               <option key={f} value={f} style={{ fontFamily: f }}>
                 {f}
               </option>

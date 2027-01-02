@@ -10,6 +10,8 @@ const kept = new Map<string, string>();
 const { dispatchBuiltinCommand } = await import('../src/lib/builtinCommands');
 const { ActionBlocker } = await import('../src/lib/actionBlocker');
 const { AutoInscriber } = await import('../src/lib/autoInscriber');
+const { findAuraLevel } = await import('../src/lib/auraPatterns');
+const { maxAura, sanitizeMaxAura } = await import('../src/lib/maxAura');
 const { AutoCaster } = await import('../src/lib/autoCaster');
 const { AutoConc } = await import('../src/lib/autoConc');
 const { AutoStudy } = await import('../src/lib/autoStudy');
@@ -31,6 +33,7 @@ let who = 'Tester';
 let said = '';
 let sent: string[] = [];
 let ran: string[] = [];
+let moves = '';
 const caster = new AutoCaster();
 const inscriber = new AutoInscriber();
 const conc = new AutoConc();
@@ -50,6 +53,9 @@ const ctx = {
   ...{ autoCaster: caster, autoInscriber: inscriber, autoConc: conc, autoStudy: study },
   ...{ autoRefresh: refresh, autoPowercast: powercast, autoChannel: channel },
   autoLast: keepAutoLast(() => who),
+  cycleMovementMode: () => void (moves = 'next'),
+  setMovementMode: (m: string) => void (moves = m),
+  movementMode: () => 'leading',
   skillData: () => ({ skills: { 'spell casting': { count: 5 } } }),
   vitals: () => ({ conc: null, aura: null }),
   expandAndExecute: async (action: string) => void ran.push(action),
@@ -190,7 +196,67 @@ same(
   [true, true, 'common'],
   'no power: the example keeps the language'
 );
+const waitsFor = () => [writes(), inscriber.getState().auraTarget];
+await type('/autoinscribe aura Dim_Violet');
+same(waitsFor(), [['rec', 220], 'dim-violet'], 'an aura to wait for, while it runs');
 await type('/autoinscribe off');
+await type('/autoinscribe');
+same(said.includes('waits for a dim violet aura'), true, 'kept, and it says so');
+for (const slip of ['/autoinscribe aura', '/autoinscribe aura plaid', '/autoinscribe aura 200']) {
+  await type(slip);
+  same([failed(), waitsFor()], [true, ['off', 'dim-violet']], `${slip}: changes nothing`);
+}
+await type('/autoinscribe aura off');
+same(waitsFor(), ['off', null], 'no aura any more');
+
+// --- /maxaura ----------------------------------------------------------------
+const targets = () => [inscriber, powercast, channel].map((e) => e.getState().auraTarget);
+await type('/autoinscribe aura max');
+same(
+  [failed(), said.includes('/maxaura violet'), targets()[0]],
+  [true, true, null],
+  'max: not set'
+);
+const before = targets();
+await type('/autoinscribe aura violet');
+await type('/autopowercast aura violet');
+await type('/autochannel aura dim violet');
+let savedMax: unknown = null;
+maxAura.onConfigChange = (c) => (savedMax = c);
+await type('/maxaura Violet');
+same([failed(), savedMax], [false, { level: 'violet' }], 'set and kept');
+same(targets(), ['max', 'max', 'dim-violet'], 'those that waited for it follow it, others do not');
+same(said.includes('/autoinscribe, /autopowercast'), true, 'and it says which');
+same(powercast.auraLevel?.key, 'violet', 'the same aura as before');
+await type('/autochannel aura max');
+same(said.includes('your max aura (violet)'), true, 'and one more');
+await type('/maxaura intense violet');
+same([targets(), powercast.auraLevel?.key], [['max', 'max', 'max'], 'intense-violet'], 'all go up');
+await type('/maxaura');
+same(
+  [said.includes('intense violet'), said.includes('/autochannel')],
+  [true, true],
+  'alone: says it'
+);
+for (const slip of ['/maxaura plaid', '/maxaura 200']) {
+  await type(slip);
+  same([failed(), maxAura.level?.key], [true, 'intense-violet'], `${slip}: changes nothing`);
+}
+// A scroll that waits goes on when the max comes down to the aura there is
+inscriber.aura = () => findAuraLevel('violet');
+await type('/autoinscribe yb 200');
+inscriber.processServerLine("You're bright-eyed and bushy-tailed.");
+same(inscriber.getState().waitingForAura, true, 'waits for the max');
+await type('/autoinscribe');
+same(said.includes('waiting for your max aura (intense violet) to inscribe'), true, 'and says so');
+await type('/maxaura violet');
+same(sent, ['inscribe yb 200'], 'and goes on with a lower one');
+await type('/autoinscribe off');
+await type('/maxaura off');
+same([maxAura.level, targets()], [null, [null, null, null]], 'forgotten: nobody waits for it');
+same(sanitizeMaxAura({ level: 'plaid' }), { level: null }, 'what was saved badly is none');
+powercast.updateConfig({ auraTarget: before[1] });
+channel.updateConfig({ auraTarget: before[2] });
 
 // --- /autostudy --------------------------------------------------------------
 const studies = () => {
@@ -343,6 +409,24 @@ for (const name of ['cast', 'inscribe', 'study', 'conc', 'refresh', 'powercast',
     'with examples to copy'
   );
 }
+
+// --- /movemode ---------------------------------------------------------------
+for (const [line, to] of [
+  ['/movemode', 'next'],
+  ['/movemode lead', 'leading'],
+  ['/MOVEMODE  Walk ', 'normal'],
+]) {
+  moves = '';
+  await type(line);
+  same([moves, said], [to, ''], line);
+}
+moves = '';
+await type('/movemode fly');
+same(
+  [moves, failed(), said.includes('/movemode lead'), said.includes('Leading')],
+  ['', true, true, true],
+  'an unknown mode changes nothing, and says what there is'
+);
 
 if (failures) {
   console.error(`${failures} of ${checks} failed`);

@@ -40,7 +40,14 @@ import { RunLog, Stopped } from '../src/lib/automationRuns';
 import { expandInput } from '../src/lib/aliasEngine';
 import type { CommandRunner } from '../src/lib/commandUtils';
 import { checkScript, runScript } from '../src/lib/scriptEngine';
-import { readHighlight, textCode, textHex, writeHighlight } from '../src/lib/triggerColors';
+import {
+  paintLine,
+  readHighlight,
+  TEXT_COLORS,
+  textCode,
+  textHex,
+  writeHighlight,
+} from '../src/lib/triggerColors';
 import { matchTriggers, resetTriggerCooldowns } from '../src/lib/triggerEngine';
 import type { Alias } from '../src/types/alias';
 import type { Timer } from '../src/types/timer';
@@ -196,11 +203,27 @@ same(
 same(matchesSearch(alias('x', 'kill Rat'), 'rat'), true, 'a search looks at the commands');
 same(cutAtMatches('a Crab crab', 'crab'), ['a ', 'Crab', ' ', 'crab', ''], 'marked');
 same(
-  [textHex('31') !== null, readHighlight(writeHighlight({ text: '33', behind: '#102030' }))],
-  [true, { text: '33', behind: '#102030' }],
+  readHighlight(writeHighlight({ text: '33', behind: '#102030' })),
+  { text: '33', behind: '#102030' },
   'a color with one behind it, there and back'
 );
 same(textHex(textCode('#a1b2c3')), '#a1b2c3', 'any color');
+same(
+  TEXT_COLORS.map((c) => paintLine('x', c.code)),
+  TEXT_COLORS.map((c) => `\x1b[${textCode(c.hex)}mx\x1b[0m`),
+  'the ones to choose from come out as they look, not as the theme has them'
+);
+same(textHex(null), null, 'none');
+same(
+  paintLine('A \x1b[1;31mred\x1b[0m hat', '33'),
+  '\x1b[38;2;255;255;85mA red hat\x1b[0m',
+  'the whole line in the color, not up to the first of the game'
+);
+same(
+  paintLine('A \x1b[31mred\x1b[0m hat', '48;2;1;2;3'),
+  '\x1b[48;2;1;2;3mA \x1b[31m\x1b[48;2;1;2;3mred\x1b[0m\x1b[48;2;1;2;3m hat\x1b[0m',
+  'only something behind it: all along, and the letters keep their colors'
+);
 
 // --- the engines -----------------------------------------------------------------
 const script = alias('hi', "await send('say hi ' + $1);", { bodyMode: 'script' });

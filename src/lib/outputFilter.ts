@@ -2,6 +2,7 @@ import { matchConcentrationLine, type ConcentrationMatch } from './concentration
 import { isOnlyHealth, matchHealthLine, type HealthMatch } from './healthPatterns';
 import { matchNeedsLine, type NeedLevel } from './needsPatterns';
 import { matchAuraLine, type AuraMatch } from './auraPatterns';
+import { paintLine } from './triggerColors';
 import { matchEncumbranceLine, type EncumbranceMatch } from './encumbrancePatterns';
 import { matchMovementLine, type MovementMatch } from './movementPatterns';
 import { matchAlignmentLine, type AlignmentMatch } from './alignmentPatterns';
@@ -14,7 +15,7 @@ import { isWhoHeaderLine, isWhoFinalLine, buildWhoSnapshot, type WhoSnapshot } f
 import { isEquipHeldLine, isEquipNotHoldingLine } from './loadout';
 import type { ChatMessage } from '../types/chat';
 import { stripAnsi } from './ansiUtils';
-import { trimLineEnd } from './lineUtils';
+import { cleanLine, trimLineEnd } from './lineUtils';
 import { isCompletePartial } from './partialLine';
 
 /**
@@ -196,6 +197,8 @@ export class OutputFilter {
   /** Callback invoked when sync gagging completes (all login responses consumed). */
   onLoginSynced: (() => void) | null = null;
   private loginSync = false;
+  /** Lines of our own, each to stand under the line of the game it is about */
+  private notes: { line: string; note: string }[] = [];
 
   /* ---- Sync gag state (pattern-based, NOT blanket suppression) ---- */
   private syncActive = false;
@@ -737,6 +740,23 @@ export class OutputFilter {
   }
 
   /**
+   * `note` goes under `line`, which is in the chunk that is filtered next: written
+   * by itself it would stand above it. It is shown even when the line is not.
+   */
+  noteUnder(line: string, note: string): void {
+    this.notes.push({ line: cleanLine(line), note });
+  }
+
+  /** The note of this line (two lines alike have one each) */
+  private takeNote(stripped: string): string {
+    if (this.notes.length === 0) return '';
+    const line = cleanLine(stripped);
+    const at = this.notes.findIndex((n) => n.line === line);
+    // (The line's color may go on after it)
+    return at < 0 ? '' : `\x1b[0m${this.notes.splice(at, 1)[0].note}`;
+  }
+
+  /**
    * Filter a chunk of raw MUD data. Returns the data with status
    * lines removed. Fires callbacks for any matches.
    */
@@ -757,8 +777,11 @@ export class OutputFilter {
     this.buffer = buf.substring(start);
 
     let output = '';
+    let note = '';
 
     for (const segment of segments) {
+      output += note;
+      note = '';
       // Strip embedded server prompt prefix ("> ") from content lines.
       // When prompt + response arrive in the same TCP chunk, the prompt
       // gets prepended to the next response line, e.g. "> There is no exit."
@@ -783,6 +806,8 @@ export class OutputFilter {
       } else if (stripped === '>') {
         stripped = '';
       }
+
+      note = this.takeNote(stripped);
 
       // --- Run matchers and fire callbacks ---
       // Quick pre-check: status lines always start with known prefixes.
@@ -946,7 +971,7 @@ export class OutputFilter {
         // identical line follows it before the window lapses.
         if (this.antiSpamEnabled) this.startAntiSpamTimer();
         this.lastLineGagged = false;
-        output += `\x1b[${lineResult.highlight}m${displaySegment}\x1b[0m`;
+        output += paintLine(displaySegment, lineResult.highlight);
         continue;
       }
 
@@ -989,6 +1014,10 @@ export class OutputFilter {
 
       output += displaySegment;
     }
+
+    output += note;
+    for (const left of this.notes) output += left.note;
+    this.notes = [];
 
     // Note: anti-spam count is NOT flushed at chunk boundaries.
     // The count accumulates across filter() calls and flushes when
@@ -1051,6 +1080,7 @@ export class OutputFilter {
   /** Reset buffer state (call on disconnect/reconnect) */
   reset(): void {
     this.buffer = '';
+    this.notes = [];
     this.chatLineBuffer = null;
     this.heldChat = null;
     this.chatTwins.reset();

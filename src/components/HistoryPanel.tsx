@@ -1,9 +1,18 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { cn } from '../lib/cn';
 import { findCommands } from '../lib/commandSearch';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { PinIcon, PlayIcon, SearchIcon } from './icons';
 import { PopoverMenu } from './PopoverMenu';
+
+/** Every row is this high, and the list this at most (the classes say so too) */
+const ROW_PX = 22;
+const LIST_PX = 270;
+/** The list's space above its first row */
+const LIST_PAD_PX = 4;
+/** Rows kept on the page above and below those in sight: a quick turn of the wheel stays within them */
+const SPARE_ROWS = 40;
 
 interface HistoryPanelProps {
   /** Newest first */
@@ -51,6 +60,14 @@ export function HistoryPanel({
   const at = chosen === null ? -1 : rows.indexOf(chosen);
   const current = at >= 0 ? at : rows.length - 1;
 
+  // Thousands of commands are kept, so only the rows near the ones in sight are
+  // on the page. How far down the list is scrolled, to ten rows; Infinity: the end
+  const [scrolled, setScrolled] = useState(Infinity);
+  const inSight = Math.ceil(LIST_PX / ROW_PX);
+  const firstInSight = Math.min(Math.floor(scrolled / ROW_PX), rest.length - inSight);
+  const from = Math.max(0, firstInSight - SPARE_ROWS);
+  const to = Math.min(rest.length, from + inSight + 2 * SPARE_ROWS);
+
   const listRef = useRef<HTMLDivElement>(null);
   const currentRef = useRef<HTMLDivElement>(null);
   // Opened, and after each search: at the newest
@@ -59,10 +76,20 @@ export function HistoryPanel({
   }, [query]);
 
   const move = (by: number) => {
-    const next = rows[Math.max(0, Math.min(rows.length - 1, current + by))];
-    if (next === undefined) return;
-    setChosen(next);
-    requestAnimationFrame(() => currentRef.current?.scrollIntoView({ block: 'nearest' }));
+    const next = Math.max(0, Math.min(rows.length - 1, current + by));
+    if (rows[next] === undefined) return;
+    setChosen(rows[next]);
+    if (next < top.length) {
+      requestAnimationFrame(() => currentRef.current?.scrollIntoView({ block: 'nearest' }));
+      return;
+    }
+    // (It may not be on the page yet)
+    const list = listRef.current;
+    if (!list) return;
+    const y = LIST_PAD_PX + (next - top.length) * ROW_PX;
+    if (y < list.scrollTop) list.scrollTop = y;
+    else if (y + ROW_PX > list.scrollTop + list.clientHeight)
+      list.scrollTop = y + ROW_PX - list.clientHeight;
   };
 
   const row = (command: string, i: number) => {
@@ -145,8 +172,20 @@ export function HistoryPanel({
           {top.map((command, i) => row(command, i))}
         </div>
       )}
-      <div ref={listRef} onMouseDown={keepCursor} className="max-h-[270px] overflow-y-auto py-1">
-        {rest.map((command, i) => row(command, top.length + i))}
+      <div
+        ref={listRef}
+        onMouseDown={keepCursor}
+        onScroll={(e) => {
+          const step = 10 * ROW_PX;
+          const at = Math.floor(e.currentTarget.scrollTop / step) * step;
+          // At once: a leap with the scrollbar would show an empty list for a moment
+          flushSync(() => setScrolled(at));
+        }}
+        className="max-h-[270px] overflow-y-auto py-1"
+      >
+        <div style={{ height: from * ROW_PX }} />
+        {rest.slice(from, to).map((command, i) => row(command, top.length + from + i))}
+        <div style={{ height: (rest.length - to) * ROW_PX }} />
         {rows.length === 0 && (
           <div className="px-2.5 py-1 text-[12px] text-text-dim">
             {query ? 'No command with that in it' : 'Commands you type show up here'}
@@ -164,6 +203,7 @@ export function HistoryPanel({
           onChange={(e) => {
             setQuery(e.target.value);
             setChosen(null);
+            setScrolled(Infinity);
           }}
           onKeyDown={(e) => {
             if (e.key === 'ArrowUp') move(-1);

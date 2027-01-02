@@ -237,12 +237,16 @@ export function useChatMessages(
         // restored ID so new messages can't collide with the loaded log.
         const recent = deserializeMessages(rawRecent);
         const history = deserializeMessages(raw);
-        const trimmed = trimChat(joinRecent(history, recent), max);
+        const joined = joinRecent(history, recent);
+        const trimmed = trimChat(joined, max);
         const lastId = trimmed.reduce((m, msg) => Math.max(m, msg.id), 0);
         // What came in meanwhile, after it (saved with the next save, as new)
         const held = heldRef.current.splice(0).map((msg, i) => ({ ...msg, id: lastId + 1 + i }));
-        // Fold what the last session left in the recent file into the history
-        rewrite.current = recent.length > 0;
+        // What the last session left in the recent file can stay there while it
+        // simply goes on where the history ends. If not (the app stopped while
+        // folding, or an older version wrote the history), it is folded in now
+        rewrite.current =
+          recent.length > MAX_RECENT || recent.some((m, i) => m !== joined[history.length + i]);
         recentCount.current = recent.length;
         // (What is folded in only counts as written once it is)
         const known = new Set(history.map(savedKey));

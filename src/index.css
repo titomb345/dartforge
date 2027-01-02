@@ -206,7 +206,7 @@ input[type='number'] {
   }
 }
 
-/* Slow pulses that can stay up for hours (this one, .skill-hot, .skill-cold)
+/* Slow pulses that can stay up for hours (this one, skill-pulse)
    move in small steps: a smooth one redraws the window 60 times a second to
    show a handful of shades, which was most of what an idle client cost. The
    keyframes spell out the ease-in-out curve; steps(4) divides each stretch. */
@@ -286,72 +286,65 @@ input[type='number'] {
 
 /* ── Counter skill hot/cold effects ─────────────────────── */
 
-@keyframes skill-hot-pulse {
+/* The row stands still and what comes and goes lies over it, the shade it adds
+   at most: a layer that only changes its opacity needs neither styles nor
+   paint, and the row's own colors did, for as long as the row was up. */
+@keyframes skill-pulse {
   0%,
   100% {
-    background: rgba(245, 158, 11, 0.04);
-    border-left-color: rgba(245, 158, 11, 0.5);
+    opacity: 0;
   }
   12.5%,
   87.5% {
-    background: rgba(245, 158, 11, 0.045);
-    border-left-color: rgba(245, 158, 11, 0.539);
+    opacity: 0.13;
   }
   25%,
   75% {
-    background: rgba(245, 158, 11, 0.06);
-    border-left-color: rgba(245, 158, 11, 0.65);
+    opacity: 0.5;
   }
   37.5%,
   62.5% {
-    background: rgba(245, 158, 11, 0.075);
-    border-left-color: rgba(245, 158, 11, 0.761);
+    opacity: 0.87;
   }
   50% {
-    background: rgba(245, 158, 11, 0.08);
-    border-left-color: rgba(245, 158, 11, 0.8);
+    opacity: 1;
   }
+}
+
+.skill-hot::after,
+.skill-cold::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 0 -2px;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: skill-pulse 3s steps(4) infinite;
 }
 
 .skill-hot {
   border-left: 2px solid rgba(245, 158, 11, 0.5);
-  animation: skill-hot-pulse 3s steps(4) infinite;
+  background: rgba(245, 158, 11, 0.04);
+}
+
+.skill-hot::after {
+  border-left: 2px solid rgba(245, 158, 11, 0.6);
+  background: rgba(245, 158, 11, 0.042);
 }
 
 .skill-hot .skill-rate {
   color: #f59e0b;
 }
 
-@keyframes skill-cold-pulse {
-  0%,
-  100% {
-    background: rgba(139, 233, 253, 0.03);
-    border-left-color: rgba(139, 233, 253, 0.3);
-  }
-  12.5%,
-  87.5% {
-    background: rgba(139, 233, 253, 0.034);
-    border-left-color: rgba(139, 233, 253, 0.332);
-  }
-  25%,
-  75% {
-    background: rgba(139, 233, 253, 0.045);
-    border-left-color: rgba(139, 233, 253, 0.425);
-  }
-  37.5%,
-  62.5% {
-    background: rgba(139, 233, 253, 0.056);
-    border-left-color: rgba(139, 233, 253, 0.518);
-  }
-  50% {
-    background: rgba(139, 233, 253, 0.06);
-    border-left-color: rgba(139, 233, 253, 0.55);
-  }
-}
-
 .skill-cold {
   border-left: 2px solid rgba(139, 233, 253, 0.3);
-  animation: skill-cold-pulse 4s steps(4) infinite;
+  background: rgba(139, 233, 253, 0.03);
+}
+
+.skill-cold::after {
+  border-left: 2px solid rgba(139, 233, 253, 0.357);
+  background: rgba(139, 233, 253, 0.031);
+  animation-duration: 4s;
 }
 
 .skill-cold .skill-rate {

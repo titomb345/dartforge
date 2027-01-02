@@ -251,7 +251,7 @@ function AliasWhen({ alias, scope, set }: { alias: Alias; scope: ItemScope; set:
           </select>
         </div>
       </Field>
-      {bad !== null && <Note tone="bad">This regex is not valid: {bad}</Note>}
+      {bad !== null && <Note tone="bad">{bad}</Note>}
       {matchMode !== 'regex' && pattern.includes(commandSeparator) && (
         <Note tone="warn">
           It can never run: {commandSeparator} cuts what you type into two commands
@@ -331,7 +331,7 @@ function TriggerWhen({ trigger, set }: { trigger: Trigger; set: Set }) {
           placeholder={matchMode === 'regex' ? "(\\w+) tells you, '(.+)'" : 'You are hungry'}
         />
       </Field>
-      {bad !== null && <Note tone="bad">This regex is not valid: {bad}</Note>}
+      {bad !== null && <Note tone="bad">{bad}</Note>}
       {matchMode !== 'regex' && looksRegex(pattern) && (
         <LooksRegex onPick={() => set({ matchMode: 'regex' })} />
       )}
@@ -362,7 +362,7 @@ function TriggerWhen({ trigger, set }: { trigger: Trigger; set: Set }) {
               </button>
             </div>
           </Field>
-          {badEnd !== null && <Note tone="bad">This regex is not valid: {badEnd}</Note>}
+          {badEnd !== null && <Note tone="bad">{badEnd}</Note>}
           <Note>
             All lines from the first to the last are taken as one, 20 at most. Hiding hides every
             one of them

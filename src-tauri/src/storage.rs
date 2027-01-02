@@ -580,9 +580,7 @@ pub async fn create_backup(
 ) -> Result<String, String> {
     let data_dir = state.get_dir();
     let locks = state.locks.clone();
-    tauri::async_runtime::spawn_blocking(move || back_up(&tag, &data_dir, &locks))
-        .await
-        .map_err(|e| format!("Backup stopped: {e}"))?
+    beside(move || back_up(&tag, &data_dir, &locks)).await?
 }
 
 fn back_up(tag: &str, data_dir: &Path, locks: &DiskLocks) -> Result<String, String> {
@@ -641,10 +639,24 @@ fn back_up(tag: &str, data_dir: &Path, locks: &DiskLocks) -> Result<String, Stri
     Ok(zip_name)
 }
 
+/// Runs beside the main thread: it opens every backup there is
 #[tauri::command]
-pub fn list_backups(state: tauri::State<'_, StorageState>) -> Vec<BackupEntry> {
+pub async fn list_backups(
+    state: tauri::State<'_, StorageState>,
+) -> Result<Vec<BackupEntry>, String> {
     let backup_dir = state.get_dir().join("backups");
-    let Ok(entries) = fs::read_dir(&backup_dir) else {
+    beside(move || backups_in(&backup_dir)).await
+}
+
+/// Run something slow where it holds up nothing else
+async fn beside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("Stopped: {e}"))
+}
+
+fn backups_in(backup_dir: &Path) -> Vec<BackupEntry> {
+    let Ok(entries) = fs::read_dir(backup_dir) else {
         return vec![];
     };
 
@@ -1025,10 +1037,17 @@ pub struct SearchResult {
     pub truncated: bool,
 }
 
+/// Beside the main thread: there can be hundreds
 #[tauri::command]
-pub fn list_session_logs(state: tauri::State<'_, StorageState>) -> Vec<SessionLogEntry> {
+pub async fn list_session_logs(
+    state: tauri::State<'_, StorageState>,
+) -> Result<Vec<SessionLogEntry>, String> {
     let sessions_dir = state.get_dir().join("sessions");
-    let Ok(entries) = fs::read_dir(&sessions_dir) else {
+    beside(move || logs_in(&sessions_dir)).await
+}
+
+fn logs_in(sessions_dir: &Path) -> Vec<SessionLogEntry> {
+    let Ok(entries) = fs::read_dir(sessions_dir) else {
         return vec![];
     };
 
@@ -1104,7 +1123,7 @@ pub async fn describe_session_logs(
     state: tauri::State<'_, StorageState>,
 ) -> Result<Vec<SessionLogFacts>, String> {
     let sessions_dir = state.get_dir().join("sessions");
-    tauri::async_runtime::spawn_blocking(move || {
+    beside(move || {
         let who = who_played().map_err(|e| e.to_string())?;
         let entries = fs::read_dir(&sessions_dir).map_err(|e| e.to_string())?;
         Ok(entries
@@ -1118,8 +1137,7 @@ pub async fn describe_session_logs(
             })
             .collect())
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }
 
 fn is_session_log(path: &Path) -> bool {
@@ -1147,8 +1165,9 @@ pub fn open_session_log(
 /// The longest log there is has some 150,000 lines: enough to send one whole
 const MAX_LOG_LINES: usize = 1_000_000;
 
+/// Beside the main thread: a log can be ten megabytes long
 #[tauri::command]
-pub fn read_session_log(
+pub async fn read_session_log(
     filename: String,
     offset: usize,
     limit: usize,
@@ -1156,7 +1175,11 @@ pub fn read_session_log(
 ) -> Result<SessionLogPage, String> {
     validate_filename(&filename)?;
     let path = state.get_dir().join("sessions").join(&filename);
-    let content = fs::read_to_string(&path).map_err(|e| format!("Failed to read log: {e}"))?;
+    beside(move || read_log(&path, offset, limit)).await?
+}
+
+fn read_log(path: &Path, offset: usize, limit: usize) -> Result<SessionLogPage, String> {
+    let content = fs::read_to_string(path).map_err(|e| format!("Failed to read log: {e}"))?;
     let all_lines: Vec<&str> = content.lines().collect();
     let total = all_lines.len();
     let clamped = limit.min(MAX_LOG_LINES);
@@ -1185,11 +1208,7 @@ pub async fn search_session_logs(
 ) -> Result<SearchResult, String> {
     let _turn = state.search.lock().await;
     let sessions_dir = state.get_dir().join("sessions");
-    tauri::async_runtime::spawn_blocking(move || {
-        search_logs(&sessions_dir, &query, is_regex, kind, max_results)
-    })
-    .await
-    .map_err(|e| format!("Search stopped: {e}"))?
+    beside(move || search_logs(&sessions_dir, &query, is_regex, kind, max_results)).await?
 }
 
 /// Which lines a search looks at. What is chat and what an improve is decided
@@ -1290,6 +1309,11 @@ fn search_logs(
         let Ok(content) = fs::read_to_string(entry.path()) else {
             continue;
         };
+        // Most logs do not have the word at all, which is told much faster of
+        // the whole than line by line. (A pattern can ask for a line's start)
+        if !is_regex && !re.is_match(&content) {
+            continue;
+        }
         let fname = entry.file_name().to_string_lossy().to_string();
         let found: Vec<_> = content
             .lines()
@@ -1393,10 +1417,17 @@ fn backups_to_prune(names: &[String], recent: usize, now: chrono::NaiveDateTime)
 /// Delete old backups, keeping the `keep` newest plus a daily, weekly and
 /// monthly history (see `backups_to_prune`). Returns how many were deleted.
 #[tauri::command]
-pub fn prune_backups(keep: usize, state: tauri::State<'_, StorageState>) -> Result<usize, String> {
+pub async fn prune_backups(
+    keep: usize,
+    state: tauri::State<'_, StorageState>,
+) -> Result<usize, String> {
     let backup_dir = state.get_dir().join("backups");
-    let Ok(entries) = fs::read_dir(&backup_dir) else {
-        return Ok(0);
+    beside(move || prune(&backup_dir, keep)).await
+}
+
+fn prune(backup_dir: &Path, keep: usize) -> usize {
+    let Ok(entries) = fs::read_dir(backup_dir) else {
+        return 0;
     };
 
     let names: Vec<String> = entries
@@ -1413,7 +1444,7 @@ pub fn prune_backups(keep: usize, state: tauri::State<'_, StorageState>) -> Resu
         }
     }
 
-    Ok(deleted)
+    deleted
 }
 
 #[cfg(test)]
@@ -1558,6 +1589,9 @@ mod tests {
         assert_eq!(count("8:45", false), 0, "the time is not its text");
         assert_eq!(count("you (are|see)", true), 1);
         assert_eq!(count("sword.", false), 1, "a dot is a dot");
+        assert_eq!(count("^>> look", true), 1, "a line's start is its text's");
+        assert_eq!(count("HELPER", false), 1, "large letters or small");
+        assert_eq!(count("axe", false), 0);
         assert!(search_logs(&dir, "(", true, LineKind::All, 10).is_err());
 
         // Of one kind only, and the newest when there are too many

@@ -449,6 +449,7 @@ const REGION_GAP = 9;
  */
 export function mapRegions(towns: TownMapStore, hexes: HexMapStore): MapRegion[] {
   const islands = [...hexes.islandSizes()].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const places = islands.length > 1 ? townsByIsland(towns, hexes) : null;
   const regions: MapRegion[] = [];
   let below = 0;
   for (const [island] of islands) {
@@ -476,8 +477,9 @@ export function mapRegions(towns: TownMapStore, hexes: HexMapStore): MapRegion[]
     const moved = hexToPixel(offset.q, offset.r, 1);
     const drawn = { x: middle.x + moved.x, y: middle.y + moved.y };
     below = drawn.y + half.y + REGION_GAP;
-    const places = [...townsByHex(towns, hexes, island).values()].map((list) => list[0]);
-    const biggest = places.sort((a, b) => b.rooms - a.rooms)[0];
+    const [biggest] = [...(places?.get(island)?.values() ?? [])]
+      .map((list) => list[0])
+      .sort((a, b) => b.rooms - a.rooms);
     regions.push({ island, name: biggest?.name ?? 'Unknown land', offset, middle: drawn, half });
   }
   return regions;
@@ -489,10 +491,19 @@ export function townsByHex(
   hexes: HexMapStore,
   island: number
 ): Map<string, HexTown[]> {
-  const out = new Map<string, HexTown[]>();
+  return townsByIsland(towns, hexes).get(island) ?? new Map();
+}
+
+/** The same for every island */
+function townsByIsland(
+  towns: TownMapStore,
+  hexes: HexMapStore
+): Map<number, Map<string, HexTown[]>> {
+  const islands = new Map<number, Map<string, HexTown[]>>();
   for (const town of towns.towns.values()) {
     for (const { hex } of townDoorways(town, towns, hexes)) {
-      if (hex.island !== island) continue;
+      let out = islands.get(hex.island);
+      if (!out) islands.set(hex.island, (out = new Map()));
       const key = `${hex.q},${hex.r}`;
       const list = out.get(key) ?? [];
       if (list.some((t) => t.id === town.id)) continue;
@@ -500,6 +511,7 @@ export function townsByHex(
       out.set(key, list);
     }
   }
-  for (const list of out.values()) list.sort((a, b) => b.rooms - a.rooms);
-  return out;
+  for (const out of islands.values())
+    for (const list of out.values()) list.sort((a, b) => b.rooms - a.rooms);
+  return islands;
 }

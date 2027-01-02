@@ -73,6 +73,11 @@ const periods = row(
 );
 const along = setupsAlong(periods, eras);
 same([along[0], along[12], along[24], along[25]], [0, 1, -1, 0], 'a period with a change in it belongs to none'); // prettier-ignore
+same(
+  setupsAlong([periods[25], periods[0], { ...periods[1], endsAt: null }, periods[13]], eras),
+  [0, 0, -1, 1],
+  'the clock was set back, or the time is not known'
+);
 const uses = setupsUsed(periods, eras);
 same(uses.map((u) => [u.name, u.isNow, u.minutes]), [['Kill', true, 170], ['Aim', false, 120]], 'the one used last first, all of its time together'); // prettier-ignore
 same(hourly(uses[0].skills.get('parry')), 6, 'improves an hour');

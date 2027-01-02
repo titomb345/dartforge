@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { useGameClock } from '../hooks/useGameClock';
 import { cn } from '../lib/cn';
+import { sayHour } from '../lib/dartDate';
 import { SunIcon, MoonIcon, SunriseIcon, SunsetIcon } from './icons';
 
 function TimeIcon({ hour }: { hour: number }) {
@@ -45,9 +46,17 @@ export const GameClock = memo(function GameClock({ compact, onToggleCompact }: G
         compact ? 'px-1.5' : 'px-2'
       )}
     >
-      {/* Time of day — always visible */}
-      <span className="flex items-center" style={{ color: accent }}>
-        <TimeIcon hour={hour} />
+      {/* Always visible, folded too */}
+      <span className="flex items-center gap-1.5">
+        <span className="flex items-center" style={{ color: accent }}>
+          <TimeIcon hour={hour} />
+        </span>
+        <span
+          data-hour
+          className="text-[11px] leading-none text-text-label whitespace-nowrap tabular-nums"
+        >
+          {sayHour(hour)}
+        </span>
       </span>
 
       {/* (Not laid out when compact: its gaps made the button lopsided) */}

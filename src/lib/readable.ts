@@ -1,10 +1,12 @@
+/** Light of one part of a color (red, green or blue), 0 to 1 */
+function linear(part: number): number {
+  const c = part / 255;
+  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
 /** Light of a color, 0 (black) to 1 (white), as the eye weighs it */
 function light(rgb: readonly number[]): number {
-  const [r, g, b] = rgb.map((v) => {
-    const c = v / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
 }
 
 const parts = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -23,13 +25,16 @@ export function readable(color: string, on: string = ON_PANEL): string {
   const rgb = parts(color);
   // Enough for small text: 4.5 to 1
   const enough = (light(parts(on)) + 0.05) * 4.5 - 0.05;
+  if (light(rgb) >= enough) return color;
   const most = 255 / Math.max(1, ...rgb);
-  for (let step = 0; step <= 40; step++) {
+  // Kept this plain on purpose: Chrome 159 made an endless loop of an earlier
+  // form of these lines once they had run often, and the whole window froze
+  for (let step = 1; step <= 40; step++) {
     const brighter = 1 + (most - 1) * Math.min(1, step / 20);
     const white = Math.max(0, step / 20 - 1);
     const mixed = rgb.map((v) => Math.round(v * brighter + (255 - v * brighter) * white));
     if (light(mixed) >= enough) {
-      return step === 0 ? color : `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+      return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
     }
   }
   return color;
